@@ -24,6 +24,7 @@ awake between runs.
 - [runtime-boundaries.md](./runtime-boundaries.md): service and product ownership.
 - [ui.md](./ui.md): where shadcn components live, how to import them, and when a product composes its own.
 - [people-and-access.md](./people-and-access.md): the admin, invited people, product grants, and per-person data.
+- [kitchen-and-bodyshop.md](./kitchen-and-bodyshop.md): how Kitchen and Bodyshop share food, cooked batches, coaching, and training.
 - [access-incident.md](./access-incident.md): authentication containment and recovery.
 - [direct-transfers.md](./direct-transfers.md): durable direct uploads, signed downloads, and reviewed rollout.
 - [bucket-recovery.md](./bucket-recovery.md): PostgreSQL and object-storage recovery.
