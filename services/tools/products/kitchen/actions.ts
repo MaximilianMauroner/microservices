@@ -71,9 +71,9 @@ export const kitchenAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("stock.add"), ingredientId: id, amount }),
   z.object({ type: z.literal("leftover.add"), createId, name: z.string().max(200), servings: amount, useBy: day, kcal: batchValue.optional() }),
   z.object({ type: z.literal("batch.correct"), ...correctionFields }),
-  z.object({ type: z.literal("leftover.eat"), id, servings: amount }),
-  z.object({ type: z.literal("leftover.remove"), id }),
-  z.object({ type: z.literal("leftover.restore"), id, servings: amount.positive(), revision: z.number().int().positive() }),
+  z.object({ type: z.literal("leftover.eat"), id, undoId: createId, servings: amount }),
+  z.object({ type: z.literal("leftover.remove"), id, undoId: createId }),
+  z.object({ type: z.literal("leftover.restore"), id, undoId: z.uuid(), revision: z.number().int().positive() }),
   z.object({ type: z.literal("extra.add"), createId, name: z.string().max(200), everyWeek: z.boolean().optional(), boughtWeek: day.nullable().optional() }),
   z.object({ type: z.literal("extra.mark"), id, week: day, bought: z.boolean() }),
   z.object({ type: z.literal("extra.remove"), id }),
@@ -141,9 +141,9 @@ function apply(kitchen: KitchenScope, action: Exclude<KitchenAction, { type: "re
     case "stock.add": return kitchen.addStock(action.ingredientId, action.amount);
     case "leftover.add": return kitchen.addLeftover({ ...action, newId: action.createId });
     case "batch.correct": return kitchen.correctBatch(action.id, action);
-    case "leftover.eat": return kitchen.eatLeftover(action.id, action.servings);
-    case "leftover.restore": return kitchen.restoreLeftover(action.id, action.servings, action.revision);
-    case "leftover.remove": return kitchen.removeLeftover(action.id);
+    case "leftover.eat": return kitchen.eatLeftover(action.id, action.servings, action.undoId);
+    case "leftover.restore": return kitchen.restoreLeftover(action.id, action.undoId, action.revision);
+    case "leftover.remove": return kitchen.removeLeftover(action.id, action.undoId);
     case "extra.add": return kitchen.addExtra(action.name, action.everyWeek, action.createId, action.boughtWeek);
     case "extra.mark": return kitchen.markExtra(action.id, weekStart(action.week), action.bought);
     case "extra.remove": return kitchen.removeExtra(action.id);
