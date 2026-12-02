@@ -1,9 +1,12 @@
 import postgres from "postgres";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { PlatformPrincipal } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
 import { applyAppActions } from "../../../products/kitchen/actions.js";
+import { createSealer } from "../../../platform/security/sealed.js";
+import { bodyshopStore } from "../../../products/bodyshop/repository.js";
+import { daySummaries, entryCheck, entryNutrients } from "../../../products/bodyshop/model/day.js";
 import { kitchenStore } from "../../../products/kitchen/repository.js";
 import { handleKitchenActions, handleKitchenSync, kitchenSync, type KitchenSync } from "../../../products/kitchen/sync.js";
 import { requireLoopbackPostgres } from "../../harness/postgres.ts";
@@ -155,12 +158,93 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     expect(home!.leftovers).toEqual([]);
   });
 
+  it("opens legacy leftovers as manual batches and restores the original facts after disposal", async () => {
+    const { kitchen } = await homeWithFriend();
+    const id = randomUUID();
+    await sql!`insert into tools.kitchen_leftovers (id, kitchen_id, name, servings, use_by, created_at)
+      values (${id}, ${kitchen.kitchen.id}, 'Takeaway', 3, '2026-11-03', now())`;
+    await kitchen.eatLeftover(id, 1);
+    const [item] = await kitchen.leftovers();
+    expect(item).toMatchObject({ id, servings: 2, batch: { totalServings: 3, recipeId: null, perServing: { kcal: null } } });
+    await kitchen.removeLeftover(id);
+    expect(await kitchen.leftovers()).toEqual([]);
+    await kitchen.restoreLeftover(id, 2, 1);
+    expect(await kitchen.leftovers()).toEqual([item]);
+  });
+
+  it("restores only the stock used by cooking and refuses to undo once someone takes a portion", async () => {
+    const { kitchen } = await homeWithFriend();
+    const rice = await kitchen.saveIngredient(undefined, { name: "Rice", unit: "g", section: "", notes: "", nutrition: noNutrition });
+    const bowl = await kitchen.saveRecipe(undefined, { name: "Lunch", servings: 2, minutes: null, instructions: "", lines: [{ ingredientId: rice.id, amount: 100, note: "" }] });
+    const meal = await kitchen.plan({ day: "2026-11-03", meal: "lunch", recipeId: bowl.id, servings: 2 });
+    await kitchen.setStock(rice.id, 30);
+    await kitchen.cook(meal.id, undefined);
+    await kitchen.addStock(rice.id, 10);
+    await kitchen.uncook(meal.id, meal.id);
+    expect((await kitchen.stock())[0]!.amount).toBe(40);
+    expect(await kitchen.leftovers()).toEqual([]);
+    await kitchen.cook(meal.id, undefined);
+    await kitchen.eatLeftover(meal.id, 1);
+    await expect(kitchen.uncook(meal.id, meal.id)).rejects.toMatchObject({ code: "conflict" });
+    expect((await kitchen.leftovers())[0]!.servings).toBe(1);
+  });
+
+  it("debits a shared batch once, protects private logs, and revises only the caller's entries on request", async () => {
+    const { store, kitchen } = await homeWithFriend();
+    const diary = bodyshopStore(sql!, createSealer(randomBytes(32), "bodyshop"));
+    const friendWithDiary: PlatformPrincipal = { ...friend, role: "member", products: ["kitchen", "bodyshop"] };
+    const kitchenId = kitchen.kitchen.id;
+    const day = new Date().toISOString().slice(0, 10);
+    const post = async (person: PlatformPrincipal, action: unknown, clientActionId = randomUUID()) => {
+      const request = new Request("https://tools.example.test/api/kitchen/actions", { method: "POST", body: JSON.stringify({
+        actions: [{ kitchenId, action, clientActionId, queuedAt: new Date().toISOString() }],
+      }) });
+      const response = await handleKitchenActions(request, async () => person, store, diary);
+      return (await response.json()).results[0];
+    };
+    const rice = await kitchen.saveIngredient(undefined, { name: "Rice", unit: "g", section: "", notes: "", nutrition: { ...noNutrition, kcal: 300 } });
+    const bowl = await kitchen.saveRecipe(undefined, { name: "Lunch", servings: 2, minutes: null, instructions: "", lines: [{ ingredientId: rice.id, amount: 100, note: "" }] });
+    const meal = await kitchen.plan({ day, meal: "lunch", recipeId: bowl.id, servings: 2 });
+    expect(await post(friend, { type: "plan.cook", id: meal.id, cookedGrams: 400 })).toMatchObject({ status: "applied" });
+    const item = (await kitchen.leftovers())[0]!;
+    const log = { type: "batch.log", revision: 1, id: item.id, day, meal: "Lunch", time: "12:34", amount: 100, unit: "g" };
+    expect(await post(friend, log)).toMatchObject({ status: "rejected" });
+    expect(await post(friendWithDiary, { ...log, day: "2026-02-30" })).toMatchObject({ status: "rejected" });
+    expect((await kitchen.leftovers())[0]!.servings).toBe(2);
+    const retry = randomUUID();
+    expect(await Promise.all([post(friendWithDiary, log, retry), post(friendWithDiary, log, retry)])).toEqual([{ status: "applied", clientActionId: retry }, { status: "applied", clientActionId: retry }]);
+    expect(await post(admin, log)).toMatchObject({ status: "applied" });
+    const mine = diary.owner(friend.subject);
+    const other = diary.owner(admin.subject);
+    const [entry] = await mine.list("entry");
+    expect(await mine.list("entry")).toHaveLength(1);
+    expect(entryNutrients(entry!)).toMatchObject({ kcal: 75, protein: null });
+    expect(daySummaries([entry!], [], [])[0]).toMatchObject({ kcal: 75, protein: null });
+    expect(entryCheck(entry!)).toBe("Reference missing / mismatch");
+    expect(await other.get("entry", entry!.id)).toBeUndefined();
+    const [shared] = await kitchen.leftovers();
+    expect(shared!.servings).toBe(1);
+    expect(JSON.stringify(shared)).not.toContain("12:34");
+    const fix = { id: item.id, cookedGrams: 400, revision: 1, perServing: { ...item.batch!.perServing, kcal: 180 } };
+    expect(await post(friend, { type: "batch.correct", ...fix })).toMatchObject({ status: "applied" });
+    expect(await mine.history("entry", entry!.id)).toHaveLength(1);
+    expect(await post(friendWithDiary, { type: "batch.correctDiary", ...fix, revision: 2 })).toMatchObject({ status: "applied" });
+    expect((await mine.history("entry", entry!.id)).map((row) => entryNutrients(row.record).kcal)).toEqual([75, 90]);
+    expect(entryNutrients((await other.list("entry"))[0]!).kcal).toBe(75);
+    expect(await post(admin, log)).toMatchObject({ status: "rejected" });
+    const compete = { ...log, revision: 3, unit: "portion", amount: 1 };
+    const outcomes = await Promise.all([post(admin, compete), post(friendWithDiary, compete)]);
+    expect(outcomes.map((one) => one.status).sort()).toEqual(["applied", "rejected"]);
+    expect(await kitchen.leftovers()).toEqual([]);
+    expect((await mine.list("entry")).length + (await other.list("entry")).length).toBe(3);
+  });
+
   it("answers 400 for a malformed batch and applies a valid one over HTTP", async () => {
     const { store, kitchen } = await homeWithFriend();
     const post = (body: unknown) => handleKitchenActions(new Request("https://tools.example.test/api/kitchen/actions", { method: "POST", body: JSON.stringify(body) }), async () => friend, store);
     expect((await post({ actions: "no" })).status).toBe(400);
     expect((await post({ actions: [], padding: "x".repeat(1024 * 1024) })).status, "an oversized batch is refused before it is parsed").toBe(413);
-    const ok = await post({ actions: [{ clientActionId: randomUUID(), kitchenId: kitchen.kitchen.id, queuedAt, action: { type: "leftover.add", name: "Soup", servings: 2, useBy: "2026-11-06" } }] });
+    const ok = await post({ actions: [{ clientActionId: randomUUID(), kitchenId: kitchen.kitchen.id, queuedAt: new Date().toISOString(), action: { type: "leftover.add", name: "Soup", servings: 2, useBy: "2026-11-06" } }] });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ results: [expect.objectContaining({ status: "applied" })] });
   });

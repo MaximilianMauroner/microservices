@@ -1,3 +1,4 @@
+import { nutrientTotal } from "@tools-platform/service/bodyshop-contract";
 import { addDays, type Meal } from "@tools-platform/service/kitchen-contract";
 import { router } from "expo-router";
 import { Check, ChevronRight, Flame } from "lucide-react-native";
@@ -8,7 +9,6 @@ import { type OpenKitchen, useBodyshop } from "../../state";
 import { LogSheet } from "../body/log-sheet";
 import { TEXT as BODY_TEXT } from "../body/text";
 import { LeftoverRow } from "../home/leftover-row";
-import { AddLeftoverSheet } from "../home/sheets";
 import { NutrientBar } from "../body/today";
 import { useContentLayout } from "../responsive";
 import { haptic } from "../haptics";
@@ -17,13 +17,13 @@ import type { ShoppingRow } from "../shopping/view";
 import { Button, dayParts, type Notice, PlateRing, Press, Screen, Snackbar, T } from "../kit";
 import { useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
-import { cookUndo } from "../week/cook";
+import { useCook } from "../week/use-cook";
 import { EntrySheet, MealMenu, PlanSheet } from "../week/sheets";
 import { TEXT as WEEK_TEXT } from "../week/text";
 import { todayView } from "./model";
 import { TEXT } from "./text";
 
-type Selection = { kind: "plan"; day: string; meal: Meal } | { kind: "entry" | "menu"; id: string } | { kind: "leftover"; name: string } | { kind: "log" };
+type Selection = { kind: "plan"; day: string; meal: Meal } | { kind: "entry" | "menu"; id: string } | { kind: "log" };
 
 export function Today({ data }: { data: OpenKitchen }) {
   const view = useMemo(() => todayView(data.kitchen, data.today), [data.kitchen, data.today]);
@@ -40,16 +40,11 @@ export function Today({ data }: { data: OpenKitchen }) {
   const selectedEntry = selection && (selection.kind === "entry" || selection.kind === "menu") ? data.kitchen.plan.find((one) => one.id === selection.id) : undefined;
   const bodySnapshot = useBodyshop().snapshot;
   const bodyToday = bodySnapshot?.day === bodySnapshot?.today ? bodySnapshot : null;
-  const kcal = Math.round(bodyToday?.entries.reduce((sum, one) => sum + (one.nutrients.kcal ?? 0), 0) ?? 0);
+  const kcal = nutrientTotal(bodyToday?.entries ?? [], "kcal");
   const date = dayParts(data.today, language);
   const tomorrow = dayParts(addDays(data.today, 1), language);
   const close = () => setSelection(null);
-  const leftovers = (name: string) => setSelection({ kind: "leftover", name });
-  function cook() {
-    if (!tonight) return;
-    data.change({ type: "plan.cook", id: tonight.entry.id });
-    setNotice({ message: weekText.cookedTaken, undo: cookUndo(data.kitchen, tonight.entry), action: { label: text.leftovers, run: () => leftovers(tonight.entry.recipe) } });
-  }
+  const cook = useCook(data, setNotice);
   const buyRows: ShoppingRow[] = [
     ...view.shopping.toBuy.map((line): ShoppingRow => ({ kind: "line", line })),
     ...view.shopping.once.map((extra): ShoppingRow => ({ kind: "once", extra })),
@@ -71,7 +66,7 @@ export function Today({ data }: { data: OpenKitchen }) {
           </View>
         </Press>
         {expanded ? tonight.steps.map((step, index) => <T key={index} style={{ lineHeight: 22 }}>{`${index + 1}. ${step}`}</T>) : null}
-        <Button label={text.cooked} icon={Check} onPress={cook} />
+        <Button label={text.cooked} icon={Check} onPress={() => cook(tonight.entry)} />
         <View style={styles.actions}>
           <Button wide label={text.recipe} tone="outline" onPress={() => router.push({ pathname: "/kitchen/[recipeId]", params: { recipeId: tonight.entry.recipeId } })} />
           <Button wide label={text.change} tone="outline" onPress={() => setSelection({ kind: "entry", id: tonight.entry.id })} />
@@ -101,13 +96,13 @@ export function Today({ data }: { data: OpenKitchen }) {
     <View style={[styles.card, { backgroundColor: tint(colors.nutrient.kcal, 10, colors.background) }]}>
       <Press accessibilityRole="button" onPress={() => { void bodyStore.refresh(bodySnapshot.today); router.navigate("/body"); }} style={styles.row}>
         <Flame size={28} color={colors.nutrient.kcal} />
-        <View style={{ flex: 1, gap: 4 }}><T weight="semibold" style={{ fontSize: 18 }}>{bodyToday ? bodyText.ofTarget(kcal, bodyToday.targets.kcal) : bodyText.loading}</T><T muted>Bodyshop</T></View>
+        <View style={{ flex: 1, gap: 4 }}><T weight="semibold" style={{ fontSize: 18 }}>{bodyToday ? bodyText.ofTarget(kcal === null ? "?" : Math.round(kcal), bodyToday.targets.kcal) : bodyText.loading}</T><T muted>Bodyshop</T></View>
       </Press>
       {expanded && bodyToday ? (["kcal", "protein", "carbs", "fat"] as const).map((key) => {
-        const eaten = bodyToday.entries.reduce((sum, one) => sum + (one.nutrients[key] ?? 0), 0);
+        const eaten = nutrientTotal(bodyToday.entries, key);
         return <View key={key} style={{ gap: 4 }}>
-          <T muted style={{ fontSize: 13 }}>{`${bodyText.nutrients[key]} ${Math.round(eaten)} / ${bodyToday.targets[key]}${key === "kcal" ? "" : " g"}`}</T>
-          <NutrientBar share={eaten / bodyToday.targets[key]} color={colors.nutrient[key]} />
+          <T muted style={{ fontSize: 13 }}>{`${bodyText.nutrients[key]} ${eaten === null ? "?" : Math.round(eaten)} / ${bodyToday.targets[key]}${key === "kcal" ? "" : " g"}`}</T>
+          {eaten !== null ? <NutrientBar share={eaten / bodyToday.targets[key]} color={colors.nutrient[key]} /> : null}
         </View>;
       }) : null}
       <Button label={bodyText.logFood} tone="outline" onPress={() => setSelection({ kind: "log" })} />
@@ -146,8 +141,7 @@ export function Today({ data }: { data: OpenKitchen }) {
     </View>
     {selection?.kind === "plan" ? <PlanSheet data={data} week={view.week} day={selection.day} meal={selection.meal} onClose={close} notify={setNotice} /> : null}
     {selectedEntry && selection?.kind === "entry" ? <EntrySheet data={data} entry={selectedEntry} onClose={close} notify={setNotice} /> : null}
-    {selectedEntry && selection?.kind === "menu" ? <MealMenu data={data} entry={selectedEntry} onClose={close} notify={setNotice} onLeftovers={leftovers} /> : null}
-    {selection?.kind === "leftover" ? <AddLeftoverSheet {...data} initialName={selection.name} onClose={close} /> : null}
+    {selectedEntry && selection?.kind === "menu" ? <MealMenu data={data} entry={selectedEntry} onClose={close} notify={setNotice} /> : null}
     {selection?.kind === "log" ? <LogSheet day={bodySnapshot?.today} onClose={close} notify={setNotice} /> : null}
   </Screen>;
 }

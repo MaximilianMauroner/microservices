@@ -21,6 +21,7 @@ type Deps = Readonly<{
   isSignedOut: (error: unknown) => boolean;
   isOffline: (error: unknown) => boolean;
   now?: () => Date;
+  diaryChanged?: () => void;
 }>;
 
 const BATCH = 200;
@@ -44,7 +45,7 @@ export const INITIAL: SyncState = { mode: "inactive", view: null, pending: 0, no
  * Each start is a new epoch. Work from an earlier epoch never sends, stores, or shows anything, so one account's
  * kitchens and changes cannot reach another account.
  */
-export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOffline, now = () => new Date() }: Deps) {
+export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOffline, diaryChanged, now = () => new Date() }: Deps) {
   let state: SyncState = INITIAL;
   let snapshot: KitchenSync | null = null;
   let outbox: OutboxItem[] = [];
@@ -112,6 +113,8 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
       writes = committed;
       await committed;
       if (mine !== epoch) return;
+      const applied = new Set(results.filter((result) => result.status === "applied").map((result) => result.clientActionId));
+      if (sending.some((item) => applied.has(item.clientActionId) && (item.action.type === "batch.log" || item.action.type === "batch.correctDiary"))) diaryChanged?.();
       snapshot = fresh;
       syncedAt = now().toISOString();
       await reload(mine, { status: { kind: "idle", syncedAt }, signedOut: false }, new Set(results.map((one) => one.clientActionId)));

@@ -661,13 +661,14 @@ export const kitchenStock = toolsSchema.table("kitchen_stock", {
 ]);
 
 export const kitchenLeftovers = toolsSchema.table("kitchen_leftovers", {
+  batch: jsonb("batch"),
   id: uuid("id").primaryKey(),
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   servings: doublePrecision("servings").notNull(),
   useBy: date("use_by", { mode: "string" }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-}, (table) => [check("kitchen_leftovers_servings_check", sql`${table.servings} > 0`), index("kitchen_leftovers_kitchen_idx").on(table.kitchenId, table.useBy)]);
+}, (table) => [check("kitchen_batch_remaining_check", sql`${table.servings} >= 0`), index("kitchen_leftovers_kitchen_idx").on(table.kitchenId, table.useBy)]);
 
 export const kitchenExtras = toolsSchema.table("kitchen_extras", {
   id: uuid("id").primaryKey(),

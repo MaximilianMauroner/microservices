@@ -18,7 +18,7 @@ import { HapticsContext, parseVibration, setVibration, type Vibration } from "./
 import { type KitchenLanguage, LanguageContext, pickLanguage } from "./ui/language";
 
 const kitchenSession = createKitchenSession({
-  accountEngine: createSyncEngine({ vault, api: kitchenApi, project, newId: () => Crypto.randomUUID(), isSignedOut: (error) => error instanceof SignedOut, isOffline: (error) => error instanceof Offline }),
+  accountEngine: createSyncEngine({ vault, api: kitchenApi, project, diaryChanged: () => { void bodyStore.refresh(); void healthSync.sync(); }, newId: () => Crypto.randomUUID(), isSignedOut: (error) => error instanceof SignedOut, isOffline: (error) => error instanceof Offline }),
   localEngine: createLocalEngine({ vault: localVault, newId: () => Crypto.randomUUID() }),
   accountVault: vault, localVault, wipeAccount: wipeVault,
   auth: { storedAccount, signIn: openSignIn, signOut: endSession },

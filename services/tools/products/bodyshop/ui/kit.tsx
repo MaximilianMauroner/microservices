@@ -240,7 +240,7 @@ export function statusReason(basis: string | undefined, status: string): string 
   return "Log breakfast, lunch, and dinner, or mark the day complete.";
 }
 
-type Totals = Readonly<{ kcal: number; protein: number; carbs: number; fat: number; fiber: number | null }>;
+type Totals = Readonly<{ kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber: number | null }>;
 type Bounds = Readonly<{ kcal: number | null }>;
 
 const R = 15.915;
@@ -284,28 +284,28 @@ export function Ring({ parts, size, width, range, label, children }: {
  * and the likely range as an outer arc. Four macro tiles follow, each in its own color.
  */
 export function DayBudget({ totals, low, high, targets, known, meals }: {
-  totals: Totals; low: Bounds; high: Bounds; known: boolean; meals: readonly { meal: string; kcal: number }[];
+  totals: Totals; low: Bounds; high: Bounds; known: boolean; meals: readonly { meal: string; kcal: number | null }[];
   targets: Readonly<{ kcal: number; protein: number; carbs: number; fat: number; fiber: number }>;
 }) {
   const ranged = known && low.kcal !== null && high.kcal !== null;
-  const over = totals.kcal > targets.kcal;
-  const scale = Math.max(targets.kcal, totals.kcal, 1);
-  const shown = meals.filter((one) => one.kcal > 0 || one.meal !== "Other");
-  const summary = `${fmt(totals.kcal)} of ${fmt(targets.kcal)} kcal: ${meals.filter((one) => one.kcal > 0).map((one) => `${one.meal} ${fmt(one.kcal)}`).join(", ") || "nothing logged"}${ranged ? `. Likely ${fmt(low.kcal)} to ${fmt(high.kcal)}` : ""}`;
+  const over = totals.kcal !== null && totals.kcal > targets.kcal;
+  const scale = Math.max(targets.kcal, totals.kcal ?? 0, 1);
+  const shown = meals.filter((one) => one.kcal !== 0 || one.meal !== "Other");
+  const summary = `${fmt(totals.kcal)} of ${fmt(targets.kcal)} kcal: ${meals.filter((one) => one.kcal !== 0).map((one) => `${one.meal} ${fmt(one.kcal)}`).join(", ") || "nothing logged"}${ranged ? `. Likely ${fmt(low.kcal)} to ${fmt(high.kcal)}` : ""}`;
   return (
     <div className="grid gap-2.5">
       <section aria-label="Day total" className="bs-panel bs-plate px-4 pt-5 pb-4 text-center">
         <div className="flex justify-center">
-          <Ring size={232} width={4.6} label={summary} parts={meals.map((one) => ({ color: MEAL_COLORS[one.meal]!, share: one.kcal / scale }))}
+          <Ring size={232} width={4.6} label={summary} parts={meals.flatMap((one) => one.kcal === null ? [] : [{ color: MEAL_COLORS[one.meal]!, share: one.kcal / scale }])}
             range={ranged ? [Math.min(low.kcal! / scale, 1), Math.min(high.kcal! / scale, 1)] : null}>
-            <span className="bs-figure text-[3.75rem]" style={{ color: over ? COLORS.flag : undefined }}>{fmt(Math.abs(targets.kcal - totals.kcal))}</span>
+            <span className="bs-figure text-[3.75rem]" style={{ color: over ? COLORS.flag : undefined }}>{fmt(totals.kcal === null ? null : Math.abs(targets.kcal - totals.kcal))}</span>
             <span className="bs-quiet mt-1 text-sm">{over ? "kcal over target" : "kcal left"}</span>
           </Ring>
         </div>
         <p className="mt-3 font-semibold">{fmt(totals.kcal)} of {fmt(targets.kcal)} kcal eaten</p>
         <p className="bs-quiet mt-0.5 flex items-center justify-center gap-1.5 text-[0.8125rem]">
           {ranged ? <><span aria-hidden className="h-1 w-4 rounded-full bg-foreground/70" />Likely {fmt(low.kcal)} to {fmt(high.kcal)}, shown by the outer arc</>
-            : totals.kcal > 0 ? "The likely range shows once every entry passes its checks." : "Nothing logged yet."}
+            : totals.kcal !== 0 ? "The likely range shows once every entry passes its checks." : "Nothing logged yet."}
         </p>
         <ul className="mt-3.5 grid grid-cols-2 gap-2 text-left text-sm">
           {shown.map((one) => (

@@ -6,7 +6,7 @@ import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
-import { type DayStatus, MEALS, type Meal } from "../domain.js";
+import { type DayStatus, nutrientTotal, MEALS, type Meal } from "../domain.js";
 import type { getBodyshopDay } from "../server-functions.js";
 import { BodyshopPage, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, numberOrNull, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
 
@@ -28,7 +28,7 @@ export function TodayPage({ data }: { data: Data }) {
   const [checkIn, setCheckIn] = useState(false);
   const summary = data.summary;
   const isToday = data.day === data.today;
-  const meals = MEALS.map((meal) => ({ meal, kcal: data.entries.filter((entry) => entry.meal === meal).reduce((sum, entry) => sum + (entry.nutrients.kcal ?? 0), 0) }));
+  const meals = MEALS.map((meal) => ({ meal, kcal: nutrientTotal(data.entries.filter((entry) => entry.meal === meal), "kcal") }));
   return (
     <BodyshopPage title={dayLabel(data.day, data.today)}
       facts={isToday ? dayLabel(data.day) : <Link to="/bodyshop" search={{}} className="underline decoration-(--bs-line) underline-offset-4 hover:text-foreground">Back to today</Link>}
@@ -78,7 +78,7 @@ export function TodayPage({ data }: { data: Data }) {
 }
 
 /** The day's food by meal. Each meal card has the color of its arc on the day ring. */
-function MealList({ entries, meals, onAdd, onEdit }: { entries: readonly Entry[]; meals: readonly { meal: Meal; kcal: number }[]; onAdd: (meal: Meal) => void; onEdit: (entry: Entry) => void }) {
+function MealList({ entries, meals, onAdd, onEdit }: { entries: readonly Entry[]; meals: readonly { meal: Meal; kcal: number | null }[]; onAdd: (meal: Meal) => void; onEdit: (entry: Entry) => void }) {
   return (
     <div className="grid grid-cols-1 gap-2">
       {meals.map(({ meal, kcal }) => {
