@@ -76,8 +76,13 @@ describe("Bodyshop across a sign-out or an account change", () => {
 it("keeps a revoked diary closed across an offline restart until authorization succeeds", async () => {
   vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("mine"));
   await bodyStore.refresh();
+  let answer!: (result: Awaited<ReturnType<typeof bodyshopApi.act>>) => void;
+  vi.mocked(bodyshopApi.act).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  const pending = bodyStore.act({ type: "food.save", name: "Rice" });
   vi.mocked(bodyshopApi.today).mockRejectedValueOnce(new NoAccess());
   await bodyStore.refresh();
+  answer({ result: {}, snapshot: day("before revocation") });
+  expect(await pending).toEqual({ ok: false, reason: "cancelled" });
   expect(bodyStore.getState()).toEqual({ snapshot: null, status: "no-access" });
   const denied = vi.mocked(vault.saveSetting).mock.lastCall![1];
   bodyStore.reset();

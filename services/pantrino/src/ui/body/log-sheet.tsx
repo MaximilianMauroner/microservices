@@ -166,7 +166,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
     if (initialFood.batch && kitchen && item) {
       if (queuedBatch.current) return;
       queuedBatch.current = true;
-      kitchen.change({ type: "batch.log", revision: initialFood.batch.revision, id: item.id, day, time: time || null, meal, amount: value, unit: grams ? "g" : "portion" });
+      kitchen.change({ type: "batch.log", revision: initialFood.batch.revision, id: item.id, day, time: time || null, meal, range: rangeValue(range), notes, amount: value, unit: grams ? "g" : "portion" });
       notify({ message: batchText.queued });
       onClose();
       return;
@@ -216,7 +216,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
         <T>{line.ingredient} ({unitLabel(line.unit, language)}, {recipe.servings} {unitLabel("portion", language, recipe.servings)})</T>
         <Field accessibilityLabel={line.ingredient} value={amounts[i]} inputMode="decimal" onChangeText={(next) => setAmounts((old) => old.map((one, j) => i === j ? next : one))} />
       </View>)}
-      {!initialFood.batch && <EstimateFields range={range} notes={notes} onRange={setRange} onNotes={setNotes} />}
+      <EstimateFields range={range} notes={notes} onRange={setRange} onNotes={setNotes} />
       {unknownKcal ? <View style={{ gap: 6 }}>
         <T muted style={{ fontSize: 12 }}>{text.kcalUnknown}</T>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

@@ -92,6 +92,7 @@ export const kitchenAction = z.discriminatedUnion("type", [
 export const nativeKitchenAction = z.discriminatedUnion("type", [
   ...kitchenAction.options,
   z.object({ type: z.literal("batch.log"), id, revision: z.number().int().positive(), amount: z.number().positive(), unit: z.enum(["g", "portion"]),
+    range: z.number().min(0).max(5).nullable().optional(), notes: z.string().max(2000).optional(),
     day, meal: z.enum(DIARY_MEALS), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable() }),
   z.object({ type: z.literal("batch.correctDiary"), ...correctionFields }),
 ]);

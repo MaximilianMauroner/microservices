@@ -26,11 +26,12 @@ export function History({ workouts, today, trends }: { workouts: readonly Workou
   const point = points[selected]!;
   const day = trends?.find(row => row.day === point.day);
   const number = new Intl.NumberFormat(LOCALES[language], { maximumFractionDigits: 1 });
+  const sets = (count: number) => count + " " + (count === 1 ? text.oneSet : text.sets);
   return <View style={{ gap: 14 }}>
     <T weight="semibold" style={{ fontSize: 20 }}>{text.totals}</T>
-    <T>{dayParts(point.day, language).dayMonth} · {point.value} {text.sets}</T>
+    <T>{dayParts(point.day, language).dayMonth} · {sets(point.value)}</T>
     <DayPlot points={points} selected={selected} onSelect={setSelected} label={text.chart}
-      format={value => `${value ?? 0} ${text.sets}`} color={colors.pageInk.train} />
+      format={value => sets(value ?? 0)} color={colors.pageInk.train} />
     {trends && <View style={{ padding: 14, gap: 8, backgroundColor: colors.card, borderRadius: 12 }}>
       <T weight="semibold">{text.dayLog} · {dayParts(point.day, language).dayMonth}</T>
       {([[text.calories, day?.kcal, "kcal"], [text.protein, day?.protein, "g"], [text.sleep, day?.sleep, "h"]] as const).map(([label, amount, unit]) =>
@@ -45,7 +46,7 @@ export function History({ workouts, today, trends }: { workouts: readonly Workou
       const title = workout.program ? programs[workout.program][language] : exercises[exercise][language];
       return <View key={workout.id} style={{ gap: 8, padding: 14, borderRadius: 12, backgroundColor: colors.card }}>
         <T weight="semibold">{title}</T>
-        <T muted>{workout.day} · {workout.sets.length} {text.sets}</T>
+        <T muted>{workout.day} · {sets(workout.sets.length)}</T>
         <Button tone="outline" label={expanded === workout.id ? text.hideSets : text.showSets}
           onPress={() => setExpanded(expanded === workout.id ? null : workout.id)} />
         {expanded === workout.id && workout.sets.map((set, index) =>

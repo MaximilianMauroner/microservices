@@ -104,7 +104,9 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
   function start(item: Selection) {
     if (!journal || journal.draft) return;
     void commit(async () => {
-      const draft: Draft = { ...item, id: Crypto.randomUUID(), startedAt: new Date().toISOString(), day: kitchenToday(), sets: [] };
+      const started = new Date();
+      const day = local ? kitchenToday(started) : loggingDay(started, dayStartHour);
+      const draft: Draft = { ...item, id: Crypto.randomUUID(), startedAt: started.toISOString(), day, sets: [] };
       await controller.current!.draft(draft);
       if (mounted.current) { select(null); browse(false); }
     });

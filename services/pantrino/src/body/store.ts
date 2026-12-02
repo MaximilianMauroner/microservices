@@ -28,7 +28,7 @@ function set(next: Partial<BodyState>) {
 }
 
 async function denyAccess() {
-  readVersion += 1;
+  epoch += 1;
   set({ snapshot: null, status: "no-access" });
   await vault.saveSetting(CACHE, DENIED);
 }
