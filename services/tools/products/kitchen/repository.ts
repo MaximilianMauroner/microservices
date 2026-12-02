@@ -128,9 +128,9 @@ export interface KitchenScope {
   takePortion(id: string, amount: number, unit: "g" | "portion", revision: number): Promise<Leftover & { batch: BatchFacts }>;
   addLeftover(input: { name: string; servings: number; useBy: string; newId?: string; kcal?: number | null }): Promise<Leftover>;
   /** Eats some servings of a leftover. The leftover goes away when none remain. */
-  eatLeftover(id: string, servings: number): Promise<void>;
-  restoreLeftover(id: string, servings: number, revision: number): Promise<void>;
-  removeLeftover(id: string): Promise<void>;
+  eatLeftover(id: string, servings: number, undoId?: string): Promise<void>;
+  restoreLeftover(id: string, undoId: string, revision: number): Promise<void>;
+  removeLeftover(id: string, undoId?: string): Promise<void>;
   shopping(start: string): Promise<KitchenShopping>;
   /** Extra items with the week each every-week item is bought for, so a client can show any week. */
   storedExtras(): Promise<readonly StoredExtra[]>;
@@ -682,32 +682,33 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         const item = await lockBatch(tx, id);
         if (item.batch.revision !== revision) throw new KitchenError("This batch changed. Open it again.", "conflict");
         const servings = remainingServings(item.servings, portionServings(item.batch, amount, unit));
-        await tx`update tools.kitchen_leftovers set servings = ${servings}, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+        await tx`update tools.kitchen_leftovers set servings = ${servings}, undo = null, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
         return item;
       });
     },
-    async eatLeftover(id, servings) {
+    async eatLeftover(id, servings, undoId) {
       const eaten = parseLeftoverServings(servings);
       await begin(async (tx) => {
         const item = await lockBatch(tx, id);
         if (!item.servings) throw new KitchenError("This leftover does not exist.", "not_found");
         const remaining = item.servings - eaten;
-        await tx`update tools.kitchen_leftovers set servings = ${remaining <= 0.001 ? 0 : remaining}, batch = ${tx.json(item.batch)}
+        await tx`update tools.kitchen_leftovers set servings = ${remaining <= 0.001 ? 0 : remaining},
+          undo = ${undoId && remaining <= 0.001 ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)}
           where kitchen_id = ${k} and id = ${id}`;
       });
     },
-    async removeLeftover(id) {
+    async removeLeftover(id, undoId) {
       await begin(async (tx) => {
         const item = await lockBatch(tx, id);
-        await tx`update tools.kitchen_leftovers set servings = 0, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+        if (!item.servings) return;
+        await tx`update tools.kitchen_leftovers set servings = 0, undo = ${undoId ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
       });
     },
-    async restoreLeftover(id, servings, revision) {
-      await begin(async (tx) => {
-        const item = await lockBatch(tx, id);
-        if (item.servings || item.batch.revision !== revision || servings > item.batch.totalServings) throw new KitchenError("This batch changed.", "conflict");
-        await tx`update tools.kitchen_leftovers set servings = ${servings} where kitchen_id = ${k} and id = ${id}`;
-      });
+    async restoreLeftover(id, undoId, revision) {
+      const [restored] = isUuid(id) ? await sql`update tools.kitchen_leftovers set servings = (undo->>'servings')::float8, undo = null
+        where kitchen_id = ${k} and id = ${id} and servings = 0 and undo->>'id' = ${undoId}
+          and (batch->>'revision')::int = ${revision} returning id` : [];
+      if (!restored) throw new KitchenError("This batch changed. The removal cannot be undone.", "conflict");
     },
     async shopping(start) {
       const [{ entries }, items, sections, extras, [current]] = await Promise.all([

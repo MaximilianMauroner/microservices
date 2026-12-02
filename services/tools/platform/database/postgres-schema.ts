@@ -664,6 +664,7 @@ export const kitchenStock = toolsSchema.table("kitchen_stock", {
 
 export const kitchenLeftovers = toolsSchema.table("kitchen_leftovers", {
   batch: jsonb("batch"),
+  undo: jsonb("undo"),
   id: uuid("id").primaryKey(),
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),

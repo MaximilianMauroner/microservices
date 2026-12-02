@@ -1,3 +1,4 @@
+import * as Crypto from "expo-crypto";
 import type { Leftover } from "@tools-platform/service/kitchen-contract";
 import { Check, Pencil, Trash2 } from "lucide-react-native";
 import { useRef, useState } from "react";
@@ -25,15 +26,15 @@ export function LeftoverRow({ leftover, today, change, notify }: { leftover: Lef
   const colors = useColors();
   const acted = useRef(false);
   const label = useByLabel(leftover.useBy, today, language);
-  const back: QueuedAction = { type: "leftover.restore", id: leftover.id, servings: leftover.servings, revision: leftover.batch?.revision ?? 1, preview: leftover };
-  function run(action: QueuedAction, message: string, undo?: QueuedAction) {
+  function run(action: Extract<QueuedAction, { type: "leftover.eat" | "leftover.remove" }>, message: string, canUndo: boolean) {
     if (acted.current) return;
     acted.current = true;
-    change(action);
-    notify({ message, undo: undo && [undo] });
+    const undoId = canUndo ? Crypto.randomUUID() : undefined;
+    change({ ...action, undoId });
+    notify({ message, undo: undoId ? [{ type: "leftover.restore", id: leftover.id, undoId, revision: leftover.batch?.revision ?? 1, preview: leftover }] : undefined });
   }
-  const eat = () => run({ type: "leftover.eat", id: leftover.id, servings: Math.min(1, leftover.servings) }, text.ate(leftover.name), leftover.servings <= 1 ? back : undefined);
-  const remove = () => run({ type: "leftover.remove", id: leftover.id }, text.thrownAway(leftover.name), back);
+  const eat = () => run({ type: "leftover.eat", id: leftover.id, servings: Math.min(1, leftover.servings) }, text.ate(leftover.name), leftover.servings <= 1);
+  const remove = () => run({ type: "leftover.remove", id: leftover.id }, text.thrownAway(leftover.name), true);
   return <Animated.View layout={LIST_MOTION} exiting={FadeOut.duration(140)} style={{ borderRadius: 16, overflow: "hidden" }}>
     <SwipeRow right={{ label: text.ateOne, icon: Check, color: colors.pageInk.kitchen, run: eat }} left={{ label: text.throwAway, icon: Trash2, color: colors.destructive, run: remove }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 12, backgroundColor: colors.card }}>

@@ -310,7 +310,7 @@ export function parseStockAmount(value: number): number {
 }
 
 export function parseLeftoverServings(value: number): number {
-  if (!Number.isFinite(value) || value <= 0 || value > 100) throw new KitchenError("Enter more than 0 servings.");
+  if (!Number.isFinite(value) || round(value) <= 0 || value > 100) throw new KitchenError("Enter between 0.001 and 100 servings.");
   return round(value);
 }
 

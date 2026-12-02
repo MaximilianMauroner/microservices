@@ -166,9 +166,11 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     await kitchen.eatLeftover(id, 1);
     const [item] = await kitchen.leftovers();
     expect(item).toMatchObject({ id, servings: 2, batch: { totalServings: 3, recipeId: null, perServing: { kcal: null } } });
-    await kitchen.removeLeftover(id);
+    const undoId = randomUUID();
+    await kitchen.removeLeftover(id, undoId);
     expect(await kitchen.leftovers()).toEqual([]);
-    await kitchen.restoreLeftover(id, 2, 1);
+    await expect(kitchen.restoreLeftover(id, randomUUID(), 1)).rejects.toMatchObject({ code: "conflict" });
+    await kitchen.restoreLeftover(id, undoId, 1);
     expect(await kitchen.leftovers()).toEqual([item]);
   });
 
