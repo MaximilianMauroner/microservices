@@ -12,6 +12,8 @@ import { foodInsights, uncertainFoods } from "./model/insights.js";
 import { projectWeight } from "./model/projection.js";
 import { weeklyReview } from "./model/review.js";
 import { dailyMeanWeights } from "./model/weight.js";
+import { coachingSetting, dailyTargets, readCoachingPlan, startCoaching, weeklyCheckIn } from "./coaching.js";
+import { coachingTargets } from "./model/targets.js";
 import type { BodyshopAction } from "./actions.js";
 import type { BodyshopChange, BodyshopKind, BodyshopScope } from "./repository.js";
 import { ageOn, PROFILE_LABELS, type Profile, readProfile, readSettings, SETTING_LABELS, SEXES, type SettingKey, type Settings } from "./settings.js";
@@ -412,7 +414,7 @@ export async function dayView(scope: BodyshopScope, day?: string, now = new Date
   });
   return {
     day: wanted, today, entries: own, summary,
-    targets: { kcal: settings.calorieTarget, protein: settings.proteinTarget, carbs: settings.carbTarget, fat: settings.fatTarget, fiber: settings.fiberTarget },
+    targets: dailyTargets(settings),
     weights, checkIn: checkIns[0] ?? null
   };
 }
@@ -467,7 +469,7 @@ export async function history(scope: BodyshopScope, now = new Date()) {
   const settings = readSettings(settingRows);
   const today = loggingDay(now, settings.dayStartHour);
   const days = daySummaries(entries, checkIns, allocations);
-  return { entries, checkIns, allocations, weights, settings, profile: readProfile(settingRows), today, days };
+  return { entries, checkIns, allocations, weights, settings, coachingPlan: readCoachingPlan(settingRows), profile: readProfile(settingRows), today, days };
 }
 
 /** How many days the insight and step views look back. */
@@ -594,6 +596,32 @@ export async function applyAction(scope: BodyshopScope, data: BodyshopAction): P
     case "weight.log": return { id: (await logWeight(scope, data)).id };
     case "day.update": { const { type: _, ...input } = data; return { id: (await updateDay(scope, input)).id }; }
     case "food.save": { const { type: _, ...input } = data; return { id: (await saveFood(scope, input)).id }; }
+    case "coaching.goal": return scope.exclusive(async (locked) => {
+      const rows = await locked.list("setting");
+      const today = loggingDay(new Date(), readSettings(rows).dayStartHour);
+      if (data.goal.date <= today) throw new BodyshopError("Choose a future goal date.");
+      const previous = readCoachingPlan(rows)?.goal;
+      if (previous?.date === data.goal.date && previous.kg === data.goal.kg && previous.weekday === data.goal.weekday) return {};
+      await locked.save([{ kind: "setting", record: coachingSetting(startCoaching(data.goal, today)) }]);
+      return {};
+    });
+    case "coaching.accept": return scope.exclusive(async (locked) => {
+      const historyData = await history(locked);
+      const { coachingPlan, settings, today } = historyData;
+      const accepted = coachingPlan?.accepted;
+      if (accepted?.proposalId === data.proposalId && accepted.kcal === data.kcal) return {};
+      const { summary } = runModel({ ...historyData, asOf: today });
+      const proposal = weeklyCheckIn(coachingPlan, summary, settings);
+      if (!coachingPlan || proposal.state !== "proposal" || proposal.id !== data.proposalId) {
+        throw new BodyshopError("The check-in has changed. Refresh Insights and review it again.", "conflict");
+      }
+      const targets = coachingTargets(proposal.current, data.kcal, proposal.range);
+      if (!targets) throw new BodyshopError("Choose a calorie target within the check-in limits.");
+      await updateSettingsLocked(locked, { calorieTarget: targets.kcal, carbTarget: targets.carbs, fatTarget: targets.fat });
+      const record = coachingSetting({ ...coachingPlan, accepted: { week: proposal.week, proposalId: proposal.id, kcal: targets.kcal } });
+      await locked.save([{ kind: "setting", record }]);
+      return {};
+    });
     case "settings.update": await updateSettings(scope, data.values); return {};
     case "profile.update": await updateProfile(scope, { birthday: data.birthday, sex: data.sex }); return {};
   }

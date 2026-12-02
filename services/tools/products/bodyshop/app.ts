@@ -1,5 +1,6 @@
 import { asAppProduct, type AppTokenResolver } from "../../platform/app-api.js";
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
+import { weeklyCheckIn } from "./coaching.js";
 import { bodyshopAction } from "./actions.js";
 import { addDays, BodyshopError, parseDay } from "./domain.js";
 import type { BodyshopStore } from "./repository.js";
@@ -45,6 +46,7 @@ async function snapshot(store: BodyshopStore, subject: string, day: string | und
     ...panel,
     foods: foods.sort((a, b) => a.name.localeCompare(b.name)),
     history, trends,
+    coaching: weeklyCheckIn(modelData.coachingPlan, summary, settings),
     energy: { state, closedThrough, lastAccepted, tdeeLow, tdeeMid, tdeeHigh, recentIntake, recentCompleteDays, balanceMid },
   };
 }

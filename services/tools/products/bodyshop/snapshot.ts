@@ -1,3 +1,5 @@
+import type { BodyshopAction } from "./actions.js";
+import type { CalorieRange, DailyTargets } from "./model/targets.js";
 import type { CheckIn, DayStatus, EngineState, DaySummary, FoodEntry, Meal, Nutrients, SavedFood, WeightReading } from "./domain.js";
 
 /**
@@ -9,7 +11,8 @@ export type BodyshopAppSnapshot = Readonly<{
   today: string;
   entries: readonly (FoodEntry & { nutrients: Nutrients; check: string })[];
   summary: DaySummary | null;
-  targets: Readonly<{ kcal: number; protein: number; carbs: number; fat: number; fiber: number }>;
+  targets: DailyTargets;
+  coaching?: WeeklyCheckIn;
   weights: readonly WeightReading[];
   checkIn: CheckIn | null;
   templates: readonly Readonly<{ name: string; meal: Meal; parts: readonly Readonly<{ part: string; amount: number; unit: string; saved: boolean; variable: boolean }>[] }>[];
@@ -42,3 +45,12 @@ export type BodyshopEnergyEstimate = Readonly<{
   recentCompleteDays: number;
   balanceMid: number | null;
 }>;
+
+type Proposal = {
+  state: "proposal"; id: string; week: string; maintenance: number; trend: number;
+  weeklyKg: number; fast: boolean; range: CalorieRange; current: DailyTargets; targets: DailyTargets;
+};
+export type WeeklyCheckIn = { state: "setup" } | ({ goal: Extract<BodyshopAction, { type: "coaching.goal" }>["goal"] } & (
+  { state: "scheduled"; next: string } |
+  { state: "blocked"; reason: "evidence" | "target" | "macros" } | Proposal
+));

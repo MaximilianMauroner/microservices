@@ -14,6 +14,8 @@ const item = z.object({
   nutrients: nutrients.nullable().optional(), range: share.optional(), fiberRange: share.optional(), source: z.enum(["Estimated", "Label"]).nullable().optional(), notes: text(2000).nullable().optional()
 });
 
+export const coachingGoal = z.object({ kg: z.number().gt(20).lt(400), date: z.iso.date(), weekday: z.number().int().min(0).max(6) });
+
 export const bodyshopAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("food.log"), day, time, items: z.array(item).min(1).max(30), repeat: z.boolean().optional() }),
   z.object({
@@ -37,6 +39,8 @@ export const bodyshopAction = z.discriminatedUnion("type", [
     nutrients: nutrients.optional(), range: share.optional(), fiberRange: share.optional(), container: text(100).optional(),
     fullSize: z.object({ amount: z.number().positive(), unit: text(40) }).nullable().optional(), source: text(200).optional(), notes: text(4000).optional()
   }),
+  z.object({ type: z.literal("coaching.goal"), goal: coachingGoal }),
+  z.object({ type: z.literal("coaching.accept"), proposalId: z.string().regex(/^[a-f0-9]{64}$/), kcal: z.number().int() }),
   z.object({ type: z.literal("settings.update"), values: z.record(z.enum(Object.keys(SETTING_LABELS) as [SettingKey, ...SettingKey[]]), z.number().finite()) }),
   z.object({ type: z.literal("profile.update"), birthday: day.nullable().optional(), sex: z.enum(SEXES).nullable().optional() })
 ]);

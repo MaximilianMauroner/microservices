@@ -8,6 +8,7 @@ import { dayParts, Press, Screen, T, useKitText } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
 import { TEXT } from "./text";
+import { CoachingCard } from "./coaching";
 import { EnergyCard } from "./energy";
 import { HealthMetrics } from "./health-metrics";
 import { DailyTrends, type TrendMetric } from "./trends";
@@ -107,6 +108,7 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
           <T weight="semibold" style={{ color: days === range ? "#fff" : colors.foreground }}>{text.trendDays(days)}</T>
         </Press>)}
       </View>
+      {snapshot.coaching ? <CoachingCard checkIn={snapshot.coaching} today={snapshot.today} /> : null}
       {snapshot.energy ? <EnergyCard estimate={snapshot.energy} target={snapshot.targets.kcal} /> : null}
       <T accessibilityRole="header" weight="semibold" style={styles.heading}>{copy.averages}</T>
       <View style={styles.grid}>
