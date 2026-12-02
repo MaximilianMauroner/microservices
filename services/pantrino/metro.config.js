@@ -1,6 +1,7 @@
 const path = require("node:path");
 const { getDefaultConfig } = require("expo/metro-config");
 
+require("./exercise-viewer/build.cjs").generateModule();
 const config = getDefaultConfig(__dirname);
 const toolsRoot = path.resolve(__dirname, "../tools") + path.sep;
 

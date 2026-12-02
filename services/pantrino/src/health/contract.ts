@@ -23,7 +23,7 @@ export interface HealthAdapter {
   request(feature: HealthFeature): Promise<boolean>;
   historyAccess?(request?: boolean): Promise<boolean>;
   weights(since: string, page?: string): Promise<{ changes: WeightChange[]; next?: string }>;
-  weightChanges(token?: string): Promise<{ changes: WeightChange[]; token: string; more: boolean; expired: boolean }>;
+  weightChanges(token?: string, since?: string): Promise<{ changes: WeightChange[]; token: string; more: boolean; expired: boolean }>;
   stepCount(start: string, end: string): Promise<number | undefined>;
   sleepSessions(start: string, end: string, page?: string): Promise<{ sessions: SleepSession[]; next?: string }>;
   upsertNutrition(record: NutritionRecord): Promise<void>;

@@ -70,7 +70,7 @@ export function KitchenHub() {
           <View style={{ flexDirection: "row" }}><Button tone="outline" compact label={text.dismiss} onPress={() => void dismiss(notice.clientActionId)} /></View>
         </View>
       ))}
-      {Platform.OS === "android" && session === "signed-in" && bodyshop.access !== "none" ? (
+      {(Platform.OS === "android" || Platform.OS === "ios") && session === "signed-in" && bodyshop.access !== "none" ? (
         <View style={styles.section}>
           <SectionTitle label={sections.services} />
           <List>

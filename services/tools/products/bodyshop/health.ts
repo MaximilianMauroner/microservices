@@ -9,13 +9,14 @@ import type { BodyshopScope, BodyshopStore } from "./repository.js";
 import { fillHealthCheckIns, readBodyshopSettings } from "./service.js";
 
 const externalId = z.string().min(1).max(200);
+const provider = z.enum(["health-connect", "healthkit"]);
 const time = z.iso.datetime({ offset: true });
 const changes = z.array(z.discriminatedUnion("type", [
-  z.object({ type: z.literal("delete"), externalId }),
+  z.object({ type: z.literal("delete"), externalId, provider: provider.optional() }),
   z.object({
     type: z.literal("upsert"),
     weight: z.object({
-      provider: z.literal("health-connect"), externalId, sourceApp: z.string().min(1).max(255),
+      provider, externalId, sourceApp: z.string().min(1).max(255),
       measuredAt: time, modifiedAt: time, offsetSeconds: z.number().int().min(-64800).max(64800).nullable(),
       kg: z.number().positive().max(1000),
     }),
@@ -33,8 +34,8 @@ const cursor = z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine((value) => {
 const feedPosition = z.object({ baseline: cursor, after: cursor }).refine(({ baseline, after }) => BigInt(baseline) <= BigInt(after));
 const headers = { "Cache-Control": "private, no-store" };
 
-function weightId(externalId: string) {
-  const hash = createHash("sha256").update("health-connect:weight:").update(externalId).digest("hex");
+function weightId(source: string, externalId: string) {
+  const hash = createHash("sha256").update(`${source}:weight:`).update(externalId).digest("hex");
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
@@ -42,7 +43,7 @@ export async function importWeightChanges(scope: BodyshopScope, changes: readonl
   await scope.exclusive(async (locked) => {
     const { settings } = await readBodyshopSettings(locked);
     for (const change of changes) {
-      const id = weightId(change.type === "delete" ? change.externalId : change.weight.externalId);
+      const id = change.type === "delete" ? weightId(change.provider ?? "health-connect", change.externalId) : weightId(change.weight.provider, change.weight.externalId);
       const prior = (await locked.history("weight", id)).at(-1);
       if (change.type === "delete") {
         if (prior?.record.external && !prior.removed) await locked.save([{ kind: "weight", remove: id }]);

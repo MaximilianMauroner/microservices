@@ -65,3 +65,24 @@ describe("Bodyshop app API access", () => {
     expect((await handleBodyshopActions(post({}), async () => member, untouched)).status).toBe(400);
   });
 });
+
+it("replays a saved workout and rejects a different log with the same id", async () => {
+  const saved = new Map<string, unknown>();
+  const scope = {
+    exclusive: async (run: (scope: unknown) => unknown) => run(scope),
+    get: async (_kind: string, id: string) => saved.get(id),
+    save: async (changes: { record: { id: string } }[]) => { for (const change of changes) saved.set(change.record.id, change.record); },
+    list: async (kind: string) => kind === "workout" ? [...saved.values()] : [],
+  };
+  const store = { owner: () => scope } as unknown as BodyshopStore;
+  const workout = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z", program: null,
+    sets: [{ exercise: "squat", count: 8, kg: 60, rir: null }] };
+  const post = (body: typeof workout) => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", {
+    method: "POST", body: JSON.stringify({ action: { type: "workout.log", workout: body } }),
+  }), async () => member, store);
+  expect((await (await post(workout)).json()).snapshot.workouts).toEqual([workout]);
+  expect((await (await post(workout)).json()).result.repeated).toBe(1);
+  expect((await post({ ...workout, sets: [{ ...workout.sets[0]!, count: 9 }] })).status).toBe(409);
+  expect((await post({ ...workout, sets: [{ ...workout.sets[0]!, exercise: "missing" }] })).status).toBe(400);
+  expect(saved.size).toBe(1);
+});

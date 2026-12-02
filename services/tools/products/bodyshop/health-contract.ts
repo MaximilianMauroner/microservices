@@ -2,7 +2,7 @@ import type { ExternalWeight, FoodEntry, Nutrients } from "./domain.js";
 
 export type WeightChange =
   | { type: "upsert"; weight: ExternalWeight & { kg: number } }
-  | { type: "delete"; externalId: string };
+  | { type: "delete"; externalId: string; provider?: ExternalWeight["provider"] };
 
 export type NutritionChange = {
   cursor: string;

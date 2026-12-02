@@ -19,7 +19,7 @@ export const DAY_FIELDS = ["kcal", "protein", "carbs", "fat", "fiber", "kcalLow"
 export type DayField = (typeof DAY_FIELDS)[number];
 
 export type ImportPlan = Readonly<{
-  records: { [K in keyof BodyshopKinds]: { record: BodyshopKinds[K]; source: string }[] };
+  records: { [K in Exclude<keyof BodyshopKinds, "workout">]: { record: BodyshopKinds[K]; source: string }[] };
   sheets: readonly SheetCount[];
   /** Problems that stop the import. */
   errors: readonly Note[];

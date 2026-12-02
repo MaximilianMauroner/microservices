@@ -1,0 +1,36 @@
+import { expect, it } from "vitest";
+import type { Workout } from "@tools-platform/service/bodyshop-contract";
+import { openJournal, visibleWorkouts } from "./journal";
+import type { Draft, Journal } from "./model";
+
+const workout: Workout = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z",
+  program: null, sets: [{ exercise: "squat", kg: 55, count: 8, rir: null }] };
+const draft: Draft = { ...workout, single: "squat" };
+
+it("keeps a completed workout offline and preserves the next draft while uploading it", async () => {
+  let stored: Journal = { draft, history: [] };
+  const journal = openJournal(stored, async next => { stored = next; }, () => {});
+  await journal.finish(workout);
+  await journal.sync(async () => ({ ok: false, reason: "offline" }));
+  expect(stored).toEqual({ draft: null, history: [workout] });
+  const next = { ...draft, id: "123849d3-f55c-48cf-86a3-ebd9de17ff86", sets: [] };
+  const { promise, resolve } = Promise.withResolvers<{ ok: true }>();
+  const uploading = journal.sync(() => promise);
+  await journal.draft(next);
+  resolve({ ok: true });
+  await uploading;
+  expect(stored).toEqual({ draft: next, history: [] });
+  expect(visibleWorkouts([workout], [workout])).toEqual([workout]);
+});
+
+it("keeps a pending workout after a failed acknowledgement write", async () => {
+  const saved = { draft: null, history: [workout] };
+  let fail = true;
+  let stored: Journal = saved;
+  const journal = openJournal(saved, async next => { if (fail) throw new Error("storage"); stored = next; }, () => {});
+  await expect(journal.sync(async () => ({ ok: true }))).rejects.toThrow("storage");
+  expect(stored).toEqual(saved);
+  fail = false;
+  await journal.sync(async () => ({ ok: true }));
+  expect(stored.history).toEqual([]);
+});

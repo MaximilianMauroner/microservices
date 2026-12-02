@@ -33,6 +33,11 @@ const config: ExpoConfig = {
     "expo-router",
     "./plugins/health-connect-rationale.cjs",
     "react-native-health-connect",
+    ["@kingstinct/react-native-healthkit", {
+      background: false,
+      NSHealthShareUsageDescription: "Choose the workouts, weight, activity, and sleep that Pantrino can read from Apple Health.",
+      NSHealthUpdateUsageDescription: "Share new Pantrino food entries with Apple Health when you enable nutrition export.",
+    }],
     ["expo-sqlite", { useSQLCipher: true }],
     "expo-secure-store",
     "expo-web-browser",

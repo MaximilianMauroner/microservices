@@ -1,3 +1,4 @@
+import { workoutSession } from "./training.js";
 import { z } from "zod";
 import { DAY_STATUSES, MEALS } from "./domain.js";
 import { SETTING_LABELS, SEXES, type SettingKey } from "./settings.js";
@@ -15,6 +16,7 @@ const item = z.object({
 });
 
 export const bodyshopAction = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("workout.log"), workout: workoutSession }),
   z.object({ type: z.literal("food.log"), day, time, items: z.array(item).min(1).max(30), repeat: z.boolean().optional() }),
   z.object({
     type: z.literal("meal.log"), day, time, template: text(200), meal: z.enum(MEALS).optional(), repeat: z.boolean().optional(), skip: z.array(text(200)).max(40).optional(),

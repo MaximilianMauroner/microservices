@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import {
   addDays, BodyshopError, type CheckIn, type DayStatus, type FoodEntry, findTemplate, loggingDay, type Meal, type Nutrients, NUTRIENTS,
@@ -510,7 +511,7 @@ export type ImportReceipt = Readonly<{
   importedAt: string;
   sheets: readonly SheetCount[];
   warnings: readonly Note[];
-  records: Readonly<Record<BodyshopKind, number>>;
+  records: Readonly<Record<keyof ReturnType<typeof planImport>["records"], number>>;
   reconciliation: Reconciliation;
 }>;
 
@@ -539,7 +540,7 @@ function prepare(bytes: Uint8Array, fileName: string, now: Date) {
   const reconciliation = { ...full, differences: full.differences.slice(0, MAX_DIFFERENCES), weightDifferences: full.weightDifferences.slice(0, MAX_DIFFERENCES) };
   const receipt: ImportReceipt = {
     digest, fileName: fileName.slice(0, 200), importedAt: now.toISOString(), sheets: plan.sheets, warnings: plan.warnings,
-    records: Object.fromEntries(Object.entries(records).map(([kind, list]) => [kind, list.length])) as Record<BodyshopKind, number>, reconciliation
+    records: Object.fromEntries(Object.entries(records).map(([kind, list]) => [kind, list.length])) as ImportReceipt["records"], reconciliation
   };
   return { plan, receipt };
 }
@@ -587,6 +588,18 @@ export type { DayStatus };
 /** Runs one change. The web page and the app send the same changes, so both get the same rules. */
 export async function applyAction(scope: BodyshopScope, data: BodyshopAction): Promise<{ id?: string; repeated?: number }> {
   switch (data.type) {
+    case "workout.log": {
+      const workout = data.workout;
+      return scope.exclusive(async (locked) => {
+        const previous = await locked.get("workout", workout.id);
+        if (previous) {
+          if (!isDeepStrictEqual(previous, workout)) throw new BodyshopError("This workout was already saved with different sets.", "conflict");
+          return { id: workout.id, repeated: 1 };
+        }
+        await locked.save([{ kind: "workout", record: workout }]);
+        return { id: workout.id };
+      });
+    }
     case "food.log": { const result = await logFood(scope, data); return { id: result.entries[0]?.id, repeated: result.repeated.length }; }
     case "meal.log": { const result = await logMeal(scope, data); return { repeated: result.repeated.length }; }
     case "entry.correct": { const { type: _, id: entryId, ...patch } = data; return { id: (await correctEntry(scope, entryId, patch)).id }; }

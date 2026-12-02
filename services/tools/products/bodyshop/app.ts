@@ -19,6 +19,7 @@ async function snapshot(store: BodyshopStore, subject: string, day: string | und
   const { days, weights, checkIns, settings } = modelData;
   const { today } = panel;
   const historyFrom = addDays(today, 1 - HISTORY_DAYS);
+  const workouts = await scope.list("workout", { from: historyFrom, to: today });
   const history = weights.filter((row) => row.day >= historyFrom && row.day <= today);
   const from = addDays(today, 1 - TREND_DAYS);
   const summaries = new Map(days.map((row) => [row.day, row]));
@@ -44,7 +45,7 @@ async function snapshot(store: BodyshopStore, subject: string, day: string | und
   return {
     ...panel,
     foods: foods.sort((a, b) => a.name.localeCompare(b.name)),
-    history, trends,
+    history, trends, workouts,
     energy: { state, closedThrough, lastAccepted, tdeeLow, tdeeMid, tdeeHigh, recentIntake, recentCompleteDays, balanceMid },
   };
 }

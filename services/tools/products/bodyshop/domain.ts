@@ -95,7 +95,7 @@ export type TemplateComponent = Readonly<{
 export type WeightReading = Readonly<{ id: string; day: string; kg: number; time: string | null; notes: string; source: string; loggedAt?: string; external?: ExternalWeight }>;
 
 export type ExternalWeight = Readonly<{
-  provider: "health-connect";
+  provider: "health-connect" | "healthkit";
   externalId: string;
   sourceApp: string;
   measuredAt: string;

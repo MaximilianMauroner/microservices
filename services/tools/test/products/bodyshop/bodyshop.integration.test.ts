@@ -349,8 +349,12 @@ describe.skipIf(!store)("Bodyshop Health Connect", () => {
     expect(await mine.history("weight", imported!.id)).toHaveLength(1);
     await importWeightChanges(mine, [{ type: "upsert", weight: { ...external, modifiedAt: "2026-11-04T10:00:00Z", kg: 72 } }]);
     expect(await mine.get("weight", imported!.id)).toMatchObject({ kg: 72 });
+    const apple = { ...external, provider: "healthkit" as const, kg: 73 };
+    await importWeightChanges(mine, [{ type: "upsert", weight: apple }]);
     const deleted = { type: "delete", externalId: external.externalId } as const;
     await importWeightChanges(mine, [deleted, deleted, { type: "upsert", weight: external }]);
+    expect(await mine.list("weight")).toEqual(expect.arrayContaining([manual, expect.objectContaining({ external: expect.objectContaining({ provider: "healthkit" }) })]));
+    await importWeightChanges(mine, [{ ...deleted, provider: "healthkit" }]);
     expect(await mine.list("weight")).toEqual([manual]);
     expect(await other.list("weight")).toHaveLength(1);
   });

@@ -1,3 +1,4 @@
+import type { Workout } from "./training.js";
 import type { CheckIn, DayStatus, EngineState, DaySummary, FoodEntry, Meal, Nutrients, SavedFood, WeightReading } from "./domain.js";
 
 /**
@@ -17,6 +18,7 @@ export type BodyshopAppSnapshot = Readonly<{
   energy?: BodyshopEnergyEstimate;
   trends?: readonly BodyshopTrendDay[];
   history: readonly WeightReading[];
+  workouts?: readonly Workout[];
 }>;
 
 export type BodyshopTrendDay = Readonly<{
