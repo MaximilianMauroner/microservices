@@ -86,7 +86,66 @@ export type PlanEntry = Readonly<{
 }>;
 
 export type StockItem = Readonly<{ ingredientId: string; ingredient: string; unit: IngredientUnit; section: string; amount: number }>;
-export type Leftover = Readonly<{ id: string; name: string; servings: number; useBy: string }>;
+export const BATCH_NUTRIENTS = ["kcal", "protein", "carbs", "fat", "fiber"] as const;
+export type BatchNutrient = (typeof BATCH_NUTRIENTS)[number];
+export type BatchNutrition = Readonly<Record<BatchNutrient, number | null>>;
+export type StockTaken = Pick<StockItem, "ingredientId" | "unit" | "amount">;
+export type BatchFacts = Readonly<{
+  stockTaken?: readonly StockTaken[];
+  planId?: string;
+  totalServings: number;
+  cookedGrams: number | null;
+  recipeId: string | null;
+  perServing: BatchNutrition;
+  missing: readonly { ingredient: string; nutrients: readonly BatchNutrient[] }[];
+  revision: number;
+}>;
+export type Leftover = Readonly<{ id: string; name: string; servings: number; useBy: string; batch?: BatchFacts }>;
+
+export function manualBatch(servings: number, kcal: number | null = null): BatchFacts {
+  return { totalServings: servings, cookedGrams: null, recipeId: null, revision: 1, missing: [],
+    perServing: { kcal, protein: null, carbs: null, fat: null, fiber: null } };
+}
+
+export function cookedBatch(entry: PlanEntry, ingredients: readonly Ingredient[], cookedGrams: number | null, stockTaken: readonly StockTaken[]): BatchFacts {
+  const byId = new Map(ingredients.map((item) => [item.id, item]));
+  const perServing = { ...manualBatch(entry.servings).perServing };
+  const missing: { ingredient: string; nutrients: BatchNutrient[] }[] = [];
+  for (const line of entry.lines) {
+    const values: (Nutrition & { fiber?: number | null }) | undefined = byId.get(line.ingredientId)?.nutrition;
+    const unknown = BATCH_NUTRIENTS.filter((key) => values?.[key] == null);
+    if (unknown.length) missing.push({ ingredient: line.ingredient, nutrients: unknown });
+    for (const key of BATCH_NUTRIENTS) {
+      const value = values?.[key];
+      if (value != null) perServing[key] = (perServing[key] ?? 0) + value * line.amount / UNITS[line.unit].basis / entry.servings;
+    }
+  }
+  for (const item of missing) for (const key of item.nutrients) perServing[key] = null;
+  return { planId: entry.id, stockTaken, recipeId: entry.recipeId, totalServings: entry.servings, cookedGrams, perServing, missing, revision: 1 };
+}
+
+export function portionServings(batch: BatchFacts, amount: number, unit: "g" | "portion"): number {
+  if (unit === "g" && !batch.cookedGrams) throw new KitchenError("Add the cooked weight before logging grams.");
+  const servings = unit === "g" ? amount / batch.cookedGrams! * batch.totalServings : amount;
+  if (!Number.isFinite(servings) || servings <= 0) throw new KitchenError("Enter a positive portion.");
+  return servings;
+}
+
+export function remainingServings(available: number, taken: number): number {
+  if (available <= 0 || taken > available + 1e-9) throw new KitchenError("There is less than this amount left.", "conflict");
+  const remaining = Math.max(0, Math.round((available - taken) * 1e9) / 1e9);
+  if (remaining >= available) throw new KitchenError("The portion is too small.");
+  return remaining;
+}
+
+export type BatchCorrection = Readonly<{ revision: number; cookedGrams: number | null; perServing: BatchNutrition }>;
+
+export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): BatchFacts {
+  if (batch.revision !== correction.revision) throw new KitchenError("This batch changed. Open it again.", "conflict");
+  const missing = batch.missing.map((item) => ({ ...item, nutrients: item.nutrients.filter((key) => correction.perServing[key] === null) }))
+    .filter((item) => item.nutrients.length);
+  return { ...batch, cookedGrams: correction.cookedGrams, perServing: correction.perServing, missing, revision: batch.revision + 1 };
+}
 /**
  * An item on the shopping list that no meal needs. A one-time item leaves the list when you buy it.
  * An every-week item stays: `bought` says if it is bought for the week the list shows.

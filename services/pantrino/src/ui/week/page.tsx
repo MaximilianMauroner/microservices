@@ -13,11 +13,10 @@ import { groupColor, tint, useColors } from "../theme";
 import { useContentLayout, Workspace } from "../responsive";
 import { swipeStep } from "../swipe-step";
 import { buildWeek } from "./model";
-import { AddLeftoverSheet } from "../home/sheets";
 import { EntrySheet, MealMenu, PlanSheet } from "./sheets";
 import { TEXT } from "./text";
 
-type Selection = { kind: "plan"; day?: string; meal?: Meal } | { kind: "entry" | "menu"; id: string } | { kind: "leftover"; name: string };
+type Selection = { kind: "plan"; day?: string; meal?: Meal } | { kind: "entry" | "menu"; id: string };
 
 /** Touches this close to the side of the day list do not start a week swipe, so the system back gesture keeps working. */
 const EDGE = 24;
@@ -147,8 +146,7 @@ export function Week({ data }: { data: OpenKitchen }) {
             })}
           </Animated.View>
         </GestureDetector>
-        {selection?.kind === "leftover" ? <AddLeftoverSheet {...data} initialName={selection.name} onClose={close} /> : null}
-        {entry && selection?.kind === "menu" ? <MealMenu onLeftovers={(name) => setSelection({ kind: "leftover", name })} key={entry.id} entry={entry} data={data} onClose={close} notify={setNotice} /> : null}
+        {entry && selection?.kind === "menu" ? <MealMenu key={entry.id} entry={entry} data={data} onClose={close} notify={setNotice} /> : null}
       </Screen>
     </Workspace>
   );

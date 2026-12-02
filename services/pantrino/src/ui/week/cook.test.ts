@@ -2,7 +2,6 @@ import type { KitchenSnapshot } from "@tools-platform/service/kitchen-contract";
 import { expect, it } from "vitest";
 import type { OutboxItem, QueuedAction } from "../../sync/model";
 import { project } from "../../sync/project";
-import { cookUndo } from "./cook";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const line = { ingredientId: id(2), ingredient: "Rice", unit: "g" as const, amount: 150, note: "dry" };
@@ -17,8 +16,8 @@ const queue = (actions: readonly QueuedAction[]): OutboxItem[] => actions.map((a
 
 it("undoes one-tap cooking with the same meal, custom ingredients, and stock even when stock was short", () => {
   const entry = snapshot.plan[0]!;
-  const result = project({ today: entry.day, planFrom: "2026-10-12", kitchens: [snapshot] }, queue([{ type: "plan.cook", id: entry.id }, ...cookUndo(snapshot, entry)]));
-  expect(result.kitchens[0]!.plan).toEqual(snapshot.plan);
+  const result = project({ today: entry.day, planFrom: "2026-10-12", kitchens: [snapshot] }, queue([{ type: "plan.cook", id: entry.id }, { type: "plan.uncook", id: entry.id, batchId: entry.id }]));
+  expect(result.kitchens[0]!.plan).toEqual(snapshot.plan.map((one) => ({ ...one, cookedAt: null })));
   expect(result.kitchens[0]!.stock).toEqual(snapshot.stock);
   expect(result.kitchens[0]!.leftovers).toEqual([]);
 });
@@ -26,15 +25,15 @@ it("undoes one-tap cooking with the same meal, custom ingredients, and stock eve
 it("restores a regular meal's servings without turning it into a custom meal", () => {
   const entry = { ...snapshot.plan[0]!, custom: false, servings: 2, lines: [line] };
   const original = { ...snapshot, plan: [entry], stock: [{ ...snapshot.stock[0]!, amount: 500 }] };
-  const result = project({ today: entry.day, planFrom: "2026-10-12", kitchens: [original] }, queue([{ type: "plan.cook", id: entry.id }, ...cookUndo(original, entry)]));
-  expect(result.kitchens[0]!.plan).toEqual(original.plan);
+  const result = project({ today: entry.day, planFrom: "2026-10-12", kitchens: [original] }, queue([{ type: "plan.cook", id: entry.id }, { type: "plan.uncook", id: entry.id, batchId: entry.id }]));
+  expect(result.kitchens[0]!.plan).toEqual(original.plan.map((one) => ({ ...one, cookedAt: null })));
   expect(result.kitchens[0]!.stock).toEqual(original.stock);
 });
 
 it("removes the leftover that cooking created", () => {
   const entry = snapshot.plan[0]!;
   const leftover = { servings: 1, useBy: "2026-11-14", createId: id(5) };
-  const result = project({ today: entry.day, planFrom: "2026-10-12", kitchens: [snapshot] }, queue([{ type: "plan.cook", id: entry.id, leftover }, ...cookUndo(snapshot, entry, leftover.createId)]));
+  const result = project({ today: entry.day, planFrom: "2026-10-12", kitchens: [snapshot] }, queue([{ type: "plan.cook", id: entry.id, leftover }, { type: "plan.uncook", id: entry.id, batchId: leftover.createId }]));
   expect(result.kitchens[0]!.leftovers).toEqual([]);
-  expect(result.kitchens[0]!.plan).toEqual(snapshot.plan);
+  expect(result.kitchens[0]!.plan).toEqual(snapshot.plan.map((one) => ({ ...one, cookedAt: null })));
 });

@@ -1,0 +1,41 @@
+import { BATCH_NUTRIENTS, manualBatch, type BatchNutrient, type BatchNutrition, type Leftover } from "@tools-platform/service/kitchen-contract";
+import { useState } from "react";
+import { View } from "react-native";
+import { type OpenKitchen, useBodyshop } from "../../state";
+import { TEXT as BODY_TEXT } from "../body/text";
+import { Button, Field, Press, Sheet, T } from "../kit";
+import { useText } from "../language";
+import { BATCH_TEXT } from "./batch-text";
+
+const number = (input: string) => input.trim() ? Number(input.replace(",", ".")) : null;
+
+export function CorrectBatch({ item, change, onClose }: { item: Leftover; change: OpenKitchen["change"]; onClose: () => void }) {
+  const text = useText(BATCH_TEXT);
+  const labels = useText(BODY_TEXT).nutrients;
+  const diary = useBodyshop().snapshot;
+  const [original] = useState(() => item.batch ?? manualBatch(item.servings));
+  const [weight, setWeight] = useState(String(original.cookedGrams ?? ""));
+  const [values, setValues] = useState(() => Object.fromEntries(BATCH_NUTRIENTS.map((key) => [key, String(original.perServing[key] ?? "")])) as Record<BatchNutrient, string>);
+  const [updateMine, setUpdateMine] = useState(false);
+  const cookedGrams = number(weight);
+  const perServing = Object.fromEntries(BATCH_NUTRIENTS.map((key) => [key, number(values[key])])) as BatchNutrition;
+  const valid = (cookedGrams === null || (Number.isFinite(cookedGrams) && cookedGrams > 0))
+    && Object.values(perServing).every((value) => value === null || (Number.isFinite(value) && value >= 0));
+  return <Sheet open onClose={onClose} title={text.correct} description={item.name} footer={<Button label={text.save} disabled={!valid} onPress={() => {
+    change({ type: updateMine && diary ? "batch.correctDiary" : "batch.correct", id: item.id, revision: original.revision, cookedGrams, perServing });
+    onClose();
+  }} />}>
+    <T weight="medium">{text.weight}</T>
+    <Field accessibilityLabel={text.weight} value={weight} onChangeText={setWeight} inputMode="decimal" />
+    <T weight="medium">{text.perPortion}</T>
+    {BATCH_NUTRIENTS.map((key) => <View key={key} style={{ gap: 4 }}>
+      <T>{labels[key]}</T>
+      <Field accessibilityLabel={labels[key]} value={values[key]} placeholder="?" inputMode="decimal"
+        onChangeText={(value) => setValues((previous) => ({ ...previous, [key]: value }))} />
+    </View>)}
+    {original.missing.map((one) => <T key={one.ingredient} muted>{one.ingredient} · {text.missing} · {one.nutrients.map((key) => labels[key]).join(", ")}</T>)}
+    {diary ? <Press accessibilityRole="checkbox" accessibilityState={{ checked: updateMine }} onPress={() => setUpdateMine(!updateMine)} style={{ minHeight: 48, justifyContent: "center" }}>
+      <T>{updateMine ? "☑" : "☐"} {text.updateMine}</T>
+    </Press> : null}
+  </Sheet>;
+}

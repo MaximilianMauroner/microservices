@@ -1,9 +1,13 @@
 import type { Leftover } from "@tools-platform/service/kitchen-contract";
-import { Check, Trash2 } from "lucide-react-native";
-import { useRef } from "react";
+import { Check, Pencil, Trash2 } from "lucide-react-native";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import Animated, { FadeOut } from "react-native-reanimated";
-import type { OpenKitchen } from "../../state";
+import { type OpenKitchen, useBodyshop, useKitchen } from "../../state";
+import { fromBatch } from "../../body/model";
+import { LogSheet } from "../body/log-sheet";
+import { BATCH_TEXT } from "./batch-text";
+import { CorrectBatch } from "./correct-batch";
 import type { QueuedAction } from "../../sync/model";
 import { Button, LIST_MOTION, type Notice, T, useByLabel } from "../kit";
 import { useLanguage, useText } from "../language";
@@ -13,11 +17,15 @@ import { TEXT } from "./text";
 
 export function LeftoverRow({ leftover, today, change, notify }: { leftover: Leftover; today: string; change: OpenKitchen["change"]; notify: (notice: Notice) => void }) {
   const text = useText(TEXT);
+  const batchText = useText(BATCH_TEXT);
+  const [sheet, setSheet] = useState<"log" | "correct">();
+  const diary = useBodyshop().snapshot;
+  const kitchen = useKitchen();
   const language = useLanguage();
   const colors = useColors();
   const acted = useRef(false);
   const label = useByLabel(leftover.useBy, today, language);
-  const back: QueuedAction = { type: "leftover.add", name: leftover.name, servings: leftover.servings, useBy: leftover.useBy };
+  const back: QueuedAction = { type: "leftover.restore", id: leftover.id, servings: leftover.servings, revision: leftover.batch?.revision ?? 1, preview: leftover };
   function run(action: QueuedAction, message: string, undo?: QueuedAction) {
     if (acted.current) return;
     acted.current = true;
@@ -36,9 +44,13 @@ export function LeftoverRow({ leftover, today, change, notify }: { leftover: Lef
         </View>
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <Button tone="outline" label={text.ateOne} onPress={eat} />
-          <RowMenu name={leftover.name} actions={[{ label: text.throwAway, icon: Trash2, color: colors.destructive, run: remove }]} />
+          {diary ? <Button tone="outline" label={batchText.log} onPress={() => setSheet("log")} /> : null}
+          <RowMenu name={leftover.name} actions={[{ label: batchText.correct, icon: Pencil, color: colors.foreground, run: () => setSheet("correct") }, { label: text.throwAway, icon: Trash2, color: colors.destructive, run: remove }]} />
         </View>
       </View>
     </SwipeRow>
+    {sheet === "correct" ? <CorrectBatch item={leftover} change={change} onClose={() => setSheet(undefined)} /> : null}
+    {sheet === "log" && kitchen && diary ? <LogSheet initial={fromBatch(kitchen.kitchen.kitchen.id, leftover)} day={diary.today}
+      onClose={() => setSheet(undefined)} notify={notify} /> : null}
   </Animated.View>;
 }

@@ -1,7 +1,7 @@
 import { type Meal } from "@tools-platform/service/bodyshop-contract";
 import { fieldNumber, formatNumber, unitName, type IngredientUnit, INGREDIENT_UNITS } from "@tools-platform/service/kitchen-contract";
 import { ScanBarcode } from "lucide-react-native";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { View } from "react-native";
 import { bodyStore, useBody } from "../../body/store";
 import { fromRecipe, fromScan, type Loggable, logAction, mealAt, scaled } from "../../body/model";
@@ -15,6 +15,7 @@ import { EstimateFields, LIBRARY, MealPicker, rangeValue, validRange } from "./f
 import { CatalogProducts } from "../ingredients/catalog-products";
 import { ScanFood } from "./scan-food";
 import { TemplateRecipe } from "./template-recipe";
+import { BATCH_TEXT } from "../home/batch-text";
 import { TEXT } from "./text";
 
 /** How a unit reads to a person. Kitchen units have their own names; Bodyshop units are written as saved. */
@@ -25,7 +26,8 @@ export function unitLabel(unit: string, language: KitchenLanguage, amount?: numb
 /** Where a loggable comes from, in words. */
 export function useOrigin() {
   const text = useText(TEXT);
-  return (food: Loggable) => ({ bodyshop: text.fromBodyshop, recipe: text.fromRecipe, ingredient: text.fromIngredient, scan: text.fromScan })[food.origin];
+  const batch = useText(BATCH_TEXT);
+  return (food: Loggable) => ({ batch: batch.batch, bodyshop: text.fromBodyshop, recipe: text.fromRecipe, ingredient: text.fromIngredient, scan: text.fromScan })[food.origin];
 }
 
 /**
@@ -60,6 +62,7 @@ function Pick({ day, meal, onMeal, onFood, onClose, notify }: { day: string; mea
   const [scanning, setScanning] = useState(false);
   const [template, setTemplate] = useState("");
   const labels = useText(LIBRARY);
+  const batchText = useText(BATCH_TEXT);
   const index = searchIndex(kitchen?.kitchen ?? null, body.snapshot);
   const hits = query.trim() ? search(index, query) : usualFoods(index, body.snapshot, meal);
   if (template && body.snapshot) return <TemplateRecipe template={template} snapshot={body.snapshot}
@@ -72,6 +75,11 @@ function Pick({ day, meal, onMeal, onFood, onClose, notify }: { day: string; mea
         {kitchen && <Button tone="outline" icon={ScanBarcode} accessibilityLabel={text.scan} onPress={() => setScanning(true)} />}
       </View>
       <MealPicker meal={meal} onMeal={onMeal} />
+      {!query.trim() && index.some((hit) => hit.kind === "batch") ? <View>
+        <T weight="medium">{batchText.leftovers}</T>
+        {index.filter((hit) => hit.kind === "batch").slice(0, 5).map((hit) =>
+          <HitRow key={hit.key} hit={hit} onPress={() => onFood(hit.loggable!)} />)}
+      </View> : null}
       {!query.trim() && hits.length > 0 && <T weight="medium">{labels.usual}</T>}
       <View style={{ gap: 2 }}>
         {hits.map((hit) => <HitRow key={hit.key} hit={hit} onPress={() => hit.loggable ? onFood(hit.loggable) : setTemplate(hit.id)} />)}
@@ -113,6 +121,13 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const colors = useColors();
   const { hue } = usePageColor();
   const origin = useOrigin();
+  const batchText = useText(BATCH_TEXT);
+  const kitchen = useKitchen();
+  const item = kitchen?.kitchen.kitchen.id === initialFood.batch?.kitchenId
+    ? kitchen?.kitchen.leftovers.find((one) => one.id === initialFood.batch?.id) : undefined;
+  const [grams, setGrams] = useState(false);
+  const facts = item?.batch;
+  const gramsPerPortion = facts?.cookedGrams ? facts.cookedGrams / facts.totalServings : null;
   const labels = useText(LIBRARY);
   const snapshot = useBody().snapshot;
   const defaults = initialFood.foodKey ? snapshot?.foods.find((one) => one.kitchenFoodKey === initialFood.foodKey) : undefined;
@@ -121,9 +136,10 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const [amounts, setAmounts] = useState(() => recipe?.lines.map((line) => fieldNumber(line.amount, language)) ?? []);
   const quantities = amounts.map((value) => Number(value.replace(",", ".")));
   const validLines = !recipe?.lines.length || (amounts.every((value, i) => value.trim() && quantities[i]! >= 0 && quantities[i]! <= 1_000_000) && quantities.some((value) => value > 0));
-  const food = recipe && initialFood.ingredients ? { ...initialFood, nutrients: fromRecipe({ ...recipe,
+  const recipeFood = recipe && initialFood.ingredients ? { ...initialFood, nutrients: fromRecipe({ ...recipe,
     lines: recipe.lines.map((line, i) => ({ ...line, amount: quantities[i]! })).filter((line) => line.amount > 0),
   }, initialFood.ingredients).nutrients } : initialFood;
+  const food = grams && gramsPerPortion ? { ...recipeFood, unit: "g", per: gramsPerPortion } : recipeFood;
   const defaultRange = defaults?.range ?? food.range;
   const [range, setRange] = useState(defaultRange == null ? "" : fieldNumber(defaultRange * 100, language));
   const [notes, setNotes] = useState(defaults?.notes ?? food.notes ?? "");
@@ -133,19 +149,28 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const [kcal, setKcal] = useState("");
   const [time, setTime] = useState("");
   const [save, setSave] = useState(false);
+  const queuedBatch = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const value = Number(amount.replace(",", "."));
   const typedKcal = kcal.trim() ? Number(kcal.replace(",", ".")) : undefined;
-  const unknownKcal = food.nutrients.kcal === null;
-  const ready = validLines && validRange(range) && validClock(time) && name.trim().length > 0 && value > 0 && value <= 100_000 && (!unknownKcal || (typedKcal !== undefined && typedKcal >= 0 && typedKcal <= 20_000));
+  const unknownKcal = !initialFood.batch && food.nutrients.kcal === null;
+  const ready = validLines && validRange(range) && (!initialFood.batch || (item && initialFood.batch.revision === (item.batch?.revision ?? 1) && value / food.per <= item.servings + 1e-9)) && validClock(time) && name.trim().length > 0 && value > 0 && value <= 100_000 && (!unknownKcal || (typedKcal !== undefined && typedKcal >= 0 && typedKcal <= 20_000));
   const values = value > 0 ? scaled(food, value) : null;
-  const canSave = !food.savedId && initialFood.nutrients.kcal !== null;
+  const canSave = !initialFood.batch && !food.savedId && initialFood.nutrients.kcal !== null;
 
   async function log() {
     if (!ready || busy) return;
     setBusy(true);
     setError(undefined);
+    if (initialFood.batch && kitchen && item) {
+      if (queuedBatch.current) return;
+      queuedBatch.current = true;
+      kitchen.change({ type: "batch.log", revision: initialFood.batch.revision, id: item.id, day, time: time || null, meal, amount: value, unit: grams ? "g" : "portion" });
+      notify({ message: batchText.queued });
+      onClose();
+      return;
+    }
     const act = bodyStore.actionSender();
     if (save && canSave) {
       const saved = await act({ type: "food.save", id: defaults?.id, kitchenFoodKey: food.foodKey, name: name.trim(), amount: food.per, unit: food.unit,
@@ -175,6 +200,15 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
           <T muted>{unitLabel(food.unit, language, value)}</T>
         </View>
       </View>
+      {gramsPerPortion ? <View style={{ flexDirection: "row", gap: 8 }}>
+        {[false, true].map((useGrams) => <Button key={String(useGrams)} label={useGrams ? batchText.grams : batchText.portions}
+          tone={grams === useGrams ? undefined : "outline"} onPress={() => {
+            if (grams !== useGrams) setAmount(fieldNumber(Math.round(value * (useGrams ? gramsPerPortion : 1 / gramsPerPortion) * 1000) / 1000, language));
+            setGrams(useGrams);
+          }} />)}
+      </View> : null}
+      {initialFood.batch && (!item || initialFood.batch.revision !== (item.batch?.revision ?? 1)) ? <T accessibilityRole="alert">{batchText.changed}</T> : null}
+      {facts?.missing.map((one) => <T key={one.ingredient} muted>{one.ingredient} · {batchText.missing} · {one.nutrients.map((key) => text.nutrients[key]).join(", ")}</T>)}
       <ConsumptionTime value={time} onChange={setTime} />
       <MealPicker meal={meal} onMeal={setMeal} />
       {recipe && <Button tone="outline" label={labels.edit} onPress={() => setAdjusting(!adjusting)} />}
@@ -182,7 +216,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
         <T>{line.ingredient} ({unitLabel(line.unit, language)}, {recipe.servings} {unitLabel("portion", language, recipe.servings)})</T>
         <Field accessibilityLabel={line.ingredient} value={amounts[i]} inputMode="decimal" onChangeText={(next) => setAmounts((old) => old.map((one, j) => i === j ? next : one))} />
       </View>)}
-      <EstimateFields range={range} notes={notes} onRange={setRange} onNotes={setNotes} />
+      {!initialFood.batch && <EstimateFields range={range} notes={notes} onRange={setRange} onNotes={setNotes} />}
       {unknownKcal ? <View style={{ gap: 6 }}>
         <T muted style={{ fontSize: 12 }}>{text.kcalUnknown}</T>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

@@ -309,7 +309,9 @@ export function activityView(days: readonly DaySummary[], checkIns: readonly Che
     const start = addDays(thisWeek, -7 * (11 - index));
     const end = [addDays(start, 6), reviewDate].sort()[0];
     const inWeek = days.filter((day) => day.day >= start && day.day <= end);
-    const complete = inWeek.filter((day) => day.status === "Complete").length;
+    const completeDays = inWeek.filter((day) => day.status === "Complete");
+    const complete = completeDays.length;
+    const protein = completeDays.map((day) => day.protein);
     const partial = inWeek.filter((day) => day.status === "Partial").length;
     const unverified = Math.max(0, inWeek.filter((day) => day.entries > 0).length - complete - partial);
     const reports = checkIns.filter((one) => one.day >= start && one.day <= end);
@@ -317,7 +319,7 @@ export function activityView(days: readonly DaySummary[], checkIns: readonly Che
     return {
       start, complete, partial, unverified,
       noLog: Math.max(0, Math.min(7, daysBetween(start, reviewDate) + 1) - complete - partial - unverified),
-      completeProtein: mean(inWeek.filter((day) => day.status === "Complete").map((day) => day.protein)),
+      completeProtein: protein.every((value) => value !== null) ? mean(protein) : null,
       trainingDays: trainingStatusDays === 0 ? null : reports.filter((one) => TRAINING.includes(one.training)).length,
       trainingStatusDays
     };

@@ -4,7 +4,8 @@ import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { type Sql, type TransactionSql } from "postgres";
 import type { PlatformPrincipal } from "#security";
 import {
-  addDays,
+  addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, today,
+  type BatchCorrection, type BatchFacts,
   type ExtraItem,
   type Ingredient,
   type IngredientInput,
@@ -21,7 +22,7 @@ import {
   type RecipeLineInput,
   type RecipeUse,
   type ShoppingLine,
-  type StockItem,
+  type StockItem, type StockTaken,
   type StoredExtra,
   editedFiber,
   ingredientGroups,
@@ -116,15 +117,19 @@ export interface KitchenScope {
   /** Lets a planned meal use its recipe's ingredients again. */
   resetPlan(id: string): Promise<PlanEntry>;
   /** Marks a meal as cooked, takes its ingredients out of stock, and keeps any leftover servings. */
-  cook(id: string, leftover: { servings: number; useBy: string; newId?: string } | undefined): Promise<void>;
+  cook(id: string, leftover: { servings?: number; useBy: string; newId?: string } | undefined, cookedGrams?: number): Promise<void>;
+  uncook(id: string, batchId: string): Promise<void>;
   stock(): Promise<readonly StockItem[]>;
   setStock(ingredientId: string, amount: number): Promise<void>;
   /** Adds a bought amount to what is at home. */
   addStock(ingredientId: string, amount: number): Promise<void>;
   leftovers(): Promise<readonly Leftover[]>;
-  addLeftover(input: { name: string; servings: number; useBy: string; newId?: string }): Promise<Leftover>;
+  correctBatch(id: string, correction: BatchCorrection): Promise<Leftover & { batch: BatchFacts }>;
+  takePortion(id: string, amount: number, unit: "g" | "portion", revision: number): Promise<Leftover & { batch: BatchFacts }>;
+  addLeftover(input: { name: string; servings: number; useBy: string; newId?: string; kcal?: number | null }): Promise<Leftover>;
   /** Eats some servings of a leftover. The leftover goes away when none remain. */
   eatLeftover(id: string, servings: number): Promise<void>;
+  restoreLeftover(id: string, servings: number, revision: number): Promise<void>;
   removeLeftover(id: string): Promise<void>;
   shopping(start: string): Promise<KitchenShopping>;
   /** Extra items with the week each every-week item is bought for, so a client can show any week. */
@@ -331,6 +336,24 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
   const k = kitchen.id;
   const begin = <T>(work: (tx: TransactionSql) => Promise<T>): Promise<T> =>
     "begin" in sql ? (sql as Sql).begin(work) as Promise<T> : work(sql as TransactionSql);
+
+  type BatchRow = { id: string; name: string; servings: number; use_by: string; batch: BatchFacts | null };
+  function fromBatchRow(row: BatchRow) {
+    return { id: row.id, name: row.name, servings: row.servings, useBy: row.use_by, batch: row.batch ?? manualBatch(row.servings) };
+  }
+
+  async function lockBatch(tx: Db, id: string) {
+    const [row] = isUuid(id) ? await tx<BatchRow[]>`select id, name, servings, use_by::text, batch from tools.kitchen_leftovers
+      where kitchen_id = ${k} and id = ${id} for update` : [];
+    if (!row) throw new KitchenError("This batch does not exist.", "not_found");
+    return fromBatchRow(row);
+  }
+
+  async function insertBatch(db: Db, item: Leftover & { batch: BatchFacts }) {
+    await db`insert into tools.kitchen_leftovers (id, kitchen_id, name, servings, use_by, batch, created_at)
+      values (${item.id}, ${k}, ${item.name}, ${item.servings}, ${item.useBy}, ${db.json(item.batch)}, now())`;
+    return item;
+  }
 
   async function ingredient(db: Db, id: string): Promise<Ingredient> {
     const [row] = isUuid(id) ? await db<IngredientRow[]>`${ingredientSelect(db, k)} and i.id = ${id} group by i.id` : [];
@@ -583,19 +606,46 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         return entry(tx, id);
       });
     },
-    async cook(id, leftover) {
+    async cook(id, leftover, cookedGrams) {
       await begin(async (tx) => {
         const [row] = isUuid(id)
           ? await tx<{ id: string }[]>`select id from tools.kitchen_plan_entries where kitchen_id = ${k} and id = ${id} and cooked_at is null for update`
           : [];
         if (!row) throw new KitchenError("This meal is not in the plan, or it is already cooked.", "not_found");
         const cooked = await entry(tx, id);
-        for (const line of cooked.lines) {
-          await tx`update tools.kitchen_stock set amount = greatest(0, amount - ${line.amount}), updated_at = now()
+        const stockTaken: StockTaken[] = [];
+        for (const line of [...cooked.lines].sort((a, b) => a.ingredientId.localeCompare(b.ingredientId))) {
+          const [current] = await tx<{ amount: number }[]>`select amount from tools.kitchen_stock
+            where kitchen_id = ${k} and ingredient_id = ${line.ingredientId} for update`;
+          const amount = Math.min(line.amount, current?.amount ?? 0);
+          if (!amount) continue;
+          await tx`update tools.kitchen_stock set amount = amount - ${amount}, updated_at = now()
             where kitchen_id = ${k} and ingredient_id = ${line.ingredientId}`;
+          stockTaken.push({ ingredientId: line.ingredientId, unit: line.unit, amount });
         }
         await tx`update tools.kitchen_plan_entries set cooked_at = now() where kitchen_id = ${k} and id = ${id}`;
-        if (leftover) await scope(tx, kitchen).addLeftover({ name: cooked.recipe, ...leftover });
+        const batch = cookedBatch(cooked, await scope(tx, kitchen).ingredients(), cookedGrams ?? null, stockTaken);
+        const servings = parseLeftoverServings(leftover?.servings ?? cooked.servings);
+        if (servings > cooked.servings) throw new KitchenError("Leftovers exceed the cooked servings.");
+        await insertBatch(tx, { id: leftover?.newId ?? id, name: cooked.recipe, servings,
+          useBy: parseDay(leftover?.useBy ?? addDays(today(), 3)), batch });
+      });
+    },
+    async uncook(id, batchId) {
+      await begin(async (tx) => {
+        const [planned] = isUuid(id) ? await tx`select id from tools.kitchen_plan_entries where id = ${id} and kitchen_id = ${k} and cooked_at is not null for update` : [];
+        const item = await lockBatch(tx, batchId);
+        if (!planned || item.batch.planId !== id || !item.batch.stockTaken || item.batch.revision !== 1 || item.servings !== item.batch.totalServings) {
+          throw new KitchenError("This batch changed. Cooking cannot be undone.", "conflict");
+        }
+        for (const taken of item.batch.stockTaken) {
+          const [restored] = await tx`update tools.kitchen_stock s set amount = s.amount + ${taken.amount}, updated_at = now()
+            from tools.kitchen_ingredients i where s.kitchen_id = ${k} and s.ingredient_id = ${taken.ingredientId}
+            and i.id = s.ingredient_id and i.unit = ${taken.unit} returning s.ingredient_id`;
+          if (!restored) throw new KitchenError("A stock ingredient changed. Cooking cannot be undone.", "conflict");
+        }
+        await tx`delete from tools.kitchen_leftovers where id = ${batchId} and kitchen_id = ${k}`;
+        await tx`update tools.kitchen_plan_entries set cooked_at = null where id = ${id} and kitchen_id = ${k}`;
       });
     },
     stock: () => stock(sql),
@@ -610,32 +660,54 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         on conflict (kitchen_id, ingredient_id) do update set amount = tools.kitchen_stock.amount + excluded.amount, updated_at = now()`;
     },
     async leftovers() {
-      const rows = await sql<{ id: string; name: string; servings: number; use_by: string }[]>`
-        select id, name, servings, use_by::text from tools.kitchen_leftovers where kitchen_id = ${k} order by use_by, created_at`;
-      return rows.map((row) => ({ id: row.id, name: row.name, servings: row.servings, useBy: row.use_by }));
+      const rows = await sql<BatchRow[]>`select id, name, servings, use_by::text, batch from tools.kitchen_leftovers
+        where kitchen_id = ${k} and servings > 0 order by use_by, created_at`;
+      return rows.map(fromBatchRow);
     },
     async addLeftover(input) {
-      const id = input.newId ?? randomUUID();
-      const name = requiredName(input.name, "leftover");
       const servings = parseLeftoverServings(input.servings);
-      const useBy = parseDay(input.useBy);
-      await sql`insert into tools.kitchen_leftovers (id, kitchen_id, name, servings, use_by, created_at) values (${id}, ${k}, ${name}, ${servings}, ${useBy}, now())`;
-      return { id, name, servings, useBy };
+      return insertBatch(sql, { id: input.newId ?? randomUUID(), name: requiredName(input.name, "leftover"),
+        servings, useBy: parseDay(input.useBy), batch: manualBatch(servings, input.kcal ?? null) });
+    },
+    async correctBatch(id, correction) {
+      return begin(async (tx) => {
+        const item = await lockBatch(tx, id);
+        const batch = correctedBatch(item.batch, correction);
+        await tx`update tools.kitchen_leftovers set batch = ${tx.json(batch)} where kitchen_id = ${k} and id = ${id}`;
+        return { ...item, batch };
+      });
+    },
+    async takePortion(id, amount, unit, revision) {
+      return begin(async (tx) => {
+        const item = await lockBatch(tx, id);
+        if (item.batch.revision !== revision) throw new KitchenError("This batch changed. Open it again.", "conflict");
+        const servings = remainingServings(item.servings, portionServings(item.batch, amount, unit));
+        await tx`update tools.kitchen_leftovers set servings = ${servings}, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+        return item;
+      });
     },
     async eatLeftover(id, servings) {
       const eaten = parseLeftoverServings(servings);
       await begin(async (tx) => {
-        const [row] = isUuid(id)
-          ? await tx<{ servings: number }[]>`select servings from tools.kitchen_leftovers where kitchen_id = ${k} and id = ${id} for update`
-          : [];
-        if (!row) throw new KitchenError("This leftover does not exist.", "not_found");
-        // The servings check refuses zero, so the last serving deletes the row instead of updating it.
-        if (row.servings - eaten <= 0.001) await tx`delete from tools.kitchen_leftovers where kitchen_id = ${k} and id = ${id}`;
-        else await tx`update tools.kitchen_leftovers set servings = servings - ${eaten} where kitchen_id = ${k} and id = ${id}`;
+        const item = await lockBatch(tx, id);
+        if (!item.servings) throw new KitchenError("This leftover does not exist.", "not_found");
+        const remaining = item.servings - eaten;
+        await tx`update tools.kitchen_leftovers set servings = ${remaining <= 0.001 ? 0 : remaining}, batch = ${tx.json(item.batch)}
+          where kitchen_id = ${k} and id = ${id}`;
       });
     },
     async removeLeftover(id) {
-      if (isUuid(id)) await sql`delete from tools.kitchen_leftovers where kitchen_id = ${k} and id = ${id}`;
+      await begin(async (tx) => {
+        const item = await lockBatch(tx, id);
+        await tx`update tools.kitchen_leftovers set servings = 0, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+      });
+    },
+    async restoreLeftover(id, servings, revision) {
+      await begin(async (tx) => {
+        const item = await lockBatch(tx, id);
+        if (item.servings || item.batch.revision !== revision || servings > item.batch.totalServings) throw new KitchenError("This batch changed.", "conflict");
+        await tx`update tools.kitchen_leftovers set servings = ${servings} where kitchen_id = ${k} and id = ${id}`;
+      });
     },
     async shopping(start) {
       const [{ entries }, items, sections, extras, [current]] = await Promise.all([

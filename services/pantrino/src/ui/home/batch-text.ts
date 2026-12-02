@@ -1,0 +1,16 @@
+export const BATCH_TEXT = {
+  en: {
+    cooked: (count: number) => `Cooked. ${count} ${count === 1 ? "portion" : "portions"} in Use first.`,
+    logOne: "Log one portion", log: "Log portion", correct: "Correct batch", weight: "Cooked weight in grams (optional)",
+    kcal: "Calories per portion (optional)", perPortion: "Nutrition per portion", updateMine: "Also update my diary entries",
+    portions: "Portions", grams: "Grams", save: "Save", queued: "Portion queued for your diary.",
+    changed: "This batch changed. Choose a portion again.", missing: "Missing values", batch: "Cooked batch", leftovers: "Leftovers",
+  },
+  de: {
+    cooked: (count: number) => `Gekocht. ${count} ${count === 1 ? "Portion" : "Portionen"} unter Zuerst verbrauchen.`,
+    logOne: "Eine Portion eintragen", log: "Portion eintragen", correct: "Gekochte Menge korrigieren", weight: "Gewicht nach dem Kochen in Gramm (optional)",
+    kcal: "Kalorien pro Portion (optional)", perPortion: "Nährwerte pro Portion", updateMine: "Auch meine Tagebucheinträge aktualisieren",
+    portions: "Portionen", grams: "Gramm", save: "Speichern", queued: "Portion für dein Tagebuch vorgemerkt.",
+    changed: "Die gekochte Menge hat sich geändert. Wähle die Portion erneut.", missing: "Fehlende Werte", batch: "Gekochte Menge", leftovers: "Reste",
+  },
+};

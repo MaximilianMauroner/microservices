@@ -1,5 +1,5 @@
 import type { BodyshopAction, Meal, Nutrients, SavedFood } from "@tools-platform/service/bodyshop-contract";
-import { type Ingredient, isCountedUnit, type Meal as KitchenMeal, nutritionPerServing, type Recipe, type ScannedIngredient } from "@tools-platform/service/kitchen-contract";
+import { type Ingredient, type Leftover, manualBatch, isCountedUnit, type Meal as KitchenMeal, nutritionPerServing, type Recipe, type ScannedIngredient } from "@tools-platform/service/kitchen-contract";
 import type { ScanResult } from "../ui/scan/scanner";
 
 /**
@@ -12,7 +12,8 @@ export type Loggable = Readonly<{
   unit: string;
   nutrients: Nutrients;
   usual: number;
-  origin: "bodyshop" | "recipe" | "ingredient" | "scan";
+  origin: "bodyshop" | "recipe" | "ingredient" | "scan" | "batch";
+  batch?: { kitchenId: string; id: string; revision: number };
   savedId?: string;
   foodKey?: string;
   range?: number | null;
@@ -23,6 +24,11 @@ export type Loggable = Readonly<{
 }>;
 
 const NONE = { kcal: null, protein: null, carbs: null, fat: null, fiber: null } as const;
+
+export function fromBatch(kitchenId: string, item: Leftover): Loggable {
+  return { name: item.name, origin: "batch", batch: { kitchenId, id: item.id, revision: item.batch?.revision ?? 1 }, per: 1, unit: "portion",
+    usual: Math.min(1, item.servings), nutrients: (item.batch ?? manualBatch(item.servings)).perServing };
+}
 
 export function fromSaved(food: SavedFood): Loggable {
   return { name: food.name, per: food.amount, unit: food.unit, nutrients: food.nutrients, usual: food.amount, origin: "bodyshop", savedId: food.id, foodKey: food.kitchenFoodKey ?? `food:${food.id}`, range: food.range, notes: food.notes };

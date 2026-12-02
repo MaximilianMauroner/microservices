@@ -76,7 +76,7 @@ export function registerBodyshopTools(server: McpServer, store: BodyshopStore, p
     return {
       day: view.day, currentDay: view.today, targets: view.targets,
       totals: summary ? { kcal: round(summary.kcal), protein: round(summary.protein), carbs: round(summary.carbs), fat: round(summary.fat), fiber: round(summary.fiber), low: roundAll(summary.low), high: roundAll(summary.high), check: summary.check, status: summary.status, basis: summary.basis } : null,
-      remaining: summary ? { kcal: round(view.targets.kcal - summary.kcal), protein: round(view.targets.protein - summary.protein) } : view.targets,
+      remaining: summary ? { kcal: summary.kcal === null ? null : round(view.targets.kcal - summary.kcal), protein: summary.protein === null ? null : round(view.targets.protein - summary.protein) } : view.targets,
       entries: view.entries.map(brief), weights: view.weights.map((one) => ({ kg: one.kg, time: one.time })), checkIn: view.checkIn
     };
   });

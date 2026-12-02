@@ -224,7 +224,7 @@ async function correctLocked(scope: BodyshopScope, id: string, patch: EntryPatch
     next = { ...next, foodKey: sameName(replaced.food, entry.food) ? entry.foodKey : undefined, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: entry.source === "Saved food" ? "Estimated" : entry.source };
   } else if (patch.food && !sameName(patch.food, entry.food)) {
     const replaced = entryFrom({ food: patch.food, meal: next.meal, amount: patch.amount, unit: patch.unit }, await scope.list("food"), next.day, next.time, entry.createdAt);
-    next = { ...next, foodKey: replaced.foodKey, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: replaced.source, range: patch.range ?? replaced.range, fiberRange: patch.fiberRange ?? replaced.fiberRange };
+    next = { ...next, batch: undefined, foodKey: replaced.foodKey, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: replaced.source, range: patch.range ?? replaced.range, fiberRange: patch.fiberRange ?? replaced.fiberRange };
   } else if (patch.amount !== undefined || patch.unit !== undefined) {
     const food = entry.reference && entry.source === "Saved food" ? findFood(await scope.list("food"), entry.reference.food) : undefined;
     if (food && patch.unit && !sameName(patch.unit, entry.unit)) next = { ...next, amount: amountIn({ ...food, amount: entry.reference!.amount, unit: entry.reference!.unit }, patch.amount, patch.unit).amount };
