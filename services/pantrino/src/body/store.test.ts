@@ -1,6 +1,7 @@
 import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bodyshopApi } from "../sync/api";
+import { Offline } from "../auth/session";
+import { bodyshopApi, NoAccess } from "../sync/api";
 import { vault } from "../storage/vault";
 import { bodyStore } from "./store";
 
@@ -70,4 +71,21 @@ describe("Bodyshop across a sign-out or an account change", () => {
     expect(bodyStore.getState().snapshot).toEqual(day("edited"));
     expect(vault.saveSetting).toHaveBeenCalledOnce();
   });
+});
+
+it("keeps a revoked diary closed across an offline restart until authorization succeeds", async () => {
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("mine"));
+  await bodyStore.refresh();
+  vi.mocked(bodyshopApi.today).mockRejectedValueOnce(new NoAccess());
+  await bodyStore.refresh();
+  expect(bodyStore.getState()).toEqual({ snapshot: null, status: "no-access" });
+  const denied = vi.mocked(vault.saveSetting).mock.lastCall![1];
+  bodyStore.reset();
+  vi.mocked(vault.setting).mockResolvedValueOnce(denied);
+  vi.mocked(bodyshopApi.today).mockRejectedValueOnce(new Offline("offline"));
+  await bodyStore.load();
+  expect(bodyStore.getState()).toEqual({ snapshot: null, status: "no-access" });
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("restored"));
+  await bodyStore.refresh();
+  expect(bodyStore.getState().snapshot).toEqual(day("restored"));
 });

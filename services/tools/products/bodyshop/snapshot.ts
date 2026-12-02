@@ -10,6 +10,7 @@ import type { CheckIn, DayStatus, EngineState, DaySummary, FoodEntry, Meal, Nutr
 export type BodyshopAppSnapshot = Readonly<{
   day: string;
   today: string;
+  dayStartHour?: number;
   entries: readonly (FoodEntry & { nutrients: Nutrients; check: string })[];
   summary: DaySummary | null;
   targets: DailyTargets;

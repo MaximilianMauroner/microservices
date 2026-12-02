@@ -25,7 +25,7 @@ const changes = z.array(z.discriminatedUnion("type", [
 const imports = z.union([changes, z.object({
   checkIns: z.array(z.object({
     day: z.iso.date(), steps: z.number().int().min(0).max(1_000_000).optional(),
-    sleep: z.number().positive().max(24).optional(),
+    sleep: z.number().positive().max(24).optional(), sleepProvider: provider.optional(),
   })).max(7),
 })]);
 const cursor = z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine((value) => {

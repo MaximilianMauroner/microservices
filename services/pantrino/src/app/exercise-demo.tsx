@@ -28,6 +28,7 @@ export default function ExerciseDemo() {
       <Button label={german ? "Erneut versuchen" : "Try again"} onPress={() => { setFailed(false); setAttempt(attempt + 1); }} />
     </View> : <WebView key={attempt} source={source} originWhitelist={["*"]} allowFileAccess={false}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank" || request.url === "about:srcdoc"}
+      onMessage={({nativeEvent}) => { if (nativeEvent.data === "renderer-failed") setFailed(true); }}
       onError={() => setFailed(true)} onRenderProcessGone={() => setFailed(true)} onContentProcessDidTerminate={() => setFailed(true)} />}
   </SafeAreaView>;
 }

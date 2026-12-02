@@ -275,6 +275,6 @@ if(initial && Object.hasOwn(Fig3D.MOTIONS,initial)){
 }else update();
 say("");
 if(location.hash.startsWith("#pose=")){try{say(apply(JSON.parse(decodeURIComponent(location.hash.slice(6))))?"Shared pose adjusted to the contact or joint limit.":"Shared pose loaded.")}catch{say("Could not read that pose. Showing the base model.")}}
-}catch(error){say("The 3D viewer could not start. Open this page in a browser with WebGL enabled.");console.error(error)}
+}catch(error){window.ReactNativeWebView?.postMessage("renderer-failed");say("The 3D viewer could not start. Open this page in a browser with WebGL enabled.");console.error(error)}
 })();
 </script></html>

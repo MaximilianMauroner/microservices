@@ -129,6 +129,7 @@ export type CheckIn = Readonly<{
   fatigue: number | null;
   recovery: number | null;
   sleep: number | null;
+  sleepProvider?: ExternalWeight["provider"] | null;
   notes: string;
   basis: string;
   override: DayStatus | null;

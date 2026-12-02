@@ -1,4 +1,4 @@
-import type { Meal, Nutrients, WeightChange } from "@tools-platform/service/bodyshop-contract";
+import type { HealthCheckIn, Meal, Nutrients, WeightChange } from "@tools-platform/service/bodyshop-contract";
 
 export const HEALTH_FEATURES = ["weight", "nutrition", "steps", "sleep"] as const;
 export type HealthFeature = (typeof HEALTH_FEATURES)[number];
@@ -18,6 +18,7 @@ type SleepInterval = { startTime: string; endTime: string };
 export type SleepSession = SleepInterval & { asleep?: SleepInterval[] };
 
 export interface HealthAdapter {
+  sleepProvider?: HealthCheckIn["sleepProvider"];
   availability(): Promise<Availability>;
   permissions(): Promise<HealthFeature[]>;
   request(feature: HealthFeature): Promise<boolean>;

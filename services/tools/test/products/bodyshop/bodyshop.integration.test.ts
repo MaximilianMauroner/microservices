@@ -453,6 +453,14 @@ describe.skipIf(!store)("Health Connect check-in import", () => {
     expect((await send([{ day, steps: 6000, sleep: 8 }])).status).toBe(204);
     expect(await scope.history("checkin", checkIn!.id)).toHaveLength(2);
     expect(await other.list("checkin")).toEqual([]);
+    const wakeDay = "2026-11-26";
+    await send([{ day: wakeDay, sleep: 3, sleepProvider: "healthkit" }]);
+    await send([{ day: wakeDay, sleep: 7.5, sleepProvider: "healthkit" }]);
+    const [night] = await scope.list("checkin", { from: wakeDay, to: wakeDay });
+    expect(night?.sleep).toBe(7.5);
+    await updateDay(scope, { day: wakeDay, sleep: 8 });
+    await send([{ day: wakeDay, sleep: 6, sleepProvider: "healthkit" }]);
+    expect((await scope.list("checkin", { from: wakeDay, to: wakeDay }))[0]?.sleep).toBe(8);
     expect((await send([{ day: "2026-02-31", steps: 5000 }])).status).toBe(400);
   });
 });

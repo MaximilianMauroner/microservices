@@ -15,6 +15,7 @@ import { weeklyReview } from "./model/review.js";
 import { dailyMeanWeights } from "./model/weight.js";
 import { coachingSetting, dailyTargets, readCoachingPlan, startCoaching, weeklyCheckIn } from "./coaching.js";
 import { coachingTargets } from "./model/targets.js";
+import type { HealthCheckIn } from "./health-contract.js";
 import type { BodyshopAction } from "./actions.js";
 import type { BodyshopChange, BodyshopKind, BodyshopScope } from "./repository.js";
 import { ageOn, PROFILE_LABELS, type Profile, readProfile, readSettings, SETTING_LABELS, SEXES, type SettingKey, type Settings } from "./settings.js";
@@ -285,24 +286,24 @@ export async function logWeight(scope: BodyshopScope, input: { kg: number; day?:
   });
 }
 
-export type DayInput = Partial<Omit<CheckIn, "id" | "day">> & { day?: string };
+export type DayInput = Partial<Omit<CheckIn, "id" | "day" | "sleepProvider">> & { day?: string };
 
 /** Records the check-in of a day: how it went and whether the food log is complete. Fields left out keep their value. */
 export async function updateDay(scope: BodyshopScope, input: DayInput, now = new Date()): Promise<CheckIn> {
   return scope.exclusive((locked) => updateDayLocked(locked, input, now));
 }
 
-export async function fillHealthCheckIns(scope: BodyshopScope, rows: readonly { day: string; steps?: number; sleep?: number }[]) {
+export async function fillHealthCheckIns(scope: BodyshopScope, rows: readonly HealthCheckIn[]) {
   const days = rows.map(({ day, ...values }) => ({ day: parseDay(day), ...values }));
   await scope.exclusive(async (locked) => {
-    for (const { day, steps, sleep } of days) {
+    for (const { day, steps, sleep, sleepProvider } of days) {
       const existing = await locked.list("checkin", { from: day, to: day });
       const patch = {
         day,
         steps: existing.some((entry) => entry.steps != null) ? undefined : steps,
-        sleep: existing.some((entry) => entry.sleep != null) ? undefined : sleep,
+        sleep: existing.some(entry => entry.sleep != null && (!sleepProvider || entry.sleepProvider !== sleepProvider || entry.sleep === sleep)) ? undefined : sleep,
       };
-      if (patch.steps !== undefined || patch.sleep !== undefined) await saveCheckIn(locked, day, patch, existing[0]);
+      if (patch.steps !== undefined || patch.sleep !== undefined) await saveCheckIn(locked, day, patch, existing[0], sleepProvider);
     }
   });
 }
@@ -313,14 +314,14 @@ async function updateDayLocked(scope: BodyshopScope, input: DayInput, now: Date)
   return saveCheckIn(scope, day, input, existing);
 }
 
-async function saveCheckIn(scope: BodyshopScope, day: string, input: DayInput, existing?: CheckIn): Promise<CheckIn> {
+async function saveCheckIn(scope: BodyshopScope, day: string, input: DayInput, existing?: CheckIn, sleepProvider?: HealthCheckIn["sleepProvider"]): Promise<CheckIn> {
   for (const key of ["hunger", "fatigue", "recovery"] as const) {
     const value = input[key];
     if (value !== undefined && value !== null && !(Number.isInteger(value) && value >= 1 && value <= 5)) throw new BodyshopError(`${key} must be a whole number from 1 to 5.`);
   }
   const blank: CheckIn = { id: randomUUID(), day, reported: null, training: "", trainingNotes: "", steps: null, activityNotes: "", hunger: null, fatigue: null, recovery: null, sleep: null, notes: "", basis: "", override: null };
   const defined = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
-  const checkIn: CheckIn = { ...(existing ?? blank), ...defined, id: existing?.id ?? blank.id, day };
+  const checkIn: CheckIn = { ...(existing ?? blank), ...defined, ...(input.sleep !== undefined && { sleepProvider: sleepProvider ?? null }), id: existing?.id ?? blank.id, day };
   await scope.save([{ kind: "checkin", record: checkIn }]);
   return checkIn;
 }

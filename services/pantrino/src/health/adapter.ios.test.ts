@@ -18,7 +18,7 @@ it("assigns overlapping overnight sleep stages to their wake date and excludes a
     stage(4, "2026-01-09T01:00Z", "2026-01-09T02:00Z"),
   ]);
   await expect(readHealthCheckIns("sleep", healthAdapter, Date.parse("2026-01-09T12:00Z"), () => {}))
-    .resolves.toEqual([{ day: "2026-01-09", sleep: 8 }]);
+    .resolves.toEqual([{ day: "2026-01-09", sleep: 8, sleepProvider: "healthkit" }]);
 });
 
 it("imports anchored weight deletions under Apple's source ID", async () => {

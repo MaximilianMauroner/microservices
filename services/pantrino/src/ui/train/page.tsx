@@ -1,4 +1,4 @@
-import { exercises, programs, workoutSession, type BodyshopAppSnapshot, type ExerciseId, type ProgramId, type Workout } from "@tools-platform/service/bodyshop-contract";
+import { loggingDay, exercises, programs, workoutSession, type BodyshopAppSnapshot, type ExerciseId, type ProgramId, type Workout } from "@tools-platform/service/bodyshop-contract";
 import { today as kitchenToday } from "@tools-platform/service/kitchen-contract";
 import NetInfo from "@react-native-community/netinfo";
 import * as Crypto from "expo-crypto";
@@ -36,8 +36,8 @@ function Row({ title, detail, open }: { title: string; detail: string; open: () 
   </Press>;
 }
 
-export function Train({ local, history = [], trends }: { local: boolean; history?: readonly Workout[]; trends?: BodyshopAppSnapshot["trends"] }) {
-  const today = kitchenToday();
+export function Train({ local, history = [], trends, dayStartHour }: { local: boolean; history?: readonly Workout[]; trends?: BodyshopAppSnapshot["trends"]; dayStartHour?: number }) {
+  const today = local ? kitchenToday() : loggingDay(new Date(), dayStartHour);
   const text = useText(trainText);
   const language = useLanguage();
   const colors = useColors();

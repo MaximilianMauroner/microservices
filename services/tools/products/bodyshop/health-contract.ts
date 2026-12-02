@@ -15,4 +15,4 @@ export type HealthFeed =
   | { kind: "baseline"; cursor: string; namespace: string; checkIns?: true }
   | { kind: "changes"; changes: NutritionChange[]; dayStartHour: number };
 
-export type HealthCheckIn = { day: string; steps?: number; sleep?: number };
+export type HealthCheckIn = { day: string; steps?: number; sleep?: number; sleepProvider?: ExternalWeight["provider"] };

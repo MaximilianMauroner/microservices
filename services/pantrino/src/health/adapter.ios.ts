@@ -38,6 +38,7 @@ const asleep: ReadonlySet<number> = new Set([CategoryValueSleepAnalysis.asleepUn
 const nutritionAllowed = () => Object.values(dietary).every(type => authorizationStatusFor(type) === AuthorizationStatus.sharingAuthorized);
 
 export const healthAdapter: HealthAdapter = {
+  sleepProvider: "healthkit",
   async availability() { return isHealthDataAvailable() ? "available" : "unavailable"; },
   async permissions() {
     const permissions: HealthFeature[] = [];

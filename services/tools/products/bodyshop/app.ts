@@ -61,6 +61,7 @@ async function snapshot(store: BodyshopStore, subject: string, day: string | und
   const { state, closedThrough, lastAccepted, tdeeLow, tdeeMid, tdeeHigh, recentIntake, recentCompleteDays, balanceMid } = summary;
   return {
     ...panel,
+    dayStartHour: settings.dayStartHour,
     foods: foods.sort((a, b) => a.name.localeCompare(b.name)),
     history, trends, workouts,
     coaching: weeklyCheckIn(modelData.coachingPlan, summary, settings),
