@@ -1,4 +1,4 @@
-import type { BodyshopAction, BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
+import type { BodyshopAction, FoodLibraryAction, BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { useSyncExternalStore } from "react";
 import { Offline, SignedOut } from "../auth/session";
 import { healthSync } from "../health/sync";
@@ -64,7 +64,7 @@ export const bodyStore = {
   },
 
   /** Sends one change and shows the day Tools answers with. Nothing is queued: an offline change says so and stays in its form. */
-  async act(action: BodyshopAction, mine = epoch): Promise<BodyResult> {
+  async act(action: BodyshopAction | FoodLibraryAction, mine = epoch): Promise<BodyResult> {
     if (mine !== epoch) return { ok: false, reason: "cancelled" };
     try {
       const { result, snapshot } = await bodyshopApi.act(action, state.snapshot?.day);
@@ -84,7 +84,7 @@ export const bodyStore = {
 
   actionSender() {
     const mine = epoch;
-    return (action: BodyshopAction) => bodyStore.act(action, mine);
+    return (action: BodyshopAction | FoodLibraryAction) => bodyStore.act(action, mine);
   },
 
   reset() {

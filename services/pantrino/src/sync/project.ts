@@ -1,5 +1,5 @@
 import {
-  KitchenError, MEALS, UNSORTED_SECTION, ingredientGroups, kitchenAction, parseDay, parseGroups,
+  editedFiber, matchScannedIngredient, KitchenError, MEALS, UNSORTED_SECTION, ingredientGroups, kitchenAction, parseDay, parseGroups,
   parseIngredientInput, parseLeftoverServings, parseLines, parseMeal, parseRecipeInput,
   parseRecipeUses, parseServings, parseStockAmount, requiredName, scaledLines, weekStart,
   type KitchenSnapshot, type KitchenSync, type RecipeLine, type RecipeLineInput,
@@ -76,7 +76,7 @@ function derived(kitchen: KitchenSnapshot): KitchenSnapshot {
 const reducers = {
   "ingredient.save": (kitchen, action) => {
     const input = parseIngredientInput({ ...action, nutrition: {
-      kcal: action.kcal, protein: action.protein, carbs: action.carbs, fat: action.fat,
+      kcal: action.kcal, protein: action.protein, carbs: action.carbs, fat: action.fat, fiber: action.fiber,
     } });
     const uses = parseRecipeUses(action.addToRecipes ?? []);
     uniqueName(kitchen.ingredients, input.name, action.id);
@@ -101,7 +101,7 @@ const reducers = {
     return {
       ...kitchen,
       kitchen: { ...kitchen.kitchen, groups },
-      ingredients: [...kitchen.ingredients.filter((item) => item.id !== id), { ...input, id, recipeCount: 0 }],
+      ingredients: [...kitchen.ingredients.filter((item) => item.id !== id), { ...current, ...input, nutrition: current ? { ...input.nutrition, fiber: editedFiber(input, current, action.oldPerNew) } : input.nutrition, id, recipeCount: 0 }],
       recipes: kitchen.recipes.map((recipe) => {
         const use = uses.find((item) => item.recipeId === recipe.id);
         const lines = recipe.lines.map(convertLine);
@@ -111,6 +111,13 @@ const reducers = {
       stock: kitchen.stock.map((item) => convert && item.ingredientId === id
         ? { ...item, amount: round(item.amount / action.oldPerNew!) } : item),
     };
+  },
+  "ingredient.scan": (kitchen, action) => {
+    const existing = matchScannedIngredient(kitchen.ingredients, action.scan);
+    const input = parseIngredientInput({ section: "", notes: "", ...existing, ...action.scan, name: existing?.name ?? action.scan.name });
+    const id = existing?.id ?? action.createId;
+    const updated = { ...kitchen, ingredients: [...kitchen.ingredients.filter((one) => one.id !== id), { ...input, id, recipeCount: existing?.recipeCount ?? 0 }] };
+    return action.stock === undefined ? updated : stockAmount(updated, id, parseStockAmount((kitchen.stock.find((one) => one.ingredientId === id)?.amount ?? 0) + action.stock));
   },
   "ingredient.delete": (kitchen, action) => {
     if (find(kitchen.ingredients, action.id).recipeCount) throw new KitchenError("Recipes still use this ingredient.", "conflict");
@@ -218,6 +225,7 @@ function apply<Type extends QueuedAction["type"]>(kitchen: KitchenSnapshot, acti
 
 const byName = (a: { name: string }, b: { name: string }): number => compareText(a.name.toLowerCase(), b.name.toLowerCase());
 const createdItems = {
+  "ingredient.scan": (kitchen: KitchenSnapshot) => kitchen.ingredients,
   "ingredient.save": (kitchen: KitchenSnapshot) => kitchen.ingredients,
   "recipe.save": (kitchen: KitchenSnapshot) => kitchen.recipes,
   "plan.add": (kitchen: KitchenSnapshot) => kitchen.plan,

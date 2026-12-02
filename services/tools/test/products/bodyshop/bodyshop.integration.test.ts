@@ -1,3 +1,6 @@
+import { kitchenStore } from "../../../products/kitchen/repository.js";
+import { templateRecipe } from "../../../products/bodyshop/food-library.js";
+import { applyFoodLibraryAction } from "../../../products/bodyshop/food-library-service.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -400,5 +403,47 @@ describe.skipIf(!store)("Health Connect check-in import", () => {
     expect(await scope.history("checkin", checkIn!.id)).toHaveLength(2);
     expect(await other.list("checkin")).toEqual([]);
     expect((await send([{ day: "2026-02-31", steps: 5000 }])).status).toBe(400);
+  });
+});
+
+describe.skipIf(!store)("native food library", () => {
+  const who: PlatformPrincipal = { role: "admin", subject: "food-library-person", email: "tester@example.test" };
+  const day = "2026-11-25";
+  it("replays a combined scan once and rolls back a refused diary entry", async () => {
+    const kitchens = kitchenStore(sql!);
+    const kitchen = await kitchens.admin(who).create("Scan " + randomUUID());
+    const opened = await kitchens.open(who, kitchen.id);
+    const action = { type: "scan.log", requestId: randomUUID(), kitchenId: kitchen.id, day, meal: "Lunch", time: null, amount: 25, stock: 180,
+      scan: { name: "Tofu", unit: "g", product: { code: "12345678", brand: "Brand", quantity: "200 g" }, nutrition: { kcal: 160, carbs: 4, protein: 16, fat: 8, fiber: 2 } },
+      range: 0.1, notes: "Private estimate" } as const;
+    await applyFoodLibraryAction(store!, kitchens, who, action);
+    await applyFoodLibraryAction(store!, kitchens, who, action);
+    expect(await opened.stock()).toMatchObject([{ amount: 180 }]);
+    expect(await opened.ingredients()).toMatchObject([{ product: action.scan.product, nutrition: action.scan.nutrition, notes: "" }]);
+    expect(await store!.owner(who.subject).list("entry")).toMatchObject([{ amount: 25, range: 0.1, notes: "Private estimate", reference: { nutrients: { kcal: 40, fiber: 0.5 } } }]);
+    await expect(applyFoodLibraryAction(store!, kitchens, who, { ...action, requestId: randomUUID(), scan: { ...action.scan, nutrition: { ...action.scan.nutrition, kcal: null } } })).rejects.toThrow("calories");
+    expect(await opened.stock()).toMatchObject([{ amount: 180 }]);
+    expect(await opened.ingredients()).toMatchObject([{ nutrition: { kcal: 160 } }]);
+  });
+
+  it("copies only confirmed ingredient facts and preserves earlier diary revisions", async () => {
+    const kitchens = kitchenStore(sql!);
+    const kitchen = await kitchens.admin(who).create("Templates " + randomUUID());
+    const opened = await kitchens.open(who, kitchen.id);
+    const body = store!.owner(who.subject);
+    const food = await saveFood(body, { name: "Bread", amount: 50, unit: "g", nutrients: { kcal: 120, fiber: 4 }, range: 0.2, notes: "Personal note" });
+    await body.save([{ kind: "template", record: { id: randomUUID(), template: "Breakfast", aliases: [], order: 1, food: food.name, amount: 75, unit: "g", quantity: "Fixed", meal: "Breakfast", effectiveFrom: day, notes: "Private" } }]);
+    const { entries } = await logMeal(body, { template: "Breakfast", day });
+    const before = await body.history("entry", entries[0]!.id);
+    const lines = templateRecipe([{ part: food.name, unit: "g", amount: 75 }], [food], []);
+    const action = { type: "template.convert", name: "Breakfast", template: "Breakfast", day, lines, kitchenId: kitchen.id, requestId: randomUUID() } as const;
+    await expect(applyFoodLibraryAction(store!, kitchens, who, { ...action, lines: [{ ...lines[0]!, amount: 5 }] })).rejects.toThrow("changed");
+    expect(await body.list("template")).toHaveLength(1);
+    expect(await opened.ingredients()).toEqual([]);
+    await applyFoodLibraryAction(store!, kitchens, who, action);
+    expect(await body.list("template")).toEqual([]);
+    expect(await opened.recipes()).toMatchObject([{ name: "Breakfast", servings: 1, lines: [{ amount: 75, note: "" }] }]);
+    expect(await opened.ingredients()).toMatchObject([{ name: "Bread", nutrition: { kcal: 240, fiber: 8 }, notes: "" }]);
+    expect(await body.history("entry", entries[0]!.id)).toEqual(before);
   });
 });

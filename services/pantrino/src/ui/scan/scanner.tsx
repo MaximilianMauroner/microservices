@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Modal, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Offline } from "../../auth/session";
-import { useApp } from "../../state";
+import { useApp, useKitchen } from "../../state";
 import { lookupBarcode } from "../../sync/api";
 import { haptic } from "../haptics";
 import { Button, Field, Press, T } from "../kit";
@@ -82,8 +82,8 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
 
 /** A product from the catalog, or values a person confirmed from a photo of the table. A label never carries a name: it is not a product. */
 export type ScanResult =
-  | Readonly<{ kind: "product"; product: CatalogProduct }>
-  | Readonly<{ kind: "label"; unit: "g" | "ml"; values: LabelValues }>;
+  | Readonly<{ kind: "product"; product: Omit<CatalogProduct, "source"> }>
+  | Readonly<{ kind: "label"; code?: string; unit: "g" | "ml"; values: LabelValues }>;
 
 type Step =
   | { kind: "barcode" }
@@ -98,14 +98,15 @@ const BARCODES = ["ean13", "ean8", "upc_a", "upc_e"] as const;
 /**
  * A full-screen camera. It reads the barcode on a package and looks up the product. When no product has the code, it
  * photographs the nutrition table and reads it on the phone, and the person checks the values next to the photo.
- * Without an account there is no lookup, so it starts at the table.
  */
 export function Scanner({ onResult, onClose }: { onResult: (result: ScanResult) => void; onClose: () => void }) {
   const text = useText(TEXT);
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const lookup = useApp().session === "signed-in";
-  const [step, setStep] = useState<Step>(lookup ? { kind: "barcode" } : { kind: "aiming" });
+  const kitchen = useKitchen();
+  const [step, setStep] = useState<Step>({ kind: "barcode" });
+  const barcode = useRef<string | undefined>(undefined);
   const camera = useRef<CameraView>(null);
   /** The camera reports one code many times a second. Only the first read of a scan counts. */
   const busy = useRef(false);
@@ -120,13 +121,19 @@ export function Scanner({ onResult, onClose }: { onResult: (result: ScanResult) 
   async function look(code: string) {
     if (busy.current) return;
     busy.current = true;
+    barcode.current = code;
     haptic("tap");
     setStep({ kind: "looking" });
     try {
-      const product = await lookupBarcode(code);
+      const cached = kitchen?.kitchen.ingredients.find((ingredient) => ingredient.product?.code === code);
+      const product = cached?.product && (cached.unit === "g" || cached.unit === "ml")
+        ? { ...cached.product, name: cached.name, nutrition: cached.nutrition, unit: cached.unit }
+        : lookup ? await lookupBarcode(code) : undefined;
+      if (!mounted.current) return;
       if (product) { onResult({ kind: "product", product }); onClose(); return; }
       setStep({ kind: "missed", reason: "missing", code });
     } catch (error) {
+      if (!mounted.current) return;
       setStep({ kind: "missed", reason: error instanceof Offline ? "offline" : "failed", code });
     }
   }
@@ -147,6 +154,7 @@ export function Scanner({ onResult, onClose }: { onResult: (result: ScanResult) 
 
   function barcodeAgain() {
     busy.current = false;
+    barcode.current = undefined;
     setStep({ kind: "barcode" });
   }
 
@@ -157,7 +165,7 @@ export function Scanner({ onResult, onClose }: { onResult: (result: ScanResult) 
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose} statusBarTranslucent
       supportedOrientations={["portrait", "portrait-upside-down", "landscape-left", "landscape-right"]}>
       {step.kind === "review" ? <Review step={step} onStep={setStep} onRetake={() => setStep({ kind: "aiming" })} onClose={onClose}
-        onUse={(values) => { onResult({ kind: "label", unit: step.unit, values }); onClose(); }} /> : (
+        onUse={(values) => { onResult({ kind: "label", code: barcode.current, unit: step.unit, values }); onClose(); }} /> : (
         <View style={styles.screen}>
           {live ? (
             <CameraView ref={camera} style={StyleSheet.absoluteFill} facing="back"

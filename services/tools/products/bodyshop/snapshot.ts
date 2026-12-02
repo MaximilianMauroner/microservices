@@ -14,6 +14,7 @@ export type BodyshopAppSnapshot = Readonly<{
   checkIn: CheckIn | null;
   templates: readonly Readonly<{ name: string; meal: Meal; parts: readonly Readonly<{ part: string; amount: number; unit: string; saved: boolean; variable: boolean }>[] }>[];
   foods: readonly SavedFood[];
+  mealFrequency?: Partial<Record<Meal, readonly { key: string; score: number }[]>>;
   energy?: BodyshopEnergyEstimate;
   trends?: readonly BodyshopTrendDay[];
   history: readonly WeightReading[];

@@ -11,7 +11,15 @@ const amount = z.number().finite();
 const nutrient = z.number().finite().nullable();
 const lines = z.array(z.object({ ingredientId: id, amount, note: z.string().max(400) })).max(200);
 
+const productIdentity = z.object({ code: z.string().min(1).max(64), brand: z.string().max(200), quantity: z.string().max(100) });
+export const scannedProduct = z.object({
+  name: z.string().trim().min(1).max(200), unit: z.enum(["g", "ml"]),
+  nutrition: z.object({ kcal: nutrient, protein: nutrient, carbs: nutrient, fat: nutrient, fiber: nutrient.optional() }),
+  product: productIdentity.optional(),
+});
+
 export const ingredientFields = {
+  product: productIdentity.optional(),
   name: z.string().max(200),
   unit: z.enum(INGREDIENT_UNITS),
   section: z.string().max(100),
@@ -20,6 +28,7 @@ export const ingredientFields = {
   protein: nutrient,
   carbs: nutrient,
   fat: nutrient,
+  fiber: nutrient.optional(),
   notes: z.string().max(4_000)
 };
 
@@ -40,6 +49,7 @@ export const kitchenAction = z.discriminatedUnion("type", [
     oldPerNew: z.number().finite().positive().optional(),
     addToRecipes: z.array(z.object({ recipeId: id, amount })).max(200).optional()
   }),
+  z.object({ type: z.literal("ingredient.scan"), createId: z.string().uuid(), scan: scannedProduct, stock: z.number().positive().max(1_000_000).optional() }),
   z.object({ type: z.literal("ingredient.delete"), id }),
   z.object({
     type: z.literal("recipe.save"),
@@ -103,9 +113,10 @@ export async function applyKitchenAction(store: KitchenStore, who: Who, kitchenI
 function apply(kitchen: KitchenScope, action: Exclude<KitchenAction, { type: "recipe.copy" }>): Promise<unknown> {
   switch (action.type) {
     case "ingredient.save": {
-      const { id: ingredientId, createId: newId, kcal, protein, carbs, fat, oldPerNew, addToRecipes, ...rest } = action;
-      return kitchen.saveIngredient(ingredientId, { ...rest, nutrition: { kcal, protein, carbs, fat } }, { oldPerNew, addToRecipes, newId });
+      const { id: ingredientId, createId: newId, kcal, protein, carbs, fat, fiber, oldPerNew, addToRecipes, ...rest } = action;
+      return kitchen.saveIngredient(ingredientId, { ...rest, nutrition: { kcal, protein, carbs, fat, fiber } }, { oldPerNew, addToRecipes, newId });
     }
+    case "ingredient.scan": return kitchen.scanIngredient(action.scan, action.createId, action.stock);
     case "ingredient.delete": return kitchen.deleteIngredient(action.id);
     case "recipe.save": return kitchen.saveRecipe(action.id, action, action.createId);
     case "recipe.delete": return kitchen.deleteRecipe(action.id);

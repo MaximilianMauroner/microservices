@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PlatformPrincipal } from "#security";
-import { handleBodyshopActions, handleBodyshopToday } from "../../../products/bodyshop/app.js";
+import { handleBodyshopActions, handleBodyshopToday, mealFrequency } from "../../../products/bodyshop/app.js";
 import { handleBodyshopHealth } from "../../../products/bodyshop/health.js";
 import type { BodyshopStore } from "../../../products/bodyshop/repository.js";
 import type { BodyshopAppSnapshot } from "../../../products/bodyshop/snapshot.js";
@@ -57,6 +57,15 @@ describe("Bodyshop app API access", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("weights the last fourteen days within each meal and excludes future logs", () => {
+    const base = { food: "Oats", meal: "Breakfast" as const, id: "entry", time: null, amount: 50, unit: "g", source: "", notes: "",
+      reference: null, range: null, fiberRange: null, createdAt: "", updatedAt: "" };
+    expect(mealFrequency([
+      { ...base, day: "2026-10-31" }, { ...base, day: "2026-10-18" }, { ...base, day: "2026-10-17" },
+      { ...base, day: "2026-10-18", foodKey: "ingredient:tofu", meal: "Lunch" }, { ...base, day: "2026-11-01" },
+    ], "2026-10-31")).toMatchObject({ Breakfast: [{ key: "name:oats", score: 5 }], Lunch: [{ key: "ingredient:tofu", score: 2 }], Dinner: [] });
   });
 
   it("refuses a change the schema does not know before it opens the store", async () => {

@@ -61,7 +61,7 @@ export interface BodyshopScope {
 }
 
 export interface BodyshopStore {
-  owner(subject: string): BodyshopScope;
+  owner(subject: string, transaction?: TransactionSql): BodyshopScope;
   readiness(): Promise<void>;
   close(): Promise<void>;
 }

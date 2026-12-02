@@ -28,7 +28,7 @@ export type Meal = (typeof MEALS)[number];
 export const MEAL_LABELS: Record<Meal, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
 
 /** Nutrition per 100 g or 100 ml, or per counted item. A missing value is unknown, not zero. */
-export type Nutrition = Readonly<{ kcal: number | null; protein: number | null; carbs: number | null; fat: number | null }>;
+export type Nutrition = Readonly<{ kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber?: number | null }>;
 
 export const CATALOG_SOURCES = ["open-food-facts", "billa"] as const;
 export type CatalogSource = (typeof CATALOG_SOURCES)[number];
@@ -36,6 +36,9 @@ export const CATALOG_SOURCE_NAMES: Readonly<Record<CatalogSource, string>> = { "
 
 /** A packaged food that a new ingredient can start from. Its nutrition is per 100 g or 100 ml. `code` is unique within its source. */
 export type CatalogProduct = Readonly<{ source: CatalogSource; code: string; name: string; brand: string; quantity: string; unit: "g" | "ml"; nutrition: Nutrition }>;
+
+export type ProductIdentity = Pick<CatalogProduct, "code" | "brand" | "quantity">;
+export type ScannedIngredient = Readonly<{ name: string; unit: "g" | "ml"; nutrition: Nutrition; product?: ProductIdentity }>;
 
 export type KitchenMember = Readonly<{ personId: string; email: string }>;
 /** `groups` is the kitchen's order of ingredient groups, such as the order of a shop or of a food list. */
@@ -49,6 +52,7 @@ export type Ingredient = Readonly<{
   section: string;
   /** More groups the ingredient also belongs to, such as Kohlenhydrate for chickpeas in Proteine. */
   otherGroups: readonly string[];
+  product?: ProductIdentity;
   nutrition: Nutrition;
   notes: string;
   recipeCount: number;
@@ -102,7 +106,7 @@ export type ShoppingLine = Readonly<{
   recipes: readonly string[];
 }>;
 
-export type IngredientInput = Readonly<{ name: string; unit: IngredientUnit; section: string; otherGroups?: readonly string[]; nutrition: Nutrition; notes: string }>;
+export type IngredientInput = Readonly<{ name: string; unit: IngredientUnit; section: string; otherGroups?: readonly string[]; product?: ProductIdentity; nutrition: Nutrition; notes: string }>;
 export type RecipeLineInput = Readonly<{ ingredientId: string; amount: number; note: string }>;
 export type RecipeInput = Readonly<{ name: string; servings: number; minutes: number | null; instructions: string; lines: readonly RecipeLineInput[] }>;
 /** A recipe that gets an ingredient, and how much of it the recipe needs in the ingredient's unit. */
@@ -167,6 +171,16 @@ export function ingredientGroups(ingredient: Pick<Ingredient, "section" | "other
   return [ingredient.section, ...ingredient.otherGroups];
 }
 
+export function matchScannedIngredient(ingredients: readonly Ingredient[], scan: ScannedIngredient): Ingredient | undefined {
+  const code = scan.product?.code;
+  const match = (code && ingredients.find((one) => one.product?.code === code))
+    || ingredients.find((one) => one.name.toLowerCase() === scan.name.trim().toLowerCase());
+  if (match && (match.unit !== scan.unit || (match.product && scan.product && match.product.code !== scan.product.code))) {
+    throw new KitchenError("Another ingredient uses this name. Choose a different product name.", "conflict");
+  }
+  return match;
+}
+
 export function parseIngredientInput(input: IngredientInput): IngredientInput & { otherGroups: readonly string[] } {
   const section = input.section.trim().slice(0, 60) || UNSORTED_SECTION;
   const seen = new Set([section.toLowerCase(), UNSORTED_SECTION.toLowerCase()]);
@@ -177,6 +191,7 @@ export function parseIngredientInput(input: IngredientInput): IngredientInput & 
   });
   if (otherGroups.length > 10) throw new KitchenError("An ingredient can be in at most 11 groups.");
   return {
+    ...(input.product && { product: input.product }),
     name: requiredName(input.name, "ingredient"),
     unit: parseUnit(input.unit),
     section,
@@ -185,7 +200,8 @@ export function parseIngredientInput(input: IngredientInput): IngredientInput & 
       kcal: nutritionValue(input.nutrition.kcal, "Calories"),
       protein: nutritionValue(input.nutrition.protein, "Protein"),
       carbs: nutritionValue(input.nutrition.carbs, "Carbohydrates"),
-      fat: nutritionValue(input.nutrition.fat, "Fat")
+      fat: nutritionValue(input.nutrition.fat, "Fat"),
+      ...(input.nutrition.fiber !== undefined && { fiber: nutritionValue(input.nutrition.fiber, "Fiber") })
     },
     notes: input.notes.trim().slice(0, 2_000)
   };
@@ -309,7 +325,7 @@ export function nutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, 
     }
     return recipe.lines.length ? Math.round(sum / recipe.servings) : null;
   };
-  return { kcal: total("kcal"), protein: total("protein"), carbs: total("carbs"), fat: total("fat") };
+  return { kcal: total("kcal"), protein: total("protein"), carbs: total("carbs"), fat: total("fat"), fiber: total("fiber") };
 }
 
 /**
@@ -319,7 +335,14 @@ export function nutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, 
 export function convertNutrition(nutrition: Nutrition, from: IngredientUnit, to: IngredientUnit, oldPerNew: number): Nutrition {
   const factor = (oldPerNew * UNITS[to].basis) / UNITS[from].basis;
   const convert = (value: number | null) => value === null ? null : round(value * factor);
-  return { kcal: convert(nutrition.kcal), protein: convert(nutrition.protein), carbs: convert(nutrition.carbs), fat: convert(nutrition.fat) };
+  return { kcal: convert(nutrition.kcal), protein: convert(nutrition.protein), carbs: convert(nutrition.carbs), fat: convert(nutrition.fat), ...(nutrition.fiber !== undefined && { fiber: convert(nutrition.fiber) }) };
+}
+
+export function editedFiber(input: IngredientInput, current: Ingredient, oldPerNew?: number): number | null {
+  if (input.nutrition.fiber !== undefined) return input.nutrition.fiber;
+  if (current.unit === input.unit) return current.nutrition.fiber ?? null;
+  if (!oldPerNew) return null;
+  return convertNutrition(current.nutrition, current.unit, input.unit, oldPerNew).fiber ?? null;
 }
 
 /** A number with at most two decimals, and a decimal comma in German. */
