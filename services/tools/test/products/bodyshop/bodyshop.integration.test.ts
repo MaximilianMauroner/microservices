@@ -9,6 +9,8 @@ import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "..
 import { createSealer } from "../../../platform/security/sealed.js";
 import { addDays, type FoodEntry, type WeightReading } from "../../../products/bodyshop/domain.js";
 import { handleBodyshopHealth, importWeightChanges } from "../../../products/bodyshop/health.js";
+import { dailyWeights, food, checkIn as closedDay } from "./model-fixtures.js";
+import type { BodyshopAppSnapshot } from "../../../products/bodyshop/snapshot.js";
 import { entryNutrients } from "../../../products/bodyshop/model/day.js";
 import { registerBodyshopTools } from "../../../products/bodyshop/mcp-tools.js";
 import { handleBodyshopActions, handleBodyshopToday } from "../../../products/bodyshop/app.js";
@@ -58,6 +60,51 @@ describe.skipIf(!store)("Bodyshop store", () => {
     const [only] = await mine.list("entry");
     expect(await admin.get("entry", only!.id)).toBeUndefined();
     await expect(admin.save([{ kind: "entry", remove: only!.id }])).rejects.toThrow("does not exist");
+  });
+
+  it("applies only the reviewed check-in and keeps the accepted targets private and atomic on retry", async () => {
+    const principal: PlatformPrincipal = { role: "member", subject: "coach-owner", email: "member@example.test", products: ["bodyshop"] };
+    const scope = store!.owner(principal.subject);
+    const today = (await dayView(scope)).today;
+    const weekday = new Date(today + "T00:00:00Z").getUTCDay();
+    const goal = { kg: 98, date: addDays(today, 30), weekday };
+    const dateFor = (index: number) => addDays(today, index - 29);
+    const weights = dailyWeights(30).map((w, index) => ({ kind: "weight" as const, record: { ...w, day: dateFor(index), id: randomUUID() } }));
+    const diary = weights.flatMap(({ record }) => [
+      { kind: "entry" as const, record: { ...food(record.day, "Sample", 3000), id: randomUUID() } },
+      { kind: "checkin" as const, record: { ...closedDay(record.day, { reported: "Complete" }), id: randomUUID() } },
+    ]);
+    await scope.save([...weights, ...diary]);
+    const post = (action: unknown) => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", {
+      method: "POST", body: JSON.stringify({ action, day: dateFor(7) }),
+    }), async () => principal, store!);
+    const snapshot = async (response: Response) => {
+      expect(response.status).toBe(200);
+      return (await response.json()).snapshot as BodyshopAppSnapshot;
+    };
+    const before = await snapshot(await post({ type: "coaching.goal", goal }));
+    expect(before.day).toBe(dateFor(7));
+    expect(before.targets.kcal).toBe(2500);
+    const review = before.coaching;
+    if (review?.state !== "proposal") throw new Error("Expected a weekly proposal");
+    const edit = { type: "coaching.accept", proposalId: review.id, kcal: 2100 };
+    expect((await post({ ...edit, kcal: 800 })).status).toBe(400);
+    await updateSettings(scope, { fatTarget: 70 });
+    expect((await post(edit)).status).toBe(409);
+    const refreshed = await snapshot(await post({ type: "coaching.goal", goal }));
+    if (refreshed.coaching?.state !== "proposal") throw new Error("Expected the updated proposal");
+    const accept = { ...edit, proposalId: refreshed.coaching.id };
+    const responses = await Promise.all([post(accept), post(accept)]);
+    for (const response of responses) {
+      const after = await snapshot(response);
+      expect(after.targets).toMatchObject({ kcal: 2100, protein: 150, fiber: 30 });
+      expect(after.targets.carbs / after.targets.fat).toBeCloseTo(300 / 70);
+      expect(after.coaching).toMatchObject({ state: "scheduled", next: addDays(today, 7) });
+    }
+    const rows = await scope.list("setting");
+    const calorieRow = rows.find((row) => row.label === "Daily calorie target")!;
+    expect(await scope.history("setting", calorieRow.id)).toHaveLength(1);
+    expect(await store!.owner("other-person").list("setting")).toEqual([]);
   });
 
   it("stores no food names, amounts, or weights in readable columns", async () => {

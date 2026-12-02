@@ -3,6 +3,7 @@ export * from "./domain.js";
 export * from "./training-catalog.js";
 export { workoutSession, workoutSet, type Workout, type WorkoutSet } from "./training.js";
 export { bodyshopAction, type BodyshopAction } from "./actions.js";
-export type { BodyshopAppSnapshot, BodyshopEnergyEstimate, BodyshopTrendDay } from "./snapshot.js";
+export type { BodyshopAppSnapshot, BodyshopEnergyEstimate, BodyshopTrendDay, WeeklyCheckIn } from "./snapshot.js";
 export { dailyMeanWeights, type DailyWeight } from "./model/weight.js";
 export type { HealthCheckIn, HealthFeed, NutritionChange, WeightChange } from "./health-contract.js";
+export { coachingTargets } from "./model/targets.js";
