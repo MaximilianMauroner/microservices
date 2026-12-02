@@ -65,7 +65,7 @@ packaged products.
 - Before the person types, a short Leftovers row shows open batches, the
   first use-by date first. Below it, foods for the selected meal are ranked
   by how often the person logged them for that meal. Logs from the last two
-  weeks count more.
+  weeks count twice. Older entries count once.
 
 ## Recipes replace meal templates
 
@@ -76,16 +76,20 @@ logs it by serving. Bodyshop meal templates repeated what recipes already do.
   become ingredients, and personal foods are copied in with their nutrition.
   The owner checks the list before it is saved. Then the template is
   deleted.
-- Past diary entries keep the values they were logged with, so this change
-  does not alter history.
+- The preview shows the destination kitchen, the amounts, and the nutrition
+  that other members will see. Saving the recipe and removing the template
+  happen together. Past diary entries keep their original values.
 
 ## Barcode scans
 
 A scanned product always becomes an ingredient in the open kitchen. In local
 mode it stays on the phone. The scan uses the Kitchen product catalog
-described in [kitchen-catalog.md](./kitchen-catalog.md).
+described in [kitchen-catalog.md](./kitchen-catalog.md). Pantrino checks
+the open kitchen for a known barcode before an online lookup. For an
+unknown barcode in local mode, a person can photograph the package label.
 
 - After a scan, one tap logs the product, adds it to stock, or does both.
+  The amount eaten and the amount added to stock can differ.
 - Every member of a shared kitchen can see a scanned product. The owner
   accepts this, because a product is a fact about a food. The diary entry
   stays private.

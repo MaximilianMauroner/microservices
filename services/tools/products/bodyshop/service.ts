@@ -23,6 +23,7 @@ import { ageOn, PROFILE_LABELS, type Profile, readProfile, readSettings, SETTING
 const REPEAT_WINDOW_MS = 10 * 60 * 1000;
 
 export type LogItem = Readonly<{
+  foodKey?: string;
   /** A saved food's name or id, or a free name when `nutrients` are given. */
   food: string;
   meal: Meal;
@@ -104,7 +105,7 @@ function entryFrom(item: LogItem, foods: readonly SavedFood[], day: string, time
     const range = item.range ?? null;
     const fiberRange = item.fiberRange ?? null;
     return {
-      ...base, food: item.food.trim(), amount, unit, source: item.source ?? "Estimated", notes: item.notes?.trim() ?? "",
+      ...base, ...(item.foodKey && { foodKey: item.foodKey }), food: item.food.trim(), amount, unit, source: item.source ?? "Estimated", notes: item.notes?.trim() ?? "",
       reference: { food: item.food.trim(), amount, unit, nutrients, range, fiberRange, notes: "" }, range, fiberRange
     };
   }
@@ -114,13 +115,13 @@ function entryFrom(item: LogItem, foods: readonly SavedFood[], day: string, time
   const { amount, note } = amountIn(food, item.amount, item.unit);
   if (!(amount > 0)) throw new BodyshopError(`The amount of ${food.name} must be more than 0.`);
   return {
-    ...base, food: food.name, amount, unit: food.unit, source: "Saved food", notes: [item.notes?.trim(), note].filter(Boolean).join("\n"),
-    reference: snapshot(food), range: item.range ?? food.range, fiberRange: item.fiberRange ?? food.fiberRange
+    ...base, foodKey: food.kitchenFoodKey ?? `food:${food.id}`, food: food.name, amount, unit: food.unit, source: "Saved food", notes: [item.notes?.trim(), note].filter(Boolean).join("\n"),
+    reference: snapshot(food), range: item.range === undefined ? food.range : item.range, fiberRange: item.fiberRange ?? food.fiberRange
   };
 }
 
 function isRepeat(existing: FoodEntry, entry: FoodEntry, now: number) {
-  return existing.day === entry.day && existing.meal === entry.meal && sameName(existing.food, entry.food) && existing.amount === entry.amount
+  return (!existing.foodKey || !entry.foodKey || existing.foodKey === entry.foodKey) && existing.day === entry.day && existing.meal === entry.meal && sameName(existing.food, entry.food) && existing.amount === entry.amount
     && now - Date.parse(existing.createdAt) <= REPEAT_WINDOW_MS;
 }
 
@@ -220,10 +221,10 @@ async function correctLocked(scope: BodyshopScope, id: string, patch: EntryPatch
     const current = Object.fromEntries(Object.entries(entryNutrients(entry)).map(([key, value]) => [key, value === null ? null : value * scale]));
     const nutrients = { ...current, ...defined };
     const replaced = entryFrom({ food: patch.food ?? entry.food, meal: next.meal, amount: patch.amount ?? entry.amount, unit: patch.unit ?? entry.unit, nutrients, range: next.range, fiberRange: next.fiberRange, source: "Estimated" }, [], next.day, next.time, entry.createdAt);
-    next = { ...next, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: entry.source === "Saved food" ? "Estimated" : entry.source };
+    next = { ...next, foodKey: sameName(replaced.food, entry.food) ? entry.foodKey : undefined, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: entry.source === "Saved food" ? "Estimated" : entry.source };
   } else if (patch.food && !sameName(patch.food, entry.food)) {
     const replaced = entryFrom({ food: patch.food, meal: next.meal, amount: patch.amount, unit: patch.unit }, await scope.list("food"), next.day, next.time, entry.createdAt);
-    next = { ...next, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: replaced.source, range: patch.range ?? replaced.range, fiberRange: patch.fiberRange ?? replaced.fiberRange };
+    next = { ...next, foodKey: replaced.foodKey, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: replaced.source, range: patch.range ?? replaced.range, fiberRange: patch.fiberRange ?? replaced.fiberRange };
   } else if (patch.amount !== undefined || patch.unit !== undefined) {
     const food = entry.reference && entry.source === "Saved food" ? findFood(await scope.list("food"), entry.reference.food) : undefined;
     if (food && patch.unit && !sameName(patch.unit, entry.unit)) next = { ...next, amount: amountIn({ ...food, amount: entry.reference!.amount, unit: entry.reference!.unit }, patch.amount, patch.unit).amount };
@@ -253,7 +254,7 @@ async function saveFoodLocked(scope: BodyshopScope, input: FoodInput): Promise<S
   checkRange(input.range, "The range");
   checkRange(input.fiberRange, "The fiber range");
   const foods = await scope.list("food");
-  const existing = input.id ? foods.find((food) => food.id === input.id) : findFood(foods, name);
+  const existing = input.id ? foods.find((food) => food.id === input.id) : input.kitchenFoodKey ? foods.find((food) => food.kitchenFoodKey === input.kitchenFoodKey) : findFood(foods, name);
   if (input.id && !existing) throw new BodyshopError("This saved food does not exist.", "not_found");
   const clash = foods.find((food) => food.id !== existing?.id && sameName(food.name, name));
   if (clash) throw new BodyshopError(`A saved food named ${clash.name} exists already.`, "conflict");

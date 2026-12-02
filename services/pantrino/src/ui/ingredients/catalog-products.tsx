@@ -1,5 +1,5 @@
 import { CATALOG_SOURCE_NAMES, formatNumber, type CatalogProduct } from "@tools-platform/service/kitchen-contract";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Linking, View } from "react-native";
 import { useApp } from "../../state";
 import { useLocalText } from "../local-mode";
@@ -10,26 +10,29 @@ import { useColors } from "../theme";
 import { TEXT } from "./text";
 
 /** Packaged foods that match the typed name. Picking one fills in the name, the unit, and the nutrition. Offline, the list stays away. */
-export function CatalogProducts({ query, onPick }: { query: string; onPick: (product: CatalogProduct) => void }) {
+export function CatalogProducts({ query, onPick, empty }: { query: string; empty?: ReactNode; onPick: (product: CatalogProduct) => void }) {
   const { session } = useApp();
   const localText = useLocalText();
   const language = useLanguage();
   const text = useText(TEXT);
   const colors = useColors();
-  const [products, setProducts] = useState<readonly CatalogProduct[]>([]);
+  const [result, setResult] = useState<{ query: string; products: readonly CatalogProduct[] }>();
   useEffect(() => {
     if (session !== "signed-in") return;
     const typed = query.trim();
     let current = true;
     const timer = setTimeout(() => {
-      if (typed.length < 2) return setProducts([]);
-      searchCatalog(typed).then((found) => { if (current) setProducts(found); }, () => { if (current) setProducts([]); });
+      if (typed.length < 2) return;
+      searchCatalog(typed).then((found) => { if (current) setResult({ query: typed, products: found }); }, () => { if (current) setResult({ query: typed, products: [] }); });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
   }, [query, session]);
-  if (session === "local") return <T muted style={{ fontSize: 12 }}>{localText.catalogue}</T>;
+  if (session === "local") return <>{empty}<T muted style={{ fontSize: 12 }}>{localText.catalogue}</T></>;
   if (session !== "signed-in") return null;
-  if (!products.length) return null;
+  if (query.trim().length < 2) return empty ?? null;
+  if (result?.query !== query.trim()) return null;
+  const { products } = result;
+  if (!products.length) return empty ?? null;
 
   return (
     <View style={{ gap: 6, paddingTop: 4 }}>

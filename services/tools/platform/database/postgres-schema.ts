@@ -567,6 +567,7 @@ export const kitchenMembers = toolsSchema.table("kitchen_members", {
 }, (table) => [primaryKey({ columns: [table.kitchenId, table.personId] }), index("kitchen_members_person_idx").on(table.personId)]);
 
 export const kitchenIngredients = toolsSchema.table("kitchen_ingredients", {
+  product: jsonb("product"),
   id: uuid("id").primaryKey(),
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
@@ -578,6 +579,7 @@ export const kitchenIngredients = toolsSchema.table("kitchen_ingredients", {
   protein: doublePrecision("protein"),
   carbs: doublePrecision("carbs"),
   fat: doublePrecision("fat"),
+  fiber: doublePrecision("fiber"),
   notes: text("notes").notNull().default(""),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 }, (table) => [
@@ -698,6 +700,7 @@ export const kitchenCatalogProducts = toolsSchema.table("kitchen_catalog_product
   protein: doublePrecision("protein"),
   carbs: doublePrecision("carbs"),
   fat: doublePrecision("fat"),
+  fiber: doublePrecision("fiber"),
   /** Name and brand in lower case, for search. */
   search: text("search").notNull(),
   /** The same for one product in every source, so search shows it once. */

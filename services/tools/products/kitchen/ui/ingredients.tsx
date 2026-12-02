@@ -12,7 +12,7 @@ import { type KitchenLanguage, useLanguage, useText } from "./language.js";
 
 export type IngredientsData = Frame & { ingredients: readonly Ingredient[]; recipes: readonly RecipeChoice[] };
 
-const NUTRIENTS = [["kcal", "kcal"], ["protein", "g"], ["carbs", "g"], ["fat", "g"]] as const;
+const NUTRIENTS = [["kcal", "kcal"], ["protein", "g"], ["carbs", "g"], ["fat", "g"], ["fiber", "g"]] as const;
 
 const en = {
   nameIngredient: "Give the ingredient a name.",
@@ -31,6 +31,7 @@ const en = {
   protein: "Protein",
   carbs: "Carbs",
   fat: "Fat",
+  fiber: "Fiber",
   calories: "Calories",
   perOne: (unit: string) => `per ${unit}`,
   per100: (unit: string) => `per 100 ${unit}`,
@@ -102,6 +103,7 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     protein: "Eiweiß",
     carbs: "Kohlenhydrate",
     fat: "Fett",
+    fiber: "Ballaststoffe",
     calories: "Kalorien",
     perOne: (unit: string) => `pro ${unit}`,
     per100: (unit: string) => `pro 100 ${unit}`,
@@ -243,7 +245,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
   const [notes, setNotes] = useState(existing?.notes ?? "");
   const field = (value: number | null | undefined) => value == null ? "" : fieldNumber(value, language);
   const shown = (nutrition: Ingredient["nutrition"] | undefined) => ({
-    kcal: field(nutrition?.kcal), protein: field(nutrition?.protein), carbs: field(nutrition?.carbs), fat: field(nutrition?.fat)
+    kcal: field(nutrition?.kcal), protein: field(nutrition?.protein), carbs: field(nutrition?.carbs), fat: field(nutrition?.fat), fiber: field(nutrition?.fiber)
   });
   const [values, setValues] = useState<Record<(typeof NUTRIENTS)[number][0], string>>(shown(existing?.nutrition));
   const [size, setSize] = useState("");
@@ -252,7 +254,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
   /** The recipes that get this ingredient on save, in the order they were picked, each with the amount as typed. */
   const [uses, setUses] = useState<ReadonlyMap<string, string>>(new Map());
   const number = (value: string) => value.trim() === "" ? null : Number(value.replace(",", "."));
-  const nutrientLabel = { kcal: text.calories, protein: text.protein, carbs: text.carbs, fat: text.fat };
+  const nutrientLabel = { kcal: text.calories, protein: text.protein, carbs: text.carbs, fat: text.fat, fiber: text.fiber };
   const per = isCountedUnit(unit) ? text.perOne(unitName(unit, language, 1)) : text.per100(unit);
   const changingUnit = existing !== undefined && unit !== existing.unit;
   const larger = existing && isCountedUnit(existing.unit) ? existing.unit : unit;
@@ -292,7 +294,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
     const title = (existing ? text.saved(name.trim()) : text.added(name.trim())) + (addToRecipes.length ? text.inRecipesToo(addToRecipes.length) : "");
     const done = await run({
       type: "ingredient.save", id: existing?.id, name, unit, section, otherGroups, notes, oldPerNew: changingUnit ? oldPerNew(size) : undefined,
-      kcal: number(values.kcal), protein: number(values.protein), carbs: number(values.carbs), fat: number(values.fat), addToRecipes
+      kcal: number(values.kcal), protein: number(values.protein), carbs: number(values.carbs), fat: number(values.fat), fiber: number(values.fiber), addToRecipes
     }, { title });
     if (done) onClose();
   }

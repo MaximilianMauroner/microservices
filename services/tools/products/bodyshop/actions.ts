@@ -11,7 +11,7 @@ const share = z.number().min(0).max(5).nullable();
 const text = (max: number) => z.string().max(max);
 const nutrients = z.object({ kcal: z.number().min(0), protein: z.number().min(0).nullable(), carbs: z.number().min(0).nullable(), fat: z.number().min(0).nullable(), fiber: z.number().min(0).nullable() }).partial();
 const item = z.object({
-  food: text(200).min(1), meal: z.enum(MEALS), amount: z.number().positive().nullable().optional(), unit: text(40).nullable().optional(),
+  foodKey: text(100).optional(), food: text(200).min(1), meal: z.enum(MEALS), amount: z.number().positive().nullable().optional(), unit: text(40).nullable().optional(),
   nutrients: nutrients.nullable().optional(), range: share.optional(), fiberRange: share.optional(), source: z.enum(["Estimated", "Label"]).nullable().optional(), notes: text(2000).nullable().optional()
 });
 
@@ -37,7 +37,7 @@ export const bodyshopAction = z.discriminatedUnion("type", [
     recovery: z.number().int().min(1).max(5).nullable().optional(), sleep: z.number().min(0).max(24).nullable().optional(), notes: text(4000).optional()
   }),
   z.object({
-    type: z.literal("food.save"), id: id.optional(), name: text(200).min(1), brand: text(200).optional(), amount: z.number().positive().optional(), unit: text(40).optional(),
+    type: z.literal("food.save"), kitchenFoodKey: text(100).optional(), id: id.optional(), name: text(200).min(1), brand: text(200).optional(), amount: z.number().positive().optional(), unit: text(40).optional(),
     nutrients: nutrients.optional(), range: share.optional(), fiberRange: share.optional(), container: text(100).optional(),
     fullSize: z.object({ amount: z.number().positive(), unit: text(40) }).nullable().optional(), source: text(200).optional(), notes: text(4000).optional()
   }),

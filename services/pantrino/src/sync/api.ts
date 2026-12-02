@@ -1,4 +1,4 @@
-import type { BodyshopAction, BodyshopAppSnapshot, HealthCheckIn, HealthFeed, WeightChange } from "@tools-platform/service/bodyshop-contract";
+import type { BodyshopAction, FoodLibraryAction, BodyshopAppSnapshot, HealthCheckIn, HealthFeed, WeightChange } from "@tools-platform/service/bodyshop-contract";
 import type { AppActionResult, CatalogProduct, KitchenSync } from "@tools-platform/service/kitchen-contract";
 import { accessToken, currentSession, Offline, SignedOut, TOOLS_ORIGIN } from "../auth/session";
 import { Platform } from "react-native";
@@ -78,7 +78,7 @@ export const bodyshopApi = {
   async today(day?: string): Promise<BodyshopAppSnapshot> {
     return (await call(`/api/bodyshop/app/today${day ? `?${new URLSearchParams({ day })}` : ""}`, {}, "no-access")).json();
   },
-  async act(action: BodyshopAction, day?: string): Promise<{ result: { id?: string; repeated?: number }; snapshot: BodyshopAppSnapshot }> {
+  async act(action: BodyshopAction | FoodLibraryAction, day?: string): Promise<{ result: { id?: string; repeated?: number }; snapshot: BodyshopAppSnapshot }> {
     const response = await call("/api/bodyshop/app/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, day }) }, "no-access");
     return response.json();
   }

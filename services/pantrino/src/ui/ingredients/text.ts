@@ -17,6 +17,7 @@ const en = {
   protein: "Protein",
   carbs: "Carbs",
   fat: "Fat",
+  fiber: "Fiber",
   calories: "Calories",
   perOne: (unit: string) => `per ${unit}`,
   per100: (unit: string) => `per 100 ${unit}`,
@@ -78,9 +79,6 @@ const en = {
   pickRecipes: "Add to recipes",
   addToRecipes: (count: number) => count === 1 ? "Add to 1 recipe" : count ? `Add to ${count} recipes` : "Add",
   scanBarcode: "Scan barcode",
-  scanFilled: (name: string) => `Filled in from ${name}. Check the values against the package.`,
-  labelFilled: "Filled in from the photo of the nutrition table.",
-  scanOtherUnit: (unit: string) => `This product counts per 100 ${unit}. Change the unit to ${unit} to use its values.`
 };
 type KitText = typeof en;
 export const TEXT: Record<KitchenLanguage, KitText> = {
@@ -102,6 +100,7 @@ export const TEXT: Record<KitchenLanguage, KitText> = {
     protein: "Eiweiß",
     carbs: "Kohlenhydrate",
     fat: "Fett",
+    fiber: "Ballaststoffe",
     calories: "Kalorien",
     perOne: (unit: string) => `pro ${unit}`,
     per100: (unit: string) => `pro 100 ${unit}`,
@@ -163,9 +162,6 @@ export const TEXT: Record<KitchenLanguage, KitText> = {
     pickRecipes: "Zu Rezepten hinzufügen",
     addToRecipes: (count: number) => count === 1 ? "Zu 1 Rezept hinzufügen" : count ? `Zu ${count} Rezepten hinzufügen` : "Hinzufügen",
     scanBarcode: "Barcode scannen",
-    scanFilled: (name: string) => `Von ${name} übernommen. Vergleiche die Werte mit der Packung.`,
-    labelFilled: "Aus dem Foto der Nährwerttabelle übernommen.",
-    scanOtherUnit: (unit: string) => `Dieses Produkt zählt pro 100 ${unit}. Wechsle die Einheit zu ${unit}, um seine Werte zu übernehmen.`
   }
 };
 

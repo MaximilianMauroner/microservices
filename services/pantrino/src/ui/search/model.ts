@@ -1,4 +1,4 @@
-import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
+import type { BodyshopAppSnapshot, Meal } from "@tools-platform/service/bodyshop-contract";
 import type { KitchenSnapshot } from "@tools-platform/service/kitchen-contract";
 import { fromIngredient, fromRecipe, fromSaved, type Loggable } from "../../body/model";
 
@@ -18,7 +18,7 @@ export function searchIndex(kitchen: KitchenSnapshot | null, body: BodyshopAppSn
   const ingredients = new Map((kitchen?.ingredients ?? []).map((one) => [one.id, one]));
   return [
     ...(kitchen?.recipes ?? []).map((recipe): SearchHit => ({ key: `recipe:${recipe.id}`, product: "kitchen", kind: "recipe", id: recipe.id, label: recipe.name, brand: "", loggable: fromRecipe(recipe, ingredients) })),
-    ...(kitchen?.ingredients ?? []).map((one): SearchHit => ({ key: `ingredient:${one.id}`, product: "kitchen", kind: "ingredient", id: one.id, label: one.name, brand: "", loggable: fromIngredient(one) })),
+    ...(kitchen?.ingredients ?? []).map((one): SearchHit => ({ key: `ingredient:${one.id}`, product: "kitchen", kind: "ingredient", id: one.id, label: one.name, brand: one.product?.brand ?? "", loggable: fromIngredient(one) })),
     ...(body?.foods ?? []).map((food): SearchHit => ({ key: `food:${food.id}`, product: "bodyshop", kind: "food", id: food.id, label: food.name, brand: food.brand, loggable: fromSaved(food) })),
     ...(body?.templates ?? []).map((meal): SearchHit => ({ key: `meal:${meal.name}`, product: "bodyshop", kind: "meal", id: meal.name, label: meal.name, brand: "" })),
   ];
@@ -42,4 +42,11 @@ export function search(hits: readonly SearchHit[], query: string, limit = 40): S
     .sort((a, b) => b.score - a.score || a.hit.label.localeCompare(b.hit.label))
     .slice(0, limit)
     .map((one) => one.hit);
+}
+
+export function usualFoods(hits: readonly SearchHit[], body: BodyshopAppSnapshot | null, meal: Meal): SearchHit[] {
+  const scores = new Map(body?.mealFrequency?.[meal]?.map(({ key, score }) => [key, score]));
+  return hits.filter((hit) => hit.loggable).map((hit) => ({
+    hit, score: (scores.get(hit.loggable!.foodKey ?? hit.key) ?? 0) + (scores.get(`name:${hit.label.toLowerCase()}`) ?? 0),
+  })).filter((one) => one.score > 0).sort((a, b) => b.score - a.score || a.hit.label.localeCompare(b.hit.label)).slice(0, 12).map(({ hit }) => hit);
 }

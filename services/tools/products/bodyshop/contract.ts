@@ -7,3 +7,4 @@ export type { BodyshopAppSnapshot, BodyshopEnergyEstimate, BodyshopTrendDay, Wee
 export { dailyMeanWeights, type DailyWeight } from "./model/weight.js";
 export type { HealthCheckIn, HealthFeed, NutritionChange, WeightChange } from "./health-contract.js";
 export { coachingTargets } from "./model/targets.js";
+export { templateRecipe, type FoodLibraryAction } from "./food-library.js";

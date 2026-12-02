@@ -1,16 +1,20 @@
-import { type Meal, MEALS } from "@tools-platform/service/bodyshop-contract";
+import { type Meal } from "@tools-platform/service/bodyshop-contract";
 import { fieldNumber, formatNumber, unitName, type IngredientUnit, INGREDIENT_UNITS } from "@tools-platform/service/kitchen-contract";
 import { ScanBarcode } from "lucide-react-native";
 import { type ReactNode, useState } from "react";
 import { View } from "react-native";
 import { bodyStore, useBody } from "../../body/store";
-import { fromScan, type Loggable, logAction, mealAt, scaled } from "../../body/model";
+import { fromRecipe, fromScan, type Loggable, logAction, mealAt, scaled } from "../../body/model";
 import { useKitchen } from "../../state";
 import { Button, Field, type Notice, Press, SearchField, Sheet, T, usePageColor } from "../kit";
 import { type KitchenLanguage, useLanguage, useText } from "../language";
 import { Scanner } from "../scan/scanner";
-import { search, type SearchHit, searchIndex } from "../search/model";
+import { search, type SearchHit, searchIndex, usualFoods } from "../search/model";
 import { useColors } from "../theme";
+import { EstimateFields, LIBRARY, MealPicker, rangeValue, validRange } from "./food-fields";
+import { CatalogProducts } from "../ingredients/catalog-products";
+import { ScanFood } from "./scan-food";
+import { TemplateRecipe } from "./template-recipe";
 import { TEXT } from "./text";
 
 /** How a unit reads to a person. Kitchen units have their own names; Bodyshop units are written as saved. */
@@ -34,48 +38,46 @@ export function LogSheet({ initial, meal: startMeal, day, onClose, notify }: {
   const text = useText(TEXT);
   const origin = useOrigin();
   const [food, setFood] = useState<Loggable | undefined>(initial);
+  const [meal, setMeal] = useState(startMeal ?? mealAt(new Date()));
   const body = useBody();
   const logDay = day ?? body.snapshot?.day ?? body.snapshot?.today;
   return (
     <Sheet open onClose={onClose} title={food?.name || text.logFood} description={food ? origin(food) : undefined}>
       {!logDay ? <T muted>{text.loading}</T>
-        : food ? <Amount key={`${food.origin}:${food.name}`} food={food} meal={startMeal} day={logDay} onBack={initial ? undefined : () => setFood(undefined)} onClose={onClose} notify={notify} />
-        : <Pick day={logDay} onFood={setFood} onClose={onClose} notify={notify} />}
+        : food?.scan ? <ScanFood scan={food.scan} day={logDay} initialMeal={meal} onDone={(message) => { notify({ message }); onClose(); }} />
+        : food ? <Amount key={`${food.origin}:${food.name}`} food={food} meal={meal} day={logDay} onBack={initial ? undefined : () => setFood(undefined)} onClose={onClose} notify={notify} />
+        : <Pick day={logDay} meal={meal} onMeal={setMeal} onFood={setFood} onClose={onClose} notify={notify} />}
     </Sheet>
   );
 }
 
 /** The search over both products. The scanner opens inside the sheet, since iOS shows no second modal beside an open one. */
-function Pick({ day, onFood, onClose, notify }: { day: string; onFood: (food: Loggable) => void; onClose: () => void; notify: (notice: Notice) => void }) {
+function Pick({ day, meal, onMeal, onFood, onClose, notify }: { day: string; meal: Meal; onMeal: (meal: Meal) => void; onFood: (food: Loggable) => void; onClose: () => void; notify: (notice: Notice) => void }) {
   const text = useText(TEXT);
   const kitchen = useKitchen();
   const body = useBody();
   const [query, setQuery] = useState("");
   const [scanning, setScanning] = useState(false);
-  const [time, setTime] = useState("");
-  const [error, setError] = useState<string>();
+  const [template, setTemplate] = useState("");
+  const labels = useText(LIBRARY);
   const index = searchIndex(kitchen?.kitchen ?? null, body.snapshot);
-  const hits = query.trim() ? search(index, query) : index.filter((hit) => hit.kind === "food").slice(0, 12);
-
-  async function logMeal(hit: SearchHit) {
-    if (!validClock(time)) return;
-    const result = await bodyStore.act({ type: "meal.log", day, template: hit.id, time: time || null });
-    if (result.ok) { notify({ message: text.logged(hit.label) }); onClose(); return; }
-    setError(result.reason === "refused" ? result.message : result.reason === "offline" ? text.needsConnection : text.failed);
-  }
+  const hits = query.trim() ? search(index, query) : usualFoods(index, body.snapshot, meal);
+  if (template && body.snapshot) return <TemplateRecipe template={template} snapshot={body.snapshot}
+    onDone={() => { notify({ message: labels.copied }); onClose(); }} />;
 
   return (
     <>
       <View style={{ flexDirection: "row", gap: 6 }}>
         <View style={{ flex: 1 }}><SearchField value={query} onValue={setQuery} label={text.search} /></View>
-        <Button tone="outline" icon={ScanBarcode} accessibilityLabel={text.scan} onPress={() => setScanning(true)} />
+        {kitchen && <Button tone="outline" icon={ScanBarcode} accessibilityLabel={text.scan} onPress={() => setScanning(true)} />}
       </View>
-      {hits.some((hit) => !hit.loggable) ? <ConsumptionTime value={time} onChange={setTime} /> : null}
-      {error ? <T accessibilityRole="alert">{error}</T> : null}
+      <MealPicker meal={meal} onMeal={onMeal} />
+      {!query.trim() && hits.length > 0 && <T weight="medium">{labels.usual}</T>}
       <View style={{ gap: 2 }}>
-        {hits.map((hit) => <HitRow key={hit.key} hit={hit} onPress={() => hit.loggable ? onFood(hit.loggable) : void logMeal(hit)} />)}
-        {query.trim() && !hits.length ? <T muted style={{ padding: 16, textAlign: "center" }}>{text.noMatch(query.trim())}</T> : null}
+        {hits.map((hit) => <HitRow key={hit.key} hit={hit} onPress={() => hit.loggable ? onFood(hit.loggable) : setTemplate(hit.id)} />)}
+        {query.trim() && !kitchen && !hits.length ? <T muted style={{ padding: 16, textAlign: "center" }}>{text.noMatch(query.trim())}</T> : null}
       </View>
+      {kitchen && !!query.trim() && <CatalogProducts query={query} empty={!hits.length && <T muted>{text.noMatch(query.trim())}</T>} onPick={(product) => onFood(fromScan({ kind: "product", product }))} />}
       {scanning ? <Scanner onResult={(result) => onFood(fromScan(result))} onClose={() => setScanning(false)} /> : null}
     </>
   );
@@ -103,7 +105,7 @@ export function HitRow({ hit, onPress, action }: { hit: SearchHit; onPress: () =
   );
 }
 
-function Amount({ food, meal: startMeal, day, onBack, onClose, notify }: {
+function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, notify }: {
   food: Loggable; meal?: Meal; day: string; onBack?: () => void; onClose: () => void; notify: (notice: Notice) => void;
 }) {
   const language = useLanguage();
@@ -111,6 +113,20 @@ function Amount({ food, meal: startMeal, day, onBack, onClose, notify }: {
   const colors = useColors();
   const { hue } = usePageColor();
   const origin = useOrigin();
+  const labels = useText(LIBRARY);
+  const snapshot = useBody().snapshot;
+  const defaults = initialFood.foodKey ? snapshot?.foods.find((one) => one.kitchenFoodKey === initialFood.foodKey) : undefined;
+  const [adjusting, setAdjusting] = useState(false);
+  const recipe = initialFood.recipe;
+  const [amounts, setAmounts] = useState(() => recipe?.lines.map((line) => fieldNumber(line.amount, language)) ?? []);
+  const quantities = amounts.map((value) => Number(value.replace(",", ".")));
+  const validLines = !recipe?.lines.length || (amounts.every((value, i) => value.trim() && quantities[i]! >= 0 && quantities[i]! <= 1_000_000) && quantities.some((value) => value > 0));
+  const food = recipe && initialFood.ingredients ? { ...initialFood, nutrients: fromRecipe({ ...recipe,
+    lines: recipe.lines.map((line, i) => ({ ...line, amount: quantities[i]! })).filter((line) => line.amount > 0),
+  }, initialFood.ingredients).nutrients } : initialFood;
+  const defaultRange = defaults?.range ?? food.range;
+  const [range, setRange] = useState(defaultRange == null ? "" : fieldNumber(defaultRange * 100, language));
+  const [notes, setNotes] = useState(defaults?.notes ?? food.notes ?? "");
   const [name, setName] = useState(food.name);
   const [amount, setAmount] = useState(() => fieldNumber(food.usual, language));
   const [meal, setMeal] = useState<Meal>(() => startMeal ?? mealAt(new Date()));
@@ -122,23 +138,21 @@ function Amount({ food, meal: startMeal, day, onBack, onClose, notify }: {
   const value = Number(amount.replace(",", "."));
   const typedKcal = kcal.trim() ? Number(kcal.replace(",", ".")) : undefined;
   const unknownKcal = food.nutrients.kcal === null;
-  const ready = validClock(time) && name.trim().length > 0 && value > 0 && value <= 100_000 && (!unknownKcal || (typedKcal !== undefined && typedKcal >= 0 && typedKcal <= 20_000));
+  const ready = validLines && validRange(range) && validClock(time) && name.trim().length > 0 && value > 0 && value <= 100_000 && (!unknownKcal || (typedKcal !== undefined && typedKcal >= 0 && typedKcal <= 20_000));
   const values = value > 0 ? scaled(food, value) : null;
-  const canSave = !food.savedId && food.nutrients.kcal !== null;
+  const canSave = !food.savedId && initialFood.nutrients.kcal !== null;
 
   async function log() {
     if (!ready || busy) return;
     setBusy(true);
     setError(undefined);
     const act = bodyStore.actionSender();
-    let target = food;
     if (save && canSave) {
-      const saved = await act({ type: "food.save", name: name.trim(), amount: food.per, unit: food.unit, nutrients: { ...food.nutrients, kcal: food.nutrients.kcal! }, source: origin(food) });
-      if (!saved.ok) { setBusy(false); setError(saved.reason === "refused" ? saved.message : saved.reason === "offline" ? text.needsConnection : text.failed); return; }
-      const stored = bodyStore.getState().snapshot?.foods.find((one) => one.name.toLowerCase() === name.trim().toLowerCase());
-      if (stored) target = { ...food, savedId: stored.id };
+      const saved = await act({ type: "food.save", id: defaults?.id, kitchenFoodKey: food.foodKey, name: name.trim(), amount: food.per, unit: food.unit,
+        nutrients: { ...initialFood.nutrients, kcal: initialFood.nutrients.kcal! }, source: origin(food), range: rangeValue(range), notes });
+      if (!saved.ok) { setBusy(false); setError(saved.message ?? (saved.reason === "offline" ? text.needsConnection : text.failed)); return; }
     }
-    const result = await act({ ...logAction(target, { name, amount: value, meal, day, kcal: typedKcal }), time: time || null });
+    const result = await act({ ...logAction(food, { name, amount: value, meal, day, kcal: typedKcal, range: rangeValue(range), notes }), time: time || null });
     setBusy(false);
     if (result.ok) {
       notify({ message: result.repeated ? text.alreadyLogged(name.trim()) : text.logged(name.trim()) });
@@ -162,14 +176,13 @@ function Amount({ food, meal: startMeal, day, onBack, onClose, notify }: {
         </View>
       </View>
       <ConsumptionTime value={time} onChange={setTime} />
-      <View accessibilityRole="radiogroup" accessibilityLabel={text.meal} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {MEALS.map((one) => (
-          <Press key={one} accessibilityRole="radio" accessibilityState={{ checked: meal === one }} onPress={() => setMeal(one)}
-            style={{ minHeight: 48, paddingHorizontal: 14, justifyContent: "center", borderRadius: 22, backgroundColor: meal === one ? hue : colors.muted }}>
-            <T weight="medium" style={{ fontSize: 14, color: meal === one ? "#ffffff" : colors.foreground }}>{text.meals[one]}</T>
-          </Press>
-        ))}
-      </View>
+      <MealPicker meal={meal} onMeal={setMeal} />
+      {recipe && <Button tone="outline" label={labels.edit} onPress={() => setAdjusting(!adjusting)} />}
+      {recipe && adjusting && recipe.lines.map((line, i) => <View key={line.ingredientId} style={{ gap: 4 }}>
+        <T>{line.ingredient} ({unitLabel(line.unit, language)}, {recipe.servings} {unitLabel("portion", language, recipe.servings)})</T>
+        <Field accessibilityLabel={line.ingredient} value={amounts[i]} inputMode="decimal" onChangeText={(next) => setAmounts((old) => old.map((one, j) => i === j ? next : one))} />
+      </View>)}
+      <EstimateFields range={range} notes={notes} onRange={setRange} onNotes={setNotes} />
       {unknownKcal ? <View style={{ gap: 6 }}>
         <T muted style={{ fontSize: 12 }}>{text.kcalUnknown}</T>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -178,12 +191,12 @@ function Amount({ food, meal: startMeal, day, onBack, onClose, notify }: {
         </View>
       </View> : null}
       {values ? <View style={{ flexDirection: "row", gap: 4, padding: 12, borderRadius: 12, backgroundColor: colors.muted }}>
-        {(["kcal", "protein", "carbs", "fat"] as const).map((key) => {
+        {(["kcal", "protein", "carbs", "fat", "fiber"] as const).map((key) => {
           const shown = key === "kcal" && unknownKcal ? typedKcal ?? null : values[key];
           return (
             <View key={key} style={{ flex: 1, alignItems: "center", gap: 2 }}>
               <T muted style={{ fontSize: 12, textAlign: "center" }}>{text.nutrients[key]}</T>
-              <T weight="semibold" style={{ fontSize: 17, color: colors.nutrient[key] }}>{shown === null ? "?" : `${formatNumber(Math.round(shown), language)}${key === "kcal" ? "" : " g"}`}</T>
+              <T weight="semibold" style={{ fontSize: 17, color: key === "fiber" ? colors.foreground : colors.nutrient[key] }}>{shown === null ? "?" : `${formatNumber(Math.round(shown), language)}${key === "kcal" ? "" : " g"}`}</T>
             </View>
           );
         })}

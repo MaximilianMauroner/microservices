@@ -31,7 +31,7 @@ beforeEach(async () => {
 afterAll(async () => { await sql?.end(); });
 
 const product = (code: string, name: string, brand = "Spar", source: CatalogSource = "open-food-facts"): CatalogProduct =>
-  ({ source, code, name, brand, quantity: "400 g", unit: "g", nutrition: { kcal: 100, protein: 5, carbs: 10, fat: 1 } });
+  ({ source, code, name, brand, quantity: "400 g", unit: "g", nutrition: { kcal: 100, protein: 5, carbs: 10, fat: 1, fiber: null } });
 
 /** A source that sends `pages`. A page in `failOn` fails once, like a 503. */
 function source(id: CatalogSource, pages: readonly (readonly CatalogProduct[])[], options: { failOn?: number[]; refreshEveryMs?: number; pauseMs?: number } = {}) {
@@ -58,7 +58,7 @@ describe("source pages", () => {
       count: 3,
       products: [
         { code: "9000295871454", product_name: "Ketchup", product_name_de: "Tomatenketchup", brands: "Felix, Felix Austria", quantity: "1kg", product_quantity_unit: "g",
-          nutriments: { "energy-kcal_100g": 101, proteins_100g: 1.2, carbohydrates_100g: 22, fat_100g: 0.5 } },
+          nutriments: { "energy-kcal_100g": 101, proteins_100g: 1.2, carbohydrates_100g: 22, fat_100g: 0.5, fiber_100g: 2 } },
         { code: "90457494", product_name: "Red Bull", brands: "Red Bull", quantity: "250 ml", product_quantity_unit: "ml",
           nutriments: { "energy-kcal_100g": 46.04, proteins_100g: 0, carbohydrates_100g: "11", fat_100g: null } },
         { code: "4000000000001", product_name: "Mystery", nutriments: {} }
@@ -68,8 +68,8 @@ describe("source pages", () => {
     expect(page).toEqual({
       last: true,
       products: [
-        { source: "open-food-facts", code: "9000295871454", name: "Tomatenketchup", brand: "Felix", quantity: "1kg", unit: "g", nutrition: { kcal: 101, protein: 1.2, carbs: 22, fat: 0.5 } },
-        { source: "open-food-facts", code: "90457494", name: "Red Bull", brand: "Red Bull", quantity: "250 ml", unit: "ml", nutrition: { kcal: 46, protein: 0, carbs: 11, fat: null } }
+        { source: "open-food-facts", code: "9000295871454", name: "Tomatenketchup", brand: "Felix", quantity: "1kg", unit: "g", nutrition: { kcal: 101, protein: 1.2, carbs: 22, fat: 0.5, fiber: 2 } },
+        { source: "open-food-facts", code: "90457494", name: "Red Bull", brand: "Red Bull", quantity: "250 ml", unit: "ml", nutrition: { kcal: 46, protein: 0, carbs: 11, fat: null, fiber: null } }
       ]
     });
     expect(() => parseOpenFoodFactsPage("<html>busy</html>", 4)).toThrow(/unexpected page 4/);
@@ -85,7 +85,7 @@ describe("source pages", () => {
 
     const nutrient = (nutrientId: string, value: number, symbol: string) => ({ nutrientId, value, unit: { symbol } });
     const table = (preparationGrade: string, kcal: number) => ({ preparationGrade, relationValue: 100, unit: { symbol: "g" }, nutrients: [
-      nutrient("ENER-", kcal * 4.2, "kJ"), nutrient("ENER-", kcal, "kcal"), nutrient("FAT", 1.3, "g"), nutrient("FASAT", 0.34, "g"),
+      nutrient("ENER-", kcal * 4.2, "kJ"), nutrient("ENER-", kcal, "kcal"), nutrient("FAT", 1.3, "g"), nutrient("FASAT", 0.34, "g"), nutrient("FIBTG", 3.4, "g"),
       nutrient("CHOAVL", 70, "g"), nutrient("SUGAR-", 0.2, "g"), nutrient("PRO-", 12, "g")
     ] });
     const flour = {
@@ -97,7 +97,7 @@ describe("source pages", () => {
     };
     expect(parseBillaProduct(flour)).toEqual({
       source: "billa", code: "00-15865", name: "Rauch Weizenmehl extra für Kuchen", brand: "Rauch", quantity: "", unit: "g",
-      nutrition: { kcal: 346, protein: 12, carbs: 70, fat: 1.3 }
+      nutrition: { kcal: 346, protein: 12, carbs: 70, fat: 1.3, fiber: 3.4 }
     });
     const onlyKilojoules = { ...flour, additionalInformation: [{ foodInformation: { nutritionInfos: [{ relationValue: 100, unit: { symbol: "ml" }, nutrients: [nutrient("ENER-", 418.4, "kJ")] }] } }] };
     expect(parseBillaProduct(onlyKilojoules)).toMatchObject({ unit: "ml", nutrition: { kcal: 100, protein: null } });
@@ -116,7 +116,7 @@ describe("barcode lookup on Open Food Facts", () => {
   it("reads the product with the scanned code", async () => {
     const off = answer(200, { status: 1, product: { product_name: "Haferdrink", brands: "Oatly", quantity: "1 l", product_quantity_unit: "ml", nutriments: { "energy-kcal_100g": 46, proteins_100g: 1 } } });
     expect(await fetchOpenFoodFactsProduct("7394376616501", off.fetcher)).toEqual({
-      source: "open-food-facts", code: "7394376616501", name: "Haferdrink", brand: "Oatly", quantity: "1 l", unit: "ml", nutrition: { kcal: 46, protein: 1, carbs: null, fat: null }
+      source: "open-food-facts", code: "7394376616501", name: "Haferdrink", brand: "Oatly", quantity: "1 l", unit: "ml", nutrition: { kcal: 46, protein: 1, carbs: null, fat: null, fiber: null }
     });
     expect(off.asked[0]).toMatch(/^https:\/\/world\.openfoodfacts\.org\/api\/v2\/product\/7394376616501\?fields=/);
   });

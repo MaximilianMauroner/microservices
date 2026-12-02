@@ -1,7 +1,7 @@
 import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import type { KitchenSnapshot } from "@tools-platform/service/kitchen-contract";
 import { describe, expect, it } from "vitest";
-import { search, searchIndex } from "./model";
+import { search, searchIndex, usualFoods } from "./model";
 
 const kitchen = {
   kitchen: { id: "home", name: "Home", groups: [], members: [], mcpEnabled: false, hidden: false },
@@ -27,6 +27,12 @@ describe("search across Kitchen and Bodyshop", () => {
     expect(search(searchIndex(kitchen, body), "oatly").map((hit) => hit.label)).toEqual(["Oat drink"]);
     expect(search(searchIndex(kitchen, body), "oat porridge").map((hit) => hit.label)).toEqual(["Porridge with oats"]);
     expect(search(searchIndex(kitchen, body), "  ")).toEqual([]);
+  });
+
+  it("offers only foods the person has logged for the selected meal, including old entries without a food ID", () => {
+    const personal = { ...body, mealFrequency: { Breakfast: [{ key: "name:oat drink", score: 3 }, { key: "ingredient:oats", score: 4 }], Lunch: [{ key: "recipe:porridge", score: 8 }] } };
+    expect(usualFoods(searchIndex(kitchen, personal), personal, "Breakfast").map((hit) => hit.label)).toEqual(["Oats", "Oat drink"]);
+    expect(usualFoods(searchIndex(kitchen, personal), personal, "Snack")).toEqual([]);
   });
 
   it("still searches the other product when one is not on the phone", () => {

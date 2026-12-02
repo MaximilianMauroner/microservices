@@ -37,6 +37,7 @@ export type Reference = Readonly<{
  * A correction keeps the same id; storage keeps every earlier revision.
  */
 export type FoodEntry = Readonly<{
+  foodKey?: string;
   id: string;
   day: string;
   time: string | null;
@@ -54,6 +55,7 @@ export type FoodEntry = Readonly<{
 }>;
 
 export type SavedFood = Readonly<{
+  kitchenFoodKey?: string;
   id: string;
   name: string;
   brand: string;

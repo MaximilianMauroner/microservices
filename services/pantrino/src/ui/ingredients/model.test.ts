@@ -39,10 +39,10 @@ describe("ingredient form", () => {
   });
 
   it("converts back to weight using the reciprocal size and keeps German decimal fields", () => {
-    const can: Ingredient = { ...ingredient, unit: "can", nutrition: { kcal: 50, protein: 3, carbs: null, fat: 0 } };
+    const can: Ingredient = { ...ingredient, unit: "can", nutrition: { kcal: 50, protein: 3, carbs: null, fat: 0, fiber: 5 } };
     const draft = changeSize({ ...ingredientDraft(can, "", "de"), unit: "g" }, can, "250", "de");
     expect(oldPerNew("can", "g", "250")).toBe(0.004);
-    expect(draft.values).toEqual({ kcal: "20", protein: "1,2", carbs: "", fat: "0" });
+    expect(draft.values).toEqual({ kcal: "20", protein: "1,2", carbs: "", fat: "0", fiber: "2" });
     const result = ingredientSave(draft, can, snapshot());
     expect(result.action).toMatchObject({ oldPerNew: 0.004, kcal: 20, protein: 1.2, carbs: null, fat: 0 });
   });

@@ -48,7 +48,7 @@ export function createPostgresKitchenCatalog(databaseUrl: string, options: { rea
   return kitchenCatalog(connectPostgres(databaseUrl, { max: 2, idle_timeout: 120, connection: options.readOnly ? { default_transaction_read_only: true } : undefined }));
 }
 
-type ProductRow = { source: CatalogSource; code: string; name: string; brand: string; quantity: string; unit: "g" | "ml"; kcal: number | null; protein: number | null; carbs: number | null; fat: number | null };
+type ProductRow = { source: CatalogSource; code: string; name: string; brand: string; quantity: string; unit: "g" | "ml"; kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber: number | null };
 
 export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[] = CATALOG_READERS, fetcher: typeof fetch = fetch): KitchenCatalog {
   async function save(source: CatalogSource, products: readonly CatalogProduct[], at: Date) {
@@ -56,12 +56,12 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
     const unique = [...new Map(products.map((product) => [product.code, product])).values()];
     const rows = unique.map((product) => ({
       source, code: product.code, name: product.name, brand: product.brand, quantity: product.quantity, unit: product.unit,
-      kcal: product.nutrition.kcal, protein: product.nutrition.protein, carbs: product.nutrition.carbs, fat: product.nutrition.fat,
+      kcal: product.nutrition.kcal, protein: product.nutrition.protein, carbs: product.nutrition.carbs, fat: product.nutrition.fat, fiber: product.nutrition.fiber ?? null,
       search: `${product.name} ${product.brand}`.toLowerCase(), match_key: matchKey(product), refreshed_at: at
     }));
     await sql`insert into tools.kitchen_catalog_products ${sql(rows)}
       on conflict (source, code) do update set name = excluded.name, brand = excluded.brand, quantity = excluded.quantity, unit = excluded.unit,
-        kcal = excluded.kcal, protein = excluded.protein, carbs = excluded.carbs, fat = excluded.fat, search = excluded.search, match_key = excluded.match_key,
+        kcal = excluded.kcal, protein = excluded.protein, carbs = excluded.carbs, fat = excluded.fat, fiber = excluded.fiber, search = excluded.search, match_key = excluded.match_key,
         refreshed_at = excluded.refreshed_at`;
   }
 
@@ -99,7 +99,7 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
       if (words.join("").length < 2) return [];
       const patterns = words.map((word) => `%${word.replace(/[\\%_]/g, (character) => `\\${character}`)}%`);
       const rows = await sql<ProductRow[]>`
-        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat from (
+        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat, fiber from (
           select distinct on (match_key) * from tools.kitchen_catalog_products
           where search like all(${patterns}::text[])
           order by match_key, source = 'billa' desc
@@ -112,7 +112,7 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
     async lookup(barcode) {
       if (!BARCODE.test(barcode)) return undefined;
       const [row] = await sql<ProductRow[]>`
-        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat from tools.kitchen_catalog_products
+        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat, fiber from tools.kitchen_catalog_products
         where code = ${barcode} order by source = 'billa' desc limit 1`;
       return row ? fromRow(row) : fetchOpenFoodFactsProduct(barcode, fetcher);
     },
@@ -139,8 +139,8 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
   };
 }
 
-function fromRow({ kcal, protein, carbs, fat, ...product }: ProductRow): CatalogProduct {
-  return { ...product, nutrition: { kcal, protein, carbs, fat } };
+function fromRow({ kcal, protein, carbs, fat, fiber, ...product }: ProductRow): CatalogProduct {
+  return { ...product, nutrition: { kcal, protein, carbs, fat, fiber } };
 }
 
 /** EAN-8, UPC-A, EAN-13, and GTIN-14 codes, as a camera reads them from a package. */
@@ -213,7 +213,7 @@ function parseOpenFoodFactsProduct(item: unknown): CatalogProduct | undefined {
     unit: text(product.product_quantity_unit) === "ml" ? "ml" : "g",
     nutrition: {
       kcal: amount(nutriments["energy-kcal_100g"]), protein: amount(nutriments.proteins_100g),
-      carbs: amount(nutriments.carbohydrates_100g), fat: amount(nutriments.fat_100g)
+      carbs: amount(nutriments.carbohydrates_100g), fat: amount(nutriments.fat_100g), fiber: amount(nutriments.fiber_100g)
     }
   });
 }
@@ -276,7 +276,7 @@ export function parseBillaProduct(body: unknown): CatalogProduct | undefined {
     unit: text(object(table.unit)?.symbol) === "ml" ? "ml" : "g",
     nutrition: {
       kcal: value("ENER-", "kcal") ?? (kilojoules === null ? null : Math.round(kilojoules / 4.184)),
-      protein: value("PRO-", "g"), carbs: value("CHOAVL", "g"), fat: value("FAT", "g")
+      protein: value("PRO-", "g"), carbs: value("CHOAVL", "g"), fat: value("FAT", "g"), fiber: value("FIBTG", "g")
     }
   });
 }

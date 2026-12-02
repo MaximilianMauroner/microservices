@@ -37,9 +37,9 @@ describe("logging Kitchen and scanned food in Bodyshop", () => {
   });
 
   it("picks the meal from the hour", () => {
-    expect(mealAt(new Date(2026, 10, 7, 8))).toBe("Breakfast");
-    expect(mealAt(new Date(2026, 10, 7, 12, 30))).toBe("Lunch");
-    expect(mealAt(new Date(2026, 10, 7, 19))).toBe("Dinner");
-    expect(mealAt(new Date(2026, 10, 7, 23))).toBe("Snack");
+    for (const [hour, minute, meal] of [[0, 0, "Breakfast"], [10, 29, "Breakfast"], [10, 30, "Lunch"], [14, 59, "Lunch"],
+      [15, 0, "Snack"], [17, 29, "Snack"], [17, 30, "Dinner"], [23, 59, "Dinner"]] as const) {
+      expect(mealAt(new Date(2026, 10, 7, hour, minute))).toBe(meal);
+    }
   });
 });

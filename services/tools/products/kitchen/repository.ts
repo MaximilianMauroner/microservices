@@ -9,6 +9,8 @@ import {
   type Ingredient,
   type IngredientInput,
   type IngredientUnit,
+  type ScannedIngredient,
+  matchScannedIngredient,
   type Kitchen,
   KitchenError,
   type Leftover,
@@ -21,6 +23,7 @@ import {
   type ShoppingLine,
   type StockItem,
   type StoredExtra,
+  editedFiber,
   ingredientGroups,
   parseIngredientInput,
   parseLines,
@@ -61,7 +64,7 @@ export interface KitchenStore {
    * Runs one change from the app at most once for this person and client action ID. A repeat returns the first outcome.
    * The change and its record commit together. A rejected change leaves no data change.
    */
-  applyOnce(who: Who, clientActionId: string, kitchenId: string, work: (kitchen: KitchenScope) => Promise<unknown>): Promise<AppliedOutcome>;
+  applyOnce(who: Who, clientActionId: string, kitchenId: string, work: (kitchen: KitchenScope, transaction: TransactionSql) => Promise<unknown>): Promise<AppliedOutcome>;
   /** Forgets app changes older than 30 days. The app never resends a change that old. */
   forgetOldAppliedActions(who: Who): Promise<void>;
   readiness(): Promise<void>;
@@ -84,6 +87,7 @@ export interface KitchenScope {
   readonly kitchen: Kitchen;
   /** Sets the order of the ingredient groups. */
   setGroups(groups: readonly string[]): Promise<void>;
+  scanIngredient(scan: ScannedIngredient, createId: string, stock?: number): Promise<Ingredient>;
   ingredients(): Promise<readonly Ingredient[]>;
   /**
    * Creates or changes an ingredient. To change the unit of an ingredient that recipes or stock use, give
@@ -131,7 +135,7 @@ export interface KitchenScope {
   removeExtra(id: string): Promise<void>;
 }
 
-type IngredientRow = { id: string; name: string; unit: IngredientUnit; section: string; other_groups: string[]; kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; notes: string; recipe_count: number };
+type IngredientRow = { id: string; name: string; unit: IngredientUnit; section: string; other_groups: string[]; kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber: number | null; product: Ingredient["product"] | null; notes: string; recipe_count: number };
 type RecipeRow = { id: string; name: string; servings: number; minutes: number | null; instructions: string; updated_at: Date };
 type LineRow = { recipe_id: string; ingredient_id: string; ingredient: string; unit: IngredientUnit; amount: number; note: string };
 type PlanRow = { id: string; day: string; meal: Meal; recipe_id: string; recipe: string; servings: number; custom_servings: number | null; cooked_at: string | null };
@@ -292,7 +296,7 @@ export function kitchenStore(sql: Sql): KitchenStore {
           const [claimed] = await tx`insert into tools.kitchen_applied_actions (subject, client_action_id, outcome, applied_at)
             values (${who.subject}, ${clientActionId}, ${tx.json({ status: "applied" })}, now()) on conflict do nothing returning subject`;
           if (!claimed) return (await stored(tx))!;
-          const result = await work(scope(tx, await openKitchen(who, kitchenId, tx)));
+          const result = await work(scope(tx, await openKitchen(who, kitchenId, tx)), tx);
           const outcome: AppliedOutcome = result && typeof result === "object" && "id" in result ? { status: "applied", id: String(result.id) } : { status: "applied" };
           await tx`update tools.kitchen_applied_actions set outcome = ${tx.json(outcome)} where subject = ${who.subject} and client_action_id = ${clientActionId}`;
           return outcome;
@@ -454,17 +458,30 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
           const current = await ingredient(tx, id);
           if (current.unit !== input.unit) await convertAmounts(tx, current, input.unit, oldPerNew);
           await tx`update tools.kitchen_ingredients set name = ${input.name}, unit = ${input.unit}, section = ${input.section}, other_groups = ${[...input.otherGroups]}::text[],
-            kcal = ${n.kcal}, protein = ${n.protein}, carbs = ${n.carbs}, fat = ${n.fat}, notes = ${input.notes}, updated_at = now() where kitchen_id = ${k} and id = ${id}`;
+            kcal = ${n.kcal}, protein = ${n.protein}, carbs = ${n.carbs}, fat = ${n.fat}, fiber = ${editedFiber(input, current, oldPerNew)},
+            product = ${input.product ? tx.json(input.product) : tx`product`}, notes = ${input.notes}, updated_at = now() where kitchen_id = ${k} and id = ${id}`;
           for (const group of ingredientGroups(input)) await rememberGroup(tx, group);
           await putInRecipes(tx, id, input.name, uses);
           return ingredient(tx, id);
         }
         const created = newId ?? randomUUID();
-        await tx`insert into tools.kitchen_ingredients (id, kitchen_id, name, unit, section, other_groups, kcal, protein, carbs, fat, notes, updated_at)
-          values (${created}, ${k}, ${input.name}, ${input.unit}, ${input.section}, ${[...input.otherGroups]}::text[], ${n.kcal}, ${n.protein}, ${n.carbs}, ${n.fat}, ${input.notes}, now())`;
+        await tx`insert into tools.kitchen_ingredients (id, kitchen_id, name, unit, section, other_groups, kcal, protein, carbs, fat, fiber, product, notes, updated_at)
+          values (${created}, ${k}, ${input.name}, ${input.unit}, ${input.section}, ${[...input.otherGroups]}::text[], ${n.kcal}, ${n.protein}, ${n.carbs}, ${n.fat}, ${n.fiber ?? null}, ${input.product ? tx.json(input.product) : null}, ${input.notes}, now())`;
         for (const group of ingredientGroups(input)) await rememberGroup(tx, group);
         await putInRecipes(tx, created, input.name, uses);
         return ingredient(tx, created);
+      });
+    },
+    async scanIngredient(scan, createId, stock) {
+      return begin(async (tx) => {
+        await tx`select id from tools.kitchens where id = ${k} for update`;
+        const opened = scope(tx, kitchen);
+        const existing = matchScannedIngredient(await opened.ingredients(), scan);
+        const ingredient = await opened.saveIngredient(existing?.id, {
+          section: "", notes: "", ...existing, ...scan, name: existing?.name ?? scan.name,
+        }, { newId: createId });
+        if (stock !== undefined) await opened.addStock(ingredient.id, stock);
+        return ingredient;
       });
     },
     async ingredientNamed(name, unit) {
@@ -658,7 +675,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
 }
 
 function ingredientSelect(db: Db, kitchenId: string) {
-  return db`select i.id, i.name, i.unit, i.section, i.other_groups, i.kcal, i.protein, i.carbs, i.fat, i.notes, count(l.recipe_id)::int recipe_count
+  return db`select i.id, i.name, i.unit, i.section, i.other_groups, i.kcal, i.protein, i.carbs, i.fat, i.fiber, i.product, i.notes, count(l.recipe_id)::int recipe_count
     from tools.kitchen_ingredients i left join tools.kitchen_recipe_lines l on l.kitchen_id = i.kitchen_id and l.ingredient_id = i.id
     where i.kitchen_id = ${kitchenId}`;
 }
@@ -690,7 +707,8 @@ function ingredientFromRow(row: IngredientRow): Ingredient {
     unit: row.unit,
     section: row.section,
     otherGroups: row.other_groups,
-    nutrition: { kcal: row.kcal, protein: row.protein, carbs: row.carbs, fat: row.fat },
+    ...(row.product && { product: row.product }),
+    nutrition: { fiber: row.fiber, kcal: row.kcal, protein: row.protein, carbs: row.carbs, fat: row.fat },
     notes: row.notes,
     recipeCount: row.recipe_count
   };
