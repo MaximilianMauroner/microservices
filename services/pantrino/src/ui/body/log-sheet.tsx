@@ -11,7 +11,7 @@ import { type KitchenLanguage, useLanguage, useText } from "../language";
 import { Scanner } from "../scan/scanner";
 import { search, type SearchHit, searchIndex, usualFoods } from "../search/model";
 import { useColors } from "../theme";
-import { EstimateFields, LIBRARY, MealPicker, rangeValue, validRange } from "./food-fields";
+import { LIBRARY, MealPicker, OptionalEstimate, rangeValue, validRange } from "./food-fields";
 import { CatalogProducts } from "../ingredients/catalog-products";
 import { ScanFood } from "./scan-food";
 import { TemplateRecipe } from "./template-recipe";
@@ -147,7 +147,6 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const [amount, setAmount] = useState(() => fieldNumber(food.usual, language));
   const [meal, setMeal] = useState<Meal>(() => startMeal ?? mealAt(new Date()));
   const [kcal, setKcal] = useState("");
-  const [time, setTime] = useState("");
   const [save, setSave] = useState(false);
   const queuedBatch = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -155,8 +154,9 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const value = Number(amount.replace(",", "."));
   const typedKcal = kcal.trim() ? Number(kcal.replace(",", ".")) : undefined;
   const unknownKcal = !initialFood.batch && food.nutrients.kcal === null;
-  const ready = validLines && validRange(range) && (!initialFood.batch || (item && initialFood.batch.revision === (item.batch?.revision ?? 1) && value / food.per <= item.servings + 1e-9)) && validClock(time) && name.trim().length > 0 && value > 0 && value <= 100_000 && (!unknownKcal || (typedKcal !== undefined && typedKcal >= 0 && typedKcal <= 20_000));
+  const ready = validLines && validRange(range) && (!initialFood.batch || (item && initialFood.batch.revision === (item.batch?.revision ?? 1) && value / food.per <= item.servings + 1e-9)) && name.trim().length > 0 && value > 0 && value <= 100_000 && (!unknownKcal || (typedKcal !== undefined && typedKcal >= 0 && typedKcal <= 20_000));
   const values = value > 0 ? scaled(food, value) : null;
+  const energy = unknownKcal ? typedKcal : values?.kcal;
   const canSave = !initialFood.batch && !food.savedId && initialFood.nutrients.kcal !== null;
 
   async function log() {
@@ -166,7 +166,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
     if (initialFood.batch && kitchen && item) {
       if (queuedBatch.current) return;
       queuedBatch.current = true;
-      kitchen.change({ type: "batch.log", revision: initialFood.batch.revision, id: item.id, day, time: time || null, meal, range: rangeValue(range), notes, amount: value, unit: grams ? "g" : "portion" });
+      kitchen.change({ type: "batch.log", revision: initialFood.batch.revision, id: item.id, day, time: null, meal, range: rangeValue(range), notes, amount: value, unit: grams ? "g" : "portion" });
       notify({ message: batchText.queued });
       onClose();
       return;
@@ -177,7 +177,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
         nutrients: { ...initialFood.nutrients, kcal: initialFood.nutrients.kcal! }, source: origin(food), range: rangeValue(range), notes });
       if (!saved.ok) { setBusy(false); setError(saved.message ?? (saved.reason === "offline" ? text.needsConnection : text.failed)); return; }
     }
-    const result = await act({ ...logAction(food, { name, amount: value, meal, day, kcal: typedKcal, range: rangeValue(range), notes }), time: time || null });
+    const result = await act(logAction(food, { name, amount: value, meal, day, kcal: typedKcal, range: rangeValue(range), notes }));
     setBusy(false);
     if (result.ok) {
       notify({ message: result.repeated ? text.alreadyLogged(name.trim()) : text.logged(name.trim()) });
@@ -195,28 +195,15 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
       </View> : null}
       <View style={{ gap: 6 }}>
         <T weight="medium">{text.amount}</T>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Field accessibilityLabel={text.amount} value={amount} onChangeText={setAmount} inputMode="decimal" style={{ width: 140, fontVariant: ["tabular-nums"] }} />
-          <T muted>{unitLabel(food.unit, language, value)}</T>
-        </View>
-      </View>
-      {gramsPerPortion ? <View style={{ flexDirection: "row", gap: 8 }}>
-        {[false, true].map((useGrams) => <Button key={String(useGrams)} label={useGrams ? batchText.grams : batchText.portions}
-          tone={grams === useGrams ? undefined : "outline"} onPress={() => {
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", gap: 8 }}>
+          <Field accessibilityLabel={text.amount} value={amount} onChangeText={setAmount} inputMode="decimal"
+            style={{ flexGrow: 1, flexBasis: 96, fontSize: 20, fontVariant: ["tabular-nums"] }} />
+          {gramsPerPortion ? <UnitChoice grams={grams} onGrams={(useGrams) => {
             if (grams !== useGrams) setAmount(fieldNumber(Math.round(value * (useGrams ? gramsPerPortion : 1 / gramsPerPortion) * 1000) / 1000, language));
             setGrams(useGrams);
-          }} />)}
-      </View> : null}
-      {initialFood.batch && (!item || initialFood.batch.revision !== (item.batch?.revision ?? 1)) ? <T accessibilityRole="alert">{batchText.changed}</T> : null}
-      {facts?.missing.map((one) => <T key={one.ingredient} muted>{one.ingredient} · {batchText.missing} · {one.nutrients.map((key) => text.nutrients[key]).join(", ")}</T>)}
-      <ConsumptionTime value={time} onChange={setTime} />
-      <MealPicker meal={meal} onMeal={setMeal} />
-      {recipe && <Button tone="outline" label={labels.edit} onPress={() => setAdjusting(!adjusting)} />}
-      {recipe && adjusting && recipe.lines.map((line, i) => <View key={line.ingredientId} style={{ gap: 4 }}>
-        <T>{line.ingredient} ({unitLabel(line.unit, language)}, {recipe.servings} {unitLabel("portion", language, recipe.servings)})</T>
-        <Field accessibilityLabel={line.ingredient} value={amounts[i]} inputMode="decimal" onChangeText={(next) => setAmounts((old) => old.map((one, j) => i === j ? next : one))} />
-      </View>)}
-      <EstimateFields range={range} notes={notes} onRange={setRange} onNotes={setNotes} />
+          }} /> : <T muted style={{ alignSelf: "center", minWidth: 32 }}>{unitLabel(food.unit, language, value)}</T>}
+        </View>
+      </View>
       {unknownKcal ? <View style={{ gap: 6 }}>
         <T muted style={{ fontSize: 12 }}>{text.kcalUnknown}</T>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -224,17 +211,31 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
           <T muted>{text.kcal}</T>
         </View>
       </View> : null}
-      {values ? <View style={{ flexDirection: "row", gap: 4, padding: 12, borderRadius: 12, backgroundColor: colors.muted }}>
-        {(["kcal", "protein", "carbs", "fat", "fiber"] as const).map((key) => {
-          const shown = key === "kcal" && unknownKcal ? typedKcal ?? null : values[key];
-          return (
-            <View key={key} style={{ flex: 1, alignItems: "center", gap: 2 }}>
-              <T muted style={{ fontSize: 12, textAlign: "center" }}>{text.nutrients[key]}</T>
-              <T weight="semibold" style={{ fontSize: 17, color: key === "fiber" ? colors.foreground : colors.nutrient[key] }}>{shown === null ? "?" : `${formatNumber(Math.round(shown), language)}${key === "kcal" ? "" : " g"}`}</T>
+      {values && <View style={{ padding: 14, gap: 10, borderRadius: 12, backgroundColor: colors.muted }}>
+        <T weight="semibold" style={{ fontSize: 28, fontVariant: ["tabular-nums"] }}>
+          {energy == null ? "?" : formatNumber(Math.round(energy), language)} <T muted weight="medium">{text.kcal}</T>
+        </T>
+        <View style={{ height: 1, backgroundColor: colors.border }} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {(["protein", "carbs", "fat", "fiber"] as const).map(key => (
+            <View key={key} style={{ flexGrow: 1, minWidth: 48, gap: 2 }}>
+              <T muted style={{ fontSize: 13 }}>{text.nutrients[key]}</T>
+              <T weight="semibold" style={{ fontSize: 17, fontVariant: ["tabular-nums"] }}>
+                {values[key] === null ? "?" : `${formatNumber(Math.round(values[key]! * 10) / 10, language)} g`}
+              </T>
             </View>
-          );
-        })}
-      </View> : null}
+          ))}
+        </View>
+      </View>}
+      {initialFood.batch && (!item || initialFood.batch.revision !== (item.batch?.revision ?? 1)) ? <T accessibilityRole="alert">{batchText.changed}</T> : null}
+      {facts?.missing.map((one) => <T key={one.ingredient} muted>{one.ingredient} · {batchText.missing} · {one.nutrients.map((key) => text.nutrients[key]).join(", ")}</T>)}
+      <MealPicker meal={meal} onMeal={setMeal} />
+      {recipe && <Button tone="outline" label={labels.edit} onPress={() => setAdjusting(!adjusting)} />}
+      {recipe && adjusting && recipe.lines.map((line, i) => <View key={line.ingredientId} style={{ gap: 4 }}>
+        <T>{line.ingredient} ({unitLabel(line.unit, language)}, {recipe.servings} {unitLabel("portion", language, recipe.servings)})</T>
+        <Field accessibilityLabel={line.ingredient} value={amounts[i]} inputMode="decimal" onChangeText={(next) => setAmounts((old) => old.map((one, j) => i === j ? next : one))} />
+      </View>)}
+      <OptionalEstimate range={range} notes={notes} onRange={setRange} onNotes={setNotes} />
       {canSave ? (
         <Press accessibilityRole="checkbox" accessibilityState={{ checked: save }} onPress={() => setSave(!save)} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 }}>
           <View style={{ width: 22, height: 22, borderRadius: 6, borderWidth: save ? 0 : 1.5, borderColor: colors.controlBorder, backgroundColor: save ? hue : "transparent" }} />
@@ -250,23 +251,23 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   );
 }
 
-
-const CLOCK_TEXT = {
-  en: { label: "Time eaten (optional, Vienna time)", invalid: "Enter a time as HH:MM." },
-  de: { label: "Uhrzeit der Mahlzeit (optional, Wiener Zeit)", invalid: "Gib die Uhrzeit als HH:MM ein." },
-};
-
-function validClock(value: string) {
-  return value === "" || /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-}
-
-function ConsumptionTime({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const text = useText(CLOCK_TEXT);
+/** Portions or grams for a cooked batch, as one control beside the amount it measures. */
+function UnitChoice({ grams, onGrams }: { grams: boolean; onGrams: (grams: boolean) => void }) {
+  const text = useText(TEXT);
+  const batchText = useText(BATCH_TEXT);
+  const colors = useColors();
   return (
-    <View style={{ gap: 6 }}>
-      <T weight="medium">{text.label}</T>
-      <Field accessibilityLabel={text.label} value={value} onChangeText={onChange} placeholder="HH:MM" maxLength={5} />
-      {validClock(value) ? null : <T muted>{text.invalid}</T>}
+    <View accessibilityRole="radiogroup" accessibilityLabel={text.unit} style={{ flexDirection: "row", padding: 3, gap: 3, borderRadius: 15, backgroundColor: colors.muted }}>
+      {[false, true].map((useGrams) => {
+        const selected = grams === useGrams;
+        return (
+          <Press key={String(useGrams)} accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={() => onGrams(useGrams)}
+            style={{ minHeight: 48, minWidth: 64, paddingHorizontal: 14, justifyContent: "center", alignItems: "center", borderRadius: 12, borderWidth: 1,
+              borderColor: selected ? colors.controlBorder : "transparent", backgroundColor: selected ? colors.card : "transparent" }}>
+            <T weight={selected ? "semibold" : "medium"} style={{ fontSize: 15, color: selected ? colors.foreground : colors.mutedForeground }}>{useGrams ? batchText.grams : batchText.portions}</T>
+          </Press>
+        );
+      })}
     </View>
   );
 }

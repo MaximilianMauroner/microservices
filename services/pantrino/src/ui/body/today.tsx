@@ -161,7 +161,7 @@ function EntrySheet({ entry, onClose, notify }: { entry: Entry; onClose: () => v
         {(["kcal", "protein", "carbs", "fat", "fiber"] as const).map((key) => (
           <View key={key} style={{ flex: 1, alignItems: "center", gap: 2 }}>
             <T muted style={{ fontSize: 11, textAlign: "center" }}>{text.nutrients[key]}</T>
-            <T weight="semibold" style={{ color: colors.nutrient[key] }}>{entry.nutrients[key] === null ? "?" : formatNumber(Math.round(entry.nutrients[key]!), language)}</T>
+            <T weight="semibold" style={{ color: colors.nutrient[key] }}>{entry.nutrients[key] === null ? "?" : formatNumber(key === "kcal" ? Math.round(entry.nutrients[key]!) : Math.round(entry.nutrients[key]! * 10) / 10, language)}</T>
           </View>
         ))}
       </View>
