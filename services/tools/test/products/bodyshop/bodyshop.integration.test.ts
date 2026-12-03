@@ -1,3 +1,6 @@
+import { kitchenStore } from "../../../products/kitchen/repository.js";
+import { templateRecipe } from "../../../products/bodyshop/food-library.js";
+import { applyFoodLibraryAction } from "../../../products/bodyshop/food-library-service.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -9,6 +12,8 @@ import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "..
 import { createSealer } from "../../../platform/security/sealed.js";
 import { addDays, type FoodEntry, type WeightReading } from "../../../products/bodyshop/domain.js";
 import { handleBodyshopHealth, importWeightChanges } from "../../../products/bodyshop/health.js";
+import { dailyWeights, food, checkIn as closedDay } from "./model-fixtures.js";
+import type { BodyshopAppSnapshot } from "../../../products/bodyshop/snapshot.js";
 import { entryNutrients } from "../../../products/bodyshop/model/day.js";
 import { registerBodyshopTools } from "../../../products/bodyshop/mcp-tools.js";
 import { handleBodyshopActions, handleBodyshopToday } from "../../../products/bodyshop/app.js";
@@ -58,6 +63,51 @@ describe.skipIf(!store)("Bodyshop store", () => {
     const [only] = await mine.list("entry");
     expect(await admin.get("entry", only!.id)).toBeUndefined();
     await expect(admin.save([{ kind: "entry", remove: only!.id }])).rejects.toThrow("does not exist");
+  });
+
+  it("applies only the reviewed check-in and keeps the accepted targets private and atomic on retry", async () => {
+    const principal: PlatformPrincipal = { role: "member", subject: "coach-owner", email: "member@example.test", products: ["bodyshop"] };
+    const scope = store!.owner(principal.subject);
+    const today = (await dayView(scope)).today;
+    const weekday = new Date(today + "T00:00:00Z").getUTCDay();
+    const goal = { kg: 98, date: addDays(today, 30), weekday };
+    const dateFor = (index: number) => addDays(today, index - 29);
+    const weights = dailyWeights(30).map((w, index) => ({ kind: "weight" as const, record: { ...w, day: dateFor(index), id: randomUUID() } }));
+    const diary = weights.flatMap(({ record }) => [
+      { kind: "entry" as const, record: { ...food(record.day, "Sample", 3000), id: randomUUID() } },
+      { kind: "checkin" as const, record: { ...closedDay(record.day, { reported: "Complete" }), id: randomUUID() } },
+    ]);
+    await scope.save([...weights, ...diary]);
+    const post = (action: unknown) => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", {
+      method: "POST", body: JSON.stringify({ action, day: dateFor(7) }),
+    }), async () => principal, store!);
+    const snapshot = async (response: Response) => {
+      expect(response.status).toBe(200);
+      return (await response.json()).snapshot as BodyshopAppSnapshot;
+    };
+    const before = await snapshot(await post({ type: "coaching.goal", goal }));
+    expect(before.day).toBe(dateFor(7));
+    expect(before.targets.kcal).toBe(2500);
+    const review = before.coaching;
+    if (review?.state !== "proposal") throw new Error("Expected a weekly proposal");
+    const edit = { type: "coaching.accept", proposalId: review.id, kcal: 2100 };
+    expect((await post({ ...edit, kcal: 800 })).status).toBe(400);
+    await updateSettings(scope, { fatTarget: 70 });
+    expect((await post(edit)).status).toBe(409);
+    const refreshed = await snapshot(await post({ type: "coaching.goal", goal }));
+    if (refreshed.coaching?.state !== "proposal") throw new Error("Expected the updated proposal");
+    const accept = { ...edit, proposalId: refreshed.coaching.id };
+    const responses = await Promise.all([post(accept), post(accept)]);
+    for (const response of responses) {
+      const after = await snapshot(response);
+      expect(after.targets).toMatchObject({ kcal: 2100, protein: 150, fiber: 30 });
+      expect(after.targets.carbs / after.targets.fat).toBeCloseTo(300 / 70);
+      expect(after.coaching).toMatchObject({ state: "scheduled", next: addDays(today, 7) });
+    }
+    const rows = await scope.list("setting");
+    const calorieRow = rows.find((row) => row.label === "Daily calorie target")!;
+    expect(await scope.history("setting", calorieRow.id)).toHaveLength(1);
+    expect(await store!.owner("other-person").list("setting")).toEqual([]);
   });
 
   it("stores no food names, amounts, or weights in readable columns", async () => {
@@ -349,8 +399,12 @@ describe.skipIf(!store)("Bodyshop Health Connect", () => {
     expect(await mine.history("weight", imported!.id)).toHaveLength(1);
     await importWeightChanges(mine, [{ type: "upsert", weight: { ...external, modifiedAt: "2026-11-04T10:00:00Z", kg: 72 } }]);
     expect(await mine.get("weight", imported!.id)).toMatchObject({ kg: 72 });
+    const apple = { ...external, provider: "healthkit" as const, kg: 73 };
+    await importWeightChanges(mine, [{ type: "upsert", weight: apple }]);
     const deleted = { type: "delete", externalId: external.externalId } as const;
     await importWeightChanges(mine, [deleted, deleted, { type: "upsert", weight: external }]);
+    expect(await mine.list("weight")).toEqual(expect.arrayContaining([manual, expect.objectContaining({ external: expect.objectContaining({ provider: "healthkit" }) })]));
+    await importWeightChanges(mine, [{ ...deleted, provider: "healthkit" }]);
     expect(await mine.list("weight")).toEqual([manual]);
     expect(await other.list("weight")).toHaveLength(1);
   });
@@ -399,6 +453,56 @@ describe.skipIf(!store)("Health Connect check-in import", () => {
     expect((await send([{ day, steps: 6000, sleep: 8 }])).status).toBe(204);
     expect(await scope.history("checkin", checkIn!.id)).toHaveLength(2);
     expect(await other.list("checkin")).toEqual([]);
+    const wakeDay = "2026-11-26";
+    await send([{ day: wakeDay, sleep: 3, sleepProvider: "healthkit" }]);
+    await send([{ day: wakeDay, sleep: 7.5, sleepProvider: "healthkit" }]);
+    const [night] = await scope.list("checkin", { from: wakeDay, to: wakeDay });
+    expect(night?.sleep).toBe(7.5);
+    await updateDay(scope, { day: wakeDay, sleep: 8 });
+    await send([{ day: wakeDay, sleep: 6, sleepProvider: "healthkit" }]);
+    expect((await scope.list("checkin", { from: wakeDay, to: wakeDay }))[0]?.sleep).toBe(8);
     expect((await send([{ day: "2026-02-31", steps: 5000 }])).status).toBe(400);
+  });
+});
+
+describe.skipIf(!store)("native food library", () => {
+  const who: PlatformPrincipal = { role: "admin", subject: "food-library-person", email: "tester@example.test" };
+  const day = "2026-11-25";
+  it("replays a combined scan once and rolls back a refused diary entry", async () => {
+    const kitchens = kitchenStore(sql!);
+    const kitchen = await kitchens.admin(who).create("Scan " + randomUUID());
+    const opened = await kitchens.open(who, kitchen.id);
+    const action = { type: "scan.log", requestId: randomUUID(), kitchenId: kitchen.id, day, meal: "Lunch", time: null, amount: 25, stock: 180,
+      scan: { name: "Tofu", unit: "g", product: { code: "12345678", brand: "Brand", quantity: "200 g" }, nutrition: { kcal: 160, carbs: 4, protein: 16, fat: 8, fiber: 2 } },
+      range: 0.1, notes: "Private estimate" } as const;
+    await applyFoodLibraryAction(store!, kitchens, who, action);
+    await applyFoodLibraryAction(store!, kitchens, who, action);
+    expect(await opened.stock()).toMatchObject([{ amount: 180 }]);
+    expect(await opened.ingredients()).toMatchObject([{ product: action.scan.product, nutrition: action.scan.nutrition, notes: "" }]);
+    expect(await store!.owner(who.subject).list("entry")).toMatchObject([{ amount: 25, range: 0.1, fiberRange: 0.1, notes: "Private estimate", reference: { nutrients: { kcal: 40, fiber: 0.5 } } }]);
+    await expect(applyFoodLibraryAction(store!, kitchens, who, { ...action, requestId: randomUUID(), scan: { ...action.scan, nutrition: { ...action.scan.nutrition, kcal: null } } })).rejects.toThrow("calories");
+    expect(await opened.stock()).toMatchObject([{ amount: 180 }]);
+    expect(await opened.ingredients()).toMatchObject([{ nutrition: { kcal: 160 } }]);
+  });
+
+  it("copies only confirmed ingredient facts and preserves earlier diary revisions", async () => {
+    const kitchens = kitchenStore(sql!);
+    const kitchen = await kitchens.admin(who).create("Templates " + randomUUID());
+    const opened = await kitchens.open(who, kitchen.id);
+    const body = store!.owner(who.subject);
+    const food = await saveFood(body, { name: "Bread", amount: 50, unit: "g", nutrients: { kcal: 120, fiber: 4 }, range: 0.2, notes: "Personal note" });
+    await body.save([{ kind: "template", record: { id: randomUUID(), template: "Breakfast", aliases: [], order: 1, food: food.name, amount: 75, unit: "g", quantity: "Fixed", meal: "Breakfast", effectiveFrom: day, notes: "Private" } }]);
+    const { entries } = await logMeal(body, { template: "Breakfast", day });
+    const before = await body.history("entry", entries[0]!.id);
+    const lines = templateRecipe([{ part: food.name, unit: "g", amount: 75 }], [food], []);
+    const action = { type: "template.convert", name: "Breakfast", template: "Breakfast", day, lines, kitchenId: kitchen.id, requestId: randomUUID() } as const;
+    await expect(applyFoodLibraryAction(store!, kitchens, who, { ...action, lines: [{ ...lines[0]!, amount: 5 }] })).rejects.toThrow("changed");
+    expect(await body.list("template")).toHaveLength(1);
+    expect(await opened.ingredients()).toEqual([]);
+    await applyFoodLibraryAction(store!, kitchens, who, action);
+    expect(await body.list("template")).toEqual([]);
+    expect(await opened.recipes()).toMatchObject([{ name: "Breakfast", servings: 1, lines: [{ amount: 75, note: "" }] }]);
+    expect(await opened.ingredients()).toMatchObject([{ name: "Bread", nutrition: { kcal: 240, fiber: 8 }, notes: "" }]);
+    expect(await body.history("entry", entries[0]!.id)).toEqual(before);
   });
 });

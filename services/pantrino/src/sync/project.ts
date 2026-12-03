@@ -1,5 +1,5 @@
 import {
-  KitchenError, MEALS, UNSORTED_SECTION, ingredientGroups, kitchenAction, parseDay, parseGroups,
+  editedFiber, matchScannedIngredient, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
   parseIngredientInput, parseLeftoverServings, parseLines, parseMeal, parseRecipeInput,
   parseRecipeUses, parseServings, parseStockAmount, requiredName, scaledLines, weekStart,
   type KitchenSnapshot, type KitchenSync, type RecipeLine, type RecipeLineInput,
@@ -73,10 +73,24 @@ function derived(kitchen: KitchenSnapshot): KitchenSnapshot {
   };
 }
 
+function take(kitchen: KitchenSnapshot, id: string, amount: number, unit: "g" | "portion", revision?: number): KitchenSnapshot {
+  const item = find(kitchen.leftovers, id);
+  const batch = item.batch ?? manualBatch(item.servings);
+  if (revision !== undefined && batch.revision !== revision) throw new KitchenError("This batch changed.");
+  const servings = remainingServings(item.servings, portionServings(batch, amount, unit));
+  return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === id ? { ...one, servings, batch } : one).filter((one) => one.servings > 0) };
+}
+
+function correct(kitchen: KitchenSnapshot, action: Extract<QueuedAction, { type: "batch.correct" | "batch.correctDiary" }>): KitchenSnapshot {
+  const item = find(kitchen.leftovers, action.id);
+  const batch = correctedBatch(item.batch ?? manualBatch(item.servings), action);
+  return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === item.id ? { ...one, batch } : one) };
+}
+
 const reducers = {
   "ingredient.save": (kitchen, action) => {
     const input = parseIngredientInput({ ...action, nutrition: {
-      kcal: action.kcal, protein: action.protein, carbs: action.carbs, fat: action.fat,
+      kcal: action.kcal, protein: action.protein, carbs: action.carbs, fat: action.fat, fiber: action.fiber,
     } });
     const uses = parseRecipeUses(action.addToRecipes ?? []);
     uniqueName(kitchen.ingredients, input.name, action.id);
@@ -101,7 +115,7 @@ const reducers = {
     return {
       ...kitchen,
       kitchen: { ...kitchen.kitchen, groups },
-      ingredients: [...kitchen.ingredients.filter((item) => item.id !== id), { ...input, id, recipeCount: 0 }],
+      ingredients: [...kitchen.ingredients.filter((item) => item.id !== id), { ...current, ...input, nutrition: current ? { ...input.nutrition, fiber: editedFiber(input, current, action.oldPerNew) } : input.nutrition, id, recipeCount: 0 }],
       recipes: kitchen.recipes.map((recipe) => {
         const use = uses.find((item) => item.recipeId === recipe.id);
         const lines = recipe.lines.map(convertLine);
@@ -111,6 +125,13 @@ const reducers = {
       stock: kitchen.stock.map((item) => convert && item.ingredientId === id
         ? { ...item, amount: round(item.amount / action.oldPerNew!) } : item),
     };
+  },
+  "ingredient.scan": (kitchen, action) => {
+    const existing = matchScannedIngredient(kitchen.ingredients, action.scan);
+    const input = parseIngredientInput({ section: "", notes: "", ...existing, ...action.scan, name: existing?.name ?? action.scan.name });
+    const id = existing?.id ?? action.createId;
+    const updated = { ...kitchen, ingredients: [...kitchen.ingredients.filter((one) => one.id !== id), { ...input, id, recipeCount: existing?.recipeCount ?? 0 }] };
+    return action.stock === undefined ? updated : stockAmount(updated, id, parseStockAmount((kitchen.stock.find((one) => one.ingredientId === id)?.amount ?? 0) + action.stock));
   },
   "ingredient.delete": (kitchen, action) => {
     if (find(kitchen.ingredients, action.id).recipeCount) throw new KitchenError("Recipes still use this ingredient.", "conflict");
@@ -167,17 +188,35 @@ const reducers = {
   "plan.cook": (kitchen, action) => {
     const entry = find(kitchen.plan, action.id);
     if (entry.cooked) throw new KitchenError("This meal is already cooked.");
-    const leftover = action.leftover ? {
-      id: action.leftover.createId ?? `local:leftover:${entry.id}`, name: requiredName(entry.recipe, "leftover"),
-      servings: parseLeftoverServings(action.leftover.servings), useBy: parseDay(action.leftover.useBy),
-    } : undefined;
     const amounts = new Map(entry.lines.map((line) => [line.ingredientId, line.amount]));
+    const stockTaken = kitchen.stock.map(({ ingredientId, unit, amount }) => ({ ingredientId, unit, amount: Math.min(amount, amounts.get(ingredientId) ?? 0) }))
+      .filter((one) => one.amount > 0);
+    const leftover = {
+      id: unusedId(kitchen.leftovers, action.leftover?.createId ?? entry.id), name: requiredName(entry.recipe, "leftover"),
+      servings: parseLeftoverServings(action.leftover?.servings ?? entry.servings), useBy: parseDay(action.leftover?.useBy ?? addDays(entry.day, 3)),
+      batch: cookedBatch(entry, kitchen.ingredients, action.cookedGrams ?? null, stockTaken),
+    };
+    if (leftover.servings > entry.servings) throw new KitchenError("Leftovers exceed the cooked servings.");
     return {
       ...kitchen,
       plan: kitchen.plan.map((item) => item.id === entry.id ? { ...item, cooked: true } : item),
       stock: kitchen.stock.map((item) => ({ ...item, amount: Math.max(0, item.amount - (amounts.get(item.ingredientId) ?? 0)) })),
-      leftovers: leftover ? [...kitchen.leftovers, leftover] : kitchen.leftovers,
+      leftovers: [...kitchen.leftovers, leftover],
     };
+  },
+  "plan.uncook": (kitchen, action) => {
+    const item = find(kitchen.leftovers, action.batchId);
+    const batch = item.batch;
+    if (!find(kitchen.plan, action.id).cooked || batch?.planId !== action.id || !batch.stockTaken || batch.revision !== 1 || item.servings !== batch.totalServings) {
+      throw new KitchenError("This batch changed. Cooking cannot be undone.");
+    }
+    let next = kitchen;
+    for (const taken of batch.stockTaken) {
+      if (find(kitchen.ingredients, taken.ingredientId).unit !== taken.unit) throw new KitchenError("A stock ingredient changed.");
+      next = stockAmount(next, taken.ingredientId, taken.amount + (next.stock.find((one) => one.ingredientId === taken.ingredientId)?.amount ?? 0));
+    }
+    return { ...next, leftovers: next.leftovers.filter((one) => one.id !== action.batchId),
+      plan: next.plan.map((entry) => entry.id === action.id ? { ...entry, cooked: false, cookedAt: null } : entry) };
   },
   "stock.set": (kitchen, action) => stockAmount(kitchen, action.ingredientId, parseStockAmount(action.amount)),
   "stock.add": (kitchen, action) => stockAmount(kitchen, action.ingredientId,
@@ -185,12 +224,21 @@ const reducers = {
   "leftover.add": (kitchen, action) => ({
     ...kitchen, leftovers: [...kitchen.leftovers, {
       id: unusedId(kitchen.leftovers, action.createId), name: requiredName(action.name, "leftover"),
-      servings: parseLeftoverServings(action.servings), useBy: parseDay(action.useBy),
+      servings: parseLeftoverServings(action.servings), useBy: parseDay(action.useBy), batch: manualBatch(parseLeftoverServings(action.servings), action.kcal ?? null),
     }],
   }),
   "leftover.eat": (kitchen, action) => {
-    const servings = find(kitchen.leftovers, action.id).servings - parseLeftoverServings(action.servings);
-    return { ...kitchen, leftovers: kitchen.leftovers.map((item) => item.id === action.id ? { ...item, servings } : item).filter((item) => item.servings > 0.001) };
+    const item = find(kitchen.leftovers, action.id);
+    const remaining = item.servings - parseLeftoverServings(action.servings);
+    return take(kitchen, action.id, remaining <= 0.001 ? item.servings : action.servings, "portion");
+  },
+  "batch.log": (kitchen, action) => take(kitchen, action.id, action.amount, action.unit, action.revision),
+  "batch.correct": correct,
+  "batch.correctDiary": correct,
+  "leftover.restore": (kitchen, action) => {
+    const item = action.preview;
+    if (!item || item.id !== action.id || kitchen.leftovers.some((one) => one.id === action.id)) return kitchen;
+    return { ...kitchen, leftovers: [...kitchen.leftovers, item] };
   },
   "leftover.remove": (kitchen, action) => ({ ...kitchen, leftovers: kitchen.leftovers.filter((item) => item.id !== action.id) }),
   "extra.add": (kitchen, action) => ({
@@ -218,6 +266,7 @@ function apply<Type extends QueuedAction["type"]>(kitchen: KitchenSnapshot, acti
 
 const byName = (a: { name: string }, b: { name: string }): number => compareText(a.name.toLowerCase(), b.name.toLowerCase());
 const createdItems = {
+  "ingredient.scan": (kitchen: KitchenSnapshot) => kitchen.ingredients,
   "ingredient.save": (kitchen: KitchenSnapshot) => kitchen.ingredients,
   "recipe.save": (kitchen: KitchenSnapshot) => kitchen.recipes,
   "plan.add": (kitchen: KitchenSnapshot) => kitchen.plan,
@@ -230,7 +279,7 @@ export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[]): K
   for (const item of [...outbox].sort((a, b) => a.seq - b.seq)) {
     const index = kitchens.findIndex((kitchen) => kitchen.kitchen.id === item.kitchenId);
     if (index === -1) continue;
-    const parsed = kitchenAction.safeParse(item.action);
+    const parsed = nativeKitchenAction.safeParse(item.action);
     if (!parsed.success || parsed.data.type === "recipe.copy") continue;
     if ("createId" in parsed.data && parsed.data.createId && !("id" in parsed.data && parsed.data.id)) {
       const items = createdItems[parsed.data.type];
@@ -239,10 +288,12 @@ export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[]): K
     }
     const action = {
       ...parsed.data,
+      ...(item.action.type === "leftover.restore" && { preview: item.action.preview }),
       createId: ("createId" in parsed.data ? parsed.data.createId : undefined) ?? `local:${item.clientActionId}`,
     };
     try {
-      const kitchen = apply(kitchens[index]!, action);
+      const kitchen = apply(kitchens[index]!, action.type === "plan.cook" && !action.leftover
+        ? { ...action, leftover: { useBy: addDays(item.queuedAt.slice(0, 10), 3) } } : action);
       kitchens = kitchens.map((current, position) => position === index ? kitchen : current);
     } catch (error) {
       if (!(error instanceof KitchenError)) throw error;

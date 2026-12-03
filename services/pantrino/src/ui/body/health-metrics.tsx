@@ -24,7 +24,7 @@ export function HealthMetrics({ range }: { range: 7 | 30 }) {
   const [picks, setPicks] = useState<{ [Key in keyof typeof GROUPS]: DeviceMetric }>({ activity: "activeCalories", measurements: "restingHeartRate" });
   const metric = picks[group];
   const focused = useIsFocused();
-  if (Platform.OS !== "android" || !focused) return null;
+  if ((Platform.OS !== "android" && Platform.OS !== "ios") || !focused) return null;
 
   const Icon = group === "activity" ? Activity : HeartPulse;
   return (
@@ -49,7 +49,7 @@ export function HealthMetrics({ range }: { range: 7 | 30 }) {
       </Press>
       <MetricHistory key={`${metric}-${range}`} metric={metric} range={range} group={GROUPS[group]} />
       {choosing ? <Sheet open title={text.choose} onClose={() => setChoosing(false)}>
-        {GROUPS[group].map((key) => <MetricOption key={key} label={text.metric[key]} selected={key === metric} onPress={() => {
+        {GROUPS[group].filter(key => Platform.OS !== "ios" || key !== "elevation").map((key) => <MetricOption key={key} label={text.metric[key]} selected={key === metric} onPress={() => {
           setPicks((one) => ({ ...one, [group]: key }));
           setChoosing(false);
         }} />)}

@@ -121,7 +121,7 @@ it("resumes the same changes stream after a history import is interrupted", asyn
   await vi.waitFor(() => expect(healthSync.snapshot().status).toBe("failed"));
   expect(saved().weight).toEqual({ ...weight, bootstrap: first });
   await healthSync.sync();
-  expect(mocks.weightChanges.mock.calls).toEqual([[undefined], ["before-history"]]);
+  expect(mocks.weightChanges.mock.calls).toEqual([[undefined, weight.since], ["before-history", weight.since]]);
   expect(mocks.importWeight).toHaveBeenCalledWith([deletion], expect.any(AbortSignal));
   expect(saved().weight).toEqual({ ...weight, token: "after-deletion" });
 });

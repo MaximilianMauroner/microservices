@@ -35,7 +35,7 @@ export function WeightPage({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
           style={({ pressed }) => [styles.row, { borderBottomColor: colors.border, backgroundColor: pressed ? colors.muted : "transparent" }]}>
           <View style={{ flex: 1 }}>
             <T>{[dayName(one.day), one.time ?? ""].filter(Boolean).join(", ")}</T>
-            {one.external ? <T muted style={{ fontSize: 13 }}>Health Connect · {one.external.sourceApp}</T> : null}
+            {one.external ? <T muted style={{ fontSize: 13 }}>{one.external.provider === "healthkit" ? "Apple Health" : "Health Connect"} · {one.external.sourceApp}</T> : null}
           </View>
           <T weight="medium" muted={one.source === "Estimated"}>{kg(one.kg, language)} kg</T>
         </Press>

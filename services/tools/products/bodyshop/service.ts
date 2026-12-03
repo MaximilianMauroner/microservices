@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import {
   addDays, BodyshopError, type CheckIn, type DayStatus, type FoodEntry, findTemplate, loggingDay, type Meal, type Nutrients, NUTRIENTS,
@@ -12,6 +13,9 @@ import { foodInsights, uncertainFoods } from "./model/insights.js";
 import { projectWeight } from "./model/projection.js";
 import { weeklyReview } from "./model/review.js";
 import { dailyMeanWeights } from "./model/weight.js";
+import { coachingSetting, dailyTargets, readCoachingPlan, startCoaching, weeklyCheckIn } from "./coaching.js";
+import { coachingTargets } from "./model/targets.js";
+import type { HealthCheckIn } from "./health-contract.js";
 import type { BodyshopAction } from "./actions.js";
 import type { BodyshopChange, BodyshopKind, BodyshopScope } from "./repository.js";
 import { ageOn, PROFILE_LABELS, type Profile, readProfile, readSettings, SETTING_LABELS, SEXES, type SettingKey, type Settings } from "./settings.js";
@@ -20,6 +24,7 @@ import { ageOn, PROFILE_LABELS, type Profile, readProfile, readSettings, SETTING
 const REPEAT_WINDOW_MS = 10 * 60 * 1000;
 
 export type LogItem = Readonly<{
+  foodKey?: string;
   /** A saved food's name or id, or a free name when `nutrients` are given. */
   food: string;
   meal: Meal;
@@ -101,7 +106,7 @@ function entryFrom(item: LogItem, foods: readonly SavedFood[], day: string, time
     const range = item.range ?? null;
     const fiberRange = item.fiberRange ?? null;
     return {
-      ...base, food: item.food.trim(), amount, unit, source: item.source ?? "Estimated", notes: item.notes?.trim() ?? "",
+      ...base, ...(item.foodKey && { foodKey: item.foodKey }), food: item.food.trim(), amount, unit, source: item.source ?? "Estimated", notes: item.notes?.trim() ?? "",
       reference: { food: item.food.trim(), amount, unit, nutrients, range, fiberRange, notes: "" }, range, fiberRange
     };
   }
@@ -111,13 +116,13 @@ function entryFrom(item: LogItem, foods: readonly SavedFood[], day: string, time
   const { amount, note } = amountIn(food, item.amount, item.unit);
   if (!(amount > 0)) throw new BodyshopError(`The amount of ${food.name} must be more than 0.`);
   return {
-    ...base, food: food.name, amount, unit: food.unit, source: "Saved food", notes: [item.notes?.trim(), note].filter(Boolean).join("\n"),
-    reference: snapshot(food), range: item.range ?? food.range, fiberRange: item.fiberRange ?? food.fiberRange
+    ...base, foodKey: food.kitchenFoodKey ?? `food:${food.id}`, food: food.name, amount, unit: food.unit, source: "Saved food", notes: [item.notes?.trim(), note].filter(Boolean).join("\n"),
+    reference: snapshot(food), range: item.range === undefined ? food.range : item.range, fiberRange: item.fiberRange ?? food.fiberRange
   };
 }
 
 function isRepeat(existing: FoodEntry, entry: FoodEntry, now: number) {
-  return existing.day === entry.day && existing.meal === entry.meal && sameName(existing.food, entry.food) && existing.amount === entry.amount
+  return (!existing.foodKey || !entry.foodKey || existing.foodKey === entry.foodKey) && existing.day === entry.day && existing.meal === entry.meal && sameName(existing.food, entry.food) && existing.amount === entry.amount
     && now - Date.parse(existing.createdAt) <= REPEAT_WINDOW_MS;
 }
 
@@ -217,10 +222,10 @@ async function correctLocked(scope: BodyshopScope, id: string, patch: EntryPatch
     const current = Object.fromEntries(Object.entries(entryNutrients(entry)).map(([key, value]) => [key, value === null ? null : value * scale]));
     const nutrients = { ...current, ...defined };
     const replaced = entryFrom({ food: patch.food ?? entry.food, meal: next.meal, amount: patch.amount ?? entry.amount, unit: patch.unit ?? entry.unit, nutrients, range: next.range, fiberRange: next.fiberRange, source: "Estimated" }, [], next.day, next.time, entry.createdAt);
-    next = { ...next, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: entry.source === "Saved food" ? "Estimated" : entry.source };
+    next = { ...next, foodKey: sameName(replaced.food, entry.food) ? entry.foodKey : undefined, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: entry.source === "Saved food" ? "Estimated" : entry.source };
   } else if (patch.food && !sameName(patch.food, entry.food)) {
     const replaced = entryFrom({ food: patch.food, meal: next.meal, amount: patch.amount, unit: patch.unit }, await scope.list("food"), next.day, next.time, entry.createdAt);
-    next = { ...next, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: replaced.source, range: patch.range ?? replaced.range, fiberRange: patch.fiberRange ?? replaced.fiberRange };
+    next = { ...next, batch: undefined, foodKey: replaced.foodKey, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: replaced.source, range: patch.range ?? replaced.range, fiberRange: patch.fiberRange ?? replaced.fiberRange };
   } else if (patch.amount !== undefined || patch.unit !== undefined) {
     const food = entry.reference && entry.source === "Saved food" ? findFood(await scope.list("food"), entry.reference.food) : undefined;
     if (food && patch.unit && !sameName(patch.unit, entry.unit)) next = { ...next, amount: amountIn({ ...food, amount: entry.reference!.amount, unit: entry.reference!.unit }, patch.amount, patch.unit).amount };
@@ -250,7 +255,7 @@ async function saveFoodLocked(scope: BodyshopScope, input: FoodInput): Promise<S
   checkRange(input.range, "The range");
   checkRange(input.fiberRange, "The fiber range");
   const foods = await scope.list("food");
-  const existing = input.id ? foods.find((food) => food.id === input.id) : findFood(foods, name);
+  const existing = input.id ? foods.find((food) => food.id === input.id) : input.kitchenFoodKey ? foods.find((food) => food.kitchenFoodKey === input.kitchenFoodKey) : findFood(foods, name);
   if (input.id && !existing) throw new BodyshopError("This saved food does not exist.", "not_found");
   const clash = foods.find((food) => food.id !== existing?.id && sameName(food.name, name));
   if (clash) throw new BodyshopError(`A saved food named ${clash.name} exists already.`, "conflict");
@@ -281,24 +286,24 @@ export async function logWeight(scope: BodyshopScope, input: { kg: number; day?:
   });
 }
 
-export type DayInput = Partial<Omit<CheckIn, "id" | "day">> & { day?: string };
+export type DayInput = Partial<Omit<CheckIn, "id" | "day" | "sleepProvider">> & { day?: string };
 
 /** Records the check-in of a day: how it went and whether the food log is complete. Fields left out keep their value. */
 export async function updateDay(scope: BodyshopScope, input: DayInput, now = new Date()): Promise<CheckIn> {
   return scope.exclusive((locked) => updateDayLocked(locked, input, now));
 }
 
-export async function fillHealthCheckIns(scope: BodyshopScope, rows: readonly { day: string; steps?: number; sleep?: number }[]) {
+export async function fillHealthCheckIns(scope: BodyshopScope, rows: readonly HealthCheckIn[]) {
   const days = rows.map(({ day, ...values }) => ({ day: parseDay(day), ...values }));
   await scope.exclusive(async (locked) => {
-    for (const { day, steps, sleep } of days) {
+    for (const { day, steps, sleep, sleepProvider } of days) {
       const existing = await locked.list("checkin", { from: day, to: day });
       const patch = {
         day,
         steps: existing.some((entry) => entry.steps != null) ? undefined : steps,
-        sleep: existing.some((entry) => entry.sleep != null) ? undefined : sleep,
+        sleep: existing.some(entry => entry.sleep != null && (!sleepProvider || entry.sleepProvider !== sleepProvider || entry.sleep === sleep)) ? undefined : sleep,
       };
-      if (patch.steps !== undefined || patch.sleep !== undefined) await saveCheckIn(locked, day, patch, existing[0]);
+      if (patch.steps !== undefined || patch.sleep !== undefined) await saveCheckIn(locked, day, patch, existing[0], sleepProvider);
     }
   });
 }
@@ -309,14 +314,14 @@ async function updateDayLocked(scope: BodyshopScope, input: DayInput, now: Date)
   return saveCheckIn(scope, day, input, existing);
 }
 
-async function saveCheckIn(scope: BodyshopScope, day: string, input: DayInput, existing?: CheckIn): Promise<CheckIn> {
+async function saveCheckIn(scope: BodyshopScope, day: string, input: DayInput, existing?: CheckIn, sleepProvider?: HealthCheckIn["sleepProvider"]): Promise<CheckIn> {
   for (const key of ["hunger", "fatigue", "recovery"] as const) {
     const value = input[key];
     if (value !== undefined && value !== null && !(Number.isInteger(value) && value >= 1 && value <= 5)) throw new BodyshopError(`${key} must be a whole number from 1 to 5.`);
   }
   const blank: CheckIn = { id: randomUUID(), day, reported: null, training: "", trainingNotes: "", steps: null, activityNotes: "", hunger: null, fatigue: null, recovery: null, sleep: null, notes: "", basis: "", override: null };
   const defined = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
-  const checkIn: CheckIn = { ...(existing ?? blank), ...defined, id: existing?.id ?? blank.id, day };
+  const checkIn: CheckIn = { ...(existing ?? blank), ...defined, ...(input.sleep !== undefined && { sleepProvider: sleepProvider ?? null }), id: existing?.id ?? blank.id, day };
   await scope.save([{ kind: "checkin", record: checkIn }]);
   return checkIn;
 }
@@ -412,7 +417,7 @@ export async function dayView(scope: BodyshopScope, day?: string, now = new Date
   });
   return {
     day: wanted, today, entries: own, summary,
-    targets: { kcal: settings.calorieTarget, protein: settings.proteinTarget, carbs: settings.carbTarget, fat: settings.fatTarget, fiber: settings.fiberTarget },
+    targets: dailyTargets(settings),
     weights, checkIn: checkIns[0] ?? null
   };
 }
@@ -467,7 +472,7 @@ export async function history(scope: BodyshopScope, now = new Date()) {
   const settings = readSettings(settingRows);
   const today = loggingDay(now, settings.dayStartHour);
   const days = daySummaries(entries, checkIns, allocations);
-  return { entries, checkIns, allocations, weights, settings, profile: readProfile(settingRows), today, days };
+  return { entries, checkIns, allocations, weights, settings, coachingPlan: readCoachingPlan(settingRows), profile: readProfile(settingRows), today, days };
 }
 
 /** How many days the insight and step views look back. */
@@ -510,7 +515,7 @@ export type ImportReceipt = Readonly<{
   importedAt: string;
   sheets: readonly SheetCount[];
   warnings: readonly Note[];
-  records: Readonly<Record<BodyshopKind, number>>;
+  records: Readonly<Record<keyof ReturnType<typeof planImport>["records"], number>>;
   reconciliation: Reconciliation;
 }>;
 
@@ -539,7 +544,7 @@ function prepare(bytes: Uint8Array, fileName: string, now: Date) {
   const reconciliation = { ...full, differences: full.differences.slice(0, MAX_DIFFERENCES), weightDifferences: full.weightDifferences.slice(0, MAX_DIFFERENCES) };
   const receipt: ImportReceipt = {
     digest, fileName: fileName.slice(0, 200), importedAt: now.toISOString(), sheets: plan.sheets, warnings: plan.warnings,
-    records: Object.fromEntries(Object.entries(records).map(([kind, list]) => [kind, list.length])) as Record<BodyshopKind, number>, reconciliation
+    records: Object.fromEntries(Object.entries(records).map(([kind, list]) => [kind, list.length])) as ImportReceipt["records"], reconciliation
   };
   return { plan, receipt };
 }
@@ -587,6 +592,18 @@ export type { DayStatus };
 /** Runs one change. The web page and the app send the same changes, so both get the same rules. */
 export async function applyAction(scope: BodyshopScope, data: BodyshopAction): Promise<{ id?: string; repeated?: number }> {
   switch (data.type) {
+    case "workout.log": {
+      const workout = data.workout;
+      return scope.exclusive(async (locked) => {
+        const previous = await locked.get("workout", workout.id);
+        if (previous) {
+          if (!isDeepStrictEqual(previous, workout)) throw new BodyshopError("This workout was already saved with different sets.", "conflict");
+          return { id: workout.id, repeated: 1 };
+        }
+        await locked.save([{ kind: "workout", record: workout }]);
+        return { id: workout.id };
+      });
+    }
     case "food.log": { const result = await logFood(scope, data); return { id: result.entries[0]?.id, repeated: result.repeated.length }; }
     case "meal.log": { const result = await logMeal(scope, data); return { repeated: result.repeated.length }; }
     case "entry.correct": { const { type: _, id: entryId, ...patch } = data; return { id: (await correctEntry(scope, entryId, patch)).id }; }
@@ -594,6 +611,32 @@ export async function applyAction(scope: BodyshopScope, data: BodyshopAction): P
     case "weight.log": return { id: (await logWeight(scope, data)).id };
     case "day.update": { const { type: _, ...input } = data; return { id: (await updateDay(scope, input)).id }; }
     case "food.save": { const { type: _, ...input } = data; return { id: (await saveFood(scope, input)).id }; }
+    case "coaching.goal": return scope.exclusive(async (locked) => {
+      const rows = await locked.list("setting");
+      const today = loggingDay(new Date(), readSettings(rows).dayStartHour);
+      if (data.goal.date <= today) throw new BodyshopError("Choose a future goal date.");
+      const previous = readCoachingPlan(rows)?.goal;
+      if (previous?.date === data.goal.date && previous.kg === data.goal.kg && previous.weekday === data.goal.weekday) return {};
+      await locked.save([{ kind: "setting", record: coachingSetting(startCoaching(data.goal, today)) }]);
+      return {};
+    });
+    case "coaching.accept": return scope.exclusive(async (locked) => {
+      const historyData = await history(locked);
+      const { coachingPlan, settings, today } = historyData;
+      const accepted = coachingPlan?.accepted;
+      if (accepted?.proposalId === data.proposalId && accepted.kcal === data.kcal) return {};
+      const { summary } = runModel({ ...historyData, asOf: today });
+      const proposal = weeklyCheckIn(coachingPlan, summary, settings);
+      if (!coachingPlan || proposal.state !== "proposal" || proposal.id !== data.proposalId) {
+        throw new BodyshopError("The check-in has changed. Refresh Insights and review it again.", "conflict");
+      }
+      const targets = coachingTargets(proposal.current, data.kcal, proposal.range);
+      if (!targets) throw new BodyshopError("Choose a calorie target within the check-in limits.");
+      await updateSettingsLocked(locked, { calorieTarget: targets.kcal, carbTarget: targets.carbs, fatTarget: targets.fat });
+      const record = coachingSetting({ ...coachingPlan, accepted: { week: proposal.week, proposalId: proposal.id, kcal: targets.kcal } });
+      await locked.save([{ kind: "setting", record }]);
+      return {};
+    });
     case "settings.update": await updateSettings(scope, data.values); return {};
     case "profile.update": await updateProfile(scope, { birthday: data.birthday, sex: data.sex }); return {};
   }

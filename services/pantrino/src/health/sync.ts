@@ -64,11 +64,11 @@ async function sendWeights(run: Run, weights: readonly WeightChange[]) {
 
 async function importWeights(run: Run, state: Weight) {
   current(run, "weight");
-  let page = state.bootstrap ?? await healthAdapter.weightChanges(state.token);
+  let page = state.bootstrap ?? await healthAdapter.weightChanges(state.token, state.since);
   current(run, "weight");
   let scannedHistory = !state.token || Boolean(state.bootstrap) || page.expired;
   if (scannedHistory) {
-    if (page.expired) page = await healthAdapter.weightChanges();
+    if (page.expired) page = await healthAdapter.weightChanges(undefined, state.since);
     if (page.expired || !page.token) throw new Error("A new weight changes token is unavailable.");
     if (!state.bootstrap) {
       // Save the unprocessed page before importing history. If the app stops
@@ -90,7 +90,7 @@ async function importWeights(run: Run, state: Weight) {
     if (!page.more && !scannedHistory) return;
     scannedHistory = false;
     current(run, "weight");
-    page = await healthAdapter.weightChanges(page.token);
+    page = await healthAdapter.weightChanges(page.token, state.since);
   }
 }
 

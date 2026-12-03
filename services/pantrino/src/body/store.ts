@@ -1,4 +1,4 @@
-import type { BodyshopAction, BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
+import type { BodyshopAction, FoodLibraryAction, BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { useSyncExternalStore } from "react";
 import { Offline, SignedOut } from "../auth/session";
 import { healthSync } from "../health/sync";
@@ -14,6 +14,7 @@ export type BodyState = Readonly<{ snapshot: BodyshopAppSnapshot | null; status:
 export type BodyResult = { ok: true; repeated: boolean } | { ok: false; reason: "offline" | "refused" | "failed" | "cancelled"; message?: string };
 
 const CACHE = "bodyshop";
+const DENIED = "no-access";
 let state: BodyState = { snapshot: null, status: "unknown" };
 /** Goes up at each reset. An answer that arrives after a sign-out or an account change is dropped. */
 let epoch = 0;
@@ -24,6 +25,12 @@ function set(next: Partial<BodyState>) {
   state = { ...state, ...next };
   if (next.snapshot) void vault.saveSetting(CACHE, JSON.stringify(next.snapshot));
   listeners.forEach((listener) => listener());
+}
+
+async function denyAccess() {
+  epoch += 1;
+  set({ snapshot: null, status: "no-access" });
+  await vault.saveSetting(CACHE, DENIED);
 }
 
 function failed(error: unknown): BodyStatus {
@@ -44,7 +51,8 @@ export const bodyStore = {
     const mine = epoch;
     const cached = await vault.setting(CACHE);
     if (mine !== epoch) return;
-    if (cached) set({ snapshot: JSON.parse(cached) as BodyshopAppSnapshot });
+    if (cached === DENIED) set({ snapshot: null, status: "no-access" });
+    else if (cached) set({ snapshot: JSON.parse(cached) as BodyshopAppSnapshot });
     await bodyStore.refresh();
   },
 
@@ -52,19 +60,21 @@ export const bodyStore = {
   async refresh(day = state.snapshot?.day) {
     const mine = epoch;
     const version = ++readVersion;
-    set({ status: "loading" });
+    if (state.status !== "no-access") set({ status: "loading" });
     try {
       const snapshot = await bodyshopApi.today(day);
       if (mine === epoch && version === readVersion) set({ snapshot, status: "ready" });
     } catch (error) {
       if (mine !== epoch || version !== readVersion) return;
+      if (error instanceof NoAccess) return denyAccess();
+      if (state.status === "no-access") return;
       if (error instanceof SignedOut) return set({ status: "failed" });
       set({ status: failed(error) });
     }
   },
 
   /** Sends one change and shows the day Tools answers with. Nothing is queued: an offline change says so and stays in its form. */
-  async act(action: BodyshopAction, mine = epoch): Promise<BodyResult> {
+  async act(action: BodyshopAction | FoodLibraryAction, mine = epoch): Promise<BodyResult> {
     if (mine !== epoch) return { ok: false, reason: "cancelled" };
     try {
       const { result, snapshot } = await bodyshopApi.act(action, state.snapshot?.day);
@@ -77,14 +87,14 @@ export const bodyStore = {
       if (mine !== epoch) return { ok: false, reason: "cancelled" };
       if (error instanceof Refused) return { ok: false, reason: "refused", message: error.message };
       const status = failed(error);
-      if (status === "no-access" && mine === epoch) set({ status });
+      if (status === "no-access") await denyAccess();
       return { ok: false, reason: status === "offline" ? "offline" : "failed" };
     }
   },
 
   actionSender() {
     const mine = epoch;
-    return (action: BodyshopAction) => bodyStore.act(action, mine);
+    return (action: BodyshopAction | FoodLibraryAction) => bodyStore.act(action, mine);
   },
 
   reset() {

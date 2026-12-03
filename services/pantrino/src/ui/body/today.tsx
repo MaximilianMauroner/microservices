@@ -1,4 +1,4 @@
-import { addDays, type BodyshopAppSnapshot, dailyMeanWeights, MEALS } from "@tools-platform/service/bodyshop-contract";
+import { addDays, type BodyshopAppSnapshot, dailyMeanWeights, nutrientTotal, MEALS } from "@tools-platform/service/bodyshop-contract";
 import { formatNumber } from "@tools-platform/service/kitchen-contract";
 import { router } from "expo-router";
 import { ChevronRight, Footprints, Moon, Plus, Scale } from "lucide-react-native";
@@ -26,13 +26,13 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
   const [entry, setEntry] = useState<Entry>();
   const [notice, setNotice] = useState<Notice | null>(null);
   const { day, today, targets, entries, checkIn } = snapshot;
-  const eaten = (key: "kcal" | "protein" | "carbs" | "fat" | "fiber") => entries.reduce((sum, one) => sum + (one.nutrients[key] ?? 0), 0);
-  const kcal = Math.round(eaten("kcal"));
+  const energy = nutrientTotal(entries, "kcal");
+  const kcal = energy === null ? null : Math.round(energy);
   const title = day === today ? text.today : day === addDays(today, -1) ? text.yesterday : `${dayParts(day, language).weekdayLong} ${dayParts(day, language).dayMonth}`;
   const go = (step: -1 | 1) => void bodyStore.refresh(addDays(day, step));
 
   return (
-    <Screen fullWidth={wide} title={title} facts={text.ofTarget(kcal, targets.kcal)}
+    <Screen fullWidth={wide} title={title} facts={text.ofTarget(kcal ?? "?", targets.kcal)}
       floating={<Snackbar notice={notice} onUndo={() => undefined} onDone={() => setNotice(null)} />}
       fab={<FloatingButton icon={Plus} label={text.logFood} onPress={() => setLogging(true)} />}
       actions={<>
@@ -47,18 +47,19 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
             return true;
           }}>
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <T weight="semibold" style={{ fontSize: 28, color: kcal > targets.kcal ? colors.destructive : colors.foreground }}>
-                {kcal > targets.kcal ? text.over(kcal - targets.kcal) : text.left(targets.kcal - kcal)}
+              <T weight="semibold" style={{ fontSize: 28, color: kcal !== null && kcal > targets.kcal ? colors.destructive : colors.foreground }}>
+                {kcal === null ? "?" : kcal > targets.kcal ? text.over(kcal - targets.kcal) : text.left(targets.kcal - kcal)}
               </T>
-              <NutrientBar share={kcal / targets.kcal} color={colors.nutrient.kcal} />
+              {kcal !== null ? <NutrientBar share={kcal / targets.kcal} color={colors.nutrient.kcal} /> : null}
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-                {(["protein", "carbs", "fat", "fiber"] as const).map((key) => (
-                  <View key={key} style={{ flexGrow: 1, flexBasis: "40%", gap: 4 }}>
+                {(["protein", "carbs", "fat", "fiber"] as const).map((key) => {
+                  const value = nutrientTotal(entries, key);
+                  return <View key={key} style={{ flexGrow: 1, flexBasis: "40%", gap: 4 }}>
                     <T muted style={{ fontSize: 12 }}>{text.nutrients[key]}</T>
-                    <T weight="medium">{formatNumber(Math.round(eaten(key)), language)} / {targets[key]} g</T>
-                    <NutrientBar share={eaten(key) / targets[key]} color={colors.nutrient[key]} />
-                  </View>
-                ))}
+                    <T weight="medium">{value === null ? "?" : formatNumber(Math.round(value), language)} / {targets[key]} g</T>
+                    {value !== null ? <NutrientBar share={value / targets[key]} color={colors.nutrient[key]} /> : null}
+                  </View>;
+                })}
               </View>
               <T muted style={{ fontSize: 12 }}>{text.swipeDay}</T>
               {entries.some((one) => one.check !== "Ready") ? <T muted style={{ fontSize: 12 }}>{text.checks}</T> : null}
@@ -70,11 +71,12 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
           {entries.length ? <FoodCharts entries={entries} /> : null}
           {entries.length ? MEALS.filter((meal) => entries.some((one) => one.meal === meal)).map((meal) => {
             const rows = entries.filter((one) => one.meal === meal);
+            const mealKcal = nutrientTotal(rows, "kcal");
             return (
               <View key={meal} style={{ gap: 4 }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                   <T weight="semibold" style={{ fontSize: 18 }}>{text.meals[meal]}</T>
-                  <T muted>{formatNumber(Math.round(rows.reduce((sum, one) => sum + (one.nutrients.kcal ?? 0), 0)), language)} {text.kcal}</T>
+                  <T muted>{mealKcal === null ? "?" : formatNumber(Math.round(mealKcal), language)} {text.kcal}</T>
                 </View>
                 {rows.map((one) => (
                   <Press key={one.id} accessibilityRole="button" onPress={() => setEntry(one)}
@@ -159,7 +161,7 @@ function EntrySheet({ entry, onClose, notify }: { entry: Entry; onClose: () => v
         {(["kcal", "protein", "carbs", "fat", "fiber"] as const).map((key) => (
           <View key={key} style={{ flex: 1, alignItems: "center", gap: 2 }}>
             <T muted style={{ fontSize: 11, textAlign: "center" }}>{text.nutrients[key]}</T>
-            <T weight="semibold" style={{ color: colors.nutrient[key] }}>{entry.nutrients[key] === null ? "?" : formatNumber(Math.round(entry.nutrients[key]!), language)}</T>
+            <T weight="semibold" style={{ color: colors.nutrient[key] }}>{entry.nutrients[key] === null ? "?" : formatNumber(key === "kcal" ? Math.round(entry.nutrients[key]!) : Math.round(entry.nutrients[key]! * 10) / 10, language)}</T>
           </View>
         ))}
       </View>

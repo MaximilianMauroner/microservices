@@ -4,18 +4,21 @@ import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { createSealer, type Sealer } from "../../platform/security/sealed.js";
 import { type Allocation, BodyshopError, type CheckIn, type FoodEntry, type SavedFood, type Setting, type TemplateComponent, type WeightReading } from "./domain.js";
 
+import type { Workout } from "./training.js";
+
 /** The record types, by the kind stored in the `kind` column. */
 export type BodyshopKinds = {
   food: SavedFood;
   entry: FoodEntry;
   template: TemplateComponent;
   weight: WeightReading;
+  workout: Workout;
   checkin: CheckIn;
   allocation: Allocation;
   setting: Setting;
 };
 export type BodyshopKind = keyof BodyshopKinds;
-export const BODYSHOP_KINDS = ["food", "entry", "template", "weight", "checkin", "allocation", "setting"] as const satisfies readonly BodyshopKind[];
+export const BODYSHOP_KINDS = ["food", "entry", "template", "weight", "checkin", "allocation", "setting", "workout"] as const satisfies readonly BodyshopKind[];
 
 export type BodyshopChange = { [K in BodyshopKind]: { kind: K; record: BodyshopKinds[K] } | { kind: K; remove: string } }[BodyshopKind];
 
@@ -61,7 +64,7 @@ export interface BodyshopScope {
 }
 
 export interface BodyshopStore {
-  owner(subject: string): BodyshopScope;
+  owner(subject: string, transaction?: TransactionSql): BodyshopScope;
   readiness(): Promise<void>;
   close(): Promise<void>;
 }

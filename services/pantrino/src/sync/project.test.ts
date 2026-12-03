@@ -72,7 +72,7 @@ describe("offline Kitchen projection", () => {
 
     expect(result.plan[0]!.cooked).toBe(true);
     expect(result.stock).toEqual([]);
-    expect(result.leftovers).toEqual([{ id: expect.any(String), name: "Rice bowl", servings: 1.5, useBy: "2026-11-07" }]);
+    expect(result.leftovers).toMatchObject([{ id: expect.any(String), name: "Rice bowl", servings: 1.5, useBy: "2026-11-07" }]);
   });
 
   it("gives a leftover from cooking the phone's ID, so a later offline change reaches the same leftover", () => {
@@ -82,7 +82,7 @@ describe("offline Kitchen projection", () => {
       { type: "leftover.eat", id: soupId, servings: 1 },
     ])));
 
-    expect(result.leftovers).toEqual([{ id: soupId, name: "Rice bowl", servings: 1, useBy: "2026-11-07" }]);
+    expect(result.leftovers).toMatchObject([{ id: soupId, name: "Rice bowl", servings: 1, useBy: "2026-11-07" }]);
   });
 
   it("uses the custom meal amounts when cooking and keeps the stock that remains", () => {
@@ -363,4 +363,17 @@ describe("offline Kitchen projection", () => {
     const oneByOne = outbox.reduce((view, item) => project(view, [item]), empty());
     expect(oneByOne).toEqual(together);
   });
+});
+
+it("freezes the adjusted batch, projects gram logs, and keeps missing nutrients unknown", () => {
+  const snapshot = project(planned(), queue([
+    ingredient({ id: riceId, kcal: 400, protein: null }),
+    { type: "plan.customize", id: planId, lines: [{ ingredientId: riceId, amount: 80, note: "" }] },
+    { type: "plan.cook", id: planId, cookedGrams: 320 },
+    ingredient({ id: riceId, kcal: 900, protein: 10 }),
+    { type: "batch.log", revision: 1, id: planId, amount: 80, unit: "g", day: "2026-11-05", meal: "Lunch", time: null },
+    { type: "batch.log", revision: 1, id: planId, amount: 300, unit: "g", day: "2026-11-05", meal: "Lunch", time: null },
+  ]));
+  expect(home(snapshot).leftovers).toMatchObject([{ id: planId, servings: 1.5, batch: { totalServings: 2, cookedGrams: 320,
+    perServing: { kcal: 160, protein: null }, missing: [{ ingredient: "Rice", nutrients: expect.arrayContaining(["protein"]) }] } }]);
 });

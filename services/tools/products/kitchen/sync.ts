@@ -1,3 +1,5 @@
+import type { BodyshopStore } from "../bodyshop/repository.js";
+import { principalSeesProduct } from "../../platform/access/product-access.js";
 import type { PlatformPrincipal } from "#security";
 import { asAppProduct, type AppTokenResolver } from "../../platform/app-api.js";
 import { addDays, type Ingredient, type Kitchen, type Leftover, type PlanEntry, type Recipe, type StockItem, type StoredExtra, today, weekStart } from "./domain.js";
@@ -51,7 +53,7 @@ export function handleKitchenCatalog(request: Request, resolveAppToken: AppToken
   });
 }
 
-export function handleKitchenActions(request: Request, resolveAppToken: AppTokenResolver, store: KitchenStore): Promise<Response> {
+export function handleKitchenActions(request: Request, resolveAppToken: AppTokenResolver, store: KitchenStore, bodyshop?: BodyshopStore): Promise<Response> {
   return asAppProduct(request, resolveAppToken, "kitchen", async (who) => {
     let body: unknown;
     try {
@@ -62,6 +64,7 @@ export function handleKitchenActions(request: Request, resolveAppToken: AppToken
     }
     const batch = appActionBatch.safeParse(body);
     if (!batch.success) return Response.json({ error: "invalid_request" }, { status: 400, headers: { "Cache-Control": "no-store" } });
-    return Response.json({ results: await applyAppActions(store, who, batch.data) }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ results: await applyAppActions(store, who, batch.data, new Date(),
+      bodyshop && principalSeesProduct(who, "bodyshop") ? (tx) => bodyshop.owner(who.subject, tx) : undefined) }, { headers: { "Cache-Control": "no-store" } });
   });
 }

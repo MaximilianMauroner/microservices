@@ -1,17 +1,18 @@
-import { addDays, formatAmount, type Meal, MEALS, type PlanEntry, type Recipe, weekStart } from "@tools-platform/service/kitchen-contract";
 import * as Crypto from "expo-crypto";
+import { addDays, formatAmount, type Meal, MEALS, type PlanEntry, type Recipe, weekStart } from "@tools-platform/service/kitchen-contract";
+import { BATCH_TEXT } from "../home/batch-text";
 import { router } from "expo-router";
 import { AlarmClock, ChefHat, Pencil, RotateCcw } from "lucide-react-native";
 import { useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { type OpenKitchen, useBodyshop, useKitchen } from "../../state";
-import { Button, dayParts, Pill, PlateRing, Press, SearchField, Sheet, Stepper, T, type Notice, usePageColor } from "../kit";
+import { Button, dayParts, Field, Pill, PlateRing, Press, SearchField, Sheet, Stepper, T, type Notice, usePageColor } from "../kit";
 import { useLanguage, useText } from "../language";
 import { type DraftLine, draftLines, LineEditor, useResolveLines } from "../lines";
 import { useColors } from "../theme";
-import { cookUndo } from "./cook";
+import { useCook } from "./use-cook";
 import { defaultMeal, moveStrip, planStrip, type WeekView } from "./model";
-import { bodyMeal, fromRecipe } from "../../body/model";
+import { bodyMeal, fromBatch, fromRecipe } from "../../body/model";
 import { LogSheet } from "../body/log-sheet";
 import { TEXT as BODY_TEXT } from "../body/text";
 import { TEXT } from "./text";
@@ -119,11 +120,12 @@ export function RecipeMenu({ recipe, data, onClose, notify, onRecipe }: { recipe
 }
 
 /** The short menu a held meal opens. Each action runs at once. A cooked meal can only be removed. */
-export function MealMenu({ entry, data, onClose, notify, onLeftovers }: SheetProps & { entry: PlanEntry; onLeftovers: (name: string) => void }) {
+export function MealMenu({ entry, data, onClose, notify }: SheetProps & { entry: PlanEntry }) {
   const language = useLanguage();
   const text = useText(TEXT);
   const parts = dayParts(entry.day, language);
   const dayName = useDayName();
+  const cook = useCook(data, notify);
   const update = (patch: Partial<Pick<PlanEntry, "day" | "servings">>) =>
     data.change({ type: "plan.update", id: entry.id, day: entry.day, meal: entry.meal, servings: entry.servings, ...patch });
 
@@ -140,7 +142,7 @@ export function MealMenu({ entry, data, onClose, notify, onLeftovers }: SheetPro
         <View style={styles.footer}>
           <Button label={text.remove} tone="destructive" onPress={() => { removeMeal(entry, data, notify, text); onClose(); }} />
           {!entry.cooked ? <Button label={text.nextWeek} tone="outline" icon={AlarmClock} accessibilityLabel={text.snoozeTo(dayName(addDays(entry.day, 7)))} onPress={() => move(addDays(entry.day, 7))} /> : null}
-          {!entry.cooked ? <Button label={text.markCooked} icon={ChefHat} onPress={() => { data.change({ type: "plan.cook", id: entry.id }); notify({ message: text.cookedTaken, undo: cookUndo(data.kitchen, entry), action: { label: text.leftovers, run: () => onLeftovers(entry.recipe) } }); onClose(); }} /> : null}
+          {!entry.cooked ? <Button label={text.markCooked} icon={ChefHat} onPress={() => { cook(entry); onClose(); }} /> : null}
         </View>
       }>
       {entry.cooked ? <T muted>{text.cookedMeal}</T> : <>
@@ -169,7 +171,11 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
   const [servings, setServings] = useState(entry.servings);
   const [day, setDay] = useState(entry.day);
   const [meal, setMeal] = useState(entry.meal);
-  const [leftover, setLeftover] = useState(0);
+  const [weight, setWeight] = useState("");
+  const grams = weight.trim() ? Number(weight.replace(",", ".")) : undefined;
+  const validWeight = grams === undefined || (Number.isFinite(grams) && grams > 0);
+  const batchText = useText(BATCH_TEXT);
+  const markCooked = useCook(data, notify);
   const [editing, setEditing] = useState<{ lines: DraftLine[]; error?: string } | null>(null);
   const [logging, setLogging] = useState(false);
   const bodyText = useText(BODY_TEXT);
@@ -201,11 +207,16 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
   }
 
   function cook() {
-    if (changed || entry.cooked) return;
-    const leftoverId = leftover ? Crypto.randomUUID() : undefined;
-    data.change({ type: "plan.cook", id: entry.id, leftover: leftoverId ? { servings: leftover, useBy: addDays(data.today, 3), createId: leftoverId } : undefined });
-    notify({ message: leftover ? text.cookedLeftover(leftover) : text.cookedTaken, undo: cookUndo(data.kitchen, entry, leftoverId) });
+    if (changed || entry.cooked || !validWeight) return;
+    markCooked(entry, grams);
     onClose();
+  }
+
+  const batch = entry.cooked ? data.kitchen.leftovers.find((one) => one.id === entry.id) : undefined;
+  if (logging) {
+    const food = batch ? fromBatch(data.kitchen.kitchen.id, batch)
+      : fromRecipe({ name: entry.recipe, servings: entry.servings, lines: entry.lines }, new Map(data.kitchen.ingredients.map((one) => [one.id, one])));
+    return <LogSheet initial={food} meal={bodyMeal(entry.meal)} day={entry.day} onClose={() => setLogging(false)} notify={notify} />;
   }
 
   return (
@@ -220,7 +231,7 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
         <View style={styles.footer}>
           <Button label={text.remove} tone="destructive" onPress={remove} />
           {changed && !entry.cooked ? <Button label={text.saveChanges} tone="outline" onPress={save} /> : null}
-          {!entry.cooked ? <Button label={text.markCooked} icon={ChefHat} disabled={changed} onPress={cook} /> : null}
+          {!entry.cooked ? <Button label={text.markCooked} icon={ChefHat} disabled={changed || !validWeight} onPress={cook} /> : null}
         </View>
       )}>
       {edit ? <>
@@ -231,16 +242,16 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
         {!entry.cooked ? <>
           <View style={styles.row}>
             <T weight="medium">{text.servingsLabel}</T>
-            <Stepper label={text.servingsLabel} value={servings} onValue={(value) => { setServings(value); setLeftover((previous) => Math.min(previous, value)); }} />
+            <Stepper label={text.servingsLabel} value={servings} onValue={setServings} />
           </View>
           <View style={{ gap: 8 }}>
             <T weight="medium">{text.day}</T>
             <DayStrip days={moveStrip(entry.day)} value={day} onValue={setDay} />
           </View>
           <MealPicker value={meal} onValue={setMeal} />
-          <View style={[styles.leftover, { backgroundColor: colors.muted }]}>
-            <View style={{ flexGrow: 1, flexBasis: 170, gap: 4 }}><T weight="medium">{text.leftoverLabel}</T><T muted style={styles.small}>{text.leftoverNote}</T></View>
-            <Stepper label={text.leftoverAria} value={leftover} onValue={setLeftover} min={0} max={servings} />
+          <View style={{ gap: 6 }}>
+            <T weight="medium">{batchText.weight}</T>
+            <Field accessibilityLabel={batchText.weight} inputMode="decimal" value={weight} onChangeText={setWeight} />
           </View>
         </> : <T muted>{text.cookedMeal}</T>}
         <View accessibilityLabel={text.ingredientsLabel} style={{ gap: 10 }}>
@@ -263,11 +274,9 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
           </> : null}
         </View>
         <View style={styles.footer}>
-          {bodyToday && entry.day <= bodyToday ? <Button label={bodyText.logInBodyshop} tone="outline" onPress={() => setLogging(true)} /> : null}
+          {bodyToday && entry.day <= bodyToday && (!entry.cooked || batch) ? <Button label={bodyText.logInBodyshop} tone="outline" onPress={() => setLogging(true)} /> : null}
           <Button label={text.openRecipe} tone="ghost" onPress={() => { onClose(); router.navigate({ pathname: "/kitchen/[recipeId]", params: { recipeId: entry.recipeId } }); }} />
         </View>
-        {logging ? <LogSheet initial={fromRecipe({ name: entry.recipe, servings: entry.servings, lines: entry.lines }, new Map(data.kitchen.ingredients.map((one) => [one.id, one])))}
-          meal={bodyMeal(entry.meal)} day={entry.day} onClose={() => setLogging(false)} notify={notify} /> : null}
       </View>}
     </Sheet>
   );
@@ -332,6 +341,5 @@ const styles = StyleSheet.create({
   planned: { width: 4, height: 4, borderRadius: 2 },
   meals: { flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 4, borderRadius: 24 },
   mealChoice: { flexGrow: 1, flexBasis: 90, minHeight: 48, borderRadius: 20, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
-  leftover: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, padding: 12, borderRadius: 12 },
   line: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
 });

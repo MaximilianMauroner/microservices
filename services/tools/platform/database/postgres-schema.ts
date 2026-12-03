@@ -567,6 +567,7 @@ export const kitchenMembers = toolsSchema.table("kitchen_members", {
 }, (table) => [primaryKey({ columns: [table.kitchenId, table.personId] }), index("kitchen_members_person_idx").on(table.personId)]);
 
 export const kitchenIngredients = toolsSchema.table("kitchen_ingredients", {
+  product: jsonb("product"),
   id: uuid("id").primaryKey(),
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
@@ -578,6 +579,7 @@ export const kitchenIngredients = toolsSchema.table("kitchen_ingredients", {
   protein: doublePrecision("protein"),
   carbs: doublePrecision("carbs"),
   fat: doublePrecision("fat"),
+  fiber: doublePrecision("fiber"),
   notes: text("notes").notNull().default(""),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 }, (table) => [
@@ -661,13 +663,15 @@ export const kitchenStock = toolsSchema.table("kitchen_stock", {
 ]);
 
 export const kitchenLeftovers = toolsSchema.table("kitchen_leftovers", {
+  batch: jsonb("batch"),
+  undo: jsonb("undo"),
   id: uuid("id").primaryKey(),
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   servings: doublePrecision("servings").notNull(),
   useBy: date("use_by", { mode: "string" }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-}, (table) => [check("kitchen_leftovers_servings_check", sql`${table.servings} > 0`), index("kitchen_leftovers_kitchen_idx").on(table.kitchenId, table.useBy)]);
+}, (table) => [check("kitchen_batch_remaining_check", sql`${table.servings} >= 0`), index("kitchen_leftovers_kitchen_idx").on(table.kitchenId, table.useBy)]);
 
 export const kitchenExtras = toolsSchema.table("kitchen_extras", {
   id: uuid("id").primaryKey(),
@@ -698,6 +702,7 @@ export const kitchenCatalogProducts = toolsSchema.table("kitchen_catalog_product
   protein: doublePrecision("protein"),
   carbs: doublePrecision("carbs"),
   fat: doublePrecision("fat"),
+  fiber: doublePrecision("fiber"),
   /** Name and brand in lower case, for search. */
   search: text("search").notNull(),
   /** The same for one product in every source, so search shows it once. */
@@ -837,7 +842,7 @@ export const bodyshopRecords = toolsSchema.table("bodyshop_records", {
   source: text("source"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 }, (table) => [
-  check("bodyshop_records_kind_check", sql`${table.kind} in ('food', 'entry', 'template', 'weight', 'checkin', 'allocation', 'setting')`),
+  check("bodyshop_records_kind_check", sql`${table.kind} in ('food', 'entry', 'template', 'weight', 'checkin', 'allocation', 'setting', 'workout')`),
   check("bodyshop_records_revision_check", sql`${table.revision} > 0`),
   uniqueIndex("bodyshop_records_revision_idx").on(table.ownerSubject, table.recordId, table.revision),
   uniqueIndex("bodyshop_records_one_current_idx").on(table.ownerSubject, table.recordId).where(sql`${table.current}`),

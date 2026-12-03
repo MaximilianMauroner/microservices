@@ -1,7 +1,7 @@
 import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import type { KitchenSnapshot } from "@tools-platform/service/kitchen-contract";
 import { describe, expect, it } from "vitest";
-import { search, searchIndex } from "./model";
+import { search, searchIndex, usualFoods } from "./model";
 
 const kitchen = {
   kitchen: { id: "home", name: "Home", groups: [], members: [], mcpEnabled: false, hidden: false },
@@ -27,6 +27,21 @@ describe("search across Kitchen and Bodyshop", () => {
     expect(search(searchIndex(kitchen, body), "oatly").map((hit) => hit.label)).toEqual(["Oat drink"]);
     expect(search(searchIndex(kitchen, body), "oat porridge").map((hit) => hit.label)).toEqual(["Porridge with oats"]);
     expect(search(searchIndex(kitchen, body), "  ")).toEqual([]);
+  });
+
+  it("offers only foods the person has logged for the selected meal, including old entries without a food ID", () => {
+    const personal = { ...body, mealFrequency: { Breakfast: [{ key: "name:oat drink", score: 3 }, { key: "ingredient:oats", score: 4 }], Lunch: [{ key: "recipe:porridge", score: 8 }] } };
+    expect(usualFoods(searchIndex(kitchen, personal), personal, "Breakfast").map((hit) => hit.label)).toEqual(["Oats", "Oat drink"]);
+    expect(usualFoods(searchIndex(kitchen, personal), personal, "Snack")).toEqual([]);
+  });
+
+  it("offers a linked food once using the current Kitchen facts and keeps its saved fallback", () => {
+    const old = { ...body.foods[0]!, id: "saved-oats", name: "Oats", kitchenFoodKey: "ingredient:oats", nutrients: { ...body.foods[0]!.nutrients, kcal: 300 } };
+    const personal = { ...body, foods: [old, ...body.foods], mealFrequency: { Breakfast: [{ key: "ingredient:oats", score: 4 }] } };
+    const index = searchIndex(kitchen, personal);
+    expect(search(index, "oats").filter((hit) => hit.loggable?.foodKey === old.kitchenFoodKey).map((hit) => hit.loggable?.nutrients.kcal)).toEqual([370]);
+    expect(usualFoods(index, personal, "Breakfast").map((hit) => hit.loggable?.nutrients.kcal)).toEqual([370]);
+    expect(search(searchIndex(null, personal), "oats")[0]?.loggable?.nutrients.kcal).toBe(300);
   });
 
   it("still searches the other product when one is not on the phone", () => {

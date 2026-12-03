@@ -90,6 +90,7 @@ export function registerKitchenTools(server: McpServer, store: KitchenStore, pri
     protein: nutrient("Protein in g"),
     carbs: nutrient("Carbohydrates in g"),
     fat: nutrient("Fat in g"),
+    fiber: nutrient("Fiber in g"),
     notes: z.string().optional()
   }, async ({ kitchen: ref, ingredientId, name, ...fields }) => {
     const scope = await kitchen(ref);
@@ -111,6 +112,7 @@ export function registerKitchenTools(server: McpServer, store: KitchenStore, pri
       protein: keep(fields.protein, nutrition?.protein ?? null),
       carbs: keep(fields.carbs, nutrition?.carbs ?? null),
       fat: keep(fields.fat, nutrition?.fat ?? null),
+      fiber: keep(fields.fiber, nutrition?.fiber ?? null),
       notes: fields.notes ?? existing?.notes ?? "",
       oldPerNew: fields.oldPerNew
     });

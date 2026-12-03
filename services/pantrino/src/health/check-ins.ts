@@ -50,6 +50,6 @@ export async function readHealthCheckIns(
       total += Math.max(0, end - Math.max(start, priorEnd));
       priorEnd = Math.max(priorEnd, end);
     }
-    return total ? [{ day, sleep: Math.min(24, total / 3_600_000) }] : [];
+    return total ? [{ day, ...(adapter.sleepProvider && { sleepProvider: adapter.sleepProvider }), sleep: Math.min(24, total / 3_600_000) }] : [];
   });
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PlatformPrincipal } from "#security";
-import { handleBodyshopActions, handleBodyshopToday } from "../../../products/bodyshop/app.js";
+import { handleBodyshopActions, handleBodyshopToday, mealFrequency } from "../../../products/bodyshop/app.js";
 import { handleBodyshopHealth } from "../../../products/bodyshop/health.js";
 import type { BodyshopStore } from "../../../products/bodyshop/repository.js";
 import type { BodyshopAppSnapshot } from "../../../products/bodyshop/snapshot.js";
@@ -59,9 +59,39 @@ describe("Bodyshop app API access", () => {
     }
   });
 
+  it("weights the last fourteen days within each meal and excludes future logs", () => {
+    const base = { food: "Oats", meal: "Breakfast" as const, id: "entry", time: null, amount: 50, unit: "g", source: "", notes: "",
+      reference: null, range: null, fiberRange: null, createdAt: "", updatedAt: "" };
+    expect(mealFrequency([
+      { ...base, day: "2026-10-31" }, { ...base, day: "2026-10-18" }, { ...base, day: "2026-10-17" },
+      { ...base, day: "2026-10-18", foodKey: "ingredient:tofu", meal: "Lunch" }, { ...base, day: "2026-11-01" },
+    ], "2026-10-31")).toMatchObject({ Breakfast: [{ key: "name:oats", score: 5 }], Lunch: [{ key: "ingredient:tofu", score: 2 }], Dinner: [] });
+  });
+
   it("refuses a change the schema does not know before it opens the store", async () => {
     const post = (body: unknown) => new Request("https://tools.example.test/api/bodyshop/app/actions", { method: "POST", body: JSON.stringify(body) });
     expect((await handleBodyshopActions(post({ action: { type: "food.burn" } }), async () => member, untouched)).status).toBe(400);
     expect((await handleBodyshopActions(post({}), async () => member, untouched)).status).toBe(400);
   });
+});
+
+it("replays a saved workout and rejects a different log with the same id", async () => {
+  const saved = new Map<string, unknown>();
+  const scope = {
+    exclusive: async (run: (scope: unknown) => unknown) => run(scope),
+    get: async (_kind: string, id: string) => saved.get(id),
+    save: async (changes: { record: { id: string } }[]) => { for (const change of changes) saved.set(change.record.id, change.record); },
+    list: async (kind: string) => kind === "workout" ? [...saved.values()] : [],
+  };
+  const store = { owner: () => scope } as unknown as BodyshopStore;
+  const workout = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z", program: null,
+    sets: [{ exercise: "squat", count: 8, kg: 60, rir: null }] };
+  const post = (body: typeof workout) => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", {
+    method: "POST", body: JSON.stringify({ action: { type: "workout.log", workout: body } }),
+  }), async () => member, store);
+  expect((await (await post(workout)).json()).snapshot.workouts).toEqual([workout]);
+  expect((await (await post(workout)).json()).result.repeated).toBe(1);
+  expect((await post({ ...workout, sets: [{ ...workout.sets[0]!, count: 9 }] })).status).toBe(409);
+  expect((await post({ ...workout, sets: [{ ...workout.sets[0]!, exercise: "missing" }] })).status).toBe(400);
+  expect(saved.size).toBe(1);
 });

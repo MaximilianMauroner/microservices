@@ -19,7 +19,7 @@ export function HealthMetricsSettings() {
   const { access } = useBodyshop();
   const text = useText(HEALTH_METRICS_TEXT);
   const kit = useKitText();
-  const available = Platform.OS === "android" && session === "signed-in" && access !== "none";
+  const available = (Platform.OS === "android" || Platform.OS === "ios") && session === "signed-in" && access !== "none";
 
   return (
     <Screen title={text.title} back={{ label: kit.back, onPress: () => router.canGoBack() ? router.back() : router.replace("/settings") }}>
@@ -78,7 +78,7 @@ function Permissions() {
       <T muted>{text.readOnly}</T>
       {view.kind === "available" ? <>
         {(Object.keys(DEVICE_METRIC_GROUPS) as (keyof typeof DEVICE_METRIC_GROUPS)[]).map((group) => {
-          const metrics = DEVICE_METRIC_GROUPS[group];
+          const metrics = DEVICE_METRIC_GROUPS[group].filter(metric => Platform.OS !== "ios" || metric !== "elevation");
           const missing = metrics.filter((metric) => !view.granted.includes(metric));
           return (
             <View key={group} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>

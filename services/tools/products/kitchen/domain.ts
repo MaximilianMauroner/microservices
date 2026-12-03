@@ -28,7 +28,7 @@ export type Meal = (typeof MEALS)[number];
 export const MEAL_LABELS: Record<Meal, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
 
 /** Nutrition per 100 g or 100 ml, or per counted item. A missing value is unknown, not zero. */
-export type Nutrition = Readonly<{ kcal: number | null; protein: number | null; carbs: number | null; fat: number | null }>;
+export type Nutrition = Readonly<{ kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber?: number | null }>;
 
 export const CATALOG_SOURCES = ["open-food-facts", "billa"] as const;
 export type CatalogSource = (typeof CATALOG_SOURCES)[number];
@@ -36,6 +36,9 @@ export const CATALOG_SOURCE_NAMES: Readonly<Record<CatalogSource, string>> = { "
 
 /** A packaged food that a new ingredient can start from. Its nutrition is per 100 g or 100 ml. `code` is unique within its source. */
 export type CatalogProduct = Readonly<{ source: CatalogSource; code: string; name: string; brand: string; quantity: string; unit: "g" | "ml"; nutrition: Nutrition }>;
+
+export type ProductIdentity = Pick<CatalogProduct, "code" | "brand" | "quantity">;
+export type ScannedIngredient = Readonly<{ name: string; unit: "g" | "ml"; nutrition: Nutrition; product?: ProductIdentity }>;
 
 export type KitchenMember = Readonly<{ personId: string; email: string }>;
 /** `groups` is the kitchen's order of ingredient groups, such as the order of a shop or of a food list. */
@@ -49,6 +52,7 @@ export type Ingredient = Readonly<{
   section: string;
   /** More groups the ingredient also belongs to, such as Kohlenhydrate for chickpeas in Proteine. */
   otherGroups: readonly string[];
+  product?: ProductIdentity;
   nutrition: Nutrition;
   notes: string;
   recipeCount: number;
@@ -82,7 +86,66 @@ export type PlanEntry = Readonly<{
 }>;
 
 export type StockItem = Readonly<{ ingredientId: string; ingredient: string; unit: IngredientUnit; section: string; amount: number }>;
-export type Leftover = Readonly<{ id: string; name: string; servings: number; useBy: string }>;
+export const BATCH_NUTRIENTS = ["kcal", "protein", "carbs", "fat", "fiber"] as const;
+export type BatchNutrient = (typeof BATCH_NUTRIENTS)[number];
+export type BatchNutrition = Readonly<Record<BatchNutrient, number | null>>;
+export type StockTaken = Pick<StockItem, "ingredientId" | "unit" | "amount">;
+export type BatchFacts = Readonly<{
+  stockTaken?: readonly StockTaken[];
+  planId?: string;
+  totalServings: number;
+  cookedGrams: number | null;
+  recipeId: string | null;
+  perServing: BatchNutrition;
+  missing: readonly { ingredient: string; nutrients: readonly BatchNutrient[] }[];
+  revision: number;
+}>;
+export type Leftover = Readonly<{ id: string; name: string; servings: number; useBy: string; batch?: BatchFacts }>;
+
+export function manualBatch(servings: number, kcal: number | null = null): BatchFacts {
+  return { totalServings: servings, cookedGrams: null, recipeId: null, revision: 1, missing: [],
+    perServing: { kcal, protein: null, carbs: null, fat: null, fiber: null } };
+}
+
+export function cookedBatch(entry: PlanEntry, ingredients: readonly Ingredient[], cookedGrams: number | null, stockTaken: readonly StockTaken[]): BatchFacts {
+  const byId = new Map(ingredients.map((item) => [item.id, item]));
+  const perServing = { ...manualBatch(entry.servings).perServing };
+  const missing: { ingredient: string; nutrients: BatchNutrient[] }[] = [];
+  for (const line of entry.lines) {
+    const values: (Nutrition & { fiber?: number | null }) | undefined = byId.get(line.ingredientId)?.nutrition;
+    const unknown = BATCH_NUTRIENTS.filter((key) => values?.[key] == null);
+    if (unknown.length) missing.push({ ingredient: line.ingredient, nutrients: unknown });
+    for (const key of BATCH_NUTRIENTS) {
+      const value = values?.[key];
+      if (value != null) perServing[key] = (perServing[key] ?? 0) + value * line.amount / UNITS[line.unit].basis / entry.servings;
+    }
+  }
+  for (const item of missing) for (const key of item.nutrients) perServing[key] = null;
+  return { planId: entry.id, stockTaken, recipeId: entry.recipeId, totalServings: entry.servings, cookedGrams, perServing, missing, revision: 1 };
+}
+
+export function portionServings(batch: BatchFacts, amount: number, unit: "g" | "portion"): number {
+  if (unit === "g" && !batch.cookedGrams) throw new KitchenError("Add the cooked weight before logging grams.");
+  const servings = unit === "g" ? amount / batch.cookedGrams! * batch.totalServings : amount;
+  if (!Number.isFinite(servings) || servings <= 0) throw new KitchenError("Enter a positive portion.");
+  return servings;
+}
+
+export function remainingServings(available: number, taken: number): number {
+  if (available <= 0 || taken > available + 1e-9) throw new KitchenError("There is less than this amount left.", "conflict");
+  const remaining = Math.max(0, Math.round((available - taken) * 1e9) / 1e9);
+  if (remaining >= available) throw new KitchenError("The portion is too small.");
+  return remaining;
+}
+
+export type BatchCorrection = Readonly<{ revision: number; cookedGrams: number | null; perServing: BatchNutrition }>;
+
+export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): BatchFacts {
+  if (batch.revision !== correction.revision) throw new KitchenError("This batch changed. Open it again.", "conflict");
+  const missing = batch.missing.map((item) => ({ ...item, nutrients: item.nutrients.filter((key) => correction.perServing[key] === null) }))
+    .filter((item) => item.nutrients.length);
+  return { ...batch, cookedGrams: correction.cookedGrams, perServing: correction.perServing, missing, revision: batch.revision + 1 };
+}
 /**
  * An item on the shopping list that no meal needs. A one-time item leaves the list when you buy it.
  * An every-week item stays: `bought` says if it is bought for the week the list shows.
@@ -102,7 +165,7 @@ export type ShoppingLine = Readonly<{
   recipes: readonly string[];
 }>;
 
-export type IngredientInput = Readonly<{ name: string; unit: IngredientUnit; section: string; otherGroups?: readonly string[]; nutrition: Nutrition; notes: string }>;
+export type IngredientInput = Readonly<{ name: string; unit: IngredientUnit; section: string; otherGroups?: readonly string[]; product?: ProductIdentity; nutrition: Nutrition; notes: string }>;
 export type RecipeLineInput = Readonly<{ ingredientId: string; amount: number; note: string }>;
 export type RecipeInput = Readonly<{ name: string; servings: number; minutes: number | null; instructions: string; lines: readonly RecipeLineInput[] }>;
 /** A recipe that gets an ingredient, and how much of it the recipe needs in the ingredient's unit. */
@@ -167,6 +230,16 @@ export function ingredientGroups(ingredient: Pick<Ingredient, "section" | "other
   return [ingredient.section, ...ingredient.otherGroups];
 }
 
+export function matchScannedIngredient(ingredients: readonly Ingredient[], scan: ScannedIngredient): Ingredient | undefined {
+  const code = scan.product?.code;
+  const match = (code && ingredients.find((one) => one.product?.code === code))
+    || ingredients.find((one) => one.name.toLowerCase() === scan.name.trim().toLowerCase());
+  if (match && (match.unit !== scan.unit || (match.product && scan.product && match.product.code !== scan.product.code))) {
+    throw new KitchenError("Another ingredient uses this name. Choose a different product name.", "conflict");
+  }
+  return match;
+}
+
 export function parseIngredientInput(input: IngredientInput): IngredientInput & { otherGroups: readonly string[] } {
   const section = input.section.trim().slice(0, 60) || UNSORTED_SECTION;
   const seen = new Set([section.toLowerCase(), UNSORTED_SECTION.toLowerCase()]);
@@ -177,6 +250,7 @@ export function parseIngredientInput(input: IngredientInput): IngredientInput & 
   });
   if (otherGroups.length > 10) throw new KitchenError("An ingredient can be in at most 11 groups.");
   return {
+    ...(input.product && { product: input.product }),
     name: requiredName(input.name, "ingredient"),
     unit: parseUnit(input.unit),
     section,
@@ -185,7 +259,8 @@ export function parseIngredientInput(input: IngredientInput): IngredientInput & 
       kcal: nutritionValue(input.nutrition.kcal, "Calories"),
       protein: nutritionValue(input.nutrition.protein, "Protein"),
       carbs: nutritionValue(input.nutrition.carbs, "Carbohydrates"),
-      fat: nutritionValue(input.nutrition.fat, "Fat")
+      fat: nutritionValue(input.nutrition.fat, "Fat"),
+      ...(input.nutrition.fiber !== undefined && { fiber: nutritionValue(input.nutrition.fiber, "Fiber") })
     },
     notes: input.notes.trim().slice(0, 2_000)
   };
@@ -235,7 +310,7 @@ export function parseStockAmount(value: number): number {
 }
 
 export function parseLeftoverServings(value: number): number {
-  if (!Number.isFinite(value) || value <= 0 || value > 100) throw new KitchenError("Enter more than 0 servings.");
+  if (!Number.isFinite(value) || round(value) <= 0 || value > 100) throw new KitchenError("Enter between 0.001 and 100 servings.");
   return round(value);
 }
 
@@ -309,7 +384,7 @@ export function nutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, 
     }
     return recipe.lines.length ? Math.round(sum / recipe.servings) : null;
   };
-  return { kcal: total("kcal"), protein: total("protein"), carbs: total("carbs"), fat: total("fat") };
+  return { kcal: total("kcal"), protein: total("protein"), carbs: total("carbs"), fat: total("fat"), fiber: total("fiber") };
 }
 
 /**
@@ -319,7 +394,14 @@ export function nutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, 
 export function convertNutrition(nutrition: Nutrition, from: IngredientUnit, to: IngredientUnit, oldPerNew: number): Nutrition {
   const factor = (oldPerNew * UNITS[to].basis) / UNITS[from].basis;
   const convert = (value: number | null) => value === null ? null : round(value * factor);
-  return { kcal: convert(nutrition.kcal), protein: convert(nutrition.protein), carbs: convert(nutrition.carbs), fat: convert(nutrition.fat) };
+  return { kcal: convert(nutrition.kcal), protein: convert(nutrition.protein), carbs: convert(nutrition.carbs), fat: convert(nutrition.fat), ...(nutrition.fiber !== undefined && { fiber: convert(nutrition.fiber) }) };
+}
+
+export function editedFiber(input: IngredientInput, current: Ingredient, oldPerNew?: number): number | null {
+  if (input.nutrition.fiber !== undefined) return input.nutrition.fiber;
+  if (current.unit === input.unit) return current.nutrition.fiber ?? null;
+  if (!oldPerNew) return null;
+  return convertNutrition(current.nutrition, current.unit, input.unit, oldPerNew).fiber ?? null;
 }
 
 /** A number with at most two decimals, and a decimal comma in German. */

@@ -1,4 +1,4 @@
-import { type Allocation, type CheckIn, type DayStatus, type DaySummary, type EntryCheck, type FoodEntry, NUTRIENTS, type Nutrient, type Nutrients } from "../domain.js";
+import { type Allocation, type CheckIn, type DayStatus, type DaySummary, type EntryCheck, type FoodEntry, nutrientTotal, NUTRIENTS, type Nutrient, type Nutrients } from "../domain.js";
 
 const EMPTY: Nutrients = { kcal: null, protein: null, carbs: null, fat: null, fiber: null };
 
@@ -85,14 +85,18 @@ export function daySummaries(entries: readonly FoodEntry[], checkIns: readonly C
     });
     const ready = rows.every((row) => row.check === "Ready");
     const total = (pick: (row: (typeof rows)[number]) => number | null) => factor * sum(rows.map(pick));
+    const nutrient = (key: Nutrient) => {
+      const value = nutrientTotal(rows, key);
+      return value === null ? null : value * factor;
+    };
     const side = (which: "low" | "high") => Object.fromEntries(NUTRIENTS.map((key) => [key, ready ? total((row) => row[which][key]) : null])) as Nutrients;
     const { status, basis } = dayStatus(byDay.get(day) ?? [], checks.get(day));
     return {
       day,
-      kcal: total((row) => row.nutrients.kcal),
-      protein: total((row) => row.nutrients.protein),
-      carbs: total((row) => row.nutrients.carbs),
-      fat: total((row) => row.nutrients.fat),
+      kcal: nutrient("kcal"),
+      protein: nutrient("protein"),
+      carbs: nutrient("carbs"),
+      fat: nutrient("fat"),
       fiber: ready ? total((row) => row.nutrients.fiber) : null,
       low: side("low"),
       high: side("high"),

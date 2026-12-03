@@ -41,6 +41,13 @@ export async function reconcileRuntimeSchema(database: postgres.Sql) {
       await transaction`alter table tools.money_category_rules drop constraint if exists money_category_rules_category_check`;
       await transaction`alter table tools.money_category_rules add constraint money_category_rules_category_check check (category in ('housing', 'groceries', 'dining', 'transport', 'shopping', 'health', 'personal_care', 'travel', 'subscriptions', 'software', 'education', 'entertainment', 'recreation', 'gifts', 'taxes', 'fees', 'cash', 'investments', 'income', 'transfer', 'adjustment', 'other', 'uncategorized'))`;
     }
+    const [kindCheck] = await transaction<{ definition: string }[]>`
+      select pg_get_constraintdef(oid) definition from pg_constraint
+      where conrelid = 'tools.bodyshop_records'::regclass and conname = 'bodyshop_records_kind_check'`;
+    if (!kindCheck?.definition.includes("'workout'")) {
+      await transaction`alter table tools.bodyshop_records drop constraint if exists bodyshop_records_kind_check`;
+      await transaction`alter table tools.bodyshop_records add constraint bodyshop_records_kind_check check (kind in ('food', 'entry', 'template', 'weight', 'checkin', 'allocation', 'setting', 'workout'))`;
+    }
     const [unitCheck] = await transaction<{ definition: string }[]>`
       select pg_get_constraintdef(oid) definition from pg_constraint
       where conrelid = 'tools.kitchen_ingredients'::regclass and conname = 'kitchen_ingredients_unit_check'`;

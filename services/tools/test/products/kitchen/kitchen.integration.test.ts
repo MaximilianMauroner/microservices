@@ -483,10 +483,10 @@ describe.skipIf(!sql)("Kitchen", () => {
     expect((await call("ingredient_save", { name: "eier", kcal: 155 })).error).toBe(false);
     expect(JSON.parse((await call("ingredient_list", {})).body).map((one: { name: string; unit: string; nutrition: { kcal: number | null } }) => [one.name, one.unit, one.nutrition.kcal]))
       .toEqual([["eier", "piece", 155], ["Gewürfelte Tomaten", "g", null]]);
-    await call("ingredient_save", { name: "Gewürfelte Tomaten", kcal: 25, protein: 1.2 });
+    await call("ingredient_save", { name: "Gewürfelte Tomaten", kcal: 25, protein: 1.2, fiber: 1.5 });
     expect((await call("ingredient_save", { name: "Gewürfelte Tomaten", unit: "piece" })).error).toBe(true);
     const can = JSON.parse((await call("ingredient_save", { name: "Gewürfelte Tomaten", unit: "piece", oldPerNew: 400 })).body);
-    expect([can.unit, can.nutrition]).toEqual(["piece", { kcal: 100, protein: 4.8, carbs: null, fat: null }]);
+    expect([can.unit, can.nutrition]).toEqual(["piece", { kcal: 100, protein: 4.8, carbs: null, fat: null, fiber: 6 }]);
     expect(JSON.parse((await call("recipe_get", { recipe: "Shakshuka" })).body).lines.map((line: { ingredient: string; amount: number }) => [line.ingredient, line.amount]))
       .toEqual([["eier", 4], ["Gewürfelte Tomaten", 1]]);
     expect(await call("recipe_list", { kitchen: "Private" })).toEqual({ error: true, body: "No kitchen named Private. You can open: Shared." });
