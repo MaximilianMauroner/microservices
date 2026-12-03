@@ -9,7 +9,7 @@ import { AppState, View } from "react-native";
 import { bodyStore } from "../../body/store";
 import { localVault, vault } from "../../storage/vault";
 import { DeviceWorkouts } from "../body/device-workouts";
-import { Button, Press, Screen, SearchField, T } from "../kit";
+import { Button, dayParts, Press, Screen, SearchField, T } from "../kit";
 import { useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
 import { openJournal, visibleWorkouts } from "./journal";
@@ -128,7 +128,7 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
   if (!journal) return <Screen title={text.title}><T accessibilityLiveRegion="polite">{message || text.loading}</T>
     {message && <Button label={text.tryAgain} onPress={() => retry(n => n + 1)} />}</Screen>;
 
-  if (draft && !browsing) return <Screen back={{ label: text.back, onPress: () => browse(true) }} title={draft.program ? programs[draft.program][language] : exercises[draft.single!][language]} facts={draft.day}>
+  if (draft && !browsing) return <Screen back={{ label: text.back, onPress: () => browse(true) }} title={draft.program ? programs[draft.program][language] : exercises[draft.single!][language]} facts={dayParts(draft.day, language).dayMonth}>
     {message && <T accessibilityLiveRegion="polite">{message}</T>}
     <Session draft={draft} history={workouts} busy={busy} demo={openDemo} finish={finish}
       update={next => void commit(() => controller.current!.draft(next))} />

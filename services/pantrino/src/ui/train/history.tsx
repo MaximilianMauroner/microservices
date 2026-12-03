@@ -46,7 +46,7 @@ export function History({ workouts, today, trends }: { workouts: readonly Workou
       const title = workout.program ? programs[workout.program][language] : exercises[exercise][language];
       return <View key={workout.id} style={{ gap: 8, padding: 14, borderRadius: 12, backgroundColor: colors.card }}>
         <T weight="semibold">{title}</T>
-        <T muted>{workout.day} · {sets(workout.sets.length)}</T>
+        <T muted>{dayParts(workout.day, language).dayMonth} · {sets(workout.sets.length)}</T>
         <Button tone="outline" label={expanded === workout.id ? text.hideSets : text.showSets}
           onPress={() => setExpanded(expanded === workout.id ? null : workout.id)} />
         {expanded === workout.id && workout.sets.map((set, index) =>

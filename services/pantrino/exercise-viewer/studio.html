@@ -6,6 +6,7 @@
 @media(prefers-color-scheme:dark){:root{--text:#e7f6f4;--muted:#a4c2c2;--line:#4a686b;--tile:#1d3336;--accent:#83dbd8;--on:#10282b}}
 *{box-sizing:border-box}body{margin:0;padding:clamp(8px,3vw,28px);color:var(--text);font:16px/1.42 "Instrument Sans",system-ui,sans-serif}
 main{max-width:920px;margin:auto;container-type:inline-size}h1{font-size:1.65rem;margin:.15em 0 .45em}h2{font-size:1.08rem;margin:.65rem 0}
+main[data-exercise]:not([data-exercise=""]):not([data-ready]) > :is(h1,.layout){display:none}
 .layout{display:grid;gap:.7rem;align-items:start}@container(min-width:680px){.layout{grid-template-columns:1.45fr 1fr}}
 .stage{background:var(--tile);border-radius:18px;padding:.45rem;overflow:hidden}.stage canvas{width:100%;height:clamp(240px,68vw,470px);display:block}
 .bar{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}.bar button{flex:1}.controls{min-width:0}
@@ -16,7 +17,7 @@ small,.hint{color:var(--muted)}.hint{margin:.4rem .2rem;font-size:.88rem}.primar
 fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:pointer}textarea{width:100%;margin-top:.45rem;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:.5rem}.toggles{display:flex;gap:1rem;margin:.4rem 0}.toggles label{padding:.4rem 0}
 /*INLINE:role-key.css*/
 </style>
-<main data-exercise=""><h1>Model studio</h1><div class="layout">
+<main data-exercise=""><script>if(document.querySelector("main").dataset.exercise)document.title="Pantrino";</script><h1>Model studio</h1><div class="layout">
 <section><div class="stage"><canvas id="figure" data-fig="squat" data-drag data-id="studio" data-show="" aria-label="Three-dimensional body model"></canvas>
 <div class="bar"><button data-view="Front">Front</button><button data-view="Side">Side</button><button data-view="Back">Back</button><button id="fit">Fit</button></div></div>
 <div id="motion" hidden><button id="playRep" type="button">Play rep</button><label class="range">Rep<input id="rep" type="range" min="0" max="100" step=".1" value="0"><output id="percent"></output></label>
@@ -38,6 +39,7 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 (async function(){
 const el=id=>document.getElementById(id);
 const say=text=>{el("status").textContent=text};
+const main=document.querySelector("main"),initial=main.dataset.exercise;
 try {
 const data=Uint8Array.from(atob(el("model").textContent.trim()),c=>c.charCodeAt(0));
 const figs=await Fig3D.createFigures(data,{editable:true,grid:true});
@@ -131,7 +133,11 @@ tile.onTick=info=>{
 function update(){
   tile.bindPose=el("preset").value==="base";
   tile.key=tile.bindPose?"squat":el("preset").value;
-  if(document.querySelector("main").dataset.exercise)document.querySelector("h1").textContent=tile.bindPose?"Model studio":Fig3D.MOTIONS[tile.key].name;
+  if(initial){
+    const name=tile.bindPose?el("preset").selectedOptions[0].textContent:Fig3D.MOTIONS[tile.key].name;
+    document.querySelector("h1").textContent=name;
+    document.title="Pantrino · "+name;
+  }
   const duration=Fig3D.MOTIONS[tile.key].phases.reduce((sum,p)=>sum+p[1],0);
   tile.time=duration*Number(el("rep").value)/100;
   const motion=Fig3D.MOTIONS[tile.key], start=motion.pose(0), kit=start.kit, kitType=kit.type;
@@ -268,7 +274,7 @@ el("share").onclick=async()=>{
   catch{el("transfer").open=true;el("data").value=url.href;el("data").select();say("Copy the selected pose link.")}
 };
 el("controls").disabled=false;
-const initial=document.querySelector("main").dataset.exercise;
+main.dataset.ready="";
 if(initial && Object.hasOwn(Fig3D.MOTIONS,initial)){
   el("preset").value=initial;
   el("preset").onchange();

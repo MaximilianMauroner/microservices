@@ -18,8 +18,12 @@ import { TemplateRecipe } from "./template-recipe";
 import { BATCH_TEXT } from "../home/batch-text";
 import { TEXT } from "./text";
 
-/** How a unit reads to a person. Kitchen units have their own names; Bodyshop units are written as saved. */
+/** How a unit reads to a person. Unknown Bodyshop units are written as saved. */
 export function unitLabel(unit: string, language: KitchenLanguage, amount?: number): string {
+  if (unit === "portion") {
+    if (language === "de") return amount === 1 ? "Portion" : "Portionen";
+    return amount === 1 ? "portion" : "portions";
+  }
   return (INGREDIENT_UNITS as readonly string[]).includes(unit) ? unitName(unit as IngredientUnit, language, amount) : unit;
 }
 

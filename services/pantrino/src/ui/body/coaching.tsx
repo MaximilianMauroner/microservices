@@ -20,7 +20,7 @@ const COPY = {
     maintenance: "Your goal date has passed. This check-in proposes maintenance. Set a new goal when you’re ready.",
     basis: (kg: string, rate: string, kcal: string) => `At a trend weight of ${kg} kg, your goal calls for ${rate} kg/week. Estimated maintenance is ${kcal} kcal/day.`,
     fast: "This date calls for a fast rate of weight change. A later goal date allows a slower pace.",
-    proposed: "Proposed daily targets", calories: "Daily calories (kcal)", edit: "Edit calories", accept: "Accept targets",
+    proposed: "Proposed daily targets", calories: "Daily calorie target (kcal)", edit: "Edit calories", accept: "Accept targets",
     fixed: "Protein and fiber stay fixed. Carbs and fat keep their current ratio.",
     invalid: (min: string, max: string) => `Enter ${min} to ${max} kcal, with calories left for carbs and fat.`, refresh: "Refresh check-in",
   },
@@ -36,7 +36,7 @@ const COPY = {
     maintenance: "Dein Zieldatum ist vorbei. Dieser Check-in schlägt Erhaltungskalorien vor. Du kannst ein neues Ziel festlegen.",
     basis: (kg: string, rate: string, kcal: string) => `Bei einem Trendgewicht von ${kg} kg erfordert dein Ziel ${rate} kg/Woche. Dein geschätzter Erhaltungsbedarf beträgt ${kcal} kcal/Tag.`,
     fast: "Für dieses Datum müsste sich dein Gewicht schnell ändern. Ein späteres Ziel lässt dir mehr Zeit.",
-    proposed: "Vorgeschlagene Tagesziele", calories: "Tägliche Kalorien (kcal)", edit: "Kalorien bearbeiten", accept: "Ziele übernehmen",
+    proposed: "Vorgeschlagene Tagesziele", calories: "Tägliches Kalorienziel (kcal)", edit: "Kalorien bearbeiten", accept: "Ziele übernehmen",
     fixed: "Eiweiß und Ballaststoffe bleiben gleich. Kohlenhydrate und Fett behalten ihr Verhältnis.",
     invalid: (min: string, max: string) => `Gib ${min} bis ${max} kcal ein. Für Kohlenhydrate und Fett müssen Kalorien übrig bleiben.`, refresh: "Check-in aktualisieren",
   },
@@ -102,7 +102,10 @@ function Proposal({ checkIn, expired }: { checkIn: Extract<WeeklyCheckIn, { stat
     {!expired ? <T>{copy.basis(number.format(checkIn.trend), new Intl.NumberFormat(locale, { maximumFractionDigits: 2, signDisplay: "exceptZero" }).format(checkIn.weeklyKg), number.format(Math.round(checkIn.maintenance)))}</T> : null}
     {checkIn.fast ? <T weight="semibold">{copy.fast}</T> : null}
     <T weight="semibold">{copy.proposed}</T>
-    {edit ? <Field accessibilityLabel={copy.calories} inputMode="numeric" value={value} onChangeText={setValue} /> : null}
+    {edit ? <View style={{ gap: 4 }}>
+      <T>{copy.calories}</T>
+      <Field accessibilityLabel={copy.calories} inputMode="numeric" value={value} onChangeText={setValue} />
+    </View> : null}
     {targets ? <View style={{ gap: 4 }}>
       {(["kcal", "protein", "carbs", "fat", "fiber"] as const).map((key) => <View key={key} style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
         <T>{text.nutrients[key]}</T><T weight="medium">{checkIn.current[key] !== targets[key] ? number.format(checkIn.current[key]) + " → " : ""}{number.format(targets[key])} {key === "kcal" ? "kcal" : "g"}</T>
