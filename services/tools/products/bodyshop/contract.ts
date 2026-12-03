@@ -5,6 +5,7 @@ export { workoutSession, workoutSet, type Workout, type WorkoutSet } from "./tra
 export { bodyshopAction, type BodyshopAction } from "./actions.js";
 export type { BodyshopAppSnapshot, BodyshopEnergyEstimate, BodyshopTrendDay, WeeklyCheckIn } from "./snapshot.js";
 export { dailyMeanWeights, type DailyWeight } from "./model/weight.js";
+export { effectiveFiberRange } from "./model/day.js";
 export type { HealthCheckIn, HealthFeed, NutritionChange, WeightChange } from "./health-contract.js";
 export { coachingTargets } from "./model/targets.js";
 export { templateRecipe, type FoodLibraryAction } from "./food-library.js";

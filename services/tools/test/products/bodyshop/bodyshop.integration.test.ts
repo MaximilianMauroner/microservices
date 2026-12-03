@@ -479,7 +479,7 @@ describe.skipIf(!store)("native food library", () => {
     await applyFoodLibraryAction(store!, kitchens, who, action);
     expect(await opened.stock()).toMatchObject([{ amount: 180 }]);
     expect(await opened.ingredients()).toMatchObject([{ product: action.scan.product, nutrition: action.scan.nutrition, notes: "" }]);
-    expect(await store!.owner(who.subject).list("entry")).toMatchObject([{ amount: 25, range: 0.1, notes: "Private estimate", reference: { nutrients: { kcal: 40, fiber: 0.5 } } }]);
+    expect(await store!.owner(who.subject).list("entry")).toMatchObject([{ amount: 25, range: 0.1, fiberRange: 0.1, notes: "Private estimate", reference: { nutrients: { kcal: 40, fiber: 0.5 } } }]);
     await expect(applyFoodLibraryAction(store!, kitchens, who, { ...action, requestId: randomUUID(), scan: { ...action.scan, nutrition: { ...action.scan.nutrition, kcal: null } } })).rejects.toThrow("calories");
     expect(await opened.stock()).toMatchObject([{ amount: 180 }]);
     expect(await opened.ingredients()).toMatchObject([{ nutrition: { kcal: 160 } }]);

@@ -27,6 +27,13 @@ describe("logging Kitchen and scanned food in Bodyshop", () => {
     expect(logAction(egg, { name: "Egg", amount: 2, meal: "Breakfast", day: "2026-11-07" })).toMatchObject({ items: [{ unit: "piece", nutrients: { kcal: 160, carbs: null } }] });
   });
 
+  it("uses the nutrition estimate for fiber and preserves a wider saved fiber range", () => {
+    const input = { name: "Skyr", amount: 100, meal: "Breakfast", day: "2026-11-07", range: 0.1 } as const;
+    expect(logAction(fromSaved(skyr), input).items[0]).toMatchObject({ range: 0.1, fiberRange: 0.1 });
+    expect(logAction(fromSaved({ ...skyr, fiberRange: 0.2 }), input).items[0]).toMatchObject({ range: 0.1, fiberRange: 0.2 });
+    expect(logAction(fromIngredient({ ...lentils, nutrition: { ...lentils.nutrition, fiber: 8 } }), input).items[0]).toMatchObject({ range: 0.1, fiberRange: 0.1 });
+  });
+
   it("logs a scan as a label value, and never makes up calories that nobody gave", () => {
     const table = fromScan({ kind: "label", unit: "ml", values: { kcal: null, protein: 1, carbs: 6.7, fat: 1.5, fiber: 0.8 } });
     expect(table.name, "a table is not a product, so the person names it").toBe("");

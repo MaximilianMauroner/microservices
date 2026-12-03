@@ -35,6 +35,15 @@ describe("search across Kitchen and Bodyshop", () => {
     expect(usualFoods(searchIndex(kitchen, personal), personal, "Snack")).toEqual([]);
   });
 
+  it("offers a linked food once using the current Kitchen facts and keeps its saved fallback", () => {
+    const old = { ...body.foods[0]!, id: "saved-oats", name: "Oats", kitchenFoodKey: "ingredient:oats", nutrients: { ...body.foods[0]!.nutrients, kcal: 300 } };
+    const personal = { ...body, foods: [old, ...body.foods], mealFrequency: { Breakfast: [{ key: "ingredient:oats", score: 4 }] } };
+    const index = searchIndex(kitchen, personal);
+    expect(search(index, "oats").filter((hit) => hit.loggable?.foodKey === old.kitchenFoodKey).map((hit) => hit.loggable?.nutrients.kcal)).toEqual([370]);
+    expect(usualFoods(index, personal, "Breakfast").map((hit) => hit.loggable?.nutrients.kcal)).toEqual([370]);
+    expect(search(searchIndex(null, personal), "oats")[0]?.loggable?.nutrients.kcal).toBe(300);
+  });
+
   it("still searches the other product when one is not on the phone", () => {
     expect(search(searchIndex(null, body), "oat").every((hit) => hit.product === "bodyshop")).toBe(true);
     expect(search(searchIndex(kitchen, null), "oat")).toHaveLength(2);

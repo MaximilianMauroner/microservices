@@ -32,10 +32,17 @@ export function Foods({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
   const kitchen = useKitchen();
   const library = useText(LIBRARY);
   const index = searchIndex(kitchen?.kitchen ?? null, snapshot);
-  const matches = search(index, query).filter((hit) => hit.product === "kitchen");
+  const indexed = new Map(index.map((hit) => [hit.key, hit]));
   const [notice, setNotice] = useState<Notice | null>(null);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const foods = snapshot.foods.filter((food) => words.every((word) => `${food.name} ${food.brand}`.toLowerCase().includes(word)));
+  const foods = snapshot.foods.map((saved) => {
+    const hit = indexed.get(saved.kitchenFoodKey ?? "");
+    const current = hit?.loggable;
+    const display = current ? { id: saved.id, name: current.name, brand: hit.brand, amount: current.per, unit: current.unit, nutrients: current.nutrients } : saved;
+    return { saved, display };
+  }).filter(({ display }) => words.every((word) => `${display.name} ${display.brand}`.toLowerCase().includes(word)));
+  const savedKeys = new Set(foods.map(({ saved }) => saved.kitchenFoodKey));
+  const matches = search(index, query).filter((hit) => hit.product === "kitchen" && !savedKeys.has(hit.key));
 
   return (
     <Screen title={text.foods} facts={text.foodsFacts(snapshot.foods.length)}
@@ -50,16 +57,16 @@ export function Foods({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
       {snapshot.foods.length ? <Button tone="outline" icon={BarChart3}
         label={comparing ? text.hideFoodComparison : text.compareFoods}
         onPress={() => setComparing(!comparing)} /> : null}
-      {comparing ? <SavedFoodComparison foods={foods} /> : null}
+      {comparing ? <SavedFoodComparison foods={foods.map(({ display }) => display)} /> : null}
       {snapshot.foods.length ? <View style={{ gap: 2 }}>
-        {foods.map((food) => (
-          <View key={food.id} style={{ flexDirection: "row", alignItems: "center" }}><Press accessibilityRole="button" onPress={() => setLogging(index.find((hit) => hit.key === food.kitchenFoodKey)?.loggable ?? fromSaved(food))}
+        {foods.map(({ saved, display: food }) => (
+          <View key={food.id} style={{ flexDirection: "row", alignItems: "center" }}><Press accessibilityRole="button" onPress={() => setLogging(indexed.get(saved.kitchenFoodKey ?? "")?.loggable ?? fromSaved(saved))}
             style={({ pressed }) => ({ flex: 1, minHeight: 56, justifyContent: "center", gap: 2, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: pressed ? colors.muted : "transparent" })}>
             <T weight="medium">{food.name}</T>
             <T muted style={{ fontSize: 12 }}>
               {[food.brand, food.nutrients.kcal === null ? "" : `${formatNumber(food.nutrients.kcal, language)} ${text.kcal} ${text.per(formatNumber(food.amount, language), unitLabel(food.unit, language, food.amount))}`].filter(Boolean).join(" · ")}
             </T>
-          </Press><Button tone="ghost" compact label={library.defaults} onPress={() => setEditing(food)} /></View>
+          </Press><Button tone="ghost" compact label={library.defaults} onPress={() => setEditing(saved)} /></View>
         ))}
       </View> : !query.trim() && <Empty title={text.noFoods} body={text.noFoodsBody} />}
       {logging ? <LogSheet initial={logging} onClose={() => setLogging(undefined)} notify={setNotice} /> : null}

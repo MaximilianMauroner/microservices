@@ -1,4 +1,4 @@
-import { type BodyshopAppSnapshot, MEALS } from "@tools-platform/service/bodyshop-contract";
+import { type BodyshopAppSnapshot, MEALS, type SavedFood } from "@tools-platform/service/bodyshop-contract";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Press, T } from "../kit";
@@ -85,7 +85,7 @@ export function FoodCharts({ entries }: Pick<BodyshopAppSnapshot, "entries">) {
   );
 }
 
-export function SavedFoodComparison({ foods }: Pick<BodyshopAppSnapshot, "foods">) {
+export function SavedFoodComparison({ foods }: { foods: readonly Pick<SavedFood, "id" | "name" | "brand" | "amount" | "unit" | "nutrients">[] }) {
   const text = useText(TEXT);
   const copy = useText(LIBRARY);
   const language = useLanguage();

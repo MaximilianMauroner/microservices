@@ -1,4 +1,4 @@
-import type { BodyshopAction, Meal, Nutrients, SavedFood } from "@tools-platform/service/bodyshop-contract";
+import { type BodyshopAction, effectiveFiberRange, type Meal, type Nutrients, type SavedFood } from "@tools-platform/service/bodyshop-contract";
 import { type Ingredient, type Leftover, manualBatch, isCountedUnit, type Meal as KitchenMeal, nutritionPerServing, type Recipe, type ScannedIngredient } from "@tools-platform/service/kitchen-contract";
 import type { ScanResult } from "../ui/scan/scanner";
 
@@ -17,6 +17,7 @@ export type Loggable = Readonly<{
   savedId?: string;
   foodKey?: string;
   range?: number | null;
+  fiberRange?: number | null;
   notes?: string;
   recipe?: Pick<Recipe, "name" | "servings" | "lines">;
   ingredients?: ReadonlyMap<string, Pick<Ingredient, "unit" | "nutrition">>;
@@ -31,7 +32,7 @@ export function fromBatch(kitchenId: string, item: Leftover): Loggable {
 }
 
 export function fromSaved(food: SavedFood): Loggable {
-  return { name: food.name, per: food.amount, unit: food.unit, nutrients: food.nutrients, usual: food.amount, origin: "bodyshop", savedId: food.id, foodKey: food.kitchenFoodKey ?? `food:${food.id}`, range: food.range, notes: food.notes };
+  return { name: food.name, per: food.amount, unit: food.unit, nutrients: food.nutrients, usual: food.amount, origin: "bodyshop", savedId: food.id, foodKey: food.kitchenFoodKey ?? `food:${food.id}`, range: food.range, fiberRange: food.fiberRange, notes: food.notes };
 }
 
 /** One serving of a recipe, with the values of its ingredients. Missing nutrients stay unknown. */
@@ -65,7 +66,9 @@ export function scaled(food: Loggable, amount: number): Nutrients {
  * A scan is a label value; a Kitchen recipe or ingredient is an estimate, since its values come from other labels.
  */
 export function logAction(food: Loggable, input: { name: string; amount: number; meal: Meal; day: string; kcal?: number; range?: number | null; notes?: string }): Extract<BodyshopAction, { type: "food.log" }> {
-  const personal = { ...(input.range !== undefined && { range: input.range }), ...(input.notes && { notes: input.notes }) };
+  const range = input.range === undefined ? food.range ?? null : input.range;
+  const fiberRange = effectiveFiberRange(food.fiberRange ?? null, range);
+  const personal = { ...(input.range !== undefined && { range: input.range }), ...(fiberRange !== null && { fiberRange }), ...(input.notes && { notes: input.notes }) };
   if (food.savedId) return { type: "food.log", day: input.day, items: [{ ...personal, food: food.savedId, meal: input.meal, amount: input.amount, unit: food.unit }] };
   const { kcal: known, ...rest } = scaled(food, input.amount);
   const kcal = known ?? input.kcal;

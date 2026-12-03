@@ -143,7 +143,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const recipeFood = recipe && initialFood.ingredients ? { ...initialFood, nutrients: fromRecipe({ ...recipe,
     lines: recipe.lines.map((line, i) => ({ ...line, amount: quantities[i]! })).filter((line) => line.amount > 0),
   }, initialFood.ingredients).nutrients } : initialFood;
-  const food = grams && gramsPerPortion ? { ...recipeFood, unit: "g", per: gramsPerPortion } : recipeFood;
+  const food = { ...recipeFood, ...(grams && gramsPerPortion ? { unit: "g", per: gramsPerPortion } : {}), fiberRange: defaults?.fiberRange ?? recipeFood.fiberRange };
   const defaultRange = defaults?.range ?? food.range;
   const [range, setRange] = useState(defaultRange == null ? "" : fieldNumber(defaultRange * 100, language));
   const [notes, setNotes] = useState(defaults?.notes ?? food.notes ?? "");

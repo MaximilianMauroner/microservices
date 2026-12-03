@@ -18,7 +18,7 @@ export async function applyFoodLibraryAction(bodyshop: BodyshopStore, kitchens: 
         }));
         const { entries } = await logFood(body, { day, time: action.time, repeat: true, items: [{
           meal: action.meal, amount: action.amount, unit: ingredient.unit, food: ingredient.name, foodKey: `ingredient:${ingredient.id}`,
-          nutrients, range: action.range, notes: action.notes, source: "Label",
+          nutrients, range: action.range, fiberRange: action.range, notes: action.notes, source: "Label",
         }] });
         return { id: entries[0]!.id };
       }

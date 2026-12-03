@@ -222,7 +222,7 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     const other = diary.owner(admin.subject);
     const [entry] = await mine.list("entry");
     expect(await mine.list("entry")).toHaveLength(1);
-    expect(entry).toMatchObject(privateEstimate);
+    expect(entry).toMatchObject({ ...privateEstimate, fiberRange: 0.1 });
     expect(entryNutrients(entry!)).toMatchObject({ kcal: 75, protein: null });
     expect(daySummaries([entry!], [], [])[0]).toMatchObject({ kcal: 75, protein: null });
     expect(entryCheck(entry!)).toBe("Reference missing / mismatch");
@@ -235,7 +235,7 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     expect(await post(friend, { type: "batch.correct", ...fix })).toMatchObject({ status: "applied" });
     expect(await mine.history("entry", entry!.id)).toHaveLength(1);
     expect(await post(friendWithDiary, { type: "batch.correctDiary", ...fix, revision: 2 })).toMatchObject({ status: "applied" });
-    expect(await mine.get("entry", entry!.id)).toMatchObject(privateEstimate);
+    expect(await mine.get("entry", entry!.id)).toMatchObject({ ...privateEstimate, fiberRange: 0.1 });
     expect((await mine.history("entry", entry!.id)).map((row) => entryNutrients(row.record).kcal)).toEqual([75, 90]);
     expect(entryNutrients((await other.list("entry"))[0]!).kcal).toBe(75);
     expect(await post(admin, log)).toMatchObject({ status: "rejected" });
