@@ -16,7 +16,7 @@ export default function ExerciseDemo() {
   const source = useMemo(() => {
     const template: string = require("../../.expo/exercise-viewer/studio.js");
     const exercise = typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? id : "";
-    return { html: template.replace('data-exercise=""', 'data-exercise="' + exercise + '"') };
+    return { html: template.replace('<main data-exercise="">', '<main data-exercise="' + exercise + '">') };
   }, [id]);
 
   return <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
