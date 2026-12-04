@@ -116,7 +116,7 @@ describe("one-shot process", () => {
       if (timeout) clearTimeout(timeout);
       child.kill();
     }
-  }, 15_000);
+  });
 });
 
 async function readStream(stream: Readable | null): Promise<string> {

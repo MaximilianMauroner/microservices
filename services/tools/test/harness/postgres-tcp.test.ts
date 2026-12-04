@@ -82,7 +82,7 @@ it("uses the published TCP endpoint and retries while PostgreSQL reports startup
       expect(effects.some((spec) => ["stop", "rm"].includes(spec.args[2]!))).toBe(false);
     });
   });
-}, 15_000);
+});
 
 it("ends live query I/O when its command reaches its deadline", async () => {
   await withTcpFixture(async (fixture) => {
@@ -115,4 +115,4 @@ it("ends live query I/O when its command reaches its deadline", async () => {
       expect(effects.some((spec) => ["stop", "rm"].includes(spec.args[2]!))).toBe(false);
     });
   });
-}, 15_000);
+});

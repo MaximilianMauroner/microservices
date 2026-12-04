@@ -74,5 +74,5 @@ describe("waitUntilReady", () => {
     } finally {
       await sql.end({ timeout: 0 });
     }
-  }, 10_000);
+  });
 });

@@ -74,7 +74,7 @@ describe.skipIf(!url)("document change subscriptions", () => {
     const terminated = await sql!`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='markdown-share-changes' AND datname=current_database()`;
     expect(terminated.length).toBeGreaterThan(0);
     await waiting.promise;
-  }, 15000);
+  });
   it("releases the database listener when no subscriptions remain", async () => {
     const waiting = changes!.subscribe(token);
     await waiting.ready;
