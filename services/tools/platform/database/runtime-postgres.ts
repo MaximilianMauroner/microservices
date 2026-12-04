@@ -16,7 +16,7 @@ type SocketOptions = { host: string[]; port: number[]; user: string; database: s
  * rejects, so a failed connection still reaches postgres.js's close handling. */
 export function connectPostgres(url: string, options: postgres.Options<{}> = {}) {
   const idleTimeout = options.idle_timeout ?? MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS;
-  if (typeof idleTimeout !== "number" || !Number.isFinite(idleTimeout) || idleTimeout <= 0 || idleTimeout > MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS) {
+  if (!(idleTimeout > 0 && idleTimeout <= MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS)) {
     throw new RangeError(`Postgres idle_timeout must be between 1 and ${MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS} seconds.`);
   }
   const socket = async ({ host, port, user, database, connect_timeout }: SocketOptions) => {

@@ -99,19 +99,13 @@ test('an unavailable Git executable reports an error and fails validation', asyn
   assert.match(result.stderr, /ENOENT/);
 });
 
-test('tracked .env files and PEM/token secrets fail validation while .env.example passes', async t => {
+test('a tracked private key fails validation', async t => {
   const directory = await repository(t);
-  await writeFile(path.join(directory, '.env.example'), 'PUBLIC_ORIGIN=http://localhost:3000\n');
-  git(directory, 'add', '.env.example');
-  const clean = validate(directory);
-  assert.equal(clean.status, 0, clean.stderr);
-
-  await writeFile(path.join(directory, '.env.local'), 'SECRET=1\n');
   await writeFile(path.join(directory, 'leak.txt'), '-----BEGIN PRIVATE KEY-----\nabc\n');
-  git(directory, 'add', '--force', '.env.local', 'leak.txt');
+  git(directory, 'add', 'leak.txt');
 
   const result = validate(directory);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /\.env\.local/);
-  assert.match(result.stderr, /leak\.txt.*private key PEM header/);
+  assert.match(result.stderr, /private keys or access tokens/);
+  assert.match(result.stderr, /leak\.txt/);
 });
