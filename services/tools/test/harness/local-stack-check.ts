@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { loadPlatformConfig } from "../../platform/config.ts";
 import { createMultipartStorage } from "../../products/publisher/multipart-storage.ts";
 
@@ -48,8 +50,8 @@ async function storageCheck(config: ReturnType<typeof loadPlatformConfig>) {
   }
 }
 
-try {
-  const config = loadPlatformConfig(process.env);
+export async function runLocalStackCheck(operation: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const config = loadPlatformConfig(env);
   origin(config.publicOrigin, "PUBLIC_ORIGIN");
   origin(config.artifact.s3.endpoint, "ARTIFACT_S3_ENDPOINT");
   origin(config.tools.bucket.endpoint, "TOOLS_S3_ENDPOINT");
@@ -57,10 +59,9 @@ try {
   if (database.hostname !== "127.0.0.1" || !database.port || !["postgres:", "postgresql:"].includes(database.protocol)) {
     throw new Error("DATABASE_URL must use the owned loopback database.");
   }
-  switch (process.argv[2]) {
+  switch (operation) {
     case "config":
-      process.stdout.write("config\n");
-      break;
+      return "config";
     case "minio-ready": {
       const deadline = AbortSignal.timeout(30_000);
       for (;;) {
@@ -73,8 +74,7 @@ try {
         } catch { deadline.throwIfAborted(); }
         await delay(250, undefined, { signal: deadline });
       }
-      process.stdout.write("minio-ready\n");
-      break;
+      return "minio-ready";
     }
     case "health": {
       const deadline = AbortSignal.timeout(60_000);
@@ -89,8 +89,7 @@ try {
         } catch { deadline.throwIfAborted(); }
         await delay(500, undefined, { signal: deadline });
       }
-      process.stdout.write("health\n");
-      break;
+      return "health";
     }
     case "markdown": {
       const source = "# Local document prerequisite\n";
@@ -109,21 +108,25 @@ try {
       if (snapshot.document?.token !== document.token || snapshot.version !== 0 || snapshot.content?.content?.[0]?.content?.[0]?.text !== source) {
         throw new Error("Public document content did not match the created source.");
       }
-      process.stdout.write("markdown-http\n");
-      break;
+      return "markdown-http";
     }
     case "storage":
       try {
         await storageCheck(config);
-        process.stdout.write("storage-http\n");
+        return "storage-http";
       } catch {
-        process.stdout.write("storage-blocked\n");
+        return "storage-blocked";
       }
-      break;
     default:
       throw new Error("Usage: local-stack-check.ts config|minio-ready|health|markdown|storage");
   }
-} catch (error) {
-  console.error(error instanceof Error ? error.message : "Local prerequisite failed.");
-  process.exitCode = 1;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.stdout.write(`${await runLocalStackCheck(process.argv[2] ?? "", process.env)}\n`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Local prerequisite failed.");
+    process.exitCode = 1;
+  }
 }

@@ -8,6 +8,7 @@ import { loadPlatformConfig } from "../../platform/config.ts";
 import { createFeedbackEncryption, parseFeedbackEncryptionKey } from "../../products/feedback/encryption.ts";
 import type { CommandExecutor, CommandOutcome, CommandSpec } from "./commands.ts";
 import { withOwnedCommands } from "./commands.ts";
+import { runLocalStackCheck } from "./local-stack-check.ts";
 import { withLocalStack, withVerificationStack, type LocalStackOptions } from "./local-stack.ts";
 import type { MinioImage } from "./minio-image.ts";
 import { redactFixture } from "./receipt.ts";
@@ -703,7 +704,7 @@ describe("owned local stack", () => {
     const restarted = await withLocalStack(setup.options, async () => {});
     expect(restarted.kind).toBe("completed");
     expect(restarted.manifest?.bindings).toEqual(first.manifest?.bindings);
-  }, 15_000);
+  });
 
   it("recovers an older identity's bindings from its retained manifest without rotating its key or project", async () => {
     const setup = await fixture();
@@ -718,7 +719,7 @@ describe("owned local stack", () => {
     expect(second.manifest?.origins).toEqual(first.manifest?.origins);
     expect(second.manifest?.bindings).toEqual(first.manifest?.bindings);
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual(identity);
-  }, 15_000);
+  });
 
   it("refuses retained configuration without a recoverable port identity instead of selecting new ports", async () => {
     const setup = await fixture();
@@ -733,7 +734,7 @@ describe("owned local stack", () => {
     expect(result).toMatchObject({ kind: "blocked", reason: expect.stringContaining("no port identity") });
     expect(setup.calls).toHaveLength(count);
     expect(await retainedFiles(setup.options.directory)).toEqual(files);
-  }, 15_000);
+  });
 
   it("replays the missing-key rejection in the actual parser", () => {
     expect(() => loadPlatformConfig(platform)).toThrow(/FEEDBACK_ENCRYPTION_KEY/);
@@ -881,21 +882,13 @@ describe("owned local stack", () => {
     await expectLocked(setup);
   });
 
-  it("rejects a container-only signing endpoint through the executable config check", async () => {
+  it("rejects a container-only signing endpoint through the config check", async () => {
     const setup = await fixture();
     let environment: CommandSpec["env"];
     await withLocalStack(setup.options, async (stack) => { environment = stack.environment; });
-    const log = join(setup.directory, "container-endpoint.log");
-    const result = await withOwnedCommands({ graceMs: 1_000 }, (commands) => commands.execute({
-      command: process.execPath,
-      args: ["--import", "tsx", fileURLToPath(new URL("./local-stack-check.ts", import.meta.url)), "config"],
-      cwd: fileURLToPath(new URL("../../", import.meta.url)),
-      env: { PATH: process.env.PATH, ...environment, ARTIFACT_S3_ENDPOINT: "http://minio:9000" },
-      deadlineMs: 30_000, log,
-    }));
-    expect(result).toMatchObject({ kind: "failed", exit: { kind: "exited", code: 1 } });
-    expect(await readFile(log, "utf8")).toContain("ARTIFACT_S3_ENDPOINT must be an owned loopback origin");
-  }, 40_000);
+    await expect(runLocalStackCheck("config", { ...environment, ARTIFACT_S3_ENDPOINT: "http://minio:9000" }))
+      .rejects.toThrow("ARTIFACT_S3_ENDPOINT must be an owned loopback origin");
+  });
 
   it("waits for the owned MinIO endpoint to become ready before seeding", async () => {
     const setup = await fixture();
@@ -911,19 +904,12 @@ describe("owned local stack", () => {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing loopback address");
       const endpoint = `http://127.0.0.1:${address.port}`;
-      const result = await withOwnedCommands({ graceMs: 1_000 }, (commands) => commands.execute({
-        command: process.execPath,
-        args: ["--import", "tsx", fileURLToPath(new URL("./local-stack-check.ts", import.meta.url)), "minio-ready"],
-        cwd: fileURLToPath(new URL("../../", import.meta.url)),
-        env: { PATH: process.env.PATH, ...environment, TOOLS_S3_ENDPOINT: endpoint, ARTIFACT_S3_ENDPOINT: endpoint },
-        deadlineMs: 10_000, log: join(setup.directory, "minio-ready.log"),
-      }));
-      expect(result).toMatchObject({ kind: "succeeded", stdout: "minio-ready\n" });
+      await expect(runLocalStackCheck("minio-ready", { ...environment, TOOLS_S3_ENDPOINT: endpoint, ARTIFACT_S3_ENDPOINT: endpoint })).resolves.toBe("minio-ready");
       expect(calls).toEqual(["/minio/health/ready", "/minio/health/ready"]);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
-  }, 15_000);
+  });
 
   it("does not seed when the MinIO readiness check fails", async () => {
     const setup = await fixture();
