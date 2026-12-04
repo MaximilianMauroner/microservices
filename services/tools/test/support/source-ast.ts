@@ -7,8 +7,6 @@ export type AstNode = {
   [key: string]: unknown;
 };
 
-export const TREE_SCAN_TIMEOUT_MS = 30_000;
-
 export type SourceFile = { file: string; rel: string; source: string; ast: AstNode };
 
 export function parseSource(filename: string, code: string): AstNode {

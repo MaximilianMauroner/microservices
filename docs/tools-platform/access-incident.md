@@ -21,7 +21,8 @@ Google account cannot sign in, or session material may be compromised.
 - Confirm `/api/auth/callback/google` is registered on the correct Google OAuth
   web client and `PUBLIC_ORIGIN` exactly matches the deployed origin.
 - Confirm `AUTH_ALLOWED_GOOGLE_SUBJECT` is the stable `sub` for the intended
-  account. Do not substitute an email address.
+  account. The admin must match both the configured Google subject and
+  `AUTH_ALLOWED_GOOGLE_EMAIL`. Do not substitute an email address for the subject.
 - Test an anonymous private document, private JSON request, expired session,
   allowed Google account, and a different valid Google account.
 - Review sanitized request events only. Logs must not contain tokens, cookies,

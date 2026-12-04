@@ -10,6 +10,7 @@ expiry, signed redirects, and cleanup. `config.ts` lists the variables. The
   until those clients stop using it.
 - Shortening a file's expiry does not revoke a signed URL that was already
   issued. Revoke the capability to stop access.
+- The browser never receives the native upload token.
 - The production CDN leaves HTML caching disabled.
 
 ## Bucket CORS

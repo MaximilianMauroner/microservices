@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { feedbackSubmissions } from "../../platform/database/postgres-schema.js";
-import { importSpecifiers, parseTree, TREE_SCAN_TIMEOUT_MS } from "../support/source-ast.js";
+import { importSpecifiers, parseTree } from "../support/source-ast.js";
 
 const repository = new URL("../../../../", import.meta.url);
 const toolsRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -65,7 +65,7 @@ describe("repository runtime boundaries", () => {
     const unreviewed = [...edges].filter(([edge]) => !ALLOWED_PRODUCT_EDGES.has(edge)).flatMap(([, uses]) => uses);
     expect(unreviewed, "Share through a # subpath or platform/, or review the new edge in ALLOWED_PRODUCT_EDGES.").toEqual([]);
     expect([...ALLOWED_PRODUCT_EDGES].filter((edge) => !edges.has(edge)), "Remove unused ALLOWED_PRODUCT_EDGES entries.").toEqual([]);
-  }, TREE_SCAN_TIMEOUT_MS);
+  });
 
   it("keeps platform/domain pure (no storage, HTTP, env, timers, or logging)", async () => {
     const files = await parseTree(toolsRoot, ["platform/domain"], /\.(ts|tsx)$/);

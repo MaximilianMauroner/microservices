@@ -5,6 +5,7 @@ tests cannot show.
 
 Decisions:
 
+- [runtime-boundaries.md](./runtime-boundaries.md): service and product ownership.
 - [people-and-access.md](./people-and-access.md): who can see what.
 - [ui.md](./ui.md): when to use a shadcn primitive.
 - [direct-transfers.md](./direct-transfers.md): upload release and recovery rules.
@@ -16,6 +17,7 @@ canonical Tools state. Do not move it into a second state service.
 
 Runbooks for people:
 
+- [manual-acceptance.md](./manual-acceptance.md): browser acceptance and historical comparison.
 - [access-incident.md](./access-incident.md): authentication containment and recovery.
 - [bucket-recovery.md](./bucket-recovery.md): PostgreSQL and object-storage recovery.
 - [predeploy-interruption.md](./predeploy-interruption.md): a failed schema push.

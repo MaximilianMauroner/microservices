@@ -44,6 +44,8 @@ batch are its leftovers.
 - A batch can be logged when some ingredients have no nutrition. The batch
   shows which values are missing, and its diary entries are marked for
   review. Missing values never count as zero.
+- When someone corrects a batch, Pantrino offers to update the diary entries
+  that came from it. An update keeps earlier values in the entry history.
 
 ## Logging food
 
@@ -55,6 +57,11 @@ packaged products.
   not change stock.
 - When a person logs a recipe, they can change ingredient amounts for that
   entry only. The recipe does not change.
+- Pantrino picks the meal from the time of day: Breakfast before 10:30,
+  Lunch before 15:00, Snack before 17:30, then Dinner. One tap changes it.
+  The web editor currently uses Snack before 04:00, Breakfast before 11:00,
+  Lunch before 15:00, Snack before 18:00, then Dinner. Whether to align these
+  defaults needs an owner decision.
 - Before the person types, a short Leftovers row shows open batches, the
   first use-by date first. Below it, foods for the selected meal are ranked
   by how often the person logged them for that meal. Logs from the last two
@@ -81,9 +88,16 @@ described in [kitchen-catalog.md](./kitchen-catalog.md). Pantrino checks
 the open kitchen for a known barcode before an online lookup. For an
 unknown barcode in local mode, a person can photograph the package label.
 
+- After a scan, one tap logs the product, adds it to stock, or does both.
+  The amount eaten and the amount added to stock can differ.
 - Every member of a shared kitchen can see a scanned product. The owner
   accepts this, because a product is a fact about a food. The diary entry
   stays private.
+
+## Privacy
+
+In a shared kitchen, members see only how many portions of a batch are left.
+They cannot see who ate what or another person's Bodyshop diary.
 
 ## Coaching
 
@@ -92,6 +106,8 @@ only gives advice; the owner approves each target change.
 
 - When the calorie target changes, protein and fiber stay at fixed grams.
   Carbs and fat change and keep their current ratio.
+- After the goal date, the next check-in proposes maintenance targets and asks
+  for a new goal.
 
 ## Training
 

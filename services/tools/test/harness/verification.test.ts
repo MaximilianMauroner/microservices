@@ -119,6 +119,13 @@ async function execute(spec: CommandSpec): Promise<CommandOutcome> {
   const [phase, reportPath, suite] = spec.args.slice(vitestChild + 1) as ["discover" | "run", string, "postgres" | "identity" | "journeys"];
   fixture.trace.push(`vitest ${suite} ${phase}`);
   if (spec.env?.VITEST_MAX_WORKERS !== "1") return failed(spec, "Owned fixture suites must use one worker");
+  if (phase === "run" && suite === "postgres"
+    && (spec.env.TEST_DATABASE_URL !== "postgres://local:private-password@127.0.0.1:9/test"
+      || spec.env.MARKDOWN_SHARE_TEST_DATABASE_URL !== spec.env.TEST_DATABASE_URL
+      || spec.env.MONEY_TEST_DATABASE_CONFIRM !== "money-repository-test"
+      || spec.env.TOOLS_TEST_DATABASE_CONFIRM !== "tools-platform-test")) {
+    return failed(spec, "PostgreSQL contracts require the owned database and test confirmations");
+  }
   const hostFails = phase === "run" && ((suite === "journeys" && has("journeyHostFail")) || (suite === "identity" && has("localHostFail")));
   if (hostFails) {
     await new Promise<void>((resolve) => {

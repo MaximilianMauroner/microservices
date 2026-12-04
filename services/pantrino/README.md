@@ -19,6 +19,18 @@ or merge the local kitchen. Return to the local kitchen from the sign-in screen.
   and a [Quaternius rig](https://quaternius.com/) under the
   [asset license](./exercise-viewer/LICENSE.ASSETS.md). Keep the attribution.
 
+## Expo development
+
+Read the installed Expo major version in `package.json` before changing an Expo,
+EAS, or React Native API. Use the matching [versioned Expo documentation](https://docs.expo.dev/versions/)
+and the [documentation index](https://docs.expo.dev/llms.txt). Add dependencies
+with `pnpm exec expo install <package>` for SDK-compatible versions. Diagnose
+config or dependency issues with `pnpm dlx expo-doctor`. Use
+`pnpm exec expo install --fix` to resolve incompatible versions. Import
+`Link`, `router`, and `useLocalSearchParams` from `expo-router`.
+Use EAS CLI for build, submit, and update. Restart Metro after changing
+HTML, the renderer, or the model under `exercise-viewer/`.
+
 ## Commands
 
 Set `TOOLS_ORIGIN` for every command that reads the app config. Never set

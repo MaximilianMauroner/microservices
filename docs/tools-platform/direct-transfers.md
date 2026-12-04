@@ -5,6 +5,10 @@ out of application requests. Tools stays the one authority for permission and
 publication. `services/tools/test/products/publisher/direct-uploads.integration.test.ts`
 checks verification, replacement, and stale-writer behavior.
 
+Keep the browser session, native upload credential, and guest capability
+boundaries separate. Clients receive short-lived signed transfer URLs and
+never receive bucket credentials. The browser never receives the native upload token.
+
 ## Release and recovery
 
 - Keep each database backup paired with every body and retained version it

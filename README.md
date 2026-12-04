@@ -20,12 +20,19 @@ pnpm run local:stack /absolute/private/run-dir [seconds]
 
 The scripts print BLOCKED and name the fix when a prerequisite is missing.
 
+Run `pnpm run verify` for changes across service, authentication, storage,
+or runtime boundaries.
+
 ## Local stack data
 
 `pnpm run local:stack` keeps a Feedback encryption key in the run directory and
 derives the Bodyshop key from it. Do not delete the key while you keep encrypted
 Feedback responses or Bodyshop records. Delete stack volumes only with separate
-authorization.
+authorization. The `pnpm run docker:reset` command deletes the default stack
+volumes and requires explicit authorization.
+
+If a run leaves an `active.lock`, check that its recorded process and stack
+have stopped before removing the lock. Retain the run directory for recovery.
 
 The stack checks storage and Document Share over HTTP. It does not prove
 browser journeys. Publisher browser uploads and private browser routes still

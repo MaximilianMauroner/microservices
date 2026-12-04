@@ -75,3 +75,32 @@ test('agent instruction files over the byte budget fail validation', async t => 
   assert.match(result.stderr, /Agent instruction files use 616 bytes; the budget is 512/);
   assert.match(result.stderr, /test or lint instead/);
 });
+
+const restoredSkill = '.agents/skills/verify-microservices/SKILL.md';
+
+test('restored verification skill has its own byte allowance and shares no budget with other instructions', async t => {
+  const result = await repository(t, {
+    [restoredSkill]: 'x'.repeat(7021),
+    'AGENTS.md': 'y'.repeat(512),
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('the restored skill cannot grow even when other instructions are below budget', async t => {
+  const result = await repository(t, {
+    [restoredSkill]: 'x'.repeat(7020) + 'é',
+    'AGENTS.md': 'y'.repeat(10),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /verify-microservices\/SKILL\.md uses 7022 bytes; its individual budget is 7021/);
+});
+
+test('other files beside the restored skill still count toward the shared budget', async t => {
+  const result = await repository(t, {
+    [restoredSkill]: 'x',
+    'AGENTS.md': 'y'.repeat(512),
+    '.agents/skills/verify-microservices/features/new.md': 'z',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Agent instruction files use 513 bytes; the budget is 512/);
+});

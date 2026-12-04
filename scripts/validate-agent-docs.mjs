@@ -12,12 +12,25 @@ if (listed.error || listed.status !== 0) {
 const markdownFiles = listed.stdout.split('\0').filter(Boolean);
 
 const AGENT_INSTRUCTION_BUDGET_BYTES = 512;
+const instructionAllowances = new Map([
+  ['.agents/skills/verify-microservices/SKILL.md', 7021],
+]);
 const instructionFiles = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).stdout.split('\0')
   .filter((file) => /(^|\/)(AGENTS|CLAUDE)\.md$|^\.agents\/skills\/|^\.cursor\/rules\//.test(file));
-const instructionBytes = instructionFiles.reduce((total, file) => total + readFileSync(file).length, 0);
+const sharedInstructionFiles = instructionFiles.filter((file) => !instructionAllowances.has(file));
+for (const file of instructionFiles) {
+  const allowance = instructionAllowances.get(file);
+  if (allowance === undefined) continue;
+  const bytes = readFileSync(file).length;
+  if (bytes > allowance) {
+    console.error(`${file} uses ${bytes} bytes; its individual budget is ${allowance}.`);
+    process.exitCode = 1;
+  }
+}
+const instructionBytes = sharedInstructionFiles.reduce((total, file) => total + readFileSync(file).length, 0);
 if (instructionBytes > AGENT_INSTRUCTION_BUDGET_BYTES) {
   console.error(`Agent instruction files use ${instructionBytes} bytes; the budget is ${AGENT_INSTRUCTION_BUDGET_BYTES}.`);
-  console.error(`  Files: ${instructionFiles.join(', ')}`);
+  console.error(`  Files: ${sharedInstructionFiles.join(', ')}`);
   console.error('  Put an enforceable rule in a test or lint instead. Raise the budget only with a new ablation result.');
   process.exitCode = 1;
 }

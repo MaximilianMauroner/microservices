@@ -5,7 +5,7 @@ import {
   connectPostgres,
   MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS
 } from "../../../platform/database/runtime-postgres.js";
-import { type AstNode, parseTree, TREE_SCAN_TIMEOUT_MS, walkAst } from "../../support/source-ast.js";
+import { type AstNode, parseTree, walkAst } from "../../support/source-ast.js";
 
 const toolsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const runtimePostgresFile = path.join(toolsRoot, "platform/database/runtime-postgres.ts");
@@ -63,5 +63,5 @@ describe("serverless Postgres pools", () => {
 
     expect(checkedCalls.length).toBeGreaterThanOrEqual(10);
     expect(violations).toEqual([]);
-  }, TREE_SCAN_TIMEOUT_MS);
+  });
 });

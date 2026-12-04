@@ -9,7 +9,8 @@ allowlist and the website probe.
 The dashboard has no application-level authentication. Binding to the Tailscale
 address plus tailnet ACLs is the access boundary. The page shows the hostname,
 Tailscale addresses, listening ports, and process names and PIDs. Use
-`BIND_HOST=0.0.0.0` only when LAN exposure is intentional.
+`BIND_HOST=0.0.0.0` only when LAN exposure is intentional. This bind does not add LAN addresses
+to the accepted Host values.
 
 ## Systemd
 
