@@ -11,11 +11,8 @@ const repository = new URL("../../../../", import.meta.url);
 const toolsRoot = fileURLToPath(new URL("../../", import.meta.url));
 const run = promisify(execFile);
 
-/**
- * Reviewed product-to-product dependencies through relative imports. A new edge
- * is an architecture change: share through a `#` subpath in package.json or move
- * the code to platform/ when more than one product needs it.
- */
+const PURE_NODE_BUILTIN_IMPORTS = new Set(["node:net"]);
+
 const ALLOWED_PRODUCT_EDGES = new Set([
   "bodyshop -> kitchen",
   "dashboard -> feedback",
@@ -77,8 +74,7 @@ describe("repository runtime boundaries", () => {
     const violations: string[] = [];
     for (const { rel, source, ast } of files) {
       for (const spec of importSpecifiers(ast)) {
-        // node:net supplies the pure isIP() check.
-        if (!spec.startsWith("./") && spec !== "node:net") {
+        if (!spec.startsWith("./") && !PURE_NODE_BUILTIN_IMPORTS.has(spec)) {
           violations.push(`${rel}: forbidden import ${JSON.stringify(spec)}`);
         }
       }

@@ -6,7 +6,6 @@ import { importSpecifiers, parseTree } from "../../support/source-ast.js";
 
 const toolsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
-/** Legacy files with relative imports into platform/ui/components/ui; new files must use "@/components/ui/...". */
 const LEGACY_RELATIVE_UI_PRIMITIVE_FILES = new Set([
   "app/routes/__root.tsx",
   "app/routes/app-review.tsx",

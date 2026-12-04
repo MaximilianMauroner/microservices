@@ -37,7 +37,6 @@ export function walkAst(node: unknown, visit: (node: AstNode) => void): void {
   }
 }
 
-/** Static imports, re-exports, and literal dynamic `import()` specifiers. */
 export function importSpecifiers(ast: AstNode): string[] {
   const specs: string[] = [];
   walkAst(ast, (node) => {
@@ -65,13 +64,12 @@ export async function walkFiles(dir: string, pattern: RegExp, out: string[] = []
   return out;
 }
 
-/** Parses every matching file under `roots` (relative to `base`). Skips files without `needle` when given. */
-export async function parseTree(base: string, roots: string[], pattern: RegExp, needle?: string): Promise<SourceFile[]> {
+export async function parseTree(base: string, roots: string[], pattern: RegExp, onlyFilesContaining?: string): Promise<SourceFile[]> {
   const files = (await Promise.all(roots.map((root) => walkFiles(path.join(base, root), pattern)))).flat();
   const parsed: SourceFile[] = [];
   for (const file of files) {
     const source = await readFile(file, "utf8");
-    if (needle && !source.includes(needle)) continue;
+    if (onlyFilesContaining && !source.includes(onlyFilesContaining)) continue;
     parsed.push({ file, rel: path.relative(base, file), source, ast: parseSource(file, source) });
   }
   return parsed;

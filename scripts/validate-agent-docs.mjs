@@ -2,9 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-// Docs that name a missing file or package script mislead every agent that reads them.
-// This check fails when tracked Markdown points at a path or `pnpm run` script that does not exist.
-
 const listed = spawnSync('git', ['ls-files', '-z', '--', '*.md'], { encoding: 'utf8' });
 if (listed.error || listed.status !== 0) {
   console.error('Unable to list tracked Markdown files with Git.');
@@ -14,8 +11,6 @@ if (listed.error || listed.status !== 0) {
 
 const markdownFiles = listed.stdout.split('\0').filter(Boolean);
 
-// Instruction files load into every agent session. An ablation on 2026-12-04 (PR "Replace agent
-// prose with checks") found that more of this text raised task refusals and gave no score gain.
 const AGENT_INSTRUCTION_BUDGET_BYTES = 512;
 const instructionFiles = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).stdout.split('\0')
   .filter((file) => /(^|\/)(AGENTS|CLAUDE)\.md$|^\.agents\/skills\/|^\.cursor\/rules\//.test(file));
@@ -51,7 +46,6 @@ for (const file of markdownFiles) {
     }
     for (const match of line.matchAll(/\bpnpm(?:\s+--dir\s+(\S+))?\s+run\s+([\w:.-]+)/g)) {
       const script = match[2];
-      // Without --dir, the command may run at the root or in the doc's own package.
       const dirs = match[1] ? [match[1]] : [...new Set(['.', bases.at(-2) ?? '.'])];
       const packageDirs = dirs.filter((dir) => packageScripts(dir));
       if (packageDirs.length > 0 && !packageDirs.some((dir) => packageScripts(dir).has(script))) {
@@ -67,7 +61,6 @@ if (failures.length > 0) {
   process.exitCode = 1;
 }
 
-/** The Markdown file's folder, its nearest package folder, and the repository root. */
 function searchBases(file) {
   const bases = [path.dirname(file)];
   for (let dir = path.dirname(file); dir !== '.' && dir !== ''; dir = path.dirname(dir)) {

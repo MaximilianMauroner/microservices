@@ -4,7 +4,6 @@ import { type AstNode, parseTree, walkAst } from "../support/source-ast.js";
 
 const toolsRoot = fileURLToPath(new URL("../../", import.meta.url));
 
-/** Reviewed public server functions that intentionally require no browser session. */
 const PUBLIC_SERVER_FUNCTIONS = new Set([
   "platform/auth/session.ts:getCurrentPrincipal",
   "products/feedback/server-functions.ts:getPublicFeedbackForm",

@@ -10,7 +10,6 @@ import { type AstNode, parseTree, walkAst } from "../../support/source-ast.js";
 const toolsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const runtimePostgresFile = path.join(toolsRoot, "platform/database/runtime-postgres.ts");
 
-/** Short-lived one-shot CLI scripts that open a connection, run a task, and exit immediately. */
 const ONE_SHOT_CLI_POSTGRES_FILES = new Set([
   "platform/auth/review-account-cli.ts",
   "platform/database/push-postgres.ts",
