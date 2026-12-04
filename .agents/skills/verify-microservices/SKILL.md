@@ -49,8 +49,7 @@ A passed automated receipt means every required automated check and fixture
 cleanup passed. It does not prove local Google OAuth or browser upload. Read
 `manualAcceptance` in the receipt and report each manual gate separately.
 
-Read repository `AGENTS.md`, each service README, and
-`docs/tools-platform/runtime-boundaries.md`. Record the commit, worktree, Node
+Read repository `AGENTS.md` and each service README. Record the commit, worktree, Node
 and pnpm versions, selected journeys, instance ports, and evidence directory.
 Check active threads, existing verification evidence, issues, and PRs first.
 Run journeys one at a time. Source review and fixture rendering do not prove

@@ -1,0 +1,80 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+// Docs that name a missing file or package script mislead every agent that reads them.
+// This check fails when tracked Markdown points at a path or `pnpm run` script that does not exist.
+
+const listed = spawnSync('git', ['ls-files', '-z', '--', '*.md'], { encoding: 'utf8' });
+if (listed.error || listed.status !== 0) {
+  console.error('Unable to list tracked Markdown files with Git.');
+  console.error(listed.error?.message || listed.stderr?.trim());
+  process.exit(1);
+}
+
+const markdownFiles = listed.stdout.split('\0').filter(Boolean);
+const scriptsByDir = new Map();
+const failures = [];
+
+for (const file of markdownFiles) {
+  const text = readFileSync(file, 'utf8');
+  const bases = searchBases(file);
+  const lines = text.split('\n');
+  lines.forEach((line, index) => {
+    const where = `${file}:${index + 1}`;
+    for (const [, target] of line.matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (/^[a-z]+:/i.test(target) || target.startsWith('#')) continue;
+      const relative = decodeURI(target.split('#')[0]);
+      if (relative && !existsSync(path.join(path.dirname(file), relative))) {
+        failures.push(`${where}: link target ${JSON.stringify(target)} does not exist`);
+      }
+    }
+    for (const [, code] of line.matchAll(/`([^`]+)`/g)) {
+      const candidate = code.trim();
+      if (!looksLikeRepoPath(candidate)) continue;
+      if (!bases.some((base) => existsSync(path.join(base, candidate)))) {
+        failures.push(`${where}: path ${JSON.stringify(candidate)} does not exist (searched ${bases.join(', ')})`);
+      }
+    }
+    for (const match of line.matchAll(/\bpnpm(?:\s+--dir\s+(\S+))?\s+run\s+([\w:.-]+)/g)) {
+      const script = match[2];
+      // Without --dir, the command may run at the root or in the doc's own package.
+      const dirs = match[1] ? [match[1]] : [...new Set(['.', bases.at(-2) ?? '.'])];
+      const packageDirs = dirs.filter((dir) => packageScripts(dir));
+      if (packageDirs.length > 0 && !packageDirs.some((dir) => packageScripts(dir).has(script))) {
+        failures.push(`${where}: script ${JSON.stringify(script)} is not defined in ${packageDirs.map((dir) => path.join(dir, 'package.json')).join(' or ')}`);
+      }
+    }
+  });
+}
+
+if (failures.length > 0) {
+  console.error('Markdown references that do not resolve. Fix the reference or delete the sentence:');
+  for (const failure of failures) console.error(`  ${failure}`);
+  process.exitCode = 1;
+}
+
+/** The Markdown file's folder, its nearest package folder, and the repository root. */
+function searchBases(file) {
+  const bases = [path.dirname(file)];
+  for (let dir = path.dirname(file); dir !== '.' && dir !== ''; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, 'package.json'))) { bases.push(dir); break; }
+  }
+  bases.push('.');
+  return [...new Set(bases)];
+}
+
+function looksLikeRepoPath(value) {
+  if (/[\s<>*{}$|]|^[a-z]+:|^\/|^@|^#|^-|\.\.\./i.test(value)) return false;
+  if (!value.includes('/')) return false;
+  const last = value.replace(/\/$/, '').split('/').pop();
+  return /\.(?:ts|tsx|js|mjs|cjs|json|ya?ml|md|sh|service|toml|sql)$/.test(last);
+}
+
+function packageScripts(dir) {
+  if (!scriptsByDir.has(dir)) {
+    const file = path.join(dir, 'package.json');
+    scriptsByDir.set(dir, existsSync(file) ? new Set(Object.keys(JSON.parse(readFileSync(file, 'utf8')).scripts ?? {})) : null);
+  }
+  return scriptsByDir.get(dir);
+}

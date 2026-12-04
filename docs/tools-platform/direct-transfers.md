@@ -2,7 +2,7 @@
 
 File bytes go from the client to private object storage, so large bodies stay
 out of application requests. Tools stays the one authority for permission and
-publication. `test/products/publisher/direct-uploads.integration.test.ts`
+publication. `services/tools/test/products/publisher/direct-uploads.integration.test.ts`
 checks verification, replacement, and stale-writer behavior.
 
 ## Release and recovery
