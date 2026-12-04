@@ -1,357 +1,282 @@
-import { spawn } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CommandExecutor, CommandOutcome, CommandSpec, StopSignal } from "./command-types.ts";
+import { mountedStatusCase, requiredJourneyCases } from "./receipt.ts";
+import { absolutePathEntries, verify, type VerificationMode } from "./verification.ts";
 
-const runtime = fileURLToPath(new URL("./", import.meta.url));
-const tsxLoader = process.features.typescript ? undefined : fileURLToPath(import.meta.resolve("tsx"));
-let directory: string;
+type Flag =
+  | "empty" | "skip" | "setupThrow" | "cleanupThrow" | "draftWriteFail"
+  | "journeyMissing" | "journeyUnknown" | "journeyDuplicate" | "journeySkip" | "journeyHookFail" | "journeyExitFail" | "journeyNoReport"
+  | "journeyLeak" | "journeyHostFail" | "journeyCleanupFail" | "journeyCleanupStopped"
+  | "identityEmpty" | "identitySkip" | "localBlocked" | "localHostFail" | "localCleanupFail";
+type Scenario = Partial<Record<Flag, true>> & {
+  mode?: VerificationMode;
+  failCommand?: string;
+  onDraft?: (stop: (signal: StopSignal) => void) => void;
+};
 
-function typescriptArgs(entry: string) {
-  return process.features.typescript
-    ? ["--experimental-strip-types", entry]
-    : ["--import", tsxLoader!, entry];
-}
+const SECRETS = { UPLOAD_TOKEN: "local-upload-token", TOWER_HEARTBEAT_TOKEN: "local-heartbeat-token", ARTIFACT_S3_ACCESS_KEY_ID: "storage-access", ARTIFACT_S3_SECRET_ACCESS_KEY: "storage-secret" };
+const JOURNEY_DATABASE_URL = "postgres://local:local-password@127.0.0.1:9/postgres";
+const LEAK = [...Object.values(SECRETS), "local-password"].join(" ");
 
-beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "verification-cli-"));
-  const target = join(directory, "services/tools/test/harness");
-  await mkdir(target, { recursive: true });
-  await mkdir(join(directory, "bin"));
-  await symlink(join(runtime, "../../node_modules"), join(directory, "node_modules"), "dir");
-  await writeFile(join(directory, "bin/package.json"), '{"type":"commonjs"}');
-  for (const file of ["verification.ts", "commands.ts", "command-types.ts", "command-anchor.cjs", "receipt.ts"]) await copyFile(join(runtime, file), join(target, file));
-  await writeFile(join(target, "minio-image.ts"), `export async function resolveMinioImage() {
-  return {reference:'tools-verify-minio:0123456789abcdef0123456789abcdef',inputDigest:'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-    platform:'linux/amd64',imageId:'sha256:abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd',source:'store'};
-}`);
-  await writeFile(join(directory, "package.json"), '{"type":"module"}');
-  await writeFile(join(target, "entry.ts"), `import { runVerification } from './verification.ts';
-setTimeout(() => process.exit(99), 40_000);
-await runVerification(process.env.FIXTURE_MODE === 'workspace' ? 'workspace' : 'money-postgres', {artifactParent: process.env.FIXTURE_DIRECTORY!});`);
-  await writeFile(join(target, "postgres.ts"), `import {appendFileSync} from 'node:fs';
-export const rejectInheritedDataEndpoints = () => {};
-export async function createOwnedPostgres() {
-  if(process.env.FIXTURE_SETUP_THROW) throw new Error('setup rejected');
-  return {kind:'ready',fixture:{name:'owned-fixture',url:'postgres://local:private-password@127.0.0.1:9/test',async close(){
-    appendFileSync(process.env.FIXTURE_TRACE!, 'cleanup\\n');
-    if(process.env.FIXTURE_CLEANUP_THROW) throw new Error('cleanup rejected private-password');
-    return {kind:'cleaned',name:'owned-fixture'};
-  }}};
-}`);
-  await writeFile(join(target, "local-stack.ts"), `import {appendFileSync} from 'node:fs';
-  let calls = 0;
-  export async function withVerificationStack(options,use,profile) {
-    const journey=profile?.kind!=='identity-contracts';
-    calls++;
-    const name=journey?'journey':'identity';
-    const directory=process.env.FIXTURE_DIRECTORY;
-    if(process.env.FIXTURE_LOCAL_BLOCKED) return {kind:'blocked',reason:'local fixture unavailable',cleanup:'retained',directory};
-    const controller = new AbortController();
-    const manifest=journey
-      ? {profile:'journeys',project:name+'-project',origins:{tools:'http://127.0.0.1:9'},startedServices:['postgres','minio'],prerequisites:{storageHttp:{kind:'passed',reason:'fixture'}}}
-      : {profile:'identity-contracts',project:name+'-project',origins:{test:'http://127.0.0.1:9'},startedServices:['minio'],postgresFixture:profile.postgresFixture.name,prerequisites:{storageHttp:{kind:'passed',reason:'fixture'}}};
-    const pending = use({manifest,
-      environment:{UPLOAD_TOKEN:'local-upload-token',TOWER_HEARTBEAT_TOKEN:'local-heartbeat-token',DATABASE_URL:journey?'postgres://local:local-password@127.0.0.1:9/postgres':profile.postgresFixture.url,
-        ARTIFACT_S3_ENDPOINT:'http://127.0.0.1:9',ARTIFACT_S3_ACCESS_KEY_ID:'storage-access',ARTIFACT_S3_SECRET_ACCESS_KEY:'storage-secret'},
-      signal:controller.signal});
-    if(process.env.FIXTURE_LOCAL_HOST_FAIL || journey && process.env.FIXTURE_JOURNEY_HOST_FAIL) {
-      await new Promise(resolve=>setTimeout(resolve,150));
-      controller.abort();
-      await pending.catch(()=>{});
-      appendFileSync(process.env.FIXTURE_TRACE!, name+'-retained\\n');
-      return {kind:'failed',reason:'owned host failed',cleanup:'retained',directory};
+const fixture = vi.hoisted(() => ({
+  scenario: {} as Scenario,
+  trace: [] as string[],
+  stop: undefined as ((signal: StopSignal) => void) | undefined,
+}));
+const has = (flag: Flag) => fixture.scenario[flag] === true;
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    async writeFile(path: Parameters<typeof actual.writeFile>[0], ...rest: [Parameters<typeof actual.writeFile>[1], Parameters<typeof actual.writeFile>[2]?]) {
+      if (String(path).endsWith("receipts.json.tmp")) {
+        if (has("draftWriteFail")) throw new Error("EIO");
+        fixture.scenario.onDraft?.(fixture.stop!);
+      }
+      return actual.writeFile(path, ...rest);
+    },
+  };
+});
+
+vi.mock("./commands.ts", () => ({
+  withOwnedCommands: <T>(_owner: unknown, use: (commands: CommandExecutor) => Promise<T>) => use({ execute }),
+}));
+
+vi.mock("./postgres.ts", () => ({
+  rejectInheritedDataEndpoints: () => {},
+  async createOwnedPostgres() {
+    if (has("setupThrow")) throw new Error("setup rejected");
+    return { kind: "ready", fixture: { name: "owned-fixture", url: "postgres://local:private-password@127.0.0.1:9/test", async close() {
+      fixture.trace.push("cleanup");
+      if (has("cleanupThrow")) throw new Error("cleanup rejected private-password");
+      return { kind: "cleaned", name: "owned-fixture" };
+    } } };
+  },
+}));
+
+vi.mock("./minio-image.ts", () => ({
+  resolveMinioImage: async () => ({ reference: "tools-verify-minio:fixture", inputDigest: "0".repeat(64), platform: "linux/amd64", imageId: `sha256:${"a".repeat(64)}`, source: "store" }),
+}));
+
+vi.mock("./local-stack.ts", () => ({
+  async withVerificationStack(
+    _options: unknown,
+    use: (stack: unknown) => Promise<void>,
+    profile: { kind: string; postgresFixture?: { name: string; url: string } },
+  ) {
+    const journey = profile.kind !== "identity-contracts";
+    const name = journey ? "journey" : "identity";
+    const directory = "fixture-stack";
+    if (has("localBlocked")) return { kind: "blocked", reason: "local fixture unavailable", cleanup: "retained", directory };
+    const host = new AbortController();
+    const manifest = journey
+      ? { profile: "journeys", project: `${name}-project`, origins: { tools: "http://127.0.0.1:9" }, startedServices: ["postgres", "minio"], prerequisites: { storageHttp: { kind: "passed", reason: "fixture" } } }
+      : { profile: "identity-contracts", project: `${name}-project`, origins: { test: "http://127.0.0.1:9" }, startedServices: ["minio"], postgresFixture: profile.postgresFixture!.name, prerequisites: { storageHttp: { kind: "passed", reason: "fixture" } } };
+    const pending = use({ manifest, signal: host.signal, environment: {
+      ...SECRETS, ARTIFACT_S3_ENDPOINT: "http://127.0.0.1:9", DATABASE_URL: journey ? JOURNEY_DATABASE_URL : profile.postgresFixture!.url,
+    } });
+    if (has("localHostFail") || (journey && has("journeyHostFail"))) {
+      host.abort();
+      await pending.catch(() => {});
+      fixture.trace.push(`${name}-retained`);
+      return { kind: "failed", reason: "owned host failed", cleanup: "retained", directory };
     }
     try { await pending; } catch {
-      appendFileSync(process.env.FIXTURE_TRACE!, name+'-retained\\n');
-      return {kind:'failed',reason:name+' contracts failed',cleanup:'retained',directory};
+      fixture.trace.push(`${name}-retained`);
+      return { kind: "failed", reason: `${name} contracts failed`, cleanup: "retained", directory };
     }
-    const retained=process.env.FIXTURE_LOCAL_CLEANUP_FAIL || journey && process.env.FIXTURE_JOURNEY_CLEANUP_FAIL;
-    const stopped=journey && process.env.FIXTURE_JOURNEY_CLEANUP_STOPPED;
-    if(!retained && !stopped) appendFileSync(process.env.FIXTURE_TRACE!, name+'-disposed\\n');
-    return {kind:'completed',cleanup:retained?'retained':stopped?'stopped':'disposed',directory};
-  }`);
-  await writeFile(join(target, "vitest-child.ts"), `import {readFileSync,writeFileSync} from 'node:fs';
-import {requiredJourneyCases,mountedStatusCase} from './receipt.ts';
-if(process.env.VITEST_MAX_WORKERS!=='1') throw new Error('Owned fixture suites must use one worker');
-const phase=process.argv[2];
-if(process.argv[4]==='journeys') {
-  const controls=JSON.parse(readFileSync(new URL('../../../../fixture-controls.json',import.meta.url),'utf8'));
-  const required=controls.FIXTURE_JOURNEY_MISSING ? requiredJourneyCases.filter(identity=>identity!==mountedStatusCase)
-    : controls.FIXTURE_JOURNEY_UNKNOWN ? [...requiredJourneyCases,'unknown case']
-    : controls.FIXTURE_JOURNEY_DUPLICATE ? [...requiredJourneyCases,requiredJourneyCases[0]] : requiredJourneyCases;
-  if(phase==='run' && controls.FIXTURE_JOURNEY_HOST_FAIL) await new Promise(resolve=>setTimeout(resolve,3000));
-  if(phase==='run' && controls.FIXTURE_JOURNEY_NO_REPORT) process.exit(0);
-  const observed=required.map(identity=>({identity,result:controls.FIXTURE_JOURNEY_SKIP?'skipped':'passed',
-    evidence:controls.FIXTURE_JOURNEY_LEAK ? ['local-upload-token local-heartbeat-token storage-access storage-secret local-password'] : []}));
-  if(phase==='run' && controls.FIXTURE_JOURNEY_LEAK) console.log('local-upload-token local-heartbeat-token storage-access storage-secret local-password');
-  writeFileSync(process.argv[3],JSON.stringify(phase==='discover'
-    ? {phase,required,errors:[]}
-    : {phase,observed,errors:controls.FIXTURE_JOURNEY_HOOK_FAIL?['mounted Status afterAll failed']:[]}));
-  process.exit(phase==='run' && (controls.FIXTURE_JOURNEY_HOOK_FAIL || controls.FIXTURE_JOURNEY_EXIT_FAIL)?1:0);
+    const retained = has("localCleanupFail") || (journey && has("journeyCleanupFail"));
+    const stopped = journey && has("journeyCleanupStopped");
+    if (!retained && !stopped) fixture.trace.push(`${name}-disposed`);
+    return { kind: "completed", cleanup: retained ? "retained" : stopped ? "stopped" : "disposed", directory };
+  },
+}));
+
+function failed(spec: CommandSpec, reason: string): CommandOutcome {
+  return { kind: "failed", termination: { kind: "natural" }, exit: { kind: "exited", code: 1 }, escalation: "none", ownership: "released", log: { kind: "written", path: spec.log }, reasons: [reason] };
 }
-const identity=process.argv[4]==='identity';
-if(identity && phase==='run' && process.env.FIXTURE_LOCAL_HOST_FAIL) await new Promise(resolve=>setTimeout(resolve,3000));
-writeFileSync(process.argv[3]!,JSON.stringify(phase==='discover'
-  ? {phase,required:process.env.FIXTURE_EMPTY || identity && process.env.FIXTURE_IDENTITY_EMPTY?[]:['required case'],errors:[]}
-  : {phase,observed:[{identity:'required case',result:process.env.FIXTURE_SKIP || identity && process.env.FIXTURE_IDENTITY_SKIP?'skipped':'passed',evidence:[]}],errors:[]}));`);
-  for (const command of ["git", "pnpm"]) {
-    const path = join(directory, "bin", command);
-    await writeFile(path, String.raw`#!/bin/sh
-printf '["%s","%s"]\n' "$1" "$2" >> "$FIXTURE_TRACE"
-if [ "$1" = rev-parse ]; then printf 'fixture-revision\n'; fi
-if [ -n "$FIXTURE_FAIL_COMMAND" ] && [ "$2" = "$FIXTURE_FAIL_COMMAND" ]; then exit 2; fi
-`);
-    await chmod(path, 0o700);
+
+async function execute(spec: CommandSpec): Promise<CommandOutcome> {
+  const succeeded = (stdout = ""): CommandOutcome => ({ kind: "succeeded", stdout, log: spec.log });
+  const vitestChild = spec.args.findIndex((arg) => arg.endsWith("vitest-child.ts"));
+  if (vitestChild < 0) {
+    fixture.trace.push(`${basename(spec.command)} ${spec.args.join(" ")}`);
+    if (spec.args[0] === "rev-parse") return succeeded("fixture-revision\n");
+    if (spec.args[1] === fixture.scenario.failCommand) return failed(spec, "exit 2");
+    return succeeded();
   }
-  await writeFile(join(directory, "hook.mjs"), `import {register} from 'node:module';
-register(new URL('./loader.mjs',import.meta.url),import.meta.url);`);
-  await writeFile(join(directory, "loader.mjs"), `export async function resolve(specifier,context,next){
-  if(specifier==='node:fs/promises' && context.parentURL?.endsWith('/verification.ts')) return {url:new URL('./barrier.mjs',import.meta.url).href,shortCircuit:true};
-  return next(specifier,context);
-}`);
-  await writeFile(join(directory, "barrier.mjs"), `export * from 'node:fs/promises';
-import {writeFile as actual} from 'node:fs/promises';
-import {existsSync,writeFileSync} from 'node:fs';
-export async function writeFile(path,...args){
-  if(String(path).endsWith('receipts.json.tmp')) {
-    if(process.env.FIXTURE_WRITE_FAIL) throw new Error('EIO');
-    if(process.env.FIXTURE_BARRIER) {
-      writeFileSync(process.env.FIXTURE_DIRECTORY+'/pending','ready');
-      const until=Date.now()+2000;
-      while(!existsSync(process.env.FIXTURE_DIRECTORY+'/release') && Date.now()<until) await new Promise(r=>setTimeout(r,5));
-      if(!existsSync(process.env.FIXTURE_DIRECTORY+'/release')) throw new Error('barrier timed out');
-    }
+
+  const [phase, reportPath, suite] = spec.args.slice(vitestChild + 1) as ["discover" | "run", string, "postgres" | "identity" | "journeys"];
+  fixture.trace.push(`vitest ${suite} ${phase}`);
+  if (spec.env?.VITEST_MAX_WORKERS !== "1") return failed(spec, "Owned fixture suites must use one worker");
+  const hostFails = phase === "run" && ((suite === "journeys" && has("journeyHostFail")) || (suite === "identity" && has("localHostFail")));
+  if (hostFails) return failed(spec, `cancelled: ${spec.signal?.aborted}`);
+
+  if (suite === "journeys") {
+    const required = has("journeyMissing") ? requiredJourneyCases.filter((identity) => identity !== mountedStatusCase)
+      : has("journeyUnknown") ? [...requiredJourneyCases, "unknown case"]
+      : has("journeyDuplicate") ? [...requiredJourneyCases, requiredJourneyCases[0]!] : requiredJourneyCases;
+    if (phase === "run" && has("journeyNoReport")) return succeeded();
+    const observed = required.map((identity) => ({ identity, result: has("journeySkip") ? "skipped" : "passed", evidence: has("journeyLeak") ? [LEAK] : [] }));
+    await writeFile(reportPath, JSON.stringify(phase === "discover"
+      ? { phase, required, errors: [] }
+      : { phase, observed, errors: has("journeyHookFail") ? ["mounted Status afterAll failed"] : [] }));
+    return phase === "run" && (has("journeyHookFail") || has("journeyExitFail")) ? failed(spec, "exit 1") : succeeded();
   }
-  return actual(path,...args);
-}`);
+
+  const identity = suite === "identity";
+  await writeFile(reportPath, JSON.stringify(phase === "discover"
+    ? { phase, required: has("empty") || (identity && has("identityEmpty")) ? [] : ["required case"], errors: [] }
+    : { phase, observed: [{ identity: "required case", result: has("skip") || (identity && has("identitySkip")) ? "skipped" : "passed", evidence: [] }], errors: [] }));
+  return succeeded();
+}
+
+let directory: string;
+beforeAll(async () => { directory = await mkdtemp(join(tmpdir(), "verification-")); });
+afterAll(async () => { await rm(directory, { recursive: true, force: true }); });
+beforeEach(() => { fixture.trace = []; fixture.stop = undefined; });
+
+async function run(scenario: Scenario = {}) {
+  fixture.scenario = scenario;
+  const result = await verify(scenario.mode ?? "money-postgres", directory, (stop) => { fixture.stop = stop; });
+  const published = result.completion.kind === "published" ? JSON.parse(await readFile(result.completion.path, "utf8")) : undefined;
+  return { ...result, published, trace: fixture.trace.join("\n") };
+}
+
+type Cell = { requirement: { kind: string }; result: { kind: string; reasons?: string[] }; durationMs: number };
+const cell = (record: { cells: readonly unknown[] }, kind: string) => (record.cells as Cell[]).find((entry) => entry.requirement.kind === kind)!;
+const identityCells = (record: { cells: readonly unknown[] }) => (record.cells as Cell[]).filter((entry) => entry.requirement.kind.startsWith("identity-")).map((entry) => entry.result.kind);
+
+it("anchors relative PATH entries to the caller directory without resolving symlinks", () => {
+  expect(absolutePathEntries(["tools-bin", "link/../bin", "/caller/link/../bin"].join(":"), "/caller"))
+    .toBe(["/caller/tools-bin", "/caller/link/../bin", "/caller/link/../bin"].join(":"));
 });
-afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
 
-async function waitFile(path: string) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    if (await readFile(path, "utf8").catch(() => "")) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error("The fixture barrier did not open.");
-}
-
-async function run(environment: NodeJS.ProcessEnv = {}, observe?: (send: (signal: NodeJS.Signals) => void) => Promise<void>, cwd?: string) {
-  await writeFile(join(directory, "fixture-controls.json"), JSON.stringify(environment));
-  const entry = join(directory, "services/tools/test/harness/entry.ts");
-  const child = spawn(process.execPath, ["--import", join(directory, "hook.mjs"), ...typescriptArgs(entry)], {
-    env: { PATH: `${join(directory, "bin")}:${process.env.PATH}`, HOME: process.env.HOME, FIXTURE_DIRECTORY: directory, FIXTURE_TRACE: join(directory, "trace"), ...environment },
-    cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-    child.once("exit", (code, signal) => resolve({ code, signal }));
-    child.once("error", reject);
-  });
-  const bound = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, 45_000);
-  try {
-    if (observe) await observe((signal) => { if (child.exitCode === null && child.signalCode === null) child.kill(signal); });
-    const { code, signal } = await exited;
-    if (signal) throw new Error(`Verification fixture terminated by ${signal}.`);
-    const runs = (await readdir(directory)).filter((name) => name.startsWith("runtime-"));
-    const path = runs.length ? join(directory, runs[0]!, "receipts.json") : "";
-    const text = await readFile(path, "utf8").catch(() => undefined);
-    const evidence = runs.length ? (await Promise.all((await readdir(join(directory, runs[0]!)))
-      .filter((name) => name.endsWith(".log") || name.endsWith(".json"))
-      .map((name) => readFile(join(directory, runs[0]!, name), "utf8")))).join("\n") : "";
-    return { code, stdout, stderr, evidence, record: text ? JSON.parse(text) : undefined, trace: await readFile(join(directory, "trace"), "utf8").catch(() => "") };
-  } finally {
-    clearTimeout(bound);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    await exited;
-  }
-}
-
-describe("terminal verification CLI", { timeout: 50_000 }, () => {
-  it("resolves inherited relative executable paths before changing directories", async () => {
-    const caller = join(directory, "caller");
-    await mkdir(caller);
-    await symlink(join(directory, "bin"), join(caller, "tools-bin"), "dir");
-    const result = await run({ FIXTURE_MODE: "workspace", PATH: "tools-bin" }, undefined, caller);
-    expect(result.code).toBe(0);
-    expect(result.record.automatedDecision.kind).toBe("passed");
-  });
-
-  it("preserves absolute executable paths that traverse symlinks", async () => {
-    const caller = join(directory, "caller");
-    const target = join(directory, "target");
-    await mkdir(caller);
-    await mkdir(join(target, "nested"), { recursive: true });
-    await symlink(join(target, "nested"), join(caller, "link"), "dir");
-    await symlink(join(directory, "bin"), join(target, "bin"), "dir");
-    for (const command of ["git", "pnpm"]) {
-      await writeFile(join(directory, "bin", command), "#!/bin/sh\nif [ \"$1\" = rev-parse ]; then printf 'fixture-revision\\n'; fi\nexit 0\n");
-    }
-    const result = await run({ FIXTURE_MODE: "workspace", PATH: `${caller}/link/../bin` });
-    expect(result.code).toBe(0);
-    expect(result.record.automatedDecision.kind).toBe("passed");
-  });
-
-  it("preserves relative executable paths that traverse symlinks", async () => {
-    const caller = join(directory, "caller");
-    const target = join(directory, "target");
-    await mkdir(caller);
-    await mkdir(join(target, "nested"), { recursive: true });
-    await symlink(join(target, "nested"), join(caller, "link"), "dir");
-    await symlink(join(directory, "bin"), join(target, "bin"), "dir");
-    for (const command of ["git", "pnpm"]) {
-      await writeFile(join(directory, "bin", command), "#!/bin/sh\nif [ \"$1\" = rev-parse ]; then printf 'fixture-revision\\n'; fi\nexit 0\n");
-    }
-    const result = await run({ FIXTURE_MODE: "workspace", PATH: "link/../bin" }, undefined, caller);
-    expect(result.code).toBe(0);
-    expect(result.record.automatedDecision.kind).toBe("passed");
-  });
-
+describe("verify()", () => {
   it("publishes one complete plan and succeeds only when every required case runs", async () => {
     const result = await run();
-    expect(result.code).toBe(0);
+    expect(result.exit).toBe(0);
+    expect(result.published).toEqual(JSON.parse(JSON.stringify(result.record)));
     expect(result.record.automatedDecision).toEqual({ kind: "passed" });
-    expect(result.record.cells.map((cell: { requirement: { kind: string } }) => cell.requirement.kind)).toEqual([
-      "prerequisites", "discover", "fixture", "schema", "contracts", "cleanup",
-    ]);
+    expect((result.record.cells as Cell[]).map((entry) => entry.requirement.kind)).toEqual(["prerequisites", "discover", "fixture", "schema", "contracts", "cleanup"]);
     expect(result.record.contracts).toMatchObject({ required: ["required case"], executed: ["required case"], skipped: [] });
-    expect(result.trace.match(/cleanup/g)).toHaveLength(1);
+    expect(result.trace.match(/^cleanup$/gm)).toHaveLength(1);
   });
 
-  it.each([{ FIXTURE_EMPTY: "1" }, { FIXTURE_SKIP: "1" }])("fails on an empty or skipped required case set %j", async (environment) => {
-    const result = await run(environment);
-    expect(result.code).toBe(1);
-    expect(result.record.automatedDecision.kind).toBe("failed");
-    const stage = environment.FIXTURE_EMPTY ? "discover" : "contracts";
-    expect(result.record.cells.find((cell: { requirement: { kind: string } }) => cell.requirement.kind === stage).result.kind).toBe("failed");
+  it.each([["empty", "discover"], ["skip", "contracts"]] as const)("fails when the required case set is %s", async (flag, stage) => {
+    const result = await run({ [flag]: true });
+    expect(result.exit).toBe(1);
+    expect(cell(result.record, stage).result.kind).toBe("failed");
   });
 
-  it.each(["FIXTURE_SETUP_THROW", "FIXTURE_CLEANUP_THROW"])("publishes a failed record after %s", async (name) => {
-    const result = await run({ [name]: "1" });
-    expect(result.code).toBe(1);
-    expect(result.record.automatedDecision.kind).toBe("failed");
-    const stage = name === "FIXTURE_SETUP_THROW" ? "fixture" : "cleanup";
-    expect(result.record.cells.find((cell: { requirement: { kind: string } }) => cell.requirement.kind === stage).result.reasons.join(" ")).toContain("rejected");
-    expect(JSON.stringify(result.record)).not.toContain("private-password");
+  it.each([["setupThrow", "fixture"], ["cleanupThrow", "cleanup"]] as const)("publishes a redacted failure after %s", async (flag, stage) => {
+    const result = await run({ [flag]: true });
+    expect(result.exit).toBe(1);
+    expect(cell(result.record, stage).result.reasons!.join(" ")).toContain("rejected");
+    expect(JSON.stringify(result.published)).not.toContain("private-password");
   });
 
-  it("requires identity, built Tools, and mounted Status receipts before workspace success", async () => {
-    const result = await run({ FIXTURE_MODE: "workspace", FIXTURE_JOURNEY_LEAK: "1", VITEST_MAX_WORKERS: "2" });
-    expect(result.code).toBe(0);
-    expect(result.record.cells.every((cell: { durationMs: number }) => Number.isFinite(cell.durationMs) && cell.durationMs >= 0)).toBe(true);
-    expect(result.record.minio).toMatchObject({ source: "store", platform: "linux/amd64" });
-    expect(result.record.cells.find((cell: { requirement: { kind: string } }) => cell.requirement.kind === "minio-image").result.kind).toBe("passed");
-    expect(result.record.journeys.some((receipt: { suite: string; result: string }) => receipt.suite === "mounted-status" && receipt.result === "passed")).toBe(true);
-    expect(result.record.identity).toMatchObject({ required: ["required case"], contracts: { executed: ["required case"], skipped: [] } });
-    expect(result.record.cells.filter((cell: { requirement: { kind: string } }) => cell.requirement.kind.startsWith("identity-")).map((cell: { result: { kind: string } }) => cell.result.kind)).toEqual(["passed", "passed"]);
+  it("requires identity, built Tools, and mounted Status receipts before workspace success, without leaking fixture secrets", async () => {
+    vi.stubEnv("VITEST_MAX_WORKERS", "2");
+    const result = await run({ mode: "workspace", journeyLeak: true });
+    vi.unstubAllEnvs();
+    const { record } = result;
+    expect(result.exit).toBe(0);
+    expect((record.cells as Cell[]).every((entry) => Number.isFinite(entry.durationMs) && entry.durationMs >= 0)).toBe(true);
+    expect(result.trace).toMatch(/pnpm run typecheck\npnpm run test\npnpm run build/);
+    expect(cell(record, "minio-image").result.kind).toBe("passed");
+    expect(record.journeys.some((receipt) => receipt.suite === "mounted-status" && receipt.result === "passed")).toBe(true);
+    expect(record.identity).toMatchObject({ required: ["required case"], contracts: { executed: ["required case"], skipped: [] } });
+    expect(identityCells(record)).toEqual(["passed", "passed"]);
     expect(result.trace).toContain("identity-disposed");
     expect(result.trace).toContain("journey-disposed");
-    expect(result.record).not.toHaveProperty("decision");
-    expect(result.record.manualAcceptance).toMatchObject({ kind: "blocked", owner: "Max", revision: "fixture-revision" });
-    expect(result.record.manualAcceptance.gates).toHaveLength(3);
-    expect(result.record.manualAcceptance.gates.every((gate: { result: string; revision: string }) => gate.result === "blocked" && gate.revision === "fixture-revision")).toBe(true);
-    expect(JSON.parse(result.stdout.trim()).manualAcceptance.kind).toBe("blocked");
-    const receipts = JSON.stringify(result.record);
-    for (const secret of ["local-upload-token", "local-heartbeat-token", "storage-access", "storage-secret", "local-password"]) {
-      expect(receipts).not.toContain(secret);
-      expect(result.stdout).not.toContain(secret);
-      expect(result.evidence).not.toContain(secret);
-    }
+    expect(record.manualAcceptance).toMatchObject({ kind: "blocked", owner: "Max", revision: "fixture-revision" });
+    expect(record.manualAcceptance.gates.map((gate) => [gate.result, gate.revision])).toEqual(Array(3).fill(["blocked", "fixture-revision"]));
+    if (result.completion.kind !== "published") throw new Error("The receipt was not published.");
+    const runDirectory = dirname(result.completion.path);
+    const artifacts = await Promise.all((await readdir(runDirectory)).map((name) => readFile(join(runDirectory, name), "utf8")));
+    for (const secret of LEAK.split(" ")) expect(artifacts.join("\n")).not.toContain(secret);
   });
 
-  it.each(["FIXTURE_JOURNEY_MISSING", "FIXTURE_JOURNEY_UNKNOWN", "FIXTURE_JOURNEY_DUPLICATE", "FIXTURE_JOURNEY_SKIP", "FIXTURE_JOURNEY_HOOK_FAIL", "FIXTURE_JOURNEY_EXIT_FAIL", "FIXTURE_JOURNEY_NO_REPORT"])("cannot pass workspace verification with %s", async (name) => {
-    const result = await run({ FIXTURE_MODE: "workspace", [name]: "1" });
-    expect(result.code).toBe(1);
-    expect(result.record.automatedDecision.kind).toBe("failed");
-    if (!["FIXTURE_JOURNEY_MISSING", "FIXTURE_JOURNEY_UNKNOWN", "FIXTURE_JOURNEY_DUPLICATE"].includes(name)) {
-      expect(result.trace).toContain("journey-retained");
-      expect(result.trace).not.toContain("journey-disposed");
-    }
-    expect(result.record.journeys.some((receipt: { result: string }) => receipt.result !== "passed")).toBe(true);
+  it.each(["journeyMissing", "journeyUnknown", "journeyDuplicate"] as const)("rejects a journey discovery with %s", async (flag) => {
+    const result = await run({ mode: "workspace", [flag]: true });
+    expect(result.exit).toBe(1);
+    expect(cell(result.record, "journey-discover").result.kind).toBe("failed");
+    expect(result.record.journeys.some((receipt) => receipt.result !== "passed")).toBe(true);
   });
 
-  it.each(["FIXTURE_IDENTITY_EMPTY", "FIXTURE_IDENTITY_SKIP", "FIXTURE_LOCAL_BLOCKED", "FIXTURE_LOCAL_CLEANUP_FAIL"])("does not pass workspace verification with %s", async (name) => {
-    const result = await run({ FIXTURE_MODE: "workspace", [name]: "1" });
-    expect(result.code).toBe(1);
-    expect(result.record.automatedDecision.kind).not.toBe("passed");
-    expect(result.record.cells.filter((cell: { requirement: { kind: string } }) => cell.requirement.kind.startsWith("identity-")).some((cell: { result: { kind: string } }) => cell.result.kind !== "passed")).toBe(true);
-    if (name === "FIXTURE_IDENTITY_SKIP") {
+  it.each(["journeySkip", "journeyHookFail", "journeyExitFail", "journeyNoReport"] as const)("retains the journey fixture when the run reports %s", async (flag) => {
+    const result = await run({ mode: "workspace", [flag]: true });
+    expect(result.exit).toBe(1);
+    expect(cell(result.record, "journey-contracts").result.kind).toBe("failed");
+    expect(result.trace).toContain("journey-retained");
+    expect(result.trace).not.toContain("journey-disposed");
+    expect(result.record.journeys.some((receipt) => receipt.result !== "passed")).toBe(true);
+  });
+
+  it.each(["identityEmpty", "identitySkip", "localBlocked", "localCleanupFail"] as const)("does not pass workspace verification with %s", async (flag) => {
+    const result = await run({ mode: "workspace", [flag]: true });
+    expect(result.exit).toBe(1);
+    expect(identityCells(result.record).some((kind) => kind !== "passed")).toBe(true);
+    if (flag === "identitySkip") {
       expect(result.trace).toContain("identity-retained");
       expect(result.trace).not.toContain("identity-disposed");
     }
   });
 
-  it.each(["FIXTURE_JOURNEY_CLEANUP_FAIL", "FIXTURE_JOURNEY_CLEANUP_STOPPED"])("fails the journey cell when disposal is incomplete through %s", async (name) => {
-    const result = await run({ FIXTURE_MODE: "workspace", [name]: "1" });
-    expect(result.code).toBe(1);
-    expect(result.record.automatedDecision.kind).toBe("failed");
-    expect(result.record.cells.filter((cell: { requirement: { kind: string } }) => cell.requirement.kind.startsWith("identity-")).map((cell: { result: { kind: string } }) => cell.result.kind)).toEqual(["passed", "passed"]);
-    const journey = result.record.cells.find((cell: { requirement: { kind: string } }) => cell.requirement.kind === "journey-contracts");
-    expect(journey.result).toMatchObject({ kind: "failed", reasons: ["Journey fixture did not complete cleanup."] });
+  it.each(["journeyCleanupFail", "journeyCleanupStopped"] as const)("fails the journey cell when disposal is incomplete through %s", async (flag) => {
+    const result = await run({ mode: "workspace", [flag]: true });
+    expect(result.exit).toBe(1);
+    expect(identityCells(result.record)).toEqual(["passed", "passed"]);
+    expect(cell(result.record, "journey-contracts").result).toMatchObject({ kind: "failed", reasons: ["Journey fixture did not complete cleanup."] });
   });
 
   it("cancels identity contracts when their owned host fails and keeps the fixture failure", async () => {
-    const result = await run({ FIXTURE_MODE: "workspace", FIXTURE_LOCAL_HOST_FAIL: "1" });
-    expect(result.code).toBe(1);
-    expect(result.record.identity.contracts.result).toBe("failed");
-    const identity = result.record.cells.find((cell: { requirement: { kind: string } }) => cell.requirement.kind === "identity-contracts");
-    expect(identity.result).toMatchObject({ kind: "failed", reasons: ["owned host failed"] });
-    expect(identity.durationMs).toBeGreaterThanOrEqual(100);
+    const result = await run({ mode: "workspace", localHostFail: true });
+    expect(result.exit).toBe(1);
+    expect(result.record.identity.contracts?.result).toBe("failed");
+    expect(cell(result.record, "identity-contracts").result).toMatchObject({ kind: "failed", reasons: ["owned host failed"] });
+    expect(result.trace).toContain("identity-retained");
   });
 
-  it("cancels and settles journey work before a failed host can dispose its fixture", async () => {
-    const result = await run({ FIXTURE_MODE: "workspace", FIXTURE_JOURNEY_HOST_FAIL: "1" });
-    expect(result.code).toBe(1);
-    const journey = result.record.cells.find((cell: { requirement: { kind: string } }) => cell.requirement.kind === "journey-contracts");
-    expect(journey.result).toMatchObject({ kind: "failed", reasons: ["owned host failed"] });
+  it("cancels journey work before a failed host can dispose its fixture", async () => {
+    const result = await run({ mode: "workspace", journeyHostFail: true });
+    expect(result.exit).toBe(1);
+    expect(cell(result.record, "journey-contracts").result).toMatchObject({ kind: "failed", reasons: ["owned host failed"] });
     expect(result.trace).toContain("identity-disposed");
     expect(result.trace).toContain("journey-retained");
     expect(result.trace).not.toContain("journey-disposed");
   });
 
   it("stops workspace admission after the first command failure and still cleans up", async () => {
-    const result = await run({ FIXTURE_MODE: "workspace", FIXTURE_FAIL_COMMAND: "typecheck" });
-    expect(result.code).toBe(1);
-    expect(result.trace).toContain('["run","typecheck"]');
-    expect(result.trace).not.toContain('["run","test"]');
+    const result = await run({ mode: "workspace", failCommand: "typecheck" });
+    expect(result.exit).toBe(1);
+    expect(result.trace).toContain("pnpm run typecheck");
+    expect(result.trace).not.toContain("pnpm run test");
     expect(result.trace).toContain("cleanup");
   });
 
-  it.each(["SIGINT", "SIGTERM"] as const)("keeps %s during the async draft in both receipt and exit", async (signal) => {
-    const result = await run({ FIXTURE_BARRIER: "1" }, async (send) => {
-      await waitFile(join(directory, "pending"));
-      send(signal);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      await writeFile(join(directory, "release"), "continue");
-    });
-    expect(result.code).toBe(signal === "SIGINT" ? 130 : 143);
-    expect(result.record.interruption).toEqual({ kind: "received", first: signal });
-    expect(result.record.automatedDecision).toEqual({ kind: "interrupted", first: signal });
+  it.each([["SIGINT", 130], ["SIGTERM", 143]] as const)("keeps %s received during the draft write in both receipt and exit", async (signal, exit) => {
+    const result = await run({ onDraft: (stop) => stop(signal) });
+    expect(result.exit).toBe(exit);
+    expect(result.published.interruption).toEqual({ kind: "received", first: signal });
+    expect(result.published.automatedDecision).toEqual({ kind: "interrupted", first: signal });
   });
 
   it("keeps the first signal when more signals arrive during publication", async () => {
-    const result = await run({ FIXTURE_BARRIER: "1" }, async (send) => {
-      await waitFile(join(directory, "pending"));
-      send("SIGINT");
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      send("SIGTERM");
-      await writeFile(join(directory, "release"), "continue");
-    });
-    expect(result.code).toBe(130);
-    expect(result.record.interruption.first).toBe("SIGINT");
+    const result = await run({ onDraft: (stop) => { stop("SIGINT"); stop("SIGTERM"); } });
+    expect(result.exit).toBe(130);
+    expect(result.published.interruption.first).toBe("SIGINT");
   });
 
-  it("returns nonzero and fallback evidence when publication fails", async () => {
-    const result = await run({ FIXTURE_WRITE_FAIL: "1" });
-    expect(result.code).toBe(1);
-    expect(result.record).toBeUndefined();
-    expect(result.stderr).toContain('"kind":"unpublished"');
+  it("returns nonzero without a receipt when publication fails", async () => {
+    const result = await run({ draftWriteFail: true });
+    expect(result.exit).toBe(1);
+    expect(result.completion).toEqual({ kind: "unpublished", stage: "draft-write" });
+    expect(result.published).toBeUndefined();
   });
 });

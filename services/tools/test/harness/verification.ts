@@ -103,8 +103,27 @@ async function childReport<Phase extends ChildReport["phase"]>(phase: Phase, com
   }
 }
 
-export async function runVerification(mode: VerificationMode, paths?: Readonly<{ artifactParent: string }>): Promise<never> {
-  if (process.env.PATH !== undefined) process.env.PATH = process.env.PATH.split(delimiter).map((entry) => isAbsolute(entry) ? entry : `${process.cwd()}${sep}${entry}`).join(delimiter);
+export type VerificationRun = Readonly<{ record: RunRecord; completion: Completion; exit: number }>;
+export type StopListener = (stop: (signal: StopSignal) => void) => void;
+
+export function absolutePathEntries(path: string, cwd: string): string {
+  return path.split(delimiter).map((entry) => isAbsolute(entry) ? entry : `${cwd}${sep}${entry}`).join(delimiter);
+}
+
+export async function runVerification(mode: VerificationMode): Promise<never> {
+  if (process.env.PATH !== undefined) process.env.PATH = absolutePathEntries(process.env.PATH, process.cwd());
+  const { record, completion, exit } = await verify(mode, join(root, ".agents/artifacts/verify"), (stop) => {
+    process.on("SIGINT", () => stop("SIGINT"));
+    process.on("SIGTERM", () => stop("SIGTERM"));
+  });
+  if (completion.kind === "unpublished") {
+    try { writeSync(2, `${JSON.stringify({ completion, interruption: record.interruption, automatedDecision: record.automatedDecision, manualAcceptance: record.manualAcceptance })}\n`); } catch {}
+  }
+  try { writeSync(1, `${JSON.stringify({ completion, automatedDecision: record.automatedDecision, manualAcceptance: record.manualAcceptance, interruption: record.interruption, exit })}\n`); } catch {}
+  process.exit(exit);
+}
+
+export async function verify(mode: VerificationMode, artifactParent: string, listen: StopListener): Promise<VerificationRun> {
   let interruption: Interruption = { kind: "none" };
   let sealed = false;
   const work = new AbortController();
@@ -116,11 +135,10 @@ export async function runVerification(mode: VerificationMode, paths?: Readonly<{
       work.abort({ kind: "interrupted", signal });
     } else force.abort();
   };
-  process.on("SIGINT", () => onSignal("SIGINT"));
-  process.on("SIGTERM", () => onSignal("SIGTERM"));
+  listen(onSignal);
 
   const cells = planFor(mode);
-  const directory = join(paths?.artifactParent ?? join(root, ".agents/artifacts/verify"), `runtime-${randomUUID()}`);
+  const directory = join(artifactParent, `runtime-${randomUUID()}`);
   let revision = "unknown";
   let required: readonly string[] = [];
   let contracts: ReturnType<typeof requiredCaseReceipt> | undefined;
@@ -386,10 +404,8 @@ export async function runVerification(mode: VerificationMode, paths?: Readonly<{
   } catch {
     completion = { kind: "unpublished", stage: failure?.stage ?? "final-write-or-rename" };
     try { unlinkSync(temporary); } catch {}
-    try { writeSync(2, `${JSON.stringify({ completion, interruption: record.interruption, automatedDecision: record.automatedDecision, manualAcceptance: record.manualAcceptance })}\n`); } catch {}
   }
   const exit = record.interruption.kind === "received" ? interruptedExit[record.interruption.first]
     : completion.kind === "published" && record.automatedDecision.kind === "passed" ? 0 : 1;
-  try { writeSync(1, `${JSON.stringify({ completion, automatedDecision: record.automatedDecision, manualAcceptance: record.manualAcceptance, interruption: record.interruption, exit })}\n`); } catch {}
-  process.exit(exit);
+  return { record, completion, exit };
 }
