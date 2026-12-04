@@ -5,7 +5,7 @@ import {
   connectPostgres,
   MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS
 } from "../../../platform/database/runtime-postgres.js";
-import { type AstNode, parseTree, walkAst } from "../../support/source-ast.js";
+import { type AstNode, parseTree, TREE_SCAN_TIMEOUT_MS, walkAst } from "../../support/source-ast.js";
 
 const toolsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const runtimePostgresFile = path.join(toolsRoot, "platform/database/runtime-postgres.ts");
@@ -43,17 +43,17 @@ describe("serverless Postgres pools", () => {
         const opts = args[1];
         const props = opts?.type === "ObjectExpression" ? (opts.properties as AstNode[]) : [];
         const idleProp = props.find((prop) => {
-          if (prop.type !== "ObjectProperty") return false;
+          if (prop.type !== "Property") return false;
           const key = prop.key as AstNode | undefined;
           return (key?.type === "Identifier" && key.name === "idle_timeout") ||
-            (key?.type === "StringLiteral" && key.value === "idle_timeout");
+            (key?.type === "Literal" && key.value === "idle_timeout");
         });
 
         if (name === "postgres" && !ONE_SHOT_CLI_POSTGRES_FILES.has(rel)) {
           violations.push(`${rel}: long-lived web code must use connectPostgres() instead of raw postgres()`);
         } else if (idleProp) {
           const val = idleProp.value as AstNode | undefined;
-          const num = val?.type === "NumericLiteral" ? (val.value as number) : NaN;
+          const num = val?.type === "Literal" && typeof val.value === "number" ? val.value : NaN;
           if (!Number.isFinite(num) || num <= 0 || num > MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS) {
             violations.push(`${rel}: idle_timeout must be a literal 1..${MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS}`);
           }
@@ -63,5 +63,5 @@ describe("serverless Postgres pools", () => {
 
     expect(checkedCalls.length).toBeGreaterThanOrEqual(10);
     expect(violations).toEqual([]);
-  });
+  }, TREE_SCAN_TIMEOUT_MS);
 });

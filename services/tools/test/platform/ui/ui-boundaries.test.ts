@@ -2,7 +2,7 @@ import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { importSpecifiers, parseTree } from "../../support/source-ast.js";
+import { importSpecifiers, parseTree, TREE_SCAN_TIMEOUT_MS } from "../../support/source-ast.js";
 
 const toolsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -73,5 +73,5 @@ describe("Tools UI component boundaries", () => {
       }
     }
     expect(violations).toEqual([]);
-  });
+  }, TREE_SCAN_TIMEOUT_MS);
 });

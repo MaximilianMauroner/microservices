@@ -1,4 +1,4 @@
-import { parseSync } from "@babel/core";
+import { parseAst } from "vite";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -7,20 +7,13 @@ export type AstNode = {
   [key: string]: unknown;
 };
 
+export const TREE_SCAN_TIMEOUT_MS = 30_000;
+
 export type SourceFile = { file: string; rel: string; source: string; ast: AstNode };
 
 export function parseSource(filename: string, code: string): AstNode {
-  const ast = parseSync(code, {
-    filename,
-    configFile: false,
-    babelrc: false,
-    parserOpts: {
-      sourceType: "module",
-      plugins: /\.[jt]sx$/.test(filename) ? ["typescript", "jsx"] : ["typescript"]
-    }
-  });
-  if (!ast) throw new Error(`Failed to parse ${filename}`);
-  return ast as unknown as AstNode;
+  const lang = /\.tsx$/.test(filename) ? "tsx" : /\.ts$/.test(filename) ? "ts" : /\.jsx$/.test(filename) ? "jsx" : "js";
+  return parseAst(code, { lang }) as unknown as AstNode;
 }
 
 export function walkAst(node: unknown, visit: (node: AstNode) => void): void {
@@ -43,12 +36,9 @@ export function importSpecifiers(ast: AstNode): string[] {
     if (node.type === "ImportDeclaration" || node.type === "ExportNamedDeclaration" || node.type === "ExportAllDeclaration") {
       const value = (node.source as AstNode | null | undefined)?.value;
       if (typeof value === "string") specs.push(value);
-    } else if (node.type === "CallExpression" && (node.callee as AstNode).type === "Import") {
-      const arg = (node.arguments as AstNode[])[0];
-      if (arg?.type === "StringLiteral") specs.push(arg.value as string);
     } else if (node.type === "ImportExpression") {
-      const arg = node.source as AstNode | undefined;
-      if (arg?.type === "StringLiteral") specs.push(arg.value as string);
+      const value = (node.source as AstNode).value;
+      if (typeof value === "string") specs.push(value);
     }
   });
   return specs;

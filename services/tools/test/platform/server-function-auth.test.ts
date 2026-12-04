@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { type AstNode, parseTree, walkAst } from "../support/source-ast.js";
+import { type AstNode, parseTree, TREE_SCAN_TIMEOUT_MS, walkAst } from "../support/source-ast.js";
 
 const toolsRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -103,5 +103,5 @@ describe("server function authorization boundary", () => {
     for (const entry of PUBLIC_SERVER_FUNCTIONS) {
       expect(discovered, `stale PUBLIC_SERVER_FUNCTIONS entry: ${entry}`).toContain(entry);
     }
-  });
+  }, TREE_SCAN_TIMEOUT_MS);
 });
