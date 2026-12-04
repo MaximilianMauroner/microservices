@@ -17,6 +17,8 @@ canonical Tools state. Do not move it into a second state service.
 
 Runbooks for people:
 
+- [verification journeys](./verification/README.md): live product checks and cleanup.
+
 - [manual-acceptance.md](./manual-acceptance.md): browser acceptance and historical comparison.
 - [access-incident.md](./access-incident.md): authentication containment and recovery.
 - [bucket-recovery.md](./bucket-recovery.md): PostgreSQL and object-storage recovery.

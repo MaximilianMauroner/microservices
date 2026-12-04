@@ -104,3 +104,21 @@ test('other files beside the restored skill still count toward the shared budget
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Agent instruction files use 513 bytes; the budget is 512/);
 });
+
+test('an explicit directory needs a package manifest even when the script exists elsewhere', async t => {
+  const result = await repository(t, {
+    ...services,
+    'README.md': 'Run `pnpm --dir services/deleted run check`.',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /README\.md:1: package manifest "services\/deleted\/package\.json" does not exist/);
+});
+
+test('quoted explicit package directories resolve their own scripts', async t => {
+  const result = await repository(t, {
+    ...services,
+    'services/with spaces/package.json': JSON.stringify({ scripts: { serve: 'true' } }),
+    'README.md': 'Run `pnpm --dir "services/with spaces" run serve`.',
+  });
+  assert.equal(result.status, 0, result.stderr);
+});

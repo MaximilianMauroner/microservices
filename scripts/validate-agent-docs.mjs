@@ -57,9 +57,14 @@ for (const file of markdownFiles) {
         failures.push(`${where}: path ${JSON.stringify(candidate)} does not exist (searched ${bases.join(', ')})`);
       }
     }
-    for (const match of line.matchAll(/\bpnpm(?:\s+--dir\s+(\S+))?\s+run\s+([\w:.-]+)/g)) {
+    for (const match of line.matchAll(/\bpnpm(?:\s+--dir\s+("[^"]+"|'[^']+'|\S+))?\s+run\s+([\w:.-]+)/g)) {
       const script = match[2];
-      const dirs = match[1] ? [match[1]] : [...new Set(['.', bases.at(-2) ?? '.'])];
+      const explicitDir = match[1]?.replace(/^(['"])(.*)\1$/, '$2');
+      if (explicitDir && !packageScripts(explicitDir)) {
+        failures.push(`${where}: package manifest ${JSON.stringify(path.join(explicitDir, 'package.json'))} does not exist`);
+        continue;
+      }
+      const dirs = explicitDir ? [explicitDir] : [...new Set(['.', bases.at(-2) ?? '.'])];
       const packageDirs = dirs.filter((dir) => packageScripts(dir));
       if (packageDirs.length > 0 && !packageDirs.some((dir) => packageScripts(dir).has(script))) {
         failures.push(`${where}: script ${JSON.stringify(script)} is not defined in ${packageDirs.map((dir) => path.join(dir, 'package.json')).join(' or ')}`);

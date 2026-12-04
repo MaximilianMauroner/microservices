@@ -6,7 +6,7 @@ description: Verify Network Console, the Tools products, and Markdown Share thro
 # Verify Microservices
 
 Use the [manual acceptance runbook](../../../docs/tools-platform/manual-acceptance.md)
-to select manual gates and record gaps. Use the receipt for automated coverage.
+to select manual gates and record gaps. The [operator journey index](../../../docs/tools-platform/verification/README.md) retains the other live procedures. Use the receipt for automated coverage.
 
 ## Automated workspace verification
 
