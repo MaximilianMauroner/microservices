@@ -3,6 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import postgres from "postgres";
 
 const STARTING_UP = "57P03";
+/** Keep idle Postgres connections below Railway's 10-minute inactivity window. */
+export const MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS = 120;
 
 type Target = { host: string; port: number; user: string; database: string };
 type SocketOptions = { host: string[]; port: number[]; user: string; database: string; connect_timeout: number };
@@ -13,12 +15,16 @@ type SocketOptions = { host: string[]; port: number[]; user: string; database: s
  * past startup, then connects the way postgres.js would. The factory never
  * rejects, so a failed connection still reaches postgres.js's close handling. */
 export function connectPostgres(url: string, options: postgres.Options<{}> = {}) {
+  const idleTimeout = options.idle_timeout ?? MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS;
+  if (typeof idleTimeout !== "number" || !Number.isFinite(idleTimeout) || idleTimeout <= 0 || idleTimeout > MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS) {
+    throw new RangeError(`Postgres idle_timeout must be between 1 and ${MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS} seconds.`);
+  }
   const socket = async ({ host, port, user, database, connect_timeout }: SocketOptions) => {
     const target = { host: host[0]!, port: port[0]!, user, database };
     await waitUntilReady(target, connect_timeout * 1000).catch(() => undefined);
     return Object.assign(net.connect({ host: target.host, port: target.port }), { host: target.host, port: target.port });
   };
-  return postgres(url, { ...options, socket } as postgres.Options<{}>);
+  return postgres(url, { ...options, idle_timeout: idleTimeout, socket } as postgres.Options<{}>);
 }
 
 export async function waitUntilReady(target: Target, windowMs: number) {

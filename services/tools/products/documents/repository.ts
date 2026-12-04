@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { type Sql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
-import type { MarkdownAdminSnapshot } from "../dashboard/src/markdown-admin";
+import type { MarkdownAdminSnapshot } from "#dashboard";
 import { applySteps, sourceSnapshot } from "./protocol";
 import { ShareError, type CheckpointBody, type CheckpointSummary, type CreateDocument, type DocumentSnapshot, type EditorContent, type PresenceIdentity, type PublicDocument, type SubmitSteps, type SyncUpdate } from "./types";
 
