@@ -6,7 +6,7 @@ import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CommandExecutor, CommandOutcome } from "./commands.ts";
 import type { MinioImage } from "./minio-image.ts";
-import { rejectInheritedDataEndpoints } from "./postgres.ts";
+import { FIXTURE_CLEANUP_TIMEOUT_MS, rejectInheritedDataEndpoints } from "./postgres.ts";
 import { redactFixture, VerificationBlocked } from "./receipt.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -467,18 +467,18 @@ async function runLocalStack<P extends VerificationStackProfile>(
     };
     await publish();
     down = async () => {
-      await compose(options.commands.cleanup, ["down", "--timeout", "10"], "down", 60_000);
+      await compose(options.commands.cleanup, ["down", "--timeout", "10"], "down", FIXTURE_CLEANUP_TIMEOUT_MS);
       if (lifetime === "verification" && result.kind === "completed" && !options.signal?.aborted && !ownershipUncertain
         && manifest?.prerequisites.storageHttp.kind === "passed") {
         const containers = await command(options.commands.cleanup, "docker", ["--host", dockerHost, "ps", "--all", "--quiet",
-          "--filter", `label=com.docker.compose.project=${owner.project}`], "confirm-stopped", 10_000);
+          "--filter", `label=com.docker.compose.project=${owner.project}`], "confirm-stopped", FIXTURE_CLEANUP_TIMEOUT_MS);
         if (containers.trim()) throw new Error("Owned project containers remain after shutdown.");
         if (options.signal?.aborted) return;
-        await compose(options.commands.cleanup, ["down", "--timeout", "10", "--volumes", "--rmi", "local"], "dispose", 60_000);
+        await compose(options.commands.cleanup, ["down", "--timeout", "10", "--volumes", "--rmi", "local"], "dispose", FIXTURE_CLEANUP_TIMEOUT_MS);
         const remainingVolumes = await command(options.commands.cleanup, "docker", ["--host", dockerHost, "volume", "ls", "--quiet",
-          "--filter", `name=${owner.project}_`], "confirm-volumes-removed", 10_000);
+          "--filter", `name=${owner.project}_`], "confirm-volumes-removed", FIXTURE_CLEANUP_TIMEOUT_MS);
         const remainingImages = await command(options.commands.cleanup, "docker", ["--host", dockerHost, "image", "ls", "--quiet",
-          "--filter", `reference=${owner.project}-*`], "confirm-images-removed", 10_000);
+          "--filter", `reference=${owner.project}-*`], "confirm-images-removed", FIXTURE_CLEANUP_TIMEOUT_MS);
         if (remainingVolumes.trim() || remainingImages.trim()) throw new Error("Owned project volumes or image tags remain after disposal.");
         result = { ...result, cleanup: "disposed" };
       }

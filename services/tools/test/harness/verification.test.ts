@@ -112,6 +112,9 @@ async function execute(spec: CommandSpec): Promise<CommandOutcome> {
   if (vitestChild < 0) {
     fixture.trace.push(`${basename(spec.command)} ${spec.args.join(" ")}`);
     if (spec.args[0] === "rev-parse") return succeeded("fixture-revision\n");
+    if (spec.command === "pnpm" && spec.args[1] === "test" && spec.env?.VITEST_MAX_WORKERS !== "1") {
+      return failed(spec, "Workspace tests must use one worker");
+    }
     if (spec.args[1] === fixture.scenario.failCommand) return failed(spec, "exit 2");
     return succeeded();
   }
