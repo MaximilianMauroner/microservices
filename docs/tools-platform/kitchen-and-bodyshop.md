@@ -37,18 +37,13 @@ batch are its leftovers.
   change.
 - The Cooked confirmation offers to log one portion for the cook now. It
   never logs without a tap.
-- All members of a kitchen take portions from the same batch.
 - A leftover added by hand, such as takeaway, is a batch with no recipe.
-  Calories per portion are optional. Existing leftovers become batches of
-  this kind.
+  Calories per portion are optional.
 - Portions past their use-by date stay in Use first, marked red, until
   someone eats them or throws them away.
 - A batch can be logged when some ingredients have no nutrition. The batch
   shows which values are missing, and its diary entries are marked for
   review. Missing values never count as zero.
-- When someone corrects a batch, Pantrino offers to update the diary entries
-  that came from it. An update keeps the earlier values in the entry's
-  history.
 
 ## Logging food
 
@@ -60,8 +55,6 @@ packaged products.
   not change stock.
 - When a person logs a recipe, they can change ingredient amounts for that
   entry only. The recipe does not change.
-- Log food picks the meal from the time of day: Breakfast until 10:30, Lunch
-  until 15:00, Snack until 17:30, then Dinner. One tap changes it.
 - Before the person types, a short Leftovers row shows open batches, the
   first use-by date first. Below it, foods for the selected meal are ranked
   by how often the person logged them for that meal. Logs from the last two
@@ -88,33 +81,17 @@ described in [kitchen-catalog.md](./kitchen-catalog.md). Pantrino checks
 the open kitchen for a known barcode before an online lookup. For an
 unknown barcode in local mode, a person can photograph the package label.
 
-- After a scan, one tap logs the product, adds it to stock, or does both.
-  The amount eaten and the amount added to stock can differ.
 - Every member of a shared kitchen can see a scanned product. The owner
   accepts this, because a product is a fact about a food. The diary entry
   stays private.
 
-## Privacy
-
-In a shared kitchen, members see only how many portions of a batch are left.
-They do not see who ate what. No member can see another person's Bodyshop
-diary.
-
 ## Coaching
 
-Each week, Bodyshop proposes new calorie and macro targets and gives the
-reason. Targets change only after the person accepts or edits the proposal.
-Today the energy model only gives advice, and the owner wants to approve
-each change.
+Bodyshop proposes new calorie and macro targets each week. The energy model
+only gives advice; the owner approves each target change.
 
-- The goal is a target weight and a date. If the date needs a fast rate, the
-  check-in shows a warning but still proposes the targets that the date
-  needs.
 - When the calorie target changes, protein and fiber stay at fixed grams.
   Carbs and fat change and keep their current ratio.
-- After the goal date, the next check-in proposes maintenance targets and
-  asks for a new goal.
-- The person chooses the check-in weekday during goal setup.
 
 ## Training
 

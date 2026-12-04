@@ -1,37 +1,15 @@
 # Network Console
 
-Local dashboard for remote-access orientation. It shows the machine's Tailscale address, listening TCP/UDP ports, inferred usage, process names when available, and remote targets for Tailscale-reachable TCP services.
+Local dashboard for remote-access orientation. `src/server.ts` defines the bind
+rules and environment variables. `test/local-network.test.ts` checks the Host
+allowlist and the website probe.
 
-## Endpoints
+## Security
 
-- `GET /`: HTML dashboard
-- `GET /api/ports`: JSON snapshot
-- `GET /health`: health check
-
-## Run
-
-```bash
-pnpm start
-```
-
-By default the service binds to the first IPv4 address from `tailscale ip -4`, then the first IPv6 address from `tailscale ip -6`, and uses port `80`. If Tailscale is unavailable, it falls back to `127.0.0.1` instead of exposing the dashboard on the LAN.
-
-Optional environment:
-
-- `PORT`: listen port, default `80`
-- `LOCAL_NETWORK_PORT`: fallback listen port when `PORT` is unset
-- `BIND_HOST`: explicit bind host, for example `100.x.y.z` or `0.0.0.0`
-- `REQUIRE_TAILSCALE_BIND=true`: fail startup instead of falling back to `127.0.0.1` when no Tailscale address is available
-
-Use `BIND_HOST=0.0.0.0` only when LAN exposure is intentional.
-
-The dashboard has no application-level auth. It is intended to rely on binding to Tailscale plus tailnet ACLs as the access-control boundary. The page exposes hostname, Tailscale addresses, listening ports, and process names/PIDs when available.
-
-The service answers a request only when its `Host` names the bind host, a Tailscale address, the Tailscale DNS name, `127.0.0.1`, `localhost`, or `[::1]`, with no port or the listen port. Other `Host` values get `421`. This blocks DNS rebinding from web pages. With `BIND_HOST=0.0.0.0`, LAN addresses are not accepted as `Host` values.
-
-Requests share one snapshot for 5 seconds. Website probes follow redirects only within the probed origin. Favicons come from image data URLs or that same origin. The probe embeds images up to 256 KiB in the snapshot so HTTPS dashboards can show icons from HTTP services. Missing or rejected icons use the dashboard icon.
-
-Process details come from `ss -p`; some listeners may show no process owner unless the service has sufficient OS permissions.
+The dashboard has no application-level authentication. Binding to the Tailscale
+address plus tailnet ACLs is the access boundary. The page shows the hostname,
+Tailscale addresses, listening ports, and process names and PIDs. Use
+`BIND_HOST=0.0.0.0` only when LAN exposure is intentional.
 
 ## Systemd
 
@@ -73,10 +51,3 @@ For a user-level installation, use the corresponding
 commands. The network endpoint remains the same; only the local unit identity
 changes. Roll back by stopping the new `network-console` unit and re-enabling
 the previous unit from the prior checkout.
-
-## Checks
-
-```bash
-pnpm typecheck
-pnpm test
-```
