@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const script = fileURLToPath(new URL('./validate-doc-references.mjs', import.meta.url));
-const artifactRoot = fileURLToPath(new URL('../.agents/artifacts/validate-doc-references/', import.meta.url));
+const script = fileURLToPath(new URL('./validate-agent-docs.mjs', import.meta.url));
+const artifactRoot = fileURLToPath(new URL('../.agents/artifacts/validate-agent-docs/', import.meta.url));
 const env = {
   PATH: process.env.PATH,
   GIT_CONFIG_NOSYSTEM: '1',
@@ -62,4 +62,16 @@ test('a missing path, link, or script fails and names the line', async t => {
   assert.match(result.stderr, /docs\/guide\.md:2: link target "\.\/missing\.md"/);
   assert.match(result.stderr, /docs\/guide\.md:3: script "railway:predeploy"/);
   assert.match(result.stderr, /docs\/guide\.md:4: script "build" is not defined in services\/api\/package\.json/);
+});
+
+test('agent instruction files over the byte budget fail validation', async t => {
+  const result = await repository(t, {
+    ...services,
+    'AGENTS.md': 'Run the checks.\n',
+    'services/api/AGENTS.md': 'x'.repeat(400),
+    '.agents/skills/demo/SKILL.md': 'y'.repeat(200),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Agent instruction files use 616 bytes; the budget is 512/);
+  assert.match(result.stderr, /test or lint instead/);
 });

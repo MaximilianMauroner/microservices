@@ -13,6 +13,19 @@ if (listed.error || listed.status !== 0) {
 }
 
 const markdownFiles = listed.stdout.split('\0').filter(Boolean);
+
+// Instruction files load into every agent session. An ablation on 2026-12-04 (PR "Replace agent
+// prose with checks") found that more of this text raised task refusals and gave no score gain.
+const AGENT_INSTRUCTION_BUDGET_BYTES = 512;
+const instructionFiles = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).stdout.split('\0')
+  .filter((file) => /(^|\/)(AGENTS|CLAUDE)\.md$|^\.agents\/skills\/|^\.cursor\/rules\//.test(file));
+const instructionBytes = instructionFiles.reduce((total, file) => total + readFileSync(file).length, 0);
+if (instructionBytes > AGENT_INSTRUCTION_BUDGET_BYTES) {
+  console.error(`Agent instruction files use ${instructionBytes} bytes; the budget is ${AGENT_INSTRUCTION_BUDGET_BYTES}.`);
+  console.error(`  Files: ${instructionFiles.join(', ')}`);
+  console.error('  Put an enforceable rule in a test or lint instead. Raise the budget only with a new ablation result.');
+  process.exitCode = 1;
+}
 const scriptsByDir = new Map();
 const failures = [];
 
