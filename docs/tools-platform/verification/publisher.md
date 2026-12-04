@@ -10,8 +10,8 @@ browser. The browser must also reach the signed storage URL.
 
 Preserve signed GET/HEAD and range-playback CORS, including reads from
 opaque-origin artifact pages and exposed range response headers. See the
-[Publisher storage contract](../../../../services/tools/products/publisher/README.md)
-and [direct-transfer contract](../../../../services/tools/products/publisher/direct-transfers.md).
+[Publisher storage contract](../../../services/tools/products/publisher/README.md)
+and [direct-transfer contract](../../../services/tools/products/publisher/direct-transfers.md).
 Record the actual endpoint and CORS checks without credentials. Do not rewrite
 a signed URL hostname after signing. The verification-stack HTTP check does not
 replace browser acceptance.

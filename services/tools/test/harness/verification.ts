@@ -254,7 +254,7 @@ export async function verify(mode: VerificationMode, artifactParent: string, lis
               }
               case "contracts": {
                 if (!fixture) throw new Error("No verified PostgreSQL fixture.");
-                const env = { ...process.env, TEST_DATABASE_URL: fixture.url, MONEY_TEST_DATABASE_CONFIRM: "money-repository-test", MARKDOWN_SHARE_TEST_DATABASE_URL: fixture.url };
+                const env = { ...process.env, TEST_DATABASE_URL: fixture.url, TOOLS_TEST_DATABASE_CONFIRM: "tools-platform-test", MONEY_TEST_DATABASE_CONFIRM: "money-repository-test", MARKDOWN_SHARE_TEST_DATABASE_URL: fixture.url };
                 const result = await childReport("run", commands, directory, env, work.signal, redact);
                 contracts = requiredCaseReceipt(required, result.report?.observed ?? [], result.errors);
                 cell.result = commandResult(result.outcome);

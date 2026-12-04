@@ -15,6 +15,8 @@ Repository location defines runtime ownership:
 
 Authentication is independent of deployment. Public, session-protected, and
 private-network products may exist on either side of a runtime boundary.
+Keep browser-session routes and native bearer-token APIs separate. Do not
+weaken either authentication boundary to simplify a call site.
 
 ## Tools folders
 

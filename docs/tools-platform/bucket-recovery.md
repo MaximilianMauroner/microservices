@@ -5,10 +5,11 @@
 | Data | Authority | Recovery source |
 | --- | --- | --- |
 | Product and monitor definitions | Typed repository code | Reviewed Git commit |
-| Status runs, observations, incidents, heartbeats, and leases | PostgreSQL `tools` schema | PostgreSQL backup |
+| People, grants, sessions, Status, Money, Forms, Document Share, Kitchen, and Bodyshop state | PostgreSQL `tools` schema | PostgreSQL backup |
 | Artifact metadata and operation journal | PostgreSQL `artifacts` schema | PostgreSQL backup |
 | Artifact file bodies | Private object-storage bucket | Bucket export |
 | Public/private status snapshots | Object storage, derived | Regenerate from code and PostgreSQL |
+| `FEEDBACK_ENCRYPTION_KEY` and `BODYSHOP_ENCRYPTION_KEY` | Deployment environment | Secret store. A backup without its key cannot be read. |
 
 PostgreSQL and the artifact bucket must be backed up together. Artifact IDs and
 object keys are stable, so preserve them exactly. Status snapshots are output
@@ -21,8 +22,8 @@ projections and must never be used as the recovery authority.
 3. Restore PostgreSQL first, preserving the `tools` and `artifacts` schemas.
 4. Restore artifact bodies with their original object keys. Do not invent
    replacement IDs or legacy URL aliases.
-5. Run `pnpm run railway:predeploy` against the restored database. Migrations
-   are idempotent and artifact-operation reconciliation repairs interrupted
+5. Run the `preDeployCommand` from `railway.json` against the restored
+   database. It is idempotent, and artifact reconciliation repairs interrupted
    uploads after their leases expire.
 6. Start one Tools replica and verify `/live`, `/health`, canonical artifact
    reads and one Status pass.

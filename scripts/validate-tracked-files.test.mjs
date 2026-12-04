@@ -98,3 +98,14 @@ test('an unavailable Git executable reports an error and fails validation', asyn
   assert.match(result.stderr, /Git/);
   assert.match(result.stderr, /ENOENT/);
 });
+
+test('a tracked private key fails validation', async t => {
+  const directory = await repository(t);
+  await writeFile(path.join(directory, 'leak.txt'), '-----BEGIN PRIVATE KEY-----\nabc\n');
+  git(directory, 'add', 'leak.txt');
+
+  const result = validate(directory);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /private keys or access tokens/);
+  assert.match(result.stderr, /leak\.txt/);
+});

@@ -5,15 +5,15 @@ description: Verify Network Console, the Tools products, and Markdown Share thro
 
 # Verify Microservices
 
-Use [the feature index](features/README.md) to select journeys and record gaps.
-Use each extension for its feature-specific setup, actions, and cleanup.
+Use the [manual acceptance runbook](../../../docs/tools-platform/manual-acceptance.md)
+to select manual gates and record gaps. The [operator journey index](../../../docs/tools-platform/verification/README.md) retains the other live procedures. Use the receipt for automated coverage.
 
 ## Automated workspace verification
 
 Run `pnpm run verify` for the automated workspace checks. The command validates
 tracked files, checks that inherited database and storage settings are absent,
 discovers the required cases, and creates an owned loopback PostgreSQL fixture.
-It then runs Tools typecheck, tests, and build, pushes the test schema, and runs
+It then runs workspace typecheck, tests, and build, pushes the test schema, and runs
 the required PostgreSQL contracts.
 
 Next, it discovers and runs the required identity and journey cases. Identity
@@ -73,30 +73,26 @@ BIND_HOST=127.0.0.1 PORT=43127 pnpm --dir services/network-console start
 Record the terminal session handle. Require `GET /health` to return
 `{"ok":true}` before the Network Console journey. Do not start or change the installed system service.
 
-For Tools, inspect `compose.yaml` and all existing listeners first. Its
-checked-in stack publishes fixed host ports 3000, 5432, 9000, and 9001.
-Use a unique Compose project and a temporary override that remaps every
-published port to unused loopback ports. Set the platform's `PUBLIC_ORIGIN`
-and seed browser origin to the chosen Tools origin. Confirm with
-`docker compose ... config` before launch. Do not use an existing database,
-bucket, service, or volume. Record the exact project, overrides, and resolved
-configuration with secrets removed. Use the exact private environment and key
-override in the root README's Local stack section, then add the run's port and
-origin override to the same explicit Compose invocation. The README example
-uses the fixed ports and does not provide the required audit remapping. Compose
-omits `FEEDBACK_ENCRYPTION_KEY` and `BODYSHOP_ENCRYPTION_KEY`; configuration rejects startup without them.
-Keep the key only in the owned private environment file outside the checkout
-and retain it until test response cleanup ends. Use `config --quiet` for the
-unredacted setup; never save a resolved key to evidence.
+For Tools, run the owned local stack from the root of the worktree:
 
-Before Publisher journeys, apply the feature's
-[storage prerequisites](features/publisher.md#storage-prerequisites).
+```sh
+pnpm run local:stack /absolute/private/run-dir
+```
+
+Use a private run directory outside the checkout. The runner gives each stack
+its own Compose project, loopback ports, private host environment, encryption
+key, and host build. Check the redacted manifest for the browser and storage
+origins. Check storage HTTP prerequisites before Publisher journeys. The
+signed storage hostname must stay the same after signing. Keep private
+configuration and credentials out of evidence. Retain the run directory
+and its key until cleanup of test responses ends.
 
 Require both `/live` and `/health`
 to succeed; Compose's health check only checks `/live`.
 
-The sample OAuth values cannot verify login. Use a local OAuth client and the
-allowed test subject for private pages. Do not copy production secrets.
+The stack uses placeholder OAuth values. For private gates, follow the manual
+acceptance runbook for a separate owned stack with authorized local OAuth.
+Do not copy production secrets.
 Document Share uses the same owned PostgreSQL database as Tools. Public
 creation, editing, presence, pinning, and checkpoints need no Google OAuth.
 Require a real public creation and open through `/api/share/documents` before
@@ -115,8 +111,9 @@ surprising result, recheck dependency health, reset only owned state, and retry
 once before classifying procedure drift, harness failure, or regression.
 
 Stop only the terminal sessions and Compose project created by this run.
-Use `docker compose -p <owned-project> ... down` without deleting shared
-volumes. Record owned volumes for a later explicitly authorized cleanup.
+Press Ctrl+C in the owned local stack session and confirm its cleanup result.
+For separately managed Compose projects, use `down` without deleting volumes.
+Record owned volumes for a later explicitly authorized cleanup.
 Remove only test records created by the run through product controls. For
 Document Share, use the recorded owned PostgreSQL fixture cleanup. No document
 deletion UI is available. Preserve the redacted evidence directory.

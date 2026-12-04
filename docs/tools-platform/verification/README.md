@@ -9,7 +9,7 @@ execution status for each journey in the private audit evidence.
 | [Authentication](authentication.md) | A1 | Partial: live evidence required |
 | [Dashboard](dashboard.md) | D1 | Partial: live evidence required |
 | [Status](status.md) | S1 | Partial: live evidence required |
-| [Publisher](publisher.md) | P1, P2, P3, P4, P5, P6 | Partial: live evidence required |
+| [Publisher](publisher.md) | P1, P2, P3, P4, P5, P6, P7 | Partial: live evidence required |
 | [Document Share](document-share.md) | M1, M2, M3 | Partial: live evidence required |
 | [Feedback](feedback.md) | F1, F2, F3 | Partial: live evidence required |
 | [Money](money.md) | W1, W2 | Partial: live evidence required |
