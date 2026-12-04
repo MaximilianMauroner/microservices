@@ -1,10 +1,11 @@
+import { writeSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandExecutor, CommandOutcome, CommandSpec, StopSignal } from "./command-types.ts";
 import { mountedStatusCase, requiredJourneyCases } from "./receipt.ts";
-import { absolutePathEntries, verify, type VerificationMode } from "./verification.ts";
+import { absolutePathEntries, runVerification, verify, type VerificationMode } from "./verification.ts";
 
 type Flag =
   | "empty" | "skip" | "setupThrow" | "cleanupThrow" | "draftWriteFail"
@@ -27,6 +28,11 @@ const fixture = vi.hoisted(() => ({
   stop: undefined as ((signal: StopSignal) => void) | undefined,
 }));
 const has = (flag: Flag) => fixture.scenario[flag] === true;
+
+vi.mock("node:fs", async (importOriginal) => ({
+  ...await importOriginal<typeof import("node:fs")>(),
+  writeSync: vi.fn(),
+}));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -114,7 +120,18 @@ async function execute(spec: CommandSpec): Promise<CommandOutcome> {
   fixture.trace.push(`vitest ${suite} ${phase}`);
   if (spec.env?.VITEST_MAX_WORKERS !== "1") return failed(spec, "Owned fixture suites must use one worker");
   const hostFails = phase === "run" && ((suite === "journeys" && has("journeyHostFail")) || (suite === "identity" && has("localHostFail")));
-  if (hostFails) return failed(spec, `cancelled: ${spec.signal?.aborted}`);
+  if (hostFails) {
+    await new Promise<void>((resolve) => {
+      if (spec.signal?.aborted) resolve();
+      else spec.signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+    fixture.trace.push(`${suite}-cancelled`);
+    return failed(spec, "cancelled");
+  }
+  if (phase === "run" && suite !== "postgres") {
+    const log = suite === "identity" ? LEAK.replace("local-password", "private-password") : LEAK;
+    await writeFile(spec.log, spec.redact ? spec.redact(log) : log);
+  }
 
   if (suite === "journeys") {
     const required = has("journeyMissing") ? requiredJourneyCases.filter((identity) => identity !== mountedStatusCase)
@@ -138,7 +155,8 @@ async function execute(spec: CommandSpec): Promise<CommandOutcome> {
 let directory: string;
 beforeAll(async () => { directory = await mkdtemp(join(tmpdir(), "verification-")); });
 afterAll(async () => { await rm(directory, { recursive: true, force: true }); });
-beforeEach(() => { fixture.trace = []; fixture.stop = undefined; });
+beforeEach(() => { fixture.trace = []; fixture.stop = undefined; fixture.scenario = {}; vi.mocked(writeSync).mockClear(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 async function run(scenario: Scenario = {}) {
   fixture.scenario = scenario;
@@ -199,7 +217,7 @@ describe("verify()", () => {
     if (result.completion.kind !== "published") throw new Error("The receipt was not published.");
     const runDirectory = dirname(result.completion.path);
     const artifacts = await Promise.all((await readdir(runDirectory)).map((name) => readFile(join(runDirectory, name), "utf8")));
-    for (const secret of LEAK.split(" ")) expect(artifacts.join("\n")).not.toContain(secret);
+    for (const secret of [...LEAK.split(" "), "private-password"]) expect(artifacts.join("\n")).not.toContain(secret);
   });
 
   it.each(["journeyMissing", "journeyUnknown", "journeyDuplicate"] as const)("rejects a journey discovery with %s", async (flag) => {
@@ -241,6 +259,7 @@ describe("verify()", () => {
     expect(result.record.identity.contracts?.result).toBe("failed");
     expect(cell(result.record, "identity-contracts").result).toMatchObject({ kind: "failed", reasons: ["owned host failed"] });
     expect(result.trace).toContain("identity-retained");
+    expect(result.trace).toContain("identity-cancelled");
   });
 
   it("cancels journey work before a failed host can dispose its fixture", async () => {
@@ -249,6 +268,7 @@ describe("verify()", () => {
     expect(cell(result.record, "journey-contracts").result).toMatchObject({ kind: "failed", reasons: ["owned host failed"] });
     expect(result.trace).toContain("identity-disposed");
     expect(result.trace).toContain("journey-retained");
+    expect(result.trace).toContain("journeys-cancelled");
     expect(result.trace).not.toContain("journey-disposed");
   });
 
@@ -278,5 +298,42 @@ describe("verify()", () => {
     expect(result.exit).toBe(1);
     expect(result.completion).toEqual({ kind: "unpublished", stage: "draft-write" });
     expect(result.published).toBeUndefined();
+  });
+});
+
+describe("runVerification() CLI boundary", () => {
+  it.each([
+    { signal: undefined, publicationFails: false, exit: 0 },
+    { signal: "SIGINT", publicationFails: false, exit: 130 },
+    { signal: "SIGTERM", publicationFails: false, exit: 143 },
+    { signal: undefined, publicationFails: true, exit: 1 },
+  ] as const)("prints evidence and exits with $exit", async ({ signal, publicationFails, exit }) => {
+    const handlers = new Map<string, () => void>();
+    vi.spyOn(process, "on").mockImplementation((event, listener) => {
+      handlers.set(String(event), listener);
+      return process;
+    });
+    const exited = new Error("CLI exit");
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => { throw exited; });
+    vi.stubEnv("PATH", "bin:/usr/bin");
+    fixture.scenario = { draftWriteFail: publicationFails || undefined, onDraft: () => { if (signal) handlers.get(signal)!(); } };
+
+    await expect(runVerification("money-postgres", { artifactParent: directory })).rejects.toBe(exited);
+
+    expect([...handlers.keys()]).toEqual(["SIGINT", "SIGTERM"]);
+    expect(process.env.PATH).toBe(`${process.cwd()}/bin:/usr/bin`);
+    expect(exitSpy).toHaveBeenCalledWith(exit);
+    const output = vi.mocked(writeSync).mock.calls;
+    const terminal = JSON.parse(String(output.find(([fd]) => fd === 1)![1]));
+    expect(terminal.exit).toBe(exit);
+    expect(terminal.interruption).toEqual(signal ? { kind: "received", first: signal } : { kind: "none" });
+    if (publicationFails) {
+      expect(terminal.completion).toEqual({ kind: "unpublished", stage: "draft-write" });
+      const fallback = JSON.parse(String(output.find(([fd]) => fd === 2)![1]));
+      expect(fallback).toMatchObject({ completion: terminal.completion, automatedDecision: terminal.automatedDecision, manualAcceptance: terminal.manualAcceptance });
+    } else {
+      expect(output.some(([fd]) => fd === 2)).toBe(false);
+      expect(JSON.parse(await readFile(terminal.completion.path, "utf8"))).toMatchObject({ interruption: terminal.interruption, automatedDecision: terminal.automatedDecision });
+    }
   });
 });

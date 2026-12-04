@@ -110,9 +110,9 @@ export function absolutePathEntries(path: string, cwd: string): string {
   return path.split(delimiter).map((entry) => isAbsolute(entry) ? entry : `${cwd}${sep}${entry}`).join(delimiter);
 }
 
-export async function runVerification(mode: VerificationMode): Promise<never> {
+export async function runVerification(mode: VerificationMode, paths?: Readonly<{ artifactParent: string }>): Promise<never> {
   if (process.env.PATH !== undefined) process.env.PATH = absolutePathEntries(process.env.PATH, process.cwd());
-  const { record, completion, exit } = await verify(mode, join(root, ".agents/artifacts/verify"), (stop) => {
+  const { record, completion, exit } = await verify(mode, paths?.artifactParent ?? join(root, ".agents/artifacts/verify"), (stop) => {
     process.on("SIGINT", () => stop("SIGINT"));
     process.on("SIGTERM", () => stop("SIGTERM"));
   });
