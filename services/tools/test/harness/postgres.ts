@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import type { CommandExecutor, CommandOutcome, CommandSpec } from "./commands.ts";
 import { VerificationBlocked, redactDatabase } from "./receipt.ts";
 
+export const FIXTURE_CLEANUP_TIMEOUT_MS = 120_000;
+
 export type FixtureCleanup =
   | { kind: "cleaned"; name: string }
   | { kind: "retained" | "failed"; name: string; reason: string };
@@ -123,15 +125,15 @@ export async function createOwnedPostgres(
   if (signal?.aborted) return retain("PostgreSQL setup was interrupted after sentinel verification.");
   let closing: Promise<FixtureCleanup> | undefined;
   async function close(): Promise<FixtureCleanup> {
-    const label = await docker(commands.cleanup, ["inspect", "--format", '{{ index .Config.Labels "tools.runtime.fixture" }}', name], "label", 10_000);
+    const label = await docker(commands.cleanup, ["inspect", "--format", '{{ index .Config.Labels "tools.runtime.fixture" }}', name], "label", FIXTURE_CLEANUP_TIMEOUT_MS);
     if (label.kind !== "succeeded") return { kind: "retained", name, reason: `Container ownership could not be read. ${failure(label)}` };
     if (label.stdout.trim() !== name) return { kind: "retained", name, reason: "PostgreSQL fixture ownership does not match." };
-    const sentinel = await query(commands.cleanup, "verify", 10_000, undefined, "cleanup-verify");
+    const sentinel = await query(commands.cleanup, "verify", FIXTURE_CLEANUP_TIMEOUT_MS, undefined, "cleanup-verify");
     if (sentinel.kind !== "succeeded") return { kind: "retained", name, reason: `Sentinel verification failed. ${failure(sentinel)}` };
     if (sentinel.stdout !== "verify\n") return { kind: "retained", name, reason: "Sentinel verification returned an invalid result." };
-    const stopped = await docker(commands.cleanup, ["stop", "--time", "10", name], "stop", 20_000);
+    const stopped = await docker(commands.cleanup, ["stop", "--time", "10", name], "stop", FIXTURE_CLEANUP_TIMEOUT_MS);
     if (stopped.kind !== "succeeded") return { kind: "failed", name, reason: `Container stop failed. ${failure(stopped)}` };
-    const removed = await docker(commands.cleanup, ["rm", name], "remove", 10_000);
+    const removed = await docker(commands.cleanup, ["rm", name], "remove", FIXTURE_CLEANUP_TIMEOUT_MS);
     if (removed.kind !== "succeeded") return { kind: "failed", name, reason: `Container removal failed. ${failure(removed)}` };
     return { kind: "cleaned", name };
   }

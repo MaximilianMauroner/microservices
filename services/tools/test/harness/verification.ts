@@ -241,9 +241,11 @@ export async function verify(mode: VerificationMode, artifactParent: string, lis
                 cell.result = { kind: "passed", evidence: [`${minioImage.source} ${minioImage.reference} ${minioImage.imageId}`] };
                 break;
               }
-              case "workspace-command":
-                cell.result = commandResult(await commands.execute(spec("pnpm", ["run", requirement.command], requirement.command, requirement.command === "test" ? 900_000 : 600_000)));
+              case "workspace-command": {
+                const env = requirement.command === "test" ? { ...process.env, VITEST_MAX_WORKERS: "1" } : process.env;
+                cell.result = commandResult(await commands.execute(spec("pnpm", ["run", requirement.command], requirement.command, requirement.command === "test" ? 900_000 : 600_000, env)));
                 break;
+              }
               case "schema": {
                 if (!fixture) throw new Error("No verified PostgreSQL fixture.");
                 const env = { ...process.env, TEST_DATABASE_URL: fixture.url, TOOLS_TEST_DATABASE_CONFIRM: "tools-platform-test", MONEY_TEST_DATABASE_CONFIRM: "money-repository-test" };
