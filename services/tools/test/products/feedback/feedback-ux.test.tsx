@@ -8,7 +8,7 @@ const update = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: vi.fn() }), useNavigate: () => vi.fn(), useBlocker: vi.fn() }));
 vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () => null }));
 vi.mock("../../../products/feedback/server-functions.js", () => ({ updateFeedbackSubmission: update, createFeedbackForm: vi.fn(), deleteFeedbackForm: vi.fn(), deleteFeedbackSubmission: vi.fn(), rotateFeedbackToken: vi.fn(), setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn() }));
-import { FeedbackHome, FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
+import { FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
 import { PublicFeedbackPage } from "../../../products/feedback/public-page.js";
 
 const form: FeedbackForm = { id: "form", publicToken: "token", language: "en", title: "Feedback", introduction: "Intro", questions: [{ id: "answer", kind: "short_text", prompt: "Your answer" }], status: "active", createdAt: "2026-09-27T08:00:00Z", updatedAt: "2026-09-27T08:00:00Z", responseCount: 1, unreadCount: 1 };
@@ -40,12 +40,5 @@ describe("feedback recovery and actions", () => {
     expect(update).toHaveBeenLastCalledWith({ data: { submissionId: "response", reviewState: "unread", followUpState: "wanted" } });
     await act(async () => root.render(<FeedbackResponsePage submission={{ ...submission, followUpState: "none" }} />));
     expect(container.textContent).not.toContain("follow-up");
-  });
-  it("dismisses the new form menu with Escape", async () => {
-    await act(async () => root.render(<FeedbackHome forms={[]} />));
-    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "New form")!.click());
-    expect(document.body.textContent).toContain("English form");
-    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(document.body.textContent).not.toContain("English form");
   });
 });

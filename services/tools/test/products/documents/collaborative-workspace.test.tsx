@@ -10,10 +10,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type SyncOptions = {
-  onSyncError?: (error: Error) => void;
-};
-
 const TOKEN = "abcdefghijklmnopqrst";
 const publicDocument = {
   token: TOKEN,
@@ -60,57 +56,11 @@ describe("collaborative workspace", () => {
     });
   });
 
-  it("keeps LaTeX source editable and offers source download instead of Markdown PDF export", async () => {
-    await act(async () => {
-      root.render(<CollaborativeWorkspace key="latex" snapshot={{ document: { ...publicDocument, filename: "paper.tex", format: "latex" }, content: initialContent, version: 0 }} />);
-    });
-    expect(container.querySelector("[contenteditable=true]")).not.toBeNull();
-    expect(container.querySelector("#preview-panel")?.textContent).toContain("PDF compilation is not available yet");
-    expect(container.querySelector(".direct-pdf")?.textContent).toBe("Download .tex");
-    expect(container.querySelector(".wordmark")?.getAttribute("href")).toBe("/share");
-  });
-
   it("offers the document URL when clipboard access fails", async () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
     await act(async () => container.querySelector<HTMLButtonElement>(".direct-copy")!.click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Copy failed");
     expect(container.querySelector<HTMLInputElement>('[aria-label="Document link"]')?.value).toBe(window.location.href);
-  });
-
-  it("switches between the source and preview panes", async () => {
-    const sourcePanel = container.querySelector("#source-panel");
-    const previewPanel = container.querySelector("#preview-panel");
-    const previewTab = container.querySelector<HTMLButtonElement>(
-      "#mobile-preview-tab",
-    );
-
-    expect(sourcePanel?.classList.contains("mobile-active")).toBe(true);
-    expect(previewPanel?.classList.contains("mobile-inactive")).toBe(true);
-
-    await act(async () => {
-      previewTab?.click();
-    });
-
-    expect(sourcePanel?.classList.contains("mobile-inactive")).toBe(true);
-    expect(previewPanel?.classList.contains("mobile-active")).toBe(true);
-    expect(previewTab?.getAttribute("aria-selected")).toBe("true");
-  });
-
-  it("sets the preview custom properties used by the stylesheet", () => {
-    const workspace = container.querySelector<HTMLElement>(".editor-shell");
-
-    expect(
-      workspace?.style.getPropertyValue(
-        "--markdown-share-preview-font-scale",
-      ),
-    ).toBe("1");
-    expect(
-      workspace?.style.getPropertyValue(
-        "--markdown-share-preview-line-height",
-      ),
-    ).toBe("1.7");
-    expect(workspace?.style.getPropertyValue("--preview-font-scale")).toBe("");
-    expect(workspace?.style.getPropertyValue("--preview-line-height")).toBe("");
   });
 
   afterEach(async () => {

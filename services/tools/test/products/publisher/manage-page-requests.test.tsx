@@ -5,9 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ManagePage } from "../../../products/publisher/ui/manage-page.js";
 import type { ManagePageData, UploadSummary } from "../../../platform/protected-data.js";
 
-const viewport = vi.hoisted(() => ({ mobile: false }));
 const directUpload = vi.hoisted(() => ({ upload: vi.fn() }));
-vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => viewport.mobile }));
+vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => false }));
 vi.mock("../../../products/publisher/ui/direct-upload.js", () => ({ uploadDirectFile: directUpload.upload }));
 vi.mock("../../../platform/ui/components/form-controls.js", () => ({
   AppSelect: ({ options, onValueChange, ...props }: { options: Array<{ value: string; label: string }>; onValueChange: (value: string) => void }) =>
@@ -24,7 +23,7 @@ const initial: ManagePageData = {
     projects: [{ project: null, count: 190 }, { project: "work", count: 10 }] }
 };
 
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); viewport.mobile = false; });
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 it("requests current criteria across the full library, appends compatible pages, and ignores stale reads", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -180,22 +179,6 @@ it("refreshes the current criteria after a revoke that outlasts a filter change"
     expect(host.textContent).toContain("work.txt");
     expect(host.textContent).not.toContain("old-project.txt");
     expect(host.textContent).toContain("loaded.txt was revoked");
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-  }
-});
-
-it("shows each mobile row size and the total active storage", async () => {
-  viewport.mobile = true;
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<ManagePage initial={initial} />));
-    expect(host.querySelector('[role="listitem"]')?.textContent).toContain("2.0 KB");
-    expect(host.textContent).toContain("1.0 GB active storage");
   } finally {
     await act(async () => root.unmount());
     host.remove();

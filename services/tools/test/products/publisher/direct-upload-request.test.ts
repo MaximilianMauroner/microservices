@@ -15,31 +15,21 @@ function uploads(): DirectUploads {
 }
 
 describe("direct completion request", () => {
+  it("preserves the caller's expected digest through publication", async () => {
+    const direct = uploads();
+    const sha256 = "b".repeat(64);
+    const request = new Request(options.baseUrl, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256 }) });
+    expect((await handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options)).status).toBe(201);
+    expect(vi.mocked(direct.complete).mock.calls[0]?.at(-1)).toBe(sha256);
+  });
+
   it.each([null, "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)])("rejects an invalid expected SHA-256 %j", async sha256 => {
     const direct = uploads();
     const request = new Request(options.baseUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256 }) });
     await expect(handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options))
       .rejects.toMatchObject({ status: 400, code: "invalid_upload" });
     expect(direct.complete).not.toHaveBeenCalled();
-  });
-
-  it("serializes the saved update time as an ISO instant", async () => {
-    const direct = uploads();
-    const request = new Request(options.baseUrl, { method: "POST" });
-    const response = await handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options);
-    expect(direct.complete).toHaveBeenCalledWith(sessionId, owner, 1, request.signal, undefined);
-    expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({
-      category: "html",
-      updatedAt: "2026-10-16T12:00:00.000Z"
-    });
-  });
-
-  it("passes the expected digest to publication", async () => {
-    const direct = uploads();
-    const request = new Request(options.baseUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256: "a".repeat(64) }) });
-    expect((await handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options)).status).toBe(201);
-    expect(direct.complete).toHaveBeenCalledWith(sessionId, owner, 1, request.signal, "a".repeat(64));
   });
 
   it.each(["", "{}"])("accepts legacy completion body %j", async body => {

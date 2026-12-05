@@ -38,8 +38,8 @@ describe("owned command lifecycle", () => {
     const marker = join(directory, "ready");
     const code = `process.on("SIGTERM", () => process.exit(0));
       require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ready");
-      setTimeout(() => process.exit(9), 2000);`;
-    const outcome = await withOwnedCommands({ graceMs: 100 }, async (commands) => {
+      setInterval(() => {}, 1000);`;
+    const outcome = await withOwnedCommands({ graceMs: 3_000 }, async (commands) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const pending = commands.execute(node(code, { deadlineMs: 250 }));

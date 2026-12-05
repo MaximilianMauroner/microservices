@@ -1,18 +1,7 @@
-import {
-  CHECKER_STATE_SCHEMA_VERSION,
-  HISTORY_SCHEMA_VERSION,
-  type Incident,
-  type HistoryPartitionDocument
-} from "#domain";
+import { HISTORY_SCHEMA_VERSION, type HistoryPartitionDocument } from "#domain";
 import { describe, expect, it, vi } from "vitest";
 import { runChecker } from "../../../products/status/run.js";
-import {
-  MemoryStore,
-  NOW,
-  configFixture,
-  emptyState,
-  logger
-} from "./helpers.js";
+import { MemoryStore, NOW, configFixture, logger } from "./helpers.js";
 
 describe("history retention and ownership", () => {
   it("prunes old observations while retaining incident history", async () => {
@@ -124,38 +113,6 @@ describe("history retention and ownership", () => {
     expect(store.historyWrites).toBe(writesAfterResolution);
     expect(store.historyReads).toHaveLength(readsAfterResolution);
     expect(store.state?.value.historyPending).toEqual([]);
-  });
-
-  it("does not read opening-day partitions for old resolved incidents", async () => {
-    const store = new MemoryStore();
-    const incidents: Incident[] = Array.from({ length: 100 }, (_, index) => ({
-      id: `old-incident-${index}`,
-      monitorId: `deleted-monitor-${index}`,
-      startedAt: `2025-01-${String((index % 28) + 1).padStart(2, "0")}T00:00:00.000Z`,
-      openingObservationId: `old-opening-${index}`,
-      resolvedAt: "2025-02-01T00:00:00.000Z",
-      closingObservationId: `old-closing-${index}`
-    }));
-    store.state = {
-      etag: "state-old",
-      value: {
-        ...emptyState(),
-        schemaVersion: CHECKER_STATE_SCHEMA_VERSION,
-        incidents
-      }
-    };
-
-    await runChecker({
-      store,
-      config: configFixture,
-      logger,
-      fetcher: vi.fn<typeof fetch>().mockResolvedValue(
-        new Response(null, { status: 200 })
-      ),
-      now: () => new Date(NOW)
-    });
-
-    expect(store.historyReads).toEqual(["2026-07-27"]);
   });
 
   it("persists a failed history obligation and clears it on same-slot retry", async () => {

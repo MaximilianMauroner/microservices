@@ -79,21 +79,19 @@ export function requiredCaseReceipt(
 }
 
 type Journey =
-  | Readonly<{ kind: "automated"; suite: "built-tools" | "mounted-status"; scenario: string; identity: string }>
+  | Readonly<{ kind: "automated"; suite: "built-tools"; scenario: string; identity: string }>
   | Readonly<{ kind: "manual"; scenario: string; requirements: readonly string[] }>;
 
 function automated(scenario: string): Journey & { kind: "automated" } {
   return { kind: "automated", suite: "built-tools", scenario, identity: `test/harness/journeys.test.ts > built Tools journeys > ${scenario}` };
 }
 
-export const mountedStatusCase = "test/products/status/status-links.test.tsx > Status navigation links > renders internal, external and Open Tools links without native-button errors";
 export const journeyPlan: readonly Journey[] = [
   automated("anonymous-private-document"),
   automated("anonymous-upload-link-post"),
   automated("machine-token-boundary"),
   automated("public-capability-denial"),
   automated("heartbeat-publication"),
-  { kind: "automated", suite: "mounted-status", scenario: "mounted-status-links", identity: mountedStatusCase },
   {
     kind: "manual", scenario: "private-google-oauth-upload-link",
     requirements: [

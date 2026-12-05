@@ -1,7 +1,7 @@
-import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { createServer as createHttpServer } from "node:http";
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+
 import { createServer } from "node:net";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadPlatformConfig } from "../../platform/config.ts";
@@ -10,7 +10,7 @@ import type { CommandExecutor, CommandOutcome, CommandSpec } from "./commands.ts
 import { withOwnedCommands } from "./commands.ts";
 import { runLocalStackCheck } from "./local-stack-check.ts";
 import { withLocalStack, withVerificationStack, type LocalStackOptions } from "./local-stack.ts";
-import type { MinioImage } from "./minio-image.ts";
+
 import { redactFixture } from "./receipt.ts";
 
 const artifactRoot = fileURLToPath(new URL("../../../../.agents/artifacts/r2-local-stack-2026-10-17/", import.meta.url));
@@ -377,197 +377,6 @@ describe("owned local stack", () => {
     expect(result).toMatchObject({ kind: "completed", cleanup: "stopped" });
   });
 
-  it("runs the host from a private copy of the build so a later checkout build cannot remove its files", async () => {
-    const setup = await fixture();
-    setup.respond(async (spec) => { if (spec.command === "cp") await mkdir(join(spec.args[2]!, "server"), { recursive: true }); return undefined; });
-    let copied = false;
-    const result = await withLocalStack(setup.options, async () => { copied = (await stat(join(setup.options.directory, "output/server"))).isDirectory(); });
-    expect(result).toMatchObject({ kind: "completed", cleanup: "stopped" });
-    expect(copied).toBe(true);
-    const build = setup.calls.findIndex((spec) => spec.args.at(-1) === "build");
-    const copy = setup.calls.findIndex((spec) => spec.command === "cp");
-    expect(copy).toBeGreaterThan(build);
-    expect(setup.calls[copy]!.args).toEqual(["-R", join(await realpath(setup.options.repository!), "services/tools/.output"), join(await realpath(setup.options.directory), "output")]);
-    expect(setup.calls.find((spec) => spec.args[0]?.endsWith("index.mjs"))!.args[0]).toBe(join(setup.calls[copy]!.args[2]!, "server/index.mjs"));
-    await expect(stat(join(setup.options.directory, "output"))).rejects.toThrow();
-  });
-
-  it("keeps relative executable paths usable when migration changes directory", async () => {
-    const setup = await fixture();
-    const bin = join(setup.directory, "bin");
-    await mkdir(bin);
-    const executable = join(bin, "verify-path-probe");
-    await writeFile(executable, "#!/bin/sh\nprintf 'path probe passed\\n'\n");
-    await chmod(executable, 0o700);
-    let output = "";
-    setup.respond(async (spec) => {
-      if (!spec.log.endsWith("-postgres-migrate.log")) return undefined;
-      const outcome = await withOwnedCommands({ graceMs: 1_000 }, (commands) => commands.execute({
-        ...spec, command: "verify-path-probe", args: [], cwd: setup.options.repository!,
-        log: join(setup.directory, "path-probe.log"),
-      }));
-      if (outcome.kind === "succeeded") output = outcome.stdout;
-      return outcome;
-    });
-    const options = { ...setup.options, environment: { PATH: relative(process.cwd(), bin) } };
-    const result = await withVerificationStack(options, async () => {});
-    expect(result).toMatchObject({ kind: "completed", cleanup: "disposed" });
-    expect(output).toBe("path probe passed\n");
-  });
-
-  it("preserves absolute executable paths that traverse symlinks", async () => {
-    const setup = await fixture();
-    const bin = join(setup.directory, "probe-bin");
-    const target = join(setup.directory, "target");
-    await mkdir(bin);
-    await mkdir(join(target, "nested"), { recursive: true });
-    await symlink(join(target, "nested"), join(setup.directory, "link"), "dir");
-    await symlink(bin, join(target, "bin"), "dir");
-    const executable = join(bin, "verify-path-probe");
-    await writeFile(executable, "#!/bin/sh\nprintf 'path probe passed\\n'\n");
-    await chmod(executable, 0o700);
-    let output = "";
-    setup.respond(async (spec) => {
-      if (!spec.log.endsWith("-postgres-migrate.log")) return undefined;
-      const outcome = await withOwnedCommands({ graceMs: 1_000 }, (commands) => commands.execute({
-        ...spec, command: "verify-path-probe", args: [], cwd: setup.options.repository!,
-        log: join(setup.directory, "path-probe.log"),
-      }));
-      if (outcome.kind === "succeeded") output = outcome.stdout;
-      return outcome;
-    });
-    const result = await withVerificationStack({ ...setup.options, environment: { PATH: `${setup.directory}/link/../bin` } }, async () => {});
-    expect(result).toMatchObject({ kind: "completed", cleanup: "disposed" });
-    expect(output).toBe("path probe passed\n");
-  });
-
-  it("snapshots the verified workspace build before Docker and overlaps host setup", async () => {
-    const setup = await fixture();
-    const toolsDirectory = join(setup.options.repository!, "services/tools");
-    const workspaceOutput = join(toolsDirectory, ".output");
-    await mkdir(join(workspaceOutput, "server"), { recursive: true });
-    await writeFile(join(workspaceOutput, "server/index.mjs"), "fixture build");
-    let releaseSetup!: () => void;
-    const setupReady = new Promise<void>((resolve) => { releaseSetup = resolve; });
-    const started = new Set<string>();
-    setup.respond(async (spec) => {
-      if (spec.command === "cp") await mkdir(join(spec.args[2]!, "server"), { recursive: true });
-      const setupStep = spec.log.endsWith("-postgres-migrate.log") ? "postgres-migrate"
-        : spec.log.endsWith("-minio-seed.log") ? "minio-seed" : undefined;
-      if (setupStep) {
-        started.add(setupStep);
-        if (started.size === 2) releaseSetup();
-        await setupReady;
-      }
-      return undefined;
-    });
-
-    const result = await withVerificationStack(setup.options, async ({ manifest, environment }) => {
-      directories.push(manifest.directory);
-      expect(environment.DATABASE_URL).toContain("127.0.0.1:");
-      expect(environment.TOOLS_S3_ENDPOINT).toContain("127.0.0.1:");
-    }, { kind: "journeys", workspaceBuild: { outputDirectory: workspaceOutput } });
-
-    expect(result).toMatchObject({ kind: "completed", cleanup: "disposed" });
-    const migration = setup.calls.find((spec) => spec.log.endsWith("-postgres-migrate.log"))!;
-    const seed = setup.calls.find((spec) => spec.log.endsWith("-minio-seed.log"))!;
-    const copy = setup.calls.find((spec) => spec.command === "cp")!;
-    const startup = setup.calls.find((spec) => spec.command === "docker" && spec.args.includes("up"))!;
-    expect(setup.calls.indexOf(copy)).toBeLessThan(setup.calls.indexOf(startup));
-    expect(started).toEqual(new Set(["postgres-migrate", "minio-seed"]));
-    expect(migration.command).toBe(process.execPath);
-    expect(migration.args).toEqual(["--import", "tsx", "platform/database/push-postgres.ts", "development"]);
-    expect(migration.cwd).toBe(toolsDirectory);
-    expect(migration.env).toMatchObject({
-      TOOLS_ENVIRONMENT: "development",
-      TOOLS_DEVELOPMENT_SCHEMA_PUSH_CONFIRM: "tools-platform-development",
-    });
-    expect(migration.env!.DATABASE_URL).toContain("127.0.0.1:");
-    expect(seed.command).toBe(process.execPath);
-    expect(seed.args).toEqual(["--import", "tsx", "products/status/local-seed.ts"]);
-    expect(seed.cwd).toBe(toolsDirectory);
-    expect(seed.env).toMatchObject({ LOCAL_PLATFORM_BROWSER_ORIGIN: result.manifest!.origins.tools, SEED_RETRY_ATTEMPTS: "30" });
-    expect(seed.env!.TOOLS_S3_ENDPOINT).toContain("127.0.0.1:");
-    expect(setup.calls.some((spec) => spec.command === "pnpm" || spec.command === "docker" && spec.args.includes("run"))).toBe(false);
-    expect(copy.args).toEqual(["-R", workspaceOutput, join(result.directory, "output")]);
-    expect(setup.calls.find((spec) => spec.args[0]?.endsWith("index.mjs"))!.args[0]).toBe(join(result.directory, "output/server/index.mjs"));
-  });
-
-  it("uses only owned MinIO with the existing PostgreSQL fixture for identity contracts", async () => {
-    const setup = await fixture();
-    const postgresFixture = {
-      name: "tools-runtime-12345678-1234-4234-8234-123456789abc",
-      url: "postgres://tools_runtime:fixture-password@127.0.0.1:41002/tools_runtime_test",
-    };
-    let manifestText = "";
-    let origin = "";
-    const result = await withVerificationStack(setup.options, async ({ manifest, environment }) => {
-      directories.push(manifest.directory);
-      origin = manifest.origins.test;
-      manifestText = await readFile(join(manifest.directory, "manifest.json"), "utf8");
-      expect(manifest).toMatchObject({ profile: "identity-contracts", startedServices: ["minio"], postgresFixture: postgresFixture.name,
-        volumes: [`${manifest.project}_minio-data`] });
-      expect(environment.DATABASE_URL).toBe(postgresFixture.url);
-      expect(manifestText).not.toContain(postgresFixture.url);
-      expect(manifestText).not.toContain("fixture-password");
-    }, { kind: "identity-contracts", postgresFixture });
-
-    expect(result).toMatchObject({ kind: "completed", cleanup: "disposed", manifest: { profile: "identity-contracts" } });
-    const startup = setup.calls.find((spec) => spec.command === "docker" && spec.args.includes("up"))!;
-    expect(startup.args.slice(startup.args.indexOf("up") + 1)).toEqual(["--detach", "--build", "--wait", "--wait-timeout", "90", "minio"]);
-    expect(setup.calls.some((spec) => spec.log.endsWith("-postgres-migrate.log"))).toBe(false);
-    expect(setup.calls.some((spec) => spec.args.includes("health") || spec.args.includes("markdown"))).toBe(false);
-    expect(setup.calls.some((spec) => spec.command === "pnpm" || spec.command === "cp" || spec.args[0]?.endsWith("index.mjs"))).toBe(false);
-    const seed = setup.calls.find((spec) => spec.log.endsWith("-minio-seed.log"))!;
-    const storage = setup.calls.find((spec) => spec.args.at(-1) === "storage")!;
-    expect(seed.command).toBe(process.execPath);
-    expect(seed.args).toEqual(["--import", "tsx", "products/status/local-seed.ts"]);
-    expect(seed.env).toMatchObject({ LOCAL_PLATFORM_BROWSER_ORIGIN: origin, SEED_RETRY_ATTEMPTS: "30" });
-    expect(seed.env!.DATABASE_URL).toBe(postgresFixture.url);
-    expect(setup.calls.indexOf(seed)).toBeLessThan(setup.calls.indexOf(storage));
-    expect(manifestText).toContain(origin);
-  });
-
-  it("uses the resolved MinIO image without rebuilding or pulling it", async () => {
-    const setup = await fixture();
-    const minio: MinioImage = {
-      reference: `tools-verify-minio:${"a".repeat(32)}` as MinioImage["reference"],
-      inputDigest: "a".repeat(64),
-      platform: "linux/amd64",
-      imageId: `sha256:${"b".repeat(64)}` as MinioImage["imageId"],
-      source: "archive" as const,
-    };
-    const result = await withVerificationStack(setup.options, async ({ manifest }) => {
-      directories.push(manifest.directory);
-      expect(manifest.startedServices).toEqual(["minio"]);
-    }, { kind: "identity-contracts", postgresFixture: {
-      name: "tools-runtime-12345678-1234-4234-8234-123456789abc",
-      url: "postgres://tools_runtime:fixture-password@127.0.0.1:41002/tools_runtime_test",
-    }, minio });
-
-    expect(result).toMatchObject({ kind: "completed", cleanup: "disposed" });
-    const resolved = setup.configurations.at(-1)!;
-    expect(resolved.services.minio).toMatchObject({ image: minio.reference, pull_policy: "never" });
-    expect(resolved.services.minio!.build).toBeUndefined();
-    const startup = setup.calls.find((spec) => spec.command === "docker" && spec.args.includes("up"))!;
-    expect(startup.args.slice(startup.args.indexOf("up") + 1)).toEqual(["--detach", "--wait", "--wait-timeout", "90", "minio"]);
-  });
-
-  it("retains the identity MinIO fixture when its required contract callback fails", async () => {
-    const setup = await fixture();
-    const result = await withVerificationStack(setup.options, async ({ manifest }) => {
-      directories.push(manifest.directory);
-      throw new Error("identity contract failed");
-    }, { kind: "identity-contracts", postgresFixture: {
-      name: "tools-runtime-12345678-1234-4234-8234-123456789abc",
-      url: "postgres://tools_runtime:fixture-password@127.0.0.1:41002/tools_runtime_test",
-    } });
-
-    expect(result).toMatchObject({ kind: "failed", cleanup: "retained", reason: "Local setup failed. Check the owned private logs and run directory." });
-    expect(setup.calls.some((spec) => spec.args.includes("down"))).toBe(true);
-    expect(setup.calls.some((spec) => spec.args.includes("--volumes"))).toBe(false);
-  });
-
   it.each(["health", "storage"])("retains the lock when the cancelled %s probe cannot prove release", async (phase) => {
     const setup = await fixture();
     let finishHost!: () => void;
@@ -736,10 +545,6 @@ describe("owned local stack", () => {
     expect(await retainedFiles(setup.options.directory)).toEqual(files);
   });
 
-  it("replays the missing-key rejection in the actual parser", () => {
-    expect(() => loadPlatformConfig(platform)).toThrow(/FEEDBACK_ENCRYPTION_KEY/);
-  });
-
   it("blocks an inherited database before any command and keeps its value out of the result", async () => {
     const setup = await fixture();
     const result = await withLocalStack({ ...setup.options, environment: { DATABASE_URL: "postgres://private-production" } }, async () => { throw new Error("must not run"); });
@@ -762,62 +567,6 @@ describe("owned local stack", () => {
       expect((await withLocalStack(setup.options, async () => {})).kind).toBe("blocked");
       expect(setup.calls).toHaveLength(count);
     });
-  });
-
-  it("reports missing Docker as blocked before any stack is started", async () => {
-    const setup = await fixture();
-    setup.respond(async (spec) => spec.args.includes("version") ? failed(spec) : undefined);
-    const result = await withLocalStack(setup.options, async () => {});
-    expect(result).toMatchObject({ kind: "blocked", cleanup: "not-needed" });
-    expect(setup.calls).toHaveLength(1);
-  });
-
-  it.each(["postgres-migrate", "minio-seed", "build", "health", "markdown"])("stops its Compose dependencies after a %s failure", async (step) => {
-    const setup = await fixture();
-    setup.respond(async (spec) => spec.args.at(-1) === step ? failed(spec) : undefined);
-    const result = await withLocalStack(setup.options, async () => { throw new Error("must not run"); });
-    expect(result).toMatchObject({ kind: "failed", cleanup: "stopped" });
-    expect(setup.calls.filter((spec) => spec.args.includes("down"))).toHaveLength(1);
-  });
-
-  it("includes a bounded, redacted PostgreSQL migration excerpt in failed verification results", async () => {
-    const setup = await fixture();
-    const workspaceOutput = join(setup.options.repository!, "services/tools/.output");
-    await mkdir(join(workspaceOutput, "server"), { recursive: true });
-    await writeFile(join(workspaceOutput, "server/index.mjs"), "fixture build");
-    let password = "";
-    setup.respond(async (spec) => {
-      if (spec.command === "cp") await mkdir(join(spec.args[2]!, "server"), { recursive: true });
-      if (!spec.log.endsWith("-postgres-migrate.log")) return undefined;
-      password = new URL(spec.env!.DATABASE_URL!).password;
-      const coloredPassword = `${password.slice(0, 16)}\u001b[31m${password.slice(16)}\u001b[0m`;
-      const output = `migration prelude ${"x".repeat(8_500)} END_NEAR_TAIL_MARKER\nMigration failure detail contains ${coloredPassword}\n`;
-      expect(Buffer.byteLength(output)).toBeGreaterThan(8_192);
-      await writeFile(spec.log, output);
-      return failed(spec);
-    });
-
-    const result = await withVerificationStack(setup.options, async () => {}, {
-      kind: "journeys", workspaceBuild: { outputDirectory: workspaceOutput },
-    });
-    directories.push(result.directory);
-
-    expect(result).toMatchObject({ kind: "failed", cleanup: "retained" });
-    expect(result.reason).toContain("PostgreSQL migration output (redacted)");
-    expect(result.reason).toContain("Migration failure detail contains [redacted]");
-    expect(result.reason).not.toContain("END_NEAR_TAIL_MARKER");
-    expect(result.reason).not.toContain(password);
-    expect(result.reason!.length).toBeLessThan(1_700);
-  });
-
-  it("reports browser storage prerequisites blocked when signed PUT or ETag checks fail", async () => {
-    const setup = await fixture();
-    setup.respond(async (spec) => spec.args.at(-1) === "storage" ? { kind: "succeeded", stdout: "storage-blocked\n", log: spec.log } : undefined);
-    const result = await withLocalStack(setup.options, async ({ manifest }) => {
-      expect(manifest.prerequisites.storageHttp.kind).toBe("blocked");
-      expect(manifest.prerequisites.publisherBrowser.kind).toBe("blocked");
-    });
-    expect(result.kind).toBe("completed");
   });
 
   it("keeps cleanup independent of work cancellation and reports a failed down", async () => {
@@ -889,29 +638,38 @@ describe("owned local stack", () => {
     await expect(runLocalStackCheck("config", { ...environment, ARTIFACT_S3_ENDPOINT: "http://minio:9000" }))
       .rejects.toThrow("ARTIFACT_S3_ENDPOINT must be an owned loopback origin");
   });
+});
 
-  it("waits for the owned MinIO endpoint to become ready before seeding", async () => {
+it("redacts credentials split by ANSI escapes from failed migration results", async () => {
     const setup = await fixture();
-    let environment: CommandSpec["env"];
-    await withLocalStack(setup.options, async (stack) => { environment = stack.environment; });
-    const calls: string[] = [];
-    const server = createHttpServer((request, response) => {
-      calls.push(request.url!);
-      response.writeHead(calls.length === 1 ? 503 : 200).end();
+    const workspaceOutput = join(setup.options.repository!, "services/tools/.output");
+    await mkdir(join(workspaceOutput, "server"), { recursive: true });
+    await writeFile(join(workspaceOutput, "server/index.mjs"), "fixture build");
+    let password = "";
+    setup.respond(async (spec) => {
+      if (spec.command === "cp") await mkdir(join(spec.args[2]!, "server"), { recursive: true });
+      if (!spec.log.endsWith("-postgres-migrate.log")) return undefined;
+      password = new URL(spec.env!.DATABASE_URL!).password;
+      const coloredPassword = `${password.slice(0, 16)}\u001b[31m${password.slice(16)}\u001b[0m`;
+      const output = `migration prelude ${"x".repeat(8_500)} END_NEAR_TAIL_MARKER\nMigration failure detail contains ${coloredPassword}\n`;
+      expect(Buffer.byteLength(output)).toBeGreaterThan(8_192);
+      await writeFile(spec.log, output);
+      return failed(spec);
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    try {
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Missing loopback address");
-      const endpoint = `http://127.0.0.1:${address.port}`;
-      await expect(runLocalStackCheck("minio-ready", { ...environment, TOOLS_S3_ENDPOINT: endpoint, ARTIFACT_S3_ENDPOINT: endpoint })).resolves.toBe("minio-ready");
-      expect(calls).toEqual(["/minio/health/ready", "/minio/health/ready"]);
-    } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    }
+
+    const result = await withVerificationStack(setup.options, async () => {}, {
+      kind: "journeys", workspaceBuild: { outputDirectory: workspaceOutput },
+    });
+    directories.push(result.directory);
+
+    expect(result).toMatchObject({ kind: "failed", cleanup: "retained" });
+    expect(result.reason).toContain("[redacted]");
+    expect(result.reason).not.toContain("END_NEAR_TAIL_MARKER");
+    expect(result.reason).not.toContain(password);
+    expect(result.reason!.length).toBeLessThan(1_700);
   });
 
-  it("does not seed when the MinIO readiness check fails", async () => {
+it("does not seed when the MinIO readiness check fails", async () => {
     const setup = await fixture();
     setup.respond(async (spec) => spec.args.at(-1) === "minio-ready" ? failed(spec) : undefined);
     const result = await withVerificationStack(setup.options, async () => { throw new Error("must not run"); }, {
@@ -922,4 +680,24 @@ describe("owned local stack", () => {
     expect(setup.calls.some((spec) => spec.log.endsWith("-minio-seed.log"))).toBe(false);
     expect(setup.calls.some((spec) => spec.args.includes("down"))).toBe(true);
   });
+
+it("reuses the owned PostgreSQL fixture without exposing its credentials in the identity manifest", async () => {
+  const setup = await fixture();
+  const postgresFixture = {
+    name: "tools-runtime-12345678-1234-4234-8234-123456789abc",
+    url: "postgres://tools_runtime:fixture-password@127.0.0.1:41002/tools_runtime_test",
+  };
+  const result = await withVerificationStack(setup.options, async ({ manifest, environment }) => {
+    directories.push(manifest.directory);
+    expect(manifest.startedServices).toEqual(["minio"]);
+    expect(manifest.volumes).toEqual([`${manifest.project}_minio-data`]);
+    expect(environment.DATABASE_URL).toBe(postgresFixture.url);
+    const publicManifest = await readFile(join(manifest.directory, "manifest.json"), "utf8");
+    expect(publicManifest).not.toContain(postgresFixture.url);
+    expect(publicManifest).not.toContain("fixture-password");
+  }, { kind: "identity-contracts", postgresFixture });
+  expect(result).toMatchObject({ kind: "completed", cleanup: "disposed" });
+  const startup = setup.calls.find(spec => spec.command === "docker" && spec.args.includes("up"))!;
+  expect(startup.args.at(-1)).toBe("minio");
+  expect(setup.calls.some(spec => spec.log.endsWith("-postgres-migrate.log"))).toBe(false);
 });

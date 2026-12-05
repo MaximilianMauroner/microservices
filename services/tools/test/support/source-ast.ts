@@ -7,9 +7,9 @@ export type AstNode = {
   [key: string]: unknown;
 };
 
-export type SourceFile = { file: string; rel: string; source: string; ast: AstNode };
+type SourceFile = { file: string; rel: string; source: string; ast: AstNode };
 
-export function parseSource(filename: string, code: string): AstNode {
+function parseSource(filename: string, code: string): AstNode {
   const lang = /\.tsx$/.test(filename) ? "tsx" : /\.ts$/.test(filename) ? "ts" : /\.jsx$/.test(filename) ? "jsx" : "js";
   return parseAst(code, { lang }) as unknown as AstNode;
 }
@@ -28,21 +28,7 @@ export function walkAst(node: unknown, visit: (node: AstNode) => void): void {
   }
 }
 
-export function importSpecifiers(ast: AstNode): string[] {
-  const specs: string[] = [];
-  walkAst(ast, (node) => {
-    if (node.type === "ImportDeclaration" || node.type === "ExportNamedDeclaration" || node.type === "ExportAllDeclaration") {
-      const value = (node.source as AstNode | null | undefined)?.value;
-      if (typeof value === "string") specs.push(value);
-    } else if (node.type === "ImportExpression") {
-      const value = (node.source as AstNode).value;
-      if (typeof value === "string") specs.push(value);
-    }
-  });
-  return specs;
-}
-
-export async function walkFiles(dir: string, pattern: RegExp, out: string[] = []): Promise<string[]> {
+async function walkFiles(dir: string, pattern: RegExp, out: string[] = []): Promise<string[]> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
     const full = path.join(dir, entry.name);

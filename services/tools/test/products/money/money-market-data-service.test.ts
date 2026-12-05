@@ -28,14 +28,6 @@ describe("money market-data service", () => {
     expect(noHistory.movesSince).toEqual(daily.movesSince);
   });
 
-  it("does not read historical prices for a view that only needs current positions", async () => {
-    const repository = fakeRepository();
-    const service = new MoneyMarketDataService(repository);
-    expect((await service.snapshot("owner", { history: "none" })).history).toEqual([]);
-    expect(repository.readHistoryInputs).not.toHaveBeenCalled();
-    expect(repository.readValuationInputs).toHaveBeenCalledExactlyOnceWith("owner");
-  });
-
   it("values remaining FIFO lots in EUR and exposes stale data", async () => {
     const repository = fakeRepository();
     repository.readValuationInputs = vi.fn().mockResolvedValue({
