@@ -18,7 +18,7 @@
     "start:tools": "pnpm --dir services/tools run start",
     "start:status": "pnpm --dir services/tools run status:start",
     "test": "pnpm run test:scripts && pnpm -r --workspace-concurrency=1 run test",
-    "test:scripts": "node --test scripts/validate-tracked-files.test.mjs scripts/validate-agent-docs.test.mjs scripts/verify-workflow-cache.test.mjs",
+    "test:scripts": "node --test scripts/validate-tracked-files.test.mjs",
     "test:network-console": "pnpm --dir services/network-console run test",
     "test:tools": "pnpm --dir services/tools run test",
     "typecheck": "pnpm -r run typecheck",

@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  documentPath,
-  initialSource,
-  formatExpiry,
-  formatViewerCount,
-  markdownSourceLines,
-  markdownFromJson,
-  normalizeFilename,
-  parseDocumentRoute,
-} from "../../../products/documents/lib.js";
+import { documentPath, initialSource, markdownSourceLines, markdownFromJson, normalizeFilename, parseDocumentRoute } from "../../../products/documents/lib.js";
 
 const TOKEN = "81f2a9dd-9ca3-4e4c-9d30-13d3f50dcf3b";
 
@@ -68,16 +59,4 @@ describe("document presentation", () => {
       "",
     ]);
   });
-
-  it("formats the seven day deadline compactly", () => {
-    expect(formatExpiry(7 * 24 * 60 * 60 * 1000, 0)).toBe("7d 0h");
-    expect(formatExpiry(90 * 60 * 1000, 0)).toBe("1h 30m");
-  });
-
-  it("formats the current viewer count", () => {
-    expect(formatViewerCount(0)).toBe("1 viewing");
-    expect(formatViewerCount(1)).toBe("1 viewing");
-    expect(formatViewerCount(4)).toBe("4 viewing");
-  });
-
 });

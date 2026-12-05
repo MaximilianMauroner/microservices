@@ -1,8 +1,8 @@
 # Tools
 
-Tests in `test/app/repository-boundaries.test.ts`, `test/platform/security/policy.test.ts`,
-and `test/platform/server-function-auth.test.ts` define the folder layout, the
-route policy, and the authentication boundaries.
+Tests in `test/platform/security/policy.test.ts` and
+`test/platform/server-function-auth.test.ts` enforce route and authentication
+boundaries. `test/app/repository-boundaries.test.ts` checks respondent privacy.
 
 ## Decisions that the code does not show
 

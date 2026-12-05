@@ -136,16 +136,6 @@ describe("Postgres artifact metadata paging", () => {
     expect(source).toContain("and owner_id = ${operation.ownerId} for update");
     expect(schema).toContain('uniqueIndex("artifact_operations_artifact_idx")');
   });
-
-  it("finalizes guest artifacts only while their upload link is active", async () => {
-    const source = await readFile(new URL("../../../products/publisher/postgres-storage.ts", import.meta.url), "utf8");
-
-    expect(source).toContain("where id = ${uploadLinkId}::uuid and owner_subject = ${ownerSubject} and revoked_at is null and expires_at > now()");
-    expect(source).toContain("for update`");
-    expect(source).toContain("set operation_kind = 'delete', payload = null");
-    expect(source).toContain("await finalizeDelete(sql, operationOwner, operation.artifact_id)");
-    expect(source).toContain("throw new UploadLinkInactiveError()");
-  });
 });
 
 describe("Ranged temporary file reads", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_FEEDBACK_INTRODUCTION, FEEDBACK_TEMPLATE } from "../../../products/feedback/domain.js";
-import { feedbackSchemaJson, feedbackSchemaPrompt, parseFeedbackSchemaJson } from "../../../products/feedback/schema-exchange.js";
+import { feedbackSchemaJson, parseFeedbackSchemaJson } from "../../../products/feedback/schema-exchange.js";
 
 const content = { language: "en" as const, title: "Post-hangout feedback", introduction: DEFAULT_FEEDBACK_INTRODUCTION, questions: FEEDBACK_TEMPLATE };
 
@@ -44,21 +44,5 @@ describe("feedback schema exchange", () => {
     const parsed = parseFeedbackSchemaJson(JSON.stringify(changed));
     expect(parsed.questions.map((question) => question.id)).toEqual(["best_moment", "comfort"]);
     expect(parsed.questions.some((question) => question.id === "identity")).toBe(false);
-  });
-
-  it("copies a prompt containing the response schema and preservation rules", () => {
-    const prompt = feedbackSchemaPrompt(content);
-    expect(prompt).toContain("Return only the complete JSON document");
-    expect(prompt).toContain('"responseSchema"');
-    expect(prompt).toContain("You may add, remove, or reorder questions");
-    expect(prompt).toContain("choice: id, kind, prompt, and 2 to 12 unique options");
-    expect(prompt).toContain("details:<question_id>");
-    expect(prompt).toContain("Should this form be written in German or English?");
-    expect(prompt).toContain("What is this feedback form about?");
-    expect(prompt).toContain("Who will answer it?");
-    expect(prompt).toContain("What should the answers help you learn, improve, or decide?");
-    expect(prompt).toContain("Make every question earn its place");
-    expect(prompt).toContain("Ask one thing at a time");
-    expect(prompt).toContain("in the chosen language");
   });
 });

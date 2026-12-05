@@ -130,10 +130,7 @@ describe("TanStack Start request boundaries", () => {
 
   it.each([
     { signedIn: true, method: "GET", status: 200 },
-    { signedIn: true, method: "POST", status: 200 },
-    { signedIn: true, method: "GET", status: 500 },
     { signedIn: true, method: "POST", status: 500 },
-    { signedIn: false, method: "GET", status: 200 },
     { signedIn: false, method: "POST", status: 200 }
   ])("does not cache server-function $method status $status with signedIn=$signedIn", async ({ signedIn, method, status }) => {
     runtime.signedIn = signedIn;

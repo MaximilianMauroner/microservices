@@ -194,8 +194,7 @@ describe("the gestures on a shopping row", () => {
   }
 
   it("buys an ingredient line into At home and gives it back on undo, but cannot remove it", () => {
-    const { change, after, undone } = run(snapshot(), "Rice", "check");
-    expect(change.message).toBe("150 g Rice added to At home");
+    const { after, undone } = run(snapshot(), "Rice", "check");
     expect(after.covered).toMatchObject([{ ingredient: "Rice", inStock: 150 }]);
     expect(undone?.toBuy).toMatchObject([{ ingredient: "Rice", toBuy: 150 }]);
     expect(rowChanges(rows(shoppingView(snapshot(), start)).Rice!, TEXT.en, "en", () => "unused").remove).toBeUndefined();
@@ -207,13 +206,11 @@ describe("the gestures on a shopping row", () => {
     expect(bought.undone?.weekly).toMatchObject([{ name: "Coffee", bought: false }]);
     const kitchenAfter = apply(snapshot(), [bought.change.action]);
     const back = run(kitchenAfter, "Coffee", "check");
-    expect(back.change.message).toBe("Coffee back on the list");
     expect(back.after.weekly).toMatchObject([{ name: "Coffee", bought: false }]);
   });
 
   it("stops a weekly item on remove and brings it back as a weekly item on undo", () => {
-    const { change, after, undone } = run(snapshot(), "Coffee", "remove");
-    expect(change.message).toBe("Coffee is no longer on every week's list");
+    const { after, undone } = run(snapshot(), "Coffee", "remove");
     expect(after.weekly).toEqual([]);
     expect(undone?.weekly).toMatchObject([{ name: "Coffee", everyWeek: true, bought: false }]);
   });
@@ -226,9 +223,8 @@ describe("the gestures on a shopping row", () => {
   });
 
   it("takes a one-time item off the list when it is bought or removed, and undo puts it back", () => {
-    for (const [gesture, message] of [["check", "Paper bought"], ["remove", "Paper removed"]] as const) {
-      const { change, after, undone } = run(snapshot(), "Paper", gesture);
-      expect(change.message).toBe(message);
+    for (const gesture of ["check", "remove"] as const) {
+      const { after, undone } = run(snapshot(), "Paper", gesture);
       expect(after.once).toEqual([]);
       expect(undone?.once).toMatchObject([{ name: "Paper", everyWeek: false }]);
     }

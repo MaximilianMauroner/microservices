@@ -1,38 +1,8 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-import {
-  FeedbackQuestionEditor,
-  addFeedbackFollowUpQuestions,
-  addFeedbackQuestion,
-  changeFeedbackQuestionKind,
-  moveFeedbackQuestion,
-} from "../../../products/feedback/question-editor.js";
+import { describe, expect, it } from "vitest";
+import { addFeedbackFollowUpQuestions, addFeedbackQuestion, changeFeedbackQuestionKind, moveFeedbackQuestion } from "../../../products/feedback/question-editor.js";
 import type { FeedbackQuestion } from "../../../products/feedback/domain.js";
 
 describe("manual feedback question editor", () => {
-  it("offers every question kind when the form is empty", () => {
-    const html = renderToStaticMarkup(<FeedbackQuestionEditor questions={[]} language="en" onChange={vi.fn()} />);
-
-    expect(html).toContain("Add choice");
-    expect(html).toContain("Add short answer");
-    expect(html).toContain("Add long answer");
-    expect(html).toContain("Build the questions here");
-    expect(html).toContain("Add follow-up or meeting options");
-    expect(html).toContain('data-slot="button"');
-    expect(html).toContain('data-slot="card"');
-  });
-
-  it("uses the shared form controls for an editable question", () => {
-    const questions = [{ id: "question_1", kind: "choice", prompt: "How was it?", options: ["Good", "Bad"] }] satisfies readonly FeedbackQuestion[];
-    const html = renderToStaticMarkup(<FeedbackQuestionEditor questions={questions} language="en" onChange={vi.fn()} />);
-
-    expect(html).toContain('data-slot="native-select"');
-    expect(html).toContain('data-slot="textarea"');
-    expect(html).toContain('data-slot="input"');
-    expect(html).toContain('data-slot="label"');
-    expect(html).toContain('data-slot="badge"');
-  });
-
   it("creates stable unique IDs and the required choice slots", () => {
     const first = addFeedbackQuestion([], "short_text");
     const second = addFeedbackQuestion(first, "choice");

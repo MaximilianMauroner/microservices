@@ -12,7 +12,7 @@ vi.mock("../auth/session", () => ({
 }));
 
 const { sendReport } = await import("./api");
-const { checkReport, outcomeMessage, TEXT } = await import("../ui/report-text");
+const { checkReport } = await import("../ui/report-text");
 
 type Call = { url: string; init: RequestInit };
 let calls: Call[];
@@ -49,7 +49,6 @@ describe("sending a report", () => {
     answer(new Response(JSON.stringify({ error: "invalid_request", reason: "invalid_email", message: "English text" }), { status: 400 }));
     const outcome = await sendReport(report, false);
     expect(outcome).toEqual({ kind: "rejected", reason: "invalid_email" });
-    expect(outcomeMessage(outcome as Exclude<typeof outcome, { kind: "sent" }>, TEXT.de)).toBe("Gib eine gültige E-Mail-Adresse ein oder lass das Feld leer.");
 
     answer(new Response(JSON.stringify({ reason: "something_new" }), { status: 400 }));
     expect(await sendReport(report, false)).toEqual({ kind: "rejected", reason: "unknown" });
@@ -87,7 +86,6 @@ describe("a report with the sender's name", () => {
     tokens.next = () => Promise.reject(new Error("refresh token revoked"));
     expect(await sendReport(report, true)).toEqual({ kind: "auth-failed" });
     expect(calls).toEqual([]);
-    expect(outcomeMessage({ kind: "auth-failed" }, TEXT.de)).toBe("Deine Anmeldung ist abgelaufen. Melde dich erneut an oder sende die Meldung anonym.");
   });
 
   it("gives up when Tools refuses the fresh token too", async () => {

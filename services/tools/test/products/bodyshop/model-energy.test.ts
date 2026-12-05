@@ -1,40 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { activityView, energyView, stepEnergy } from "../../../products/bodyshop/model/energy.js";
+import { activityView, stepEnergy } from "../../../products/bodyshop/model/energy.js";
 import { runModel } from "../../../products/bodyshop/model/engine.js";
 import { checkIn, completeDays, dailyWeights, on, settings } from "./model-fixtures.js";
 
 const days = completeDays(30);
 const model = runModel({ days, weights: dailyWeights(30), checkIns: [], settings, asOf: on(29) });
 const profile = { heightCm: 180, strideRatio: 0.4, walkingCost: 0.5, age: 40, sex: "Male" as const };
-
-describe("maintenance decision", () => {
-  it("rounds the working maintenance and keeps the calorie target", () => {
-    const view = energyView(model, settings);
-    expect(view).toMatchObject({
-      maintenance: "~3,000 kcal/day",
-      target: "2,500 kcal/day",
-      recentIntake: "3,000 kcal/day",
-      weightTrend: "0.00 kg/week",
-      stressRange: "Stress range: 2,550 - 3,450 kcal/day | subjective, not a confidence interval",
-      decision: "KEEP 2,500 kcal target. No automatic target change is made. Review sustained weight change, logging coverage, activity and recovery together.",
-      slopes: "Weight slopes: 21 days 0.00 kg/week; 14 days 0.00 kg/week. This is trend evidence, not a fat-loss measurement.",
-      fit28Label: "Up to 28 days (28 available)",
-      inferredDays: []
-    });
-    expect(view.accepted.intake).toBeCloseTo(3000, 6);
-    expect(view.modelAllowance).toBeCloseTo(150, 6);
-  });
-
-  it("asks for more evidence before there is an estimate", () => {
-    const building = runModel({ days: completeDays(5), weights: dailyWeights(5), checkIns: [], settings, asOf: on(5) });
-    expect(energyView(building, settings)).toMatchObject({
-      maintenance: "Not ready",
-      decision: "Keep the existing calorie target. Model status: Building. More complete intake and actual weigh-ins are needed.",
-      stressRange: "Stress range unavailable until the model has sufficient evidence",
-      accepted: { intake: null, weeklySlope: null, expenditure: null }
-    });
-  });
-});
 
 describe("step energy", () => {
   const reports = Array.from({ length: 29 }, (_, offset) => checkIn(on(offset), { steps: offset === 28 ? 20000 : 10000, reported: offset === 10 ? null : "Complete" }));

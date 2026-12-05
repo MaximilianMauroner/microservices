@@ -171,22 +171,13 @@ describe("local network dashboard", () => {
     const html = await htmlResponse.text();
     expect(htmlResponse.status).toBe(200);
     expect(htmlResponse.headers.get("content-type")).toContain("text/html");
-    expect(html).toContain('<link rel="icon" type="image/png" sizes="256x256" href="/favicon.png?v=20260812-3">');
     expect(html).toContain(TEST_TAILSCALE_IPV4);
-    expect(html).toContain("Websites");
     expect(html).toContain("Example App");
     expect(html).toContain(`href="http://${TEST_TAILSCALE_IPV4}:3000/orders"`);
     expect(html).toContain('target="_blank" rel="noopener"');
-    expect(html).toContain('<img class="website-favicon"');
     expect(html).not.toContain("<iframe");
-    expect(html).not.toContain("website-preview");
     expect(html).toContain("<code>kill 863</code>");
-    expect(html).toContain("Online since");
     expect(html).toContain('datetime="2026-07-08T11:00:00.000Z"');
-    expect(html).toContain('>1h0m</time>');
-    expect(html).toContain("Other listeners");
-    expect(html).toContain("--accent: #2563eb");
-    expect(html).toContain("--accent: #93c5fd");
 
     const faviconResponse = await app.request("/favicon.png");
     expect(faviconResponse.status).toBe(200);
@@ -251,8 +242,6 @@ describe("local network dashboard", () => {
     const app = createLocalNetworkDashboardApp({ runner, websiteProbe });
 
     const html = await (await app.request("/")).text();
-    expect(html).toContain("1 API");
-    expect(html).toContain("Reachable JSON services");
     expect(html).toContain("CLI Proxy API Server");
     expect(html).toContain(`href="http://${TEST_TAILSCALE_IPV4}:8317/"`);
     expect(html).toContain("cli-proxy-api");

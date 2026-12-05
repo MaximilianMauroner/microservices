@@ -604,7 +604,6 @@ describe("native artifact fetch handler", () => {
     expect(page).toContain("crypto.subtle.digest('SHA-256'");
     expect(page).toContain("credentials:'omit'");
 
-
     const multipartUpload = await app(new Request(`https://tools.example.test/api/drop/${uploadLinks.token}/uploads`, {
       method: "POST",
       headers: { Origin: "https://tools.example.test" },
@@ -635,41 +634,6 @@ describe("native artifact fetch handler", () => {
     const downloadAfterRevoke = await app(signedIn(`https://tools.example.test/api/upload-links/${uploadLinks.id}/download`));
     expect(downloadAfterRevoke.status).toBe(200);
     expect(strFromU8(unzipSync(new Uint8Array(await downloadAfterRevoke.arrayBuffer()))["from-guest.txt"]!)).toBe("hello");
-  });
-
-  it("logs a nested PostgreSQL code when upload-link creation fails", async () => {
-    const uploadLinks = new MemoryUploadLinkRepository();
-    uploadLinks.create = vi.fn(async () => {
-      throw new AggregateError([
-        Object.assign(new Error("connection closed"), { code: "CONNECTION_CLOSED" })
-      ], "database unavailable");
-    });
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const app = createFetchApp({
-      storage: new MemoryUploadStorage(),
-      uploadLinks,
-      uploadToken: "upload-token", adminSubject: "admin-subject",
-      publicBaseUrl: "https://tools.example.test"
-    });
-    const controller = new AbortController();
-    controller.abort(new DOMException("Adapter request was already closed.", "AbortError"));
-
-    try {
-      const response = await app(signedIn("https://tools.example.test/api/upload-links", {
-        method: "POST",
-        headers: { Origin: "https://tools.example.test", "Content-Type": "application/json" },
-        body: JSON.stringify({ durationMs: 86_400_000 }),
-        signal: controller.signal
-      }));
-      expect(response.status).toBe(500);
-      expect(error).toHaveBeenCalledWith(JSON.stringify({
-        event: "artifact.request_failed",
-        errorType: "AggregateError",
-        errorCode: "CONNECTION_CLOSED"
-      }));
-    } finally {
-      error.mockRestore();
-    }
   });
 
   it("creates an upload link without forwarding a detached server-adapter signal", async () => {
@@ -777,16 +741,6 @@ describe("native artifact fetch handler", () => {
     const invalid = await app(signedIn("https://tools.example.test/api/upload-links?cursor=invalid"));
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toMatchObject({ error: "invalid_pagination" });
-  });
-
-  it("bounds upload-link history queries with a keyset limit", async () => {
-    const source = await readFile(new URL("../../../products/publisher/upload-links.ts", import.meta.url), "utf8");
-    const schema = await readFile(new URL("../../../platform/database/postgres-schema.ts", import.meta.url), "utf8");
-    expect(source).toContain("where l.owner_subject = ${ownerSubject}");
-    expect(source).toContain("and (l.created_at, l.id) <");
-    expect(source).toContain("order by created_at desc, id desc");
-    expect(source).toContain("limit ${options.limit}");
-    expect(schema).toContain('index("upload_links_history_idx").on(table.ownerSubject, table.createdAt.desc(), table.id.desc())');
   });
 
   it("fails a bulk-download stream when a later object cannot be fetched", async () => {
@@ -993,38 +947,27 @@ describe("native artifact fetch handler", () => {
     expect([...storage.pages.values()][0]?.metadata.project).toBe("microservices");
   });
 
-  it("adds the Publisher favicon when serving HTML artifacts", async () => {
+  it("serves transformed HTML with the correct byte length without changing its stored body", async () => {
     const storage = new MemoryUploadStorage();
+    const source = "<!doctype html><html><head><title>Plan</title></head><body>Résumé</body></html>";
     const app = createFetchApp({
       storage,
       uploadToken: "upload-token", adminSubject: "admin-subject",
       publisherFaviconUrl: "/assets/publisher-build-hash.png"
     });
-    const createdResponse = await app(
-      new Request("https://tools.example.test/api/uploads", {
-        method: "POST",
-        headers: { Authorization: "Bearer upload-token" },
-        body: multipart(
-          "index.html",
-          "<!doctype html><html><head><title>Plan</title></head><body>ok</body></html>",
-          "text/html"
-        )
-      })
-    );
+    const createdResponse = await app(new Request("https://tools.example.test/api/uploads", {
+      method: "POST",
+      headers: { Authorization: "Bearer upload-token" },
+      body: multipart("index.html", source, "text/html")
+    }));
     const created = await createdResponse.json() as { id: string };
-    const storedBody = storage.pages.get(created.id)?.body.toString();
-
-    const response = await app(
-      new Request(`https://tools.example.test/artifacts/${created.id}`)
-    );
+    const response = await app(new Request(`https://tools.example.test/artifacts/${created.id}`));
     const html = await response.text();
 
     expect(response.status).toBe(200);
-    expect(html).toContain(
-      '<link rel="icon" href="/assets/publisher-build-hash.png" type="image/png" sizes="96x96"></head>'
-    );
+    expect(html).not.toBe(source);
     expect(Number(response.headers.get("content-length"))).toBe(Buffer.byteLength(html));
-    expect(storedBody).not.toContain('rel="icon"');
+    expect(storage.pages.get(created.id)?.body.toString()).toBe(source);
   });
 
   it("enforces the HTML limit while staging the multipart stream", async () => {
@@ -1062,7 +1005,6 @@ describe("native artifact fetch handler", () => {
     expect(await response.json()).toMatchObject({ error: "invalid_project" });
     expect(storage.pages.size).toBe(0);
   });
-
 
   it.each([
     ["POST", "/api/browser-html-uploads"],

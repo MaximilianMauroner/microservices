@@ -1,8 +1,5 @@
 # Tools UI components
 
-`services/tools/test/platform/ui/ui-boundaries.test.ts` enforces where shadcn components live
-and how products import them.
-
 - When a product needs a new table, empty state, skeleton, or control, start
   with the shadcn primitive. Use product-specific markup only when the
   primitive cannot express the interaction.

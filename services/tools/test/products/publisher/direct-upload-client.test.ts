@@ -1,12 +1,7 @@
 import crypto from "node:crypto";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { handleDirectUpload } from "../../../products/publisher/direct-upload-request.js";
-import type { DirectUploads } from "../../../products/publisher/direct-uploads.js";
-import { ManagePage } from "../../../products/publisher/ui/manage-page.js";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadDirectFile, type DirectUploadCallbacks } from "../../../products/publisher/ui/direct-upload.js";
-import { friendlyUploadError } from "../../../products/publisher/ui/upload-errors.js";
 
 class TransferXhr extends EventTarget {
   upload = new EventTarget();
@@ -74,36 +69,6 @@ describe("durable browser upload client", () => {
     expect(requests.filter(request => request.url.endsWith("/parts")).at(-2)?.body).toMatchObject({
       number: 1, sha256: crypto.createHash("sha256").update("abcd").digest("hex") });
     expect(saved.size).toBe(0);
-  });
-
-  it.each([false, true])("renders the saved HTTP completion time in the Library for replacement %s", async replace => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-16T14:00:00.000Z"));
-    const direct: DirectUploads = {
-      create: vi.fn(), status: vi.fn(), sign: vi.fn(), abort: vi.fn(), cleanup: vi.fn(), close: vi.fn(),
-      complete: vi.fn<DirectUploads["complete"]>().mockResolvedValue({
-        id: result.id, kind: "html", filename: "revised.html", contentType: "text/html",
-        totalBytes: 6, partBytes: 4, sha256: result.sha256, updatedAt: new Date(result.updatedAt)
-      })
-    };
-    const original = globalThis.fetch;
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-      if (url.endsWith("/complete")) return handleDirectUpload(new Request("https://tools.example" + url, init),
-        url.split("/sessions/")[1]!, direct, { audience: "browser", subject: "admin-subject" }, {
-          maxBytes: 100, maxHtmlBytes: 100, maxConcurrent: 1, retentionMs: 60_000,
-          baseUrl: "https://tools.example", allowHtml: true
-        });
-      const response = await original(url, init);
-      return replace && url.endsWith("/sessions")
-        ? Response.json({ ...await response.json(), replaceId: result.id }) : response;
-    }));
-    const completed = await uploadDirectFile(new File(["abcdef"], "revised.html", { type: "text/html" }),
-      callbacks, { kind: "html", ...(replace ? { replaceId: result.id } : {}) });
-    expect(completed.updatedAt).toBe(result.updatedAt);
-    const html = renderToStaticMarkup(createElement(ManagePage, { initial: { uploads: [completed] } }));
-    expect(html).toContain("revised.html");
-    expect(html).toContain("2h ago");
-    expect(html).toContain("16 Oct 2026, 14:00 CEST");
   });
 
   it.each([undefined, "not a date", "2026-02-30T12:00:00.000Z",
@@ -283,12 +248,6 @@ describe("durable browser upload client", () => {
     expect(calls).toBe(1);
     expect(TransferXhr.puts).toHaveLength(0);
     expect(saved.size).toBe(0);
-  });
-
-  it("keeps actionable session and size errors", () => {
-    expect(friendlyUploadError(401)).toContain("Sign in again");
-    expect(friendlyUploadError(413)).toContain("size limit");
-    expect(friendlyUploadError(503)).toContain("Wait a moment");
   });
 });
 

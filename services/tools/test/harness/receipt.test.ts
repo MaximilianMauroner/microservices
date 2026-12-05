@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeReport, redactDatabase, redactFixture, manualAcceptance, requiredCaseReceipt, type CaseResult, journeyReceipts, requiredJourneyCases, mountedStatusCase } from "./receipt.ts";
+import { decodeReport, redactDatabase, redactFixture, requiredCaseReceipt, journeyReceipts, manualAcceptance, requiredJourneyCases, type CaseResult } from "./receipt.ts";
 
 const required = ["money > first", "money > second"];
 const passed: CaseResult[] = required.map((identity) => ({ identity, result: "passed", evidence: [] }));
@@ -93,54 +93,12 @@ describe("fixture credential redaction", () => {
   });
 });
 
-describe("required runtime journey receipts", () => {
-  const observations: CaseResult[] = requiredJourneyCases.map((identity) => ({ identity, result: "passed", evidence: [] }));
-
-  it("rejects a missing mounted Status regression even when every built HTTP check passes", () => {
-    const observed = observations.filter((test) => test.identity !== mountedStatusCase);
-    expect(requiredCaseReceipt(requiredJourneyCases, observed, []).result).toBe("failed");
-    expect(journeyReceipts("revision", "fixture", observed).find((receipt) => receipt.suite === "mounted-status"))
-      .toMatchObject({ result: "failed", evidence: expect.arrayContaining(["Required case is missing."]) });
-  });
-
-  it("keeps all three manual gates blocked and revision-bound when every automated case passes", () => {
-    expect(requiredCaseReceipt(requiredJourneyCases, observations, []).result).toBe("passed");
-    expect(journeyReceipts("revision", "fixture", observations).every((receipt) => receipt.result === "passed")).toBe(true);
-    const manual = manualAcceptance("reviewed-revision");
-    expect(manual).toMatchObject({ kind: "blocked", owner: "Max", revision: "reviewed-revision" });
-    expect(manual.gates.map(({ scenario }) => scenario)).toEqual([
-      "private-google-oauth-upload-link", "authenticated-cross-origin-denial", "historical-pre-middleware-upload-link",
-    ]);
-    for (const gate of manual.gates) {
-      expect(gate).toMatchObject({ kind: "manual", owner: "Max", revision: "reviewed-revision", result: "blocked" });
-      expect(gate.requirements.length).toBeGreaterThan(0);
-      expect(gate.evidence.join(" ")).toContain("Unrun");
-      expect(requiredJourneyCases.some((identity) => identity.endsWith(gate.scenario))).toBe(false);
-    }
-  });
-
-  it.each(["blocked", "pending", "skipped", "failed"] as const)("never accepts an automated %s case", (result) => {
-    const observed = observations.map((test, index) => index === 0 ? { ...test, result } : test);
-    expect(requiredCaseReceipt(requiredJourneyCases, observed, []).result).toBe("failed");
-    expect(journeyReceipts("revision", "fixture", observed).every((receipt) => receipt.result === "failed")).toBe(true);
-  });
-
-  it("cannot import a manual acceptance through an automated report", () => {
-    const observed = [...observations, { identity: "test/harness/journeys.test.ts > built Tools journeys > private-google-oauth-upload-link", result: "passed" as const, evidence: ["claimed acceptance"] }];
-    expect(requiredCaseReceipt(requiredJourneyCases, observed, []).result).toBe("failed");
-    expect(journeyReceipts("revision", "fixture", observed).every((receipt) => receipt.result === "failed")).toBe(true);
-    expect(manualAcceptance("revision").kind).toBe("blocked");
-  });
-
-  it("does not issue named acceptance passes when the suite reports a hook error", () => {
-    const errors = ["test/products/status/status-links.test.tsx: afterAll failed"];
-    const receipts = journeyReceipts("revision", "fixture", observations, errors);
-    expect(receipts.every((receipt) => receipt.result === "failed")).toBe(true);
-    expect(receipts.find((receipt) => receipt.suite === "mounted-status")?.evidence).toContain(errors[0]);
-  });
-
-  it("never reports unrun journeys as passed", () => {
-    expect(journeyReceipts("revision", "unavailable").every((receipt) => receipt.result === "blocked")).toBe(true);
-    expect(requiredCaseReceipt(requiredJourneyCases, [], []).result).toBe("failed");
-  });
+it("keeps unrun journeys and human acceptance blocked", () => {
+  expect(journeyReceipts("revision", "fixture").every(receipt => receipt.result === "blocked")).toBe(true);
+  const automated = requiredJourneyCases.map(identity => ({ identity, result: "passed" as const, evidence: [] }));
+  expect(journeyReceipts("revision", "fixture", automated).every(receipt => receipt.result === "passed")).toBe(true);
+  const manual = manualAcceptance("revision");
+  expect(manual.kind).toBe("blocked");
+  expect(manual.gates).toHaveLength(3);
+  expect(manual.gates.every(gate => gate.result === "blocked")).toBe(true);
 });

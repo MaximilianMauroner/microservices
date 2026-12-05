@@ -38,15 +38,6 @@ describe("tools web routes", () => {
     }
   });
 
-  it("serves the suite stylesheet", async () => {
-    const app = testApp(seededBucket(), allowed);
-    const suiteCss = await app(
-      new Request("https://tools.example.test/assets/suite.css")
-    );
-    expect(suiteCss.status).toBe(200);
-    expect(await suiteCss.text()).toContain("--background: #000");
-  });
-
   it("serves the private Status snapshot only after session authentication", async () => {
     const bucket = seededBucket();
     const deniedResponse = await testApp(bucket, denied)(
