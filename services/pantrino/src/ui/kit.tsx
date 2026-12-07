@@ -1,5 +1,5 @@
 import { byGroupOrder, addDays, UNSORTED_SECTION } from "@tools-platform/service/kitchen-contract";
-import { Dumbbell, Apple, ChartNoAxesCombined, CalendarDays, ChevronLeft, ChevronRight, CookingPot, type LucideIcon, Search, ShoppingBasket, Sun, UserRound, Utensils, Weight, X } from "lucide-react-native";
+import { Dumbbell, Apple, Share as ShareIos, Share2, ChartNoAxesCombined, CalendarDays, ChevronLeft, ChevronRight, CookingPot, type LucideIcon, Search, ShoppingBasket, Sun, UserRound, Utensils, Weight, X } from "lucide-react-native";
 import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { Children, createContext, isValidElement, type ReactNode, type RefObject, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type PressableStateCallbackType, FlatList, RefreshControl, type RefreshControlProps, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextProps, TextInput, type TextInputProps, View, type ViewStyle } from "react-native";
@@ -52,6 +52,7 @@ const en = {
   useTomorrow: "Use by tomorrow",
   useBy: (day: string) => `Use by ${day}`,
   other: "Other",
+  share: "Share",
   clearSearch: "Clear search",
   actionsFor: (name: string) => `Actions for ${name}`,
   undo: "Undo",
@@ -78,6 +79,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     useTomorrow: "Bis morgen verbrauchen",
     useBy: (day: string) => `Verbrauchen bis ${day}`,
     other: "Sonstiges",
+    share: "Teilen",
     clearSearch: "Suche löschen",
     actionsFor: (name: string) => `Aktionen für ${name}`,
     undo: "Rückgängig",
@@ -258,6 +260,12 @@ export function ToolbarButton({ label, icon: Icon, onPress, tone = "primary" }: 
       <T weight="semibold" textBreakStrategy="simple" style={{ color: look.color, fontSize: 16, flexShrink: 1, textAlign: "center" }}>{label}</T>
     </Press>
   );
+}
+
+/** The platform's share icon, for sending a page's content to other apps. */
+export function ShareButton({ onPress }: { onPress: () => void }) {
+  const text = useKitText();
+  return <Button tone="outline" compact icon={Platform.OS === "ios" ? ShareIos : Share2} accessibilityLabel={text.share} onPress={onPress} />;
 }
 
 /** The previous and next week arrows, for the title row of a week page. */

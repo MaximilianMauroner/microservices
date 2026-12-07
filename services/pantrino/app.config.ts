@@ -22,6 +22,8 @@ const config: ExpoConfig = {
       "READ_FLOORS_CLIMBED", "READ_SPEED", "READ_TOTAL_CALORIES_BURNED", "READ_BODY_FAT",
       "READ_HEART_RATE", "READ_RESTING_HEART_RATE",
     ].map((permission) => `android.permission.health.${permission}`),
+    // expo-calendar adds these, but Android has no Reminders app and Pantrino shares the list as text there.
+    blockedPermissions: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"],
     adaptiveIcon: {
       backgroundColor: "#11877C",
       foregroundImage: "./assets/android-icon-foreground.png",
@@ -42,6 +44,7 @@ const config: ExpoConfig = {
     "expo-secure-store",
     "expo-web-browser",
     "expo-font",
+    ["expo-calendar", { calendarPermission: false, remindersPermission: "Pantrino adds your shopping list to Reminders, one reminder per item." }],
     ["expo-camera", { cameraPermission: "Pantrino reads the barcode on a food package to fill in its nutrition.", microphonePermission: false, recordAudioAndroid: false }]
   ],
   experiments: { typedRoutes: true },
