@@ -6,7 +6,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { StyleSheet, View } from "react-native";
 import type { OpenKitchen } from "../../state";
-import { Button, byGroup, Empty, FloatingButton, GroupDot, groupLabel, GroupLabel, GroupList, LIST_MOTION, Press, Screen, Snackbar, T, type Notice, weekLabel, StepNav } from "../kit";
+import { Button, byGroup, Empty, FloatingButton, GroupDot, groupLabel, GroupLabel, GroupList, LIST_MOTION, Press, Screen, Snackbar, T, type Notice, weekLabel, StepNav, ShareButton } from "../kit";
+import { shoppingText } from "./share-text";
 import { useLanguage, useText } from "../language";
 import { groupColor, useColors } from "../theme";
 import { ListRow } from "./row";
@@ -42,6 +43,13 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
       actions={
         <>
           {week === weekStart(today) ? null : <Button label={text.thisWeek} tone="outline" onPress={() => setWeek(weekStart(today))} />}
+          {shopping.count ? <ShareButton title={text.title} message={() => shoppingText({
+            title: `${text.title} · ${weekLabel(week, today, language)}`,
+            list: shopping,
+            groups: kitchen.kitchen.groups,
+            language,
+            labels: { everyWeek: text.everyWeek, alsoBuy: text.alsoBuy, group: (group) => groupLabel(group, language) },
+          })} /> : null}
           <StepNav canGoBack={addDays(week, -7) >= planFrom} onStep={(step) => setWeek(addDays(week, 7 * step))} />
         </>
       }
