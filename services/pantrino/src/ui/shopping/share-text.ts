@@ -1,10 +1,6 @@
 import { byGroupOrder, formatAmount, type ExtraItem, type ShoppingLine } from "@tools-platform/service/kitchen-contract";
 import type { KitchenLanguage } from "../language";
 
-/**
- * Plain text for the system share sheet, so the shopping list can go to Notes, Reminders, a chat, or mail. Items start
- * with "- ", which notes apps and Markdown editors show as a list.
- */
 type Section = Readonly<{ heading?: string; lines: readonly string[] }>;
 
 function note(title: string, sections: readonly Section[]): string {
@@ -17,7 +13,6 @@ const item = (text: string) => `- ${text}`;
  * Plain text for the system share sheet, so the shopping list can go to Notes, Reminders, a chat, or mail. Items start
  * with "- ", which notes apps and Markdown editors show as a list.
  */
-
 export function shoppingText({ title, list, groups, language, labels }: {
   title: string;
   list: Readonly<{ toBuy: readonly ShoppingLine[]; once: readonly ExtraItem[]; weekly: readonly ExtraItem[] }>;
