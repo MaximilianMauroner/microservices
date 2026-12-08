@@ -117,12 +117,12 @@ export const MOTIONS = {
   row: {
     name: "Barbell row", kitLabel: "Barbell", yaw: 2.22, el: 0.3, plates: 0.225,
     muscles: { lats: 1, traps: 0.85, delts: 0.85, biceps: 0.5, lowerBack: 0.55, hamstrings: 0.3, forearms: 0.4 },
-    phases: [["Brace", 0.5, 0, 0, 0.5, "Bend forward from the hips to about 45°, back flat, knees slightly bent."], ["Pull", 1, 0, 1, 1, "Elbows back, bar to your lower ribs."], ["Squeeze", 0.5, 1, 1, 0.9, "Squeeze your shoulder blades together."], ["Lower", 1.5, 1, 0, 0.6, "Lower under control. Stay bent forward from the hips."]],
+    phases: [["Brace", 0.5, 0, 0, 0.5, "Bend forward from the hips until your upper body is halfway between upright and flat. Back flat, knees slightly bent."], ["Pull", 1, 0, 1, 1, "Elbows back, bar to your lower ribs."], ["Squeeze", 0.5, 1, 1, 0.9, "Squeeze your shoulder blades together."], ["Lower", 1.5, 1, 0, 0.6, "Lower under control. Stay bent forward from the hips."]],
     pose(u) {
-      const s = 8 * DEG, K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0], tk = trunk(42 * DEG);
+      const s = 8 * DEG, K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0], tk = trunk(47 * DEG);
       const t = bisect((t) => K[0] + L.thigh * Math.sin(t) + L.trunk * tk.up[0] - MID, -1.5, 0);
       const P = [K[0] + L.thigh * Math.sin(t), K[1] + L.thigh * Math.cos(t), 0], S = add(P, mul(tk.up, L.trunk));
-      const hang = [S[0], S[1] - R + .009, 0], top = add(add(S, mul(tk.up, -0.33)), mul(tk.front, 0.15));
+      const hang = [S[0], S[1] - R + .009, 0], top = add(add(S, mul(tk.up, -0.24)), mul(tk.front, 0.15)); // lower ribs
       const c = add(mix(hang, top, u), [0.045 + 0.063 * Math.sin(Math.PI * u), 0, 0]); // clears the thighs on the way up
       return body({ P, ...tk, feet: feet(0.13), legPole: (s) => [1, 0, s * 0.07], hands: [add(c, [0, 0, 0.29]), add(c, [0, 0, -0.29])], armPole: (s) => [-tk.front[0], -tk.front[1], s * 0.5], headTilt: 0.2, kit: { type: "bar", c } });
     },
@@ -135,7 +135,7 @@ export const MOTIONS = {
       const k = -0.06 * (1 - u), t = trunk(k), P = [0, standingHip, 0], S = add(P, mul(t.up, L.trunk));
       const bot = add(add(S, mul(t.front, 0.13)), mul(t.up, 0.03)), top = [0.04, S[1] + Math.sqrt(R * R - (0.25 - L.shW) ** 2 - 0.0016) + .065, 0];
       const c = [u < 0.5 ? bot[0] : mix(bot[0], top[0], smooth(0.5, 1, u)), mix(bot[1], top[1], u), 0];
-      return body({ P, ...t, feet: feet(0.13), legPole: (s) => [1, 0, s * 0.2], shoulderLift: .065 * u, hands: [add(c, [0, 0, 0.25]), add(c, [0, 0, -0.25])], armPole: (s) => mix([0.35, -1, s * 0.48], [0, -0.2, s], u), headTilt: -0.3 * (1 - smooth(0.4, 0.65, u)), kit: { type: "bar", c } });
+      return body({ P, ...t, feet: feet(0.13), legPole: (s) => [1, 0, s * 0.2], shoulderLift: .065 * u, hands: [add(c, [0, 0, 0.25]), add(c, [0, 0, -0.25])], armPole: (s) => mix([0.35, -1, s * 0.48], [0, -0.2, s], u), headTilt: -0.1 * (1 - smooth(0.4, 0.65, u)), kit: { type: "bar", c } });
     },
   },
   curl: {

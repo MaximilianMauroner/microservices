@@ -327,7 +327,7 @@ if(archDemand!=-1.){
         const target=a.gripOffset ? add(wp(s.arm.b),a.gripOffset) : a.hand;
         limb(s.arm, s.fore, target, a.pole, L.uarm, L.farm);
       }
-      grip(s, 0.95);
+      grip(s, b.kit.gripClosure ?? 0.95);
     }
     handPose(r,b,poseTools);
     footPose(r,b,poseTools);

@@ -119,7 +119,7 @@ export function conditioningMotions({body, trunk, L, add, mul}) {
         const compression=phase<contact?landingDepth*Math.sin(Math.PI*phase/contact):0;
         const pelvisLift=jump*4*air*(1-air)-compression;
         const reach=L.thigh+L.shin-.027;
-        const armAngle=.16+1.31*(1-Math.cos(2*Math.PI*cycle-.55));
+        const armAngle=.16+1.395*(1-Math.cos(2*Math.PI*cycle-.55)); // peaks near 170 degrees while the feet are wide on the floor
         const P=[-.32*compression,L.ank+pelvisLift+Math.sqrt(reach*reach-(width-L.hipW)**2),0];
         const b=body({P,...trunk(.024+compression),feet:sides.map(s=>{
           const ankle=[0,ankleY,s*width];

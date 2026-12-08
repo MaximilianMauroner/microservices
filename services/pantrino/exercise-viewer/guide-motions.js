@@ -18,7 +18,7 @@ export function guideMotions({body, feet, trunk, standingHip, L, add, sub, mul, 
       const s=leg.side,working=s===1||key==="rectusFem";
       const theta=key==="rectusFem"?1.34*u:0;
       const tilt=working&&key==="sartorius"?.52*u:0,turn=working&&key==="sartorius"?.42*u:0;
-      const knee=add(leg.hip,mul([Math.cos(tilt)*Math.cos(turn),Math.sin(tilt),Math.sin(turn)*Math.cos(tilt)+(s<0&&key==="hipRot"?-.23:0)],L.thigh));
+      const knee=add(leg.hip,mul([Math.cos(tilt)*Math.cos(turn),Math.sin(tilt),Math.sin(turn)*Math.cos(tilt)+(s<0&&key==="hipRot"?-.33:0)],L.thigh));
       const inward=working&&(key==="hipRot"||key==="sartorius")?.41*u:0;
       const shin=norm([Math.sin(theta)+.11*tilt,-Math.cos(theta)*Math.cos(inward),-Math.sin(inward)]);
       leg.knee=knee;leg.ankle=add(knee,mul(shin,L.shin));
@@ -27,6 +27,7 @@ export function guideMotions({body, feet, trunk, standingHip, L, add, sub, mul, 
       leg.toe=add(leg.ankle,mul(toe,.218));
       b.airborneFeet.push(s===1?"foot_r":"foot_l");
     }
+    if(key==="rectusFem")b.kit={type:"none",handleGrip:true,gripClosure:.68};
     return b;
   }
   function sidePose(b,P,pitch) {
@@ -139,8 +140,26 @@ export function guideEquipment(key,gear,{box,disc,M},THREE) {
   if(key==="rectusFem"){
     const pivot=new THREE.Vector3(.429,.582,-.265);
     box(gear,M.frame,[pivot.x,pivot.y/2,pivot.z],[.047,pivot.y,.047]);box(gear,M.frame,[.25,.027,pivot.z],[.42,.054,.054]);
+    // Backrest, and a handle beside each hip.
+    box(gear,M.pad,[-.18,.82,0],[.07,.5,.36]);box(gear,M.frame,[-.235,.43,0],[.045,.82,.045]);box(gear,M.frame,[-.19,.025,0],[.14,.05,.52]);
+    const handles=[1,-1].map(()=>{const grip=disc(.012,.15,M.knurl,0,16),post=box(gear,M.frame,[0,0,0],[.03,1,.03]);gear.add(grip);return {grip,post}});
     const arm=box(gear,M.frame,[0,0,0],[.041,1,.041]),pad=disc(.052,.45,M.pad,0),axle=disc(.015,.56,M.metal,0);gear.add(pad,axle);
-    return b=>{const l=b.legs[0],dx=l.ankle[0]-l.knee[0],dy=l.ankle[1]-l.knee[1];
+    const index=new THREE.Vector3(),little=new THREE.Vector3(),along=new THREE.Vector3(),toFingers=new THREE.Vector3(),palm=new THREE.Vector3(),wrist=new THREE.Vector3(),tip=new THREE.Vector3(),yAxis=new THREE.Vector3(0,1,0);
+    return (b,handCenter,rig)=>{
+      for(const [i,side] of [1,-1].entries()){
+        // Seat each handle in the closed fist the way the wrist-curl weight sits (hand-training.js),
+        // and stand its post at the lower end, clear of the hand.
+        const {grip,post}=handles[i],hand=rig.side[side];
+        hand.fingers[0].getWorldPosition(index);hand.fingers[9].getWorldPosition(little);
+        along.subVectors(little,index).normalize();
+        toFingers.subVectors(hand.fingers[3].getWorldPosition(tip),hand.hand.getWorldPosition(wrist)).projectOnPlane(along).normalize();
+        palm.crossVectors(toFingers,along).multiplyScalar(hand.palmSign);
+        grip.position.copy(index).lerp(little,.5).addScaledVector(toFingers,-.0107).addScaledVector(palm,.041);
+        grip.quaternion.setFromUnitVectors(yAxis,along);
+        tip.copy(grip.position).addScaledVector(along,along.y>0?-.065:.065);
+        post.position.set(tip.x,tip.y/2,tip.z);post.scale.y=tip.y;
+      }
+      const l=b.legs[0],dx=l.ankle[0]-l.knee[0],dy=l.ankle[1]-l.knee[1];
       const x=l.knee[0]+.72*dx-.198*dy,y=l.knee[1]+.72*dy+.198*dx;
       pad.position.set(x,y,0);axle.position.copy(pad.position);const end=new THREE.Vector3(x,y,pivot.z),v=end.clone().sub(pivot);
       arm.scale.y=v.length();arm.position.copy(pivot).lerp(end,.5);arm.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),v.normalize())}

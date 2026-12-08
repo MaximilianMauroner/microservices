@@ -89,7 +89,7 @@ function jumpingJack(id, u) {
   if (quads.has(id) || id === "gluteMax") return sample(jackLeg, half);
   if (id === "hipAbd") return sample(u < .5 ? jackOpen : jackClose, half);
   if (id === "adduct") return sample(u < .5 ? jackClose : jackOpen, half) * .79;
-  const angle = .16 + 1.31 * (1 - Math.cos(2 * Math.PI * u - .55));
+  const angle = .16 + 1.395 * (1 - Math.cos(2 * Math.PI * u - .55));
   return (.23 + .59 * Math.sin(angle)) * (scapular.has(id) ? .73 : 1);
 }
 

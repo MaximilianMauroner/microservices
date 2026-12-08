@@ -1,4 +1,4 @@
-export function freeweightMotions({body, feet, trunk, standingHip, R, L, DEG, add, mul, norm, mix, MOTIONS}) {
+export function freeweightMotions({body, feet, trunk, standingHip, R, L, DEG, add, sub, mul, norm, mix, MOTIONS}) {
   const upright = () => ({P: [0, standingHip, 0], ...trunk(0), feet: feet(.13), legPole: s => [1, 0, s * .15]});
   const hinge = u => ({
     P: [-.25 * u, standingHip - .15 * u, 0], ...trunk((4 + 61 * u) * DEG),
@@ -39,7 +39,7 @@ export function freeweightMotions({body, feet, trunk, standingHip, R, L, DEG, ad
       ["Set", .45, 0, 0, .4, "Hold a weight beside each shoulder. Keep your ribs down."],
       ["Press", 1.25, 0, 1, 1, "Press up with your elbows slightly forward."],
       ["Lower", 1.8, 1, 0, .7, "Bring the weights back to shoulder height."]
-    ], u => lift({...upright(),shoulderLift: .07 * u}, () => [mix(.14,.045,u),mix(.09,.618,u),mix(.41,.3,u)], s => [.2,-1,s*.8])),
+    ], u => lift({...upright(),shoulderLift: .07 * u}, () => [mix(.14,.045,u),mix(.09,.618,u),mix(.37,.3,u)], s => [.2,-1,s*.8])),
     dbChestPress: {...motion("Dumbbell bench press", {chest:1,triceps:.65,delts:.85}, [
       ["Set", .5, 0, 0, .4, "Plant both feet. Hold the weights above your chest."],
       ["Lower", 2.1, 0, 1, .7, "Lower the weights to either side of your chest."],
@@ -93,9 +93,16 @@ export function freeweightMotions({body, feet, trunk, standingHip, R, L, DEG, ad
       ["Bend", 1.8, 0, 1, .75, "Bend your elbows and lower the weights beside your head."],
       ["Extend", 1.25, 1, 0, 1, "Straighten your elbows while keeping your upper arms still."]
     ], u => {
-      const p=MOTIONS.bench.pose(0), a=(6+100*u)*DEG;
-      return lift({P:p.P,up:p.up,front:p.front,headTilt:.09,feet:p.legs,legPole:s=>[0,1,s*.3]},
-        () => [-.045-L.farm*Math.sin(a),.24+L.farm*Math.cos(a),.32], s=>[1,.9,s*.35]);
+      // The upper arms stay fixed, tilted 10 degrees toward the head. Only the elbows bend.
+      const p=MOTIONS.bench.pose(0), a=(6+100*u)*DEG, hands=[];
+      const b=body({P:p.P,up:p.up,front:p.front,headTilt:.09,feet:p.legs,legPole:s=>[0,1,s*.3],armPole:s=>[1,.9,s*.35],
+        arm(sh,s){
+          const el=add(sh,mul(norm([-.176,1,s*.2]),L.uarm)), hand=add(el,mul(norm([-Math.sin(a),Math.cos(a),s*.12]),L.farm));
+          hands.push(hand);return [el,hand];
+        }});
+      for(const arm of b.arms)arm.pole=norm(sub(arm.el,mix(arm.sh,arm.hand,.5)));
+      b.kit={type:"db",at:hands};
+      return b;
     }, -1,.49)
   };
   motions.dbTricepsExtension.gear="bench";

@@ -26,7 +26,7 @@ export function handMotions({body,trunk,standingHip,feet,add}) {
 export function handPose(r,b,{THREE,aim,grip,wp,turnBone,add,sub,norm,mul}){
   if(!b.handTraining)return;
   const {key,u}=b.handTraining,s=r.side[1];
-  const angle=(key==="wristFlex"?-.35+1.05*u:key==="wristExt"?-.40+.91*u:0);
+  const angle=(key==="wristFlex"?-.85+1.55*u:key==="wristExt"?-.40+1.27*u:0);
   const forward=[Math.cos(angle),Math.sin(angle),0];
   const twist=key==="pronation"?u*Math.PI*.46:key==="wristFlex"?-Math.PI/2:Math.PI/2;
   const palm=[Math.sin(angle)*Math.sin(twist),-Math.cos(angle)*Math.sin(twist),-Math.cos(twist)];
