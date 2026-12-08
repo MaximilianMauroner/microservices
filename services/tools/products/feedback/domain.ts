@@ -35,6 +35,12 @@ export type FeedbackForm = Readonly<{
   unreadCount: number;
 }>;
 
+/** The signed-in person a form list is read for. Shared forms are matched by email. */
+export type FeedbackPerson = Readonly<{ subject: string; email: string }>;
+
+/** A form as one person sees it: whether they created it, and who else can edit it and read its responses. */
+export type PersonalFeedbackForm = FeedbackForm & Readonly<{ access: "owner" | "shared"; sharedWith: readonly string[] }>;
+
 export type FeedbackSubmission = Readonly<{
   id: string;
   formId: string;

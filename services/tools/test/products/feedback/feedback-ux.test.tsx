@@ -7,7 +7,7 @@ import { localizeFeedbackForm, type FeedbackForm, type FeedbackSubmission } from
 const update = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: vi.fn() }), useNavigate: () => vi.fn(), useBlocker: vi.fn() }));
 vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () => null }));
-vi.mock("../../../products/feedback/server-functions.js", () => ({ updateFeedbackSubmission: update, createFeedbackForm: vi.fn(), deleteFeedbackForm: vi.fn(), deleteFeedbackSubmission: vi.fn(), rotateFeedbackToken: vi.fn(), setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn() }));
+vi.mock("../../../products/feedback/server-functions.js", () => ({ updateFeedbackSubmission: update, createFeedbackForm: vi.fn(), deleteFeedbackForm: vi.fn(), deleteFeedbackSubmission: vi.fn(), duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: vi.fn(), shareFeedbackForm: vi.fn(), unshareFeedbackForm: vi.fn(), rotateFeedbackToken: vi.fn(), setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn() }));
 import { FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
 import { PublicFeedbackPage } from "../../../products/feedback/public-page.js";
 

@@ -55,13 +55,41 @@ export const createFeedbackForm = createServerFn({ method: "POST" })
   .validator((input: { language: FeedbackLanguage }) => input)
   .handler(({ data, context }) => mine(context).createForm({ language: assertFeedbackLanguage(data.language) }));
 
+export const duplicateFeedbackForm = createServerFn({ method: "POST" })
+  .middleware([feedbackSession])
+  .validator((input: { formId: string }) => input)
+  .handler(async ({ data, context }) => {
+    const copy = await mine(context).duplicateForm(data.formId);
+    if (!copy) throw new Error("Feedback form not found.");
+    return copy;
+  });
+
 export const updateFeedbackForm = createServerFn({ method: "POST" })
   .middleware([feedbackSession])
-  .validator((input: { formId: string; language: FeedbackLanguage; title: string; introduction: string; questions: readonly FeedbackQuestion[] }) => input)
+  .validator((input: { formId: string; language: FeedbackLanguage; title: string; introduction: string; questions: readonly FeedbackQuestion[]; expectedUpdatedAt: string }) => input)
   .handler(({ data, context }) => {
     const questions = validateFeedbackQuestions(data.questions);
-    return mine(context).updateForm(data.formId, { language: assertFeedbackLanguage(data.language), title: assertFeedbackText(data.title, "title"), introduction: assertFeedbackText(data.introduction, "introduction"), questions });
+    return mine(context).updateForm(data.formId, { language: assertFeedbackLanguage(data.language), title: assertFeedbackText(data.title, "title"), introduction: assertFeedbackText(data.introduction, "introduction"), questions, expectedUpdatedAt: data.expectedUpdatedAt });
   });
+
+export const shareFeedbackForm = createServerFn({ method: "POST" })
+  .middleware([feedbackSession])
+  .validator((input: { formId: string; email: string }) => input)
+  .handler(async ({ data, context }) => {
+    const form = await mine(context).shareForm(data.formId, data.email);
+    if (!form) throw new Error("Only the person who created this form can share it.");
+    return form;
+  });
+
+export const leaveFeedbackForm = createServerFn({ method: "POST" })
+  .middleware([feedbackSession])
+  .validator((input: { formId: string }) => input)
+  .handler(({ data, context }) => mine(context).unshareForm(data.formId, context.principal.email));
+
+export const unshareFeedbackForm = createServerFn({ method: "POST" })
+  .middleware([feedbackSession])
+  .validator((input: { formId: string; email: string }) => input)
+  .handler(({ data, context }) => mine(context).unshareForm(data.formId, data.email));
 
 export const setFeedbackFormStatus = createServerFn({ method: "POST" })
   .middleware([feedbackSession])
@@ -98,6 +126,6 @@ export const deleteFeedbackSubmission = createServerFn({ method: "POST" })
   .validator((input: { submissionId: string }) => input)
   .handler(({ data, context }) => mine(context).deleteSubmission(data.submissionId));
 
-function mine(context: { principal: { subject: string } }) {
-  return feedback().owner(context.principal.subject);
+function mine(context: { principal: { subject: string; email: string } }) {
+  return feedback().person(context.principal);
 }

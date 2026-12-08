@@ -32,7 +32,7 @@ export const getAttentionSummary = createServerFn({ method: "GET" })
     const { context } = internalPlatformRequest("/api/ops/snapshot");
     const [money, forms, documents, snapshot, reports] = await Promise.allSettled([
       context.runtime.moneyImports.owner(principal.subject).readReviewCounts(),
-      context.runtime.feedback.owner(principal.subject).listForms(),
+      context.runtime.feedback.person(principal).listForms(),
       context.runtime.documentShare.owner(principal.subject).list(),
       readSnapshot(context),
       context.runtime.devFeedback.countOpen()
@@ -50,7 +50,7 @@ export const getDashboardData = createServerFn({ method: "GET" })
     const [snapshot, money, forms, documents, uploads] = await Promise.all([
       readSnapshot(context),
       context.runtime.moneyImports.owner(principal.subject).readReviewCounts().catch(() => undefined),
-      context.runtime.feedback.owner(principal.subject).listForms().catch(() => undefined),
+      context.runtime.feedback.person(principal).listForms().catch(() => undefined),
       context.runtime.documentShare.owner(principal.subject).list().catch(() => undefined),
       readUploadSummary(context).catch(() => undefined)
     ]);

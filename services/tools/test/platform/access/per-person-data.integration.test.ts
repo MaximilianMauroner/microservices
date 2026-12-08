@@ -79,8 +79,8 @@ describe.skipIf(!sql)("existing rows before per-person data", () => {
 describe.skipIf(!sql)("Feedback per person", () => {
   it("shows and changes only the person's own forms and responses, and keeps public links working", async () => {
     const feedback = feedbackRepository(sql!, randomBytes(32));
-    const max = feedback.owner("admin-subject");
-    const friend = feedback.owner("friend-subject");
+    const max = feedback.person({ subject: "admin-subject", email: "admin@example.com" });
+    const friend = feedback.person({ subject: "friend-subject", email: "friend@example.com" });
     const form = await max.createForm({ language: "en" });
     await max.setFormStatus(form.id, "active");
     const submission = await feedback.createSubmission((await feedback.getPublicForm(form.publicToken))!, { identity: "Guest" });
@@ -92,7 +92,7 @@ describe.skipIf(!sql)("Feedback per person", () => {
     expect(await friend.listRecentSubmissions(10)).toEqual([]);
     expect(await friend.getSubmission(submission.id)).toBeUndefined();
 
-    expect(await friend.updateForm(form.id, { language: "en", title: "Taken", introduction: "", questions: [] })).toBeUndefined();
+    expect(await friend.updateForm(form.id, { language: "en", title: "Taken", introduction: "", questions: [], expectedUpdatedAt: form.updatedAt })).toBeUndefined();
     expect(await friend.setFormStatus(form.id, "closed")).toBeUndefined();
     expect(await friend.rotateToken(form.id)).toBeUndefined();
     expect(await friend.updateSubmission(submission.id, { reviewState: "archived", followUpState: "done" })).toBeUndefined();

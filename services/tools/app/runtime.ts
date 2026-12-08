@@ -100,7 +100,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
   const activityTracker = new ActivityTracker();
   const moneyImports = new MoneyImportService(createPostgresMoneyRepository(config.databaseUrl, { readOnly: config.readOnly }));
   const moneyMarketData = new MoneyMarketDataService(createPostgresMoneyMarketDataRepository(config.databaseUrl, { readOnly: config.readOnly }));
-  const feedback = createPostgresFeedbackRepository(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.feedbackEncryptionKey });
+  const feedback = createPostgresFeedbackRepository(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.feedbackEncryptionKey, adminEmail: config.auth.allowedGoogleEmail });
   const kitchen = createPostgresKitchenStore(config.databaseUrl, { readOnly: config.readOnly });
   const kitchenCatalog = createPostgresKitchenCatalog(config.databaseUrl, { readOnly: config.readOnly });
   const bodyshop = createPostgresBodyshopStore(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.bodyshopEncryptionKey });
