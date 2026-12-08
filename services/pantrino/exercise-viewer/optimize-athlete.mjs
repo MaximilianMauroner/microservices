@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { ATHLETE, bodyTypeOffsets, macroTargetsFor, parseObj, parseTarget, vertexNormals } from "./athlete-shapes.mjs";
@@ -144,20 +145,24 @@ async function addBodyTypes() {
   setTargets(bodyTypeOffsets({ ...input, limits: await contactLimits() }));
 }
 
-// Runs contactLimits() on the model as it is now, in the viewer page, in a headless Chromium.
+// Runs contactLimits() on the model as it is now, in the viewer page, in headless Chromium: each
+// page takes every few motions, and a vertex keeps the smallest share any page finds.
 async function contactLimits() {
   const { chromium } = need("playwright-core");
   const { studioDocument } = createRequire(import.meta.url)("./build.cjs");
-  const model = gzipSync(await io.writeBinary(doc)).toString("base64");
+  const model = gzipSync(await io.writeBinary(doc)).toString("base64"), html = studioDocument();
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  // Each page runs in a context of its own, so in a renderer process of its own.
+  const open = async () => { const page = await (await browser.newContext()).newPage(); await page.setContent(html, { waitUntil: "load" }); return page; };
+  const run = (page, keys) => page.evaluate(async ({ model, keys }) => {
+    const figures = await Fig3D.createFigures(Uint8Array.from(atob(model), (c) => c.charCodeAt(0)), { editable: true });
+    return Object.fromEntries(Object.entries(figures.contactLimits(keys)).map(([name, share]) => [name, Array.from(share)]));
+  }, { model, keys });
   try {
-    const page = await browser.newPage();
-    await page.setContent(studioDocument(), { waitUntil: "load" });
-    const limits = await page.evaluate(async (model) => {
-      const figures = await Fig3D.createFigures(Uint8Array.from(atob(model), (c) => c.charCodeAt(0)), { editable: true });
-      return Object.fromEntries(Object.entries(figures.contactLimits()).map(([name, share]) => [name, Array.from(share)]));
-    }, model);
-    return Object.fromEntries(Object.entries(limits).map(([name, share]) => [name, Float32Array.from(share)]));
+    const motions = await (await open()).evaluate(() => Object.keys(Fig3D.MOTIONS));
+    const pages = Math.min(motions.length, Math.max(1, availableParallelism() - 2));
+    const parts = await Promise.all(Array.from({ length: pages }, async (_, p) => run(await open(), motions.filter((_, i) => i % pages === p))));
+    return Object.fromEntries(Object.keys(parts[0]).map((name) => [name, Float32Array.from(parts[0][name], (_, i) => Math.min(...parts.map((part) => part[name][i])))]));
   } finally {
     await browser.close();
   }

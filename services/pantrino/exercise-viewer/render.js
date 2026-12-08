@@ -926,7 +926,9 @@ if(archDemand!=-1.){
   // a fuller body would sink into pads, the floor and bars. For each skin vertex and body type this
   // finds the largest share (0 to 1, in 32 steps) of the body type's offset that, in every motion,
   // keeps the vertex out of equipment and the floor where collisions() would see a new hit.
-  function contactLimits(samples = 96) {
+  // The result for all motions is the smallest share over any split of them, so a build can run
+  // the motions in parallel.
+  function contactLimits(keys = Object.keys(MOTIONS), samples = 96) {
     const g = skin.geometry, base = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = base.count, steps = 32;
     const names = bodies.filter((name) => skin.morphTargetDictionary[name] !== undefined);
     const offsets = names.map((name) => { const a = g.morphAttributes.position[skin.morphTargetDictionary[name]], out = new Float32Array(3 * n); for (let i = 0; i < n; i++) out.set([a.getX(i), a.getY(i), a.getZ(i)], 3 * i); return out; });
@@ -936,7 +938,7 @@ if(archDemand!=-1.){
     const p0 = new THREE.Vector3(), d = new THREE.Vector3(), loc = new THREE.Vector3(), dir = new THREE.Vector3();
     // Largest t on the 32-step grid with f(t) <= allowed for every step up to t; f is concave in t.
     const largest = (f, allowed) => { for (let s = 1; s <= steps; s++) if (f(s / steps) > allowed) return (s - 1) / steps; return 1; };
-    for (const key of Object.keys(MOTIONS)) {
+    for (const key of keys) {
       const m = MOTIONS[key], k = kitOf(key);
       const solids = []; k.gear.traverse((o) => { if (o.isMesh && o.visible !== false && matName.has(o.material) && !/xray/.test(matName.get(o.material)) && o.geometry.parameters) solids.push(o); });
       for (let s = 0; s <= samples; s++) {
