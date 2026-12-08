@@ -10,14 +10,18 @@ main[data-exercise]:not([data-exercise=""]):not([data-ready]) > :is(h1,.layout){
 .layout{display:grid;gap:.7rem;align-items:start}@container(min-width:680px){.layout{grid-template-columns:1.45fr 1fr}}
 .stage{background:var(--tile);border-radius:18px;padding:.45rem;overflow:hidden}.stage canvas{width:100%;height:clamp(240px,68vw,470px);display:block}
 .bar{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}.bar button{flex:1}.controls,.editor{min-width:0}
-.editor{margin:0}main[data-exercise=""] .editor>summary{display:none}.editor>summary{padding:.6rem 0;font-weight:600}
+.editor{margin:0}main[data-exercise=""] .editor>summary{display:none}.editor>summary,#supportRole>summary{padding:.72rem 0;font-weight:600}
 main[data-missing] .layout{display:none}
 .player{display:flex;align-items:center;gap:.65rem;margin:.75rem 0 .25rem}.player button{flex:none;min-width:7.5em;min-height:44px}.player input{flex:1;min-width:0}.player output{width:2.6em;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{min-height:44px}.toggles label{display:inline-flex;align-items:center;gap:.4rem;min-height:44px}
+#targetField{font-weight:600}#targetField select{font-weight:400}.label{font-size:1rem;margin:.9rem 0 .4rem}
+.chips{list-style:none;display:flex;flex-wrap:wrap;gap:.4rem;margin:0;padding:0}.chips li{background:var(--tile);border-radius:999px;padding:.3rem .75rem}
+#supportRole{margin-top:.5rem}#supportList{margin-top:0}
 .cue{margin:.5rem 0;padding:.65rem .85rem;background:var(--tile);border-radius:12px;color:var(--text)}
-button,select,input,textarea{font:inherit;accent-color:var(--accent)}button,select{color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px;min-height:42px;padding:.4rem .65rem}
+button,select,input,textarea{font:inherit;accent-color:var(--accent)}button,select{color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px;min-height:44px;padding:.4rem .65rem}
 button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 select{background:var(--page);width:100%;margin:.2rem 0 .5rem}.stage button{font-size:.88rem}.range{display:grid;grid-template-columns:3.5em 1fr 3em;align-items:center;gap:.45rem;min-height:38px}.range input{width:100%;min-width:0}.range output{text-align:right;font-variant-numeric:tabular-nums}
-small,.hint{color:var(--muted)}.hint{margin:.4rem .2rem;font-size:.88rem}.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
+small,.hint{color:var(--muted)}.hint{margin:.4rem 0;font-size:.88rem}.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
 fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:pointer}textarea{width:100%;margin-top:.45rem;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:.5rem}.toggles{display:flex;gap:1rem;margin:.4rem 0}.toggles label{padding:.4rem 0}
 /*INLINE:role-key.css*/
 </style>
@@ -27,7 +31,7 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 <div id="motion" hidden><div class="player"><button id="playRep" type="button" class="primary">Play rep</button><input id="rep" type="range" min="0" max="100" step=".1" value="0" aria-label="Position in the rep"><output id="percent" for="rep"></output></div>
 <p id="cue" class="cue"></p><div class="toggles"><label><input type="checkbox" id="gear" checked> Equipment</label><label><input type="checkbox" id="muscles" checked> Muscles</label></div></div>
 <div class="role-legend" id="mapKey" hidden></div><p id="demandHint" class="hint" hidden>Colors follow the demonstrated rep. Your load, technique and joint edits can change actual demand.</p>
-<label id="targetField" hidden>Muscle target<select id="targetChoice"><option value="">Exercise overview</option></select></label><p id="currentDemand" hidden></p><p id="targetNote" class="hint" hidden></p><div id="roleKey" class="hint" hidden><p>Primary targets · <span id="primaryList"></span></p><p id="supportRole">Supporting muscles · <span id="supportList"></span></p></div><p class="hint">Drag to orbit. Pinch or scroll to zoom.</p>
+<label id="targetField" hidden>Muscle target<select id="targetChoice"><option value="">Exercise overview</option></select></label><p id="currentDemand" hidden></p><p id="targetNote" class="hint" hidden></p><div id="roleKey" hidden><h2 class="label">Primary targets</h2><ul id="primaryList" class="chips"></ul><details id="supportRole"><summary>Supporting muscles (<span id="supportCount"></span>)</summary><p id="supportList" class="hint"></p></details></div><p class="hint">Drag to orbit. Pinch or scroll to zoom.</p>
 </section>
 <details class="editor" id="editor" open><summary>Pose editor</summary><fieldset class="controls" id="controls" disabled>
 <label>Starting pose<select id="preset"><option value="base">Base model · T-pose</option></select></label>
@@ -165,10 +169,10 @@ function update(){
   }
   el("roleKey").hidden=!tile.show.muscles||!!tile.targetMuscle;
   if(tile.show.muscles){
-    const roles=motion.targetRoles,labels=keys=>keys.map(k=>motion.targetNames?.[k]||targets[k][0]).join(", ");
-    el("primaryList").textContent=labels(roles.primary);
+    const roles=motion.targetRoles,name=k=>motion.targetNames?.[k]||targets[k][0],labels=keys=>keys.map(name).join(", ");
+    el("primaryList").replaceChildren(...roles.primary.map(k=>Object.assign(document.createElement("li"),{textContent:name(k)})));
     const supporting=labels(roles.support);
-    el("supportList").textContent=supporting;el("supportRole").hidden=!supporting;
+    el("supportList").textContent=supporting;el("supportCount").textContent=roles.support.length;el("supportRole").hidden=!supporting;
   }
   const id=el("joint").value;
   const loadedSquat=tile.key==="squat"&&!tile.bindPose&&tile.equipment;
