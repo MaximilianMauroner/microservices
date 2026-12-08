@@ -145,7 +145,9 @@ export function demandAt(m, info, id, side) {
   if (key === "jumpingJack") return jumpingJack(id, u);
   if (key === "plank") return primary ? .76 : .48;
   if (key === "breathing" || key === "pelvic") {
-    if (id === "pelvic") return .10 + .50 * u;
+    // A gentle lift: the pelvic floor and the deep abs work together as the breath leaves.
+    if (id === "pelvic") return .10 + .42 * u;
+    if (id === "deepAbs") return .10 + .30 * u;
     if (key === "breathing" && info.i === 0) return .12;
     const inhaling = key === "breathing" ? info.i === 1 : info.i === 0;
     return .12 + (inhaling ? (primary ? .66 : .42) : .05) * Math.sin(Math.PI * info.p) ** 2;

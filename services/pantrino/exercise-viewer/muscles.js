@@ -111,7 +111,7 @@ ${Object.entries(TARGET_MASKS).map(([id,expr],i)=>`
   {
     float demand=vBind.x<0. ? uDemand[${i}].x : uDemand[${i}].y;
     if(demand!=-1.){
-      float region=${id==="arch"?"uFootCloseup ? oval(p,vec3(.097,.026,-.035),vec3(.040,.038,.084)) : ":""}${expr};
+      float region=${id==="arch"?"uFootCloseup ? oval(p,vec3(.08,.02,-.035),vec3(.034,.03,.084)) : ":""}${expr};
       if(demand<0.)located=max(located,region);
       else{
         coverage=max(coverage,region);

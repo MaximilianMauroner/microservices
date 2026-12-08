@@ -39,7 +39,7 @@ function cameraViews(m){
   const lyingFlat=Math.abs(up[0])>.94 && Math.abs(front[1])>.9;
   return {
     "3/4":{label:"angle",yaw:m.yaw,el:m.el},
-    Side:{label:sideLying?(up[0]*Math.cos(facing+Math.PI/2)>0?"head":"foot"):"side",yaw:facing+Math.PI/2,el:0},
+    Side:{label:sideLying?(up[0]*Math.cos(facing+Math.PI/2)>0?"head":"foot"):"side",yaw:m.sideYaw??facing+Math.PI/2,el:0},
     Front:{label:lyingFlat?(up[0]>0?"head":"foot"):"front",yaw:facing,el:0},
     Back:{label:lyingFlat?(up[0]>0?"foot":"head"):"back",yaw:facing+Math.PI,el:0}
   };

@@ -1,8 +1,10 @@
 export function footMotions({body,trunk,L,add}) {
   function seated(key,u) {
-    const arch=key==="arch",right=[arch?.43:.60,arch?.072:.145,.18];
+    // Eversion keeps the ankle near a right angle; the shin leans forward, so the toes point level.
+    const arch=key==="arch",right=[arch?.43:.52,arch?.072:.14,.18];
     const b=body({P:[0,.582,0],...trunk(0),
-      feet:[{ankle:right,toe:add(right,[.2,arch?-.058:-.069,0])},{ankle:[.39,.086,-.24]}],
+      // For the arch, the left foot sits back so the side view can see the inner arch of the right foot.
+      feet:[{ankle:right,toe:add(right,arch?[.2,-.058,0]:[.196,-.041,0])},{ankle:arch?[.27,.086,-.22]:[.39,.086,-.24]}],
       legPole:()=>[1,.4,0],armPole:s=>[-1,-.2,s*.2],
       arm:(sh,s)=>[add(sh,[.02,-.235,s*.06]),add(sh,[.20,-.345,s*.05])],kit:{type:"none"}});
     b.footTraining={key,u};
@@ -11,13 +13,13 @@ export function footMotions({body,trunk,L,add}) {
   }
   return {
     arch:{name:"Short-foot exercise",exerciseSource:"https://teachmeanatomy.info/lower-limb/muscles/foot/",workingRight:true,targetRoles:{primary:["arch"],support:[]},
-      roleNote:"The small muscles in the sole support the medial arch as the heel and the bases of the toes stay on the floor.",kitLabel:"Bench",gear:"footSeat",focus:[.48,.08,.18],zoom:4.8,yaw:-1.03,el:.17,muscles:{calves:.8},
+      roleNote:"The small muscles in the sole support the medial arch as the heel and the bases of the toes stay on the floor.",kitLabel:"Bench",gear:"footSeat",focus:[.48,.08,.18],zoom:4.8,yaw:-1.03,el:.17,sideYaw:-Math.PI/2,muscles:{calves:.8},
       phases:[["Plant",.9,0,0,.2,"Sit with the right foot flat. Feel the heel and the bases of the big and little toes on the floor."],
         ["Raise the arch",1.9,0,1,.9,"Draw the ball of the foot gently toward the heel. Keep the toes long."],
         ["Hold",.9,1,1,1,"Keep the heel and forefoot down as the inner arch rises."],
         ["Relax",1.8,1,0,.35,"Release slowly and let the arch settle. Switch feet."]],pose:u=>seated("arch",u)},
     ankleSide:{name:"Resisted ankle eversion",exerciseSource:"https://teachmeanatomy.info/lower-limb/muscles/leg/lateral-compartment/",workingRight:true,targetRoles:{primary:["ankleSide"],support:[]},
-      roleNote:"Fibularis longus and brevis turn the sole outward against the band while the knee stays still.",kitLabel:"Resistance band",gear:"footBand",focus:[.66,.18,.09],zoom:3.9,yaw:.50,el:.17,muscles:{calves:.8},
+      roleNote:"Fibularis longus and brevis turn the sole outward against the band while the knee stays still.",kitLabel:"Resistance band",gear:"footBand",focus:[.6,.16,.08],zoom:3.9,yaw:.50,el:.17,muscles:{calves:.8},
       phases:[["Set the band",.85,0,0,.2,"Sit with the band around the right forefoot and anchored on the inside. Lift the foot clear of the floor."],
         ["Turn the sole out",1.8,0,1,.9,"Keep the knee still. Tilt the sole outward and lift the little-toe edge against the band."],
         ["Hold",.65,1,1,1,"Pause with the shin steady."],
@@ -94,7 +96,7 @@ export function footGear(key,gear,{box,M,obstructions},THREE) {
   }
   obstructions.push(...gear.children);
   if(key==="arch")return;
-  const anchor=new THREE.Vector3(.75,.11,-.155);
+  const anchor=new THREE.Vector3(.67,.11,-.12);
   box(gear,M.frame,[anchor.x,.057,anchor.z],[.045,.114,.048]);
   box(gear,M.frame,[anchor.x,.014,anchor.z],[.16,.028,.12]);
   const rubber=new THREE.MeshStandardMaterial({color:0xcf713a,roughness:.78,side:THREE.DoubleSide});
