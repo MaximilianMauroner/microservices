@@ -107,6 +107,8 @@ describe.skipIf(!sql)("Shared feedback forms", () => {
     expect(saved.title).toBe("Saved");
     expect((await owner.updateForm(created.id, { language: "en", title: "Saved again", introduction: "Intro", questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: saved.updatedAt }))?.title).toBe("Saved again");
 
+    expect(await owner.shareCandidates()).toEqual(["admin@example.com", "friend@example.com"]);
+    expect(await repository.person(friend).shareCandidates()).toEqual(["admin@example.com"]);
     await expect(owner.shareForm(created.id, "kitchen-only@example.com")).rejects.toThrow("cannot open Forms");
     await expect(owner.shareForm(created.id, "stranger@example.com")).rejects.toThrow("cannot open Forms");
     await expect(owner.shareForm(created.id, "owner@example.com")).rejects.toThrow("already have access");

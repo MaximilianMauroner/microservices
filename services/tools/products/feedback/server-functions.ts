@@ -27,7 +27,8 @@ export const getFeedbackFormPage = createServerFn({ method: "GET" })
   .handler(async ({ data, context }) => {
     const form = await mine(context).getForm(data.formId);
     if (!form) throw new Error("Feedback form not found.");
-    return { form, submissions: await mine(context).listSubmissions(data.formId), publicOrigin: getGlobalStartContext()!.runtime.publicOrigin };
+    const [submissions, shareCandidates] = await Promise.all([mine(context).listSubmissions(data.formId), form.access === "owner" ? mine(context).shareCandidates() : []]);
+    return { form, submissions, shareCandidates, publicOrigin: getGlobalStartContext()!.runtime.publicOrigin };
   });
 
 export const getFeedbackSubmission = createServerFn({ method: "GET" })
