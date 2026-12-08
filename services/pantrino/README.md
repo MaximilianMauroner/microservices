@@ -27,9 +27,26 @@ or merge the local kitchen. Return to the local kitchen from the sign-in screen.
   in its original position and order. Its tools are not app dependencies:
 
   ```sh
-  npm i --prefix "$TOOLS" @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer sharp
+  npm i --prefix "$TOOLS" @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer sharp playwright-core
+  npx --prefix "$TOOLS" playwright-core install chromium-headless-shell
   node exercise-viewer/optimize-athlete.mjs "$TOOLS"
   ```
+
+  The same run builds the body types (female and male, each lighter, average
+  and heavier) as morph targets from pinned MakeHuman macro targets, with
+  [athlete-shapes.mjs](./exercise-viewer/athlete-shapes.mjs). Each body type
+  keeps the athlete's skeleton and limb lengths, so every motion stays
+  valid; only the flesh changes. Hands and feet keep the athlete's shape.
+  A fuller body would sink into pads, bars and the floor, so the script poses
+  every motion in a headless Chromium (`contactLimits()` in `render.js`) and
+  flattens the body where it touches them. Set `CHROMIUM` to use another
+  browser binary. Clothes, hair and shoes follow the body surface and keep
+  their clearance. A rebuild gives the same file byte for byte. To change a
+  body type, edit `BODY_TYPES` in the script and `DEMO_BODIES` in
+  `src/ui/train/viewer-document.ts`; a test fails when the two disagree.
+- The demo page owns the body picker and switches the body at once. The app
+  saves the choice as a setting and passes it into the next demo through
+  `viewerDocument()`, like the theme and the language.
 
 ## Expo development
 

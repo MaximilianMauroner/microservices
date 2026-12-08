@@ -1,15 +1,16 @@
 import { exercises, type ExerciseId } from "@tools-platform/service/bodyshop-contract";
 import { router, useLocalSearchParams } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
 import { BackLink, Button, T } from "../ui/kit";
+import { useDemoBody } from "../state";
 import { useLanguage, useText } from "../ui/language";
 import { Standalone } from "../ui/page";
 import { useWindowLayout } from "../ui/responsive";
 import { useColors, useScheme } from "../ui/theme";
 import { trainText } from "../ui/train/text";
-import { viewerDocument } from "../ui/train/viewer-document";
+import { demoBody, viewerDocument } from "../ui/train/viewer-document";
 
 export default function ExerciseDemo() {
   return <Standalone page="train"><Demo /></Standalone>;
@@ -24,7 +25,11 @@ function Demo() {
   const layout = useWindowLayout();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const source = useMemo(() => ({ html: viewerDocument(require("../../.expo/exercise-viewer/studio.js"), id, scheme, language) }), [id, scheme, language]);
+  const { body, setBody } = useDemoBody();
+  // The page switches the body itself; reading the latest choice without a dependency keeps it from reloading.
+  const shownBody = useRef(body);
+  useEffect(() => { shownBody.current = body; }, [body]);
+  const source = useMemo(() => ({ html: viewerDocument(require("../../.expo/exercise-viewer/studio.js"), id, scheme, language, shownBody.current) }), [id, scheme, language, attempt]);
   const exercise = id !== undefined && Object.hasOwn(exercises, id) ? exercises[id as ExerciseId] : undefined;
 
   return <View style={{ flex: 1, paddingBottom: layout.bottomInset }}>
@@ -38,7 +43,10 @@ function Demo() {
       <Button label={text.tryAgain} onPress={() => { setFailed(false); setAttempt(attempt + 1); }} />
     </View> : <WebView key={attempt} source={source} style={{ backgroundColor: colors.background }} originWhitelist={["*"]} allowFileAccess={false}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank" || request.url === "about:srcdoc"}
-      onMessage={({ nativeEvent }) => { if (nativeEvent.data === "renderer-failed") setFailed(true); }}
+      onMessage={({ nativeEvent }) => {
+        if (nativeEvent.data === "renderer-failed") setFailed(true);
+        else if (nativeEvent.data.startsWith("body:")) setBody(demoBody(nativeEvent.data.slice(5)));
+      }}
       onError={() => setFailed(true)} onRenderProcessGone={() => setFailed(true)} onContentProcessDidTerminate={() => setFailed(true)} />}
   </View>;
 }
