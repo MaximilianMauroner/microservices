@@ -11,6 +11,7 @@ import { poseContacts } from "./pose-contacts.js";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { MOTIONS, MUSCLE_NAMES, timeline, L, DEG, add, sub, mul, norm, len, mix } from "./motion.js";
 import { demandAt, demandLabel, DEMAND_COLORS } from "./demand.js";
@@ -55,7 +56,7 @@ function targetSideLabel(side){
 // teal: true draws the equipment in the Train teal for dark tiles; the default is gym black for light tiles.
 // grid: false leaves out the floor grid, for a plain studio tile.
 export async function createFigures(gzBody, { teal = false, grid: showGrid = true, editable = false } = {}) {
-  const gltf = await new GLTFLoader().parseAsync(await gunzip(gzBody), "");
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(await gunzip(gzBody), "");
   const model = gltf.scene;
   model.updateMatrixWorld(true);
   // The skin gets the muscle shader; hair, eyes and brows keep their own materials. Bind space is
@@ -66,6 +67,7 @@ export async function createFigures(gzBody, { teal = false, grid: showGrid = tru
     if (!o.isSkinnedMesh) return;
     o.castShadow = true; o.frustumCulled = false;
     const isSkin = o.material.name === "MakeHuman Skin";
+    if (o.material.alphaTest > 0) o.material.alphaToCoverage = true;
     if(o.name==="shoes05"){
       o.material=o.material.clone();
       o.material.onBeforeCompile=shader=>{

@@ -18,6 +18,15 @@ or merge the local kitchen. Return to the local kitchen from the sign-in screen.
 - The 3D athlete uses [MakeHuman assets](https://github.com/makehumancommunity/makehuman)
   and a [Quaternius rig](https://quaternius.com/) under the
   [asset license](./exercise-viewer/LICENSE.ASSETS.md). Keep the attribution.
+  Rebuild `athlete.glb.gz` only with
+  [optimize-athlete.mjs](./exercise-viewer/optimize-athlete.mjs). The foot
+  exercises address body vertices by number, so the script keeps every vertex
+  in its original position and order. Its tools are not app dependencies:
+
+  ```sh
+  npm i --prefix "$TOOLS" @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer sharp
+  node exercise-viewer/optimize-athlete.mjs "$TOOLS"
+  ```
 
 ## Expo development
 
