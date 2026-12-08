@@ -12,6 +12,8 @@ main[data-exercise]:not([data-exercise=""]):not([data-ready]) > :is(h1,.layout){
 .bar{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}.bar button{flex:1}.controls,.editor{min-width:0}
 .editor{margin:0}main[data-exercise=""] .editor>summary{display:none}.editor>summary{padding:.6rem 0;font-weight:600}
 main[data-missing] .layout{display:none}
+.player{display:flex;align-items:center;gap:.65rem;margin:.75rem 0 .25rem}.player button{flex:none;min-width:7.5em;min-height:44px}.player input{flex:1;min-width:0}.player output{width:2.6em;text-align:right;font-variant-numeric:tabular-nums}
+.cue{margin:.5rem 0;padding:.65rem .85rem;background:var(--tile);border-radius:12px;color:var(--text)}
 button,select,input,textarea{font:inherit;accent-color:var(--accent)}button,select{color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px;min-height:42px;padding:.4rem .65rem}
 button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 select{background:var(--page);width:100%;margin:.2rem 0 .5rem}.stage button{font-size:.88rem}.range{display:grid;grid-template-columns:3.5em 1fr 3em;align-items:center;gap:.45rem;min-height:38px}.range input{width:100%;min-width:0}.range output{text-align:right;font-variant-numeric:tabular-nums}
@@ -22,8 +24,8 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 <main data-exercise=""><script>if(document.querySelector("main").dataset.exercise)document.title="Pantrino";</script><h1>Model studio</h1><div class="layout">
 <section><div class="stage"><canvas id="figure" data-fig="squat" data-drag data-id="studio" data-show="" aria-label="Three-dimensional body model"></canvas>
 <div class="bar"><button data-view="Front">Front</button><button data-view="Side">Side</button><button data-view="Back">Back</button><button id="fit">Fit</button></div></div>
-<div id="motion" hidden><button id="playRep" type="button">Play rep</button><label class="range">Rep<input id="rep" type="range" min="0" max="100" step=".1" value="0"><output id="percent"></output></label>
-<p id="cue" class="hint"></p><div class="toggles"><label><input type="checkbox" id="gear" checked> Equipment</label><label><input type="checkbox" id="muscles" checked> Muscles</label></div></div>
+<div id="motion" hidden><div class="player"><button id="playRep" type="button" class="primary">Play rep</button><input id="rep" type="range" min="0" max="100" step=".1" value="0" aria-label="Position in the rep"><output id="percent" for="rep"></output></div>
+<p id="cue" class="cue"></p><div class="toggles"><label><input type="checkbox" id="gear" checked> Equipment</label><label><input type="checkbox" id="muscles" checked> Muscles</label></div></div>
 <div class="role-legend" id="mapKey" hidden></div><p id="demandHint" class="hint" hidden>Colors follow the demonstrated rep. Your load, technique and joint edits can change actual demand.</p>
 <label id="targetField" hidden>Muscle target<select id="targetChoice"><option value="">Exercise overview</option></select></label><p id="currentDemand" hidden></p><p id="targetNote" class="hint" hidden></p><div id="roleKey" class="hint" hidden><p>Primary targets · <span id="primaryList"></span></p><p id="supportRole">Supporting muscles · <span id="supportList"></span></p></div><p class="hint">Drag to orbit. Pinch or scroll to zoom.</p>
 </section>
@@ -109,7 +111,7 @@ el("playRep").onclick=()=>{
   el("playRep").textContent="Pause rep";
   function advance(now){
     const previous=tile.time;
-    tile.time=(previous+Math.min(.10,(now-last)/1000))%duration;last=now;
+    tile.time=(previous+Math.min(.10,Math.max(0,(now-last)/1000)))%duration;last=now;
     tile.blocked="";figs.drawAll();
     if(tile.blocked){
       const reason=tile.blocked;
@@ -281,6 +283,7 @@ main.dataset.ready="";
 if(initial && Object.hasOwn(Fig3D.MOTIONS,initial)){
   el("preset").value=initial;
   el("preset").onchange();
+  if(!matchMedia("(prefers-reduced-motion: reduce)").matches)el("playRep").click();
 }else update();
 say("");
 if(initial && !Object.hasOwn(Fig3D.MOTIONS,initial)){
