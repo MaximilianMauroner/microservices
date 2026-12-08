@@ -107,10 +107,11 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
         },
         async updateForm(id, input) {
           const rows = await sql`update tools.feedback_forms f set language = ${input.language}, title = ${input.title}, introduction = ${input.introduction}, questions = ${sql.json([...input.questions])}, updated_at = ${new Date()}
-            where f.id = ${id} and ${visible} and date_trunc('milliseconds', f.updated_at) = ${new Date(input.expectedUpdatedAt)} returning f.id`;
+            where f.id = ${id} and ${visible} and date_trunc('milliseconds', f.updated_at) = ${new Date(input.expectedUpdatedAt)} returning f.updated_at`;
           const form = await this.getForm(id);
           if (form && rows.length === 0) throw new FeedbackValidationError("form_changed", "Someone else saved this form after you opened it. Copy your changes, reload the page, and apply them again.");
-          return form;
+          // Return the version this call committed, even if a co-owner saved again before the reread.
+          return form && { ...form, language: input.language, title: input.title, introduction: input.introduction, questions: input.questions, updatedAt: (rows[0]!.updated_at as Date).toISOString() };
         },
         async setFormStatus(id, status) {
           await sql`update tools.feedback_forms f set status = ${status}, updated_at = ${new Date()} where f.id = ${id} and ${visible}`;

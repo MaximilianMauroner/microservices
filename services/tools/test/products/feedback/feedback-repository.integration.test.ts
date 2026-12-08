@@ -103,7 +103,9 @@ describe.skipIf(!sql)("Shared feedback forms", () => {
 
     await sql!`update tools.feedback_forms set updated_at = '2026-12-01 10:00:00.123456+00' where id = ${created.id}`;
     const stored = (await owner.getForm(created.id))!;
-    expect(await owner.updateForm(created.id, { language: "en", title: "Saved", introduction: "Intro", questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: stored.updatedAt })).toMatchObject({ title: "Saved" });
+    const saved = (await owner.updateForm(created.id, { language: "en", title: "Saved", introduction: "Intro", questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: stored.updatedAt }))!;
+    expect(saved.title).toBe("Saved");
+    expect((await owner.updateForm(created.id, { language: "en", title: "Saved again", introduction: "Intro", questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: saved.updatedAt }))?.title).toBe("Saved again");
 
     await expect(owner.shareForm(created.id, "kitchen-only@example.com")).rejects.toThrow("cannot open Forms");
     await expect(owner.shareForm(created.id, "stranger@example.com")).rejects.toThrow("cannot open Forms");

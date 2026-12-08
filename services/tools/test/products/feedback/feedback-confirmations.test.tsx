@@ -117,12 +117,12 @@ describe("feedback action confirmations", () => {
     expect(api.save.mock.lastCall![0].data).toMatchObject({ title: "Workshop", expectedUpdatedAt: closed.updatedAt });
   });
 
-  it("keeps the old version when a co-owner saved right after this save", async () => {
-    api.save.mockResolvedValueOnce({ ...form, title: "Co-owner title", updatedAt: "2026-09-27T11:00:00.000Z" });
+  it("saves the next change against the version its own save returned", async () => {
+    api.save.mockResolvedValueOnce({ ...form, updatedAt: "2026-09-27T11:00:00.000Z" });
     await act(async () => root.render(<FeedbackFormPage form={form} submissions={[]} publicOrigin="https://example.test" />));
     await act(async () => container.querySelector<HTMLFormElement>("#feedback-form-editor")!.requestSubmit());
     await act(async () => container.querySelector<HTMLFormElement>("#feedback-form-editor")!.requestSubmit());
-    expect(api.save.mock.lastCall![0].data.expectedUpdatedAt).toBe(form.updatedAt);
+    expect(api.save.mock.lastCall![0].data.expectedUpdatedAt).toBe("2026-09-27T11:00:00.000Z");
   });
 
   it("offers a person a shared form to leave instead of delete", async () => {
