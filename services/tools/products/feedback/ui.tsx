@@ -2,10 +2,10 @@
 
 import { Link, useBlocker, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Copy, Trash2 } from "lucide-react";
+import { Check, Copy, Trash2, Users } from "lucide-react";
 import { AppShell } from "../../platform/ui/components/app-shell.js";
 import { favicons } from "../../platform/ui/favicons.js";
-import { feedbackChoiceDetailsKey, localizeFeedbackForm, type FeedbackForm, type FeedbackFollowUpState, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState, type FeedbackSubmission } from "./domain.js";
+import { feedbackChoiceDetailsKey, localizeFeedbackForm, type FeedbackForm, type FeedbackFollowUpState, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState, type FeedbackSubmission, type PersonalFeedbackForm } from "./domain.js";
 import { PublicFeedbackPage } from "./public-page.js";
 import { buttonVariants } from "../../platform/ui/components/ui/button.js";
 import { NativeSelect } from "../../platform/ui/components/ui/native-select.js";
@@ -18,8 +18,11 @@ import {
   deleteFeedbackForm,
   deleteFeedbackSubmission,
   duplicateFeedbackForm,
+  leaveFeedbackForm,
   rotateFeedbackToken,
   setFeedbackFormStatus,
+  shareFeedbackForm,
+  unshareFeedbackForm,
   updateFeedbackForm,
   updateFeedbackSubmission
 } from "./server-functions.js";
@@ -100,7 +103,7 @@ export function FeedbackInbox({ forms, submissions }: { forms: readonly Feedback
   </>;
 }
 
-export function FeedbackHome({ forms }: { forms: readonly FeedbackForm[] }) {
+export function FeedbackHome({ forms }: { forms: readonly PersonalFeedbackForm[] }) {
   const router = useRouter();
   const navigate = useNavigate();
   const [items, setItems] = useState(forms);
@@ -110,7 +113,8 @@ export function FeedbackHome({ forms }: { forms: readonly FeedbackForm[] }) {
   const [anchor, setAnchor] = useState<string>();
   const [confirmOpen, setConfirmOpen] = useState(false);
   useEffect(() => setItems(forms), [forms]);
-  useEffect(() => { const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Delete" && selectedIds.size && !busy && !confirmOpen && !editableTarget(event.target)) { event.preventDefault(); setConfirmOpen(true); } }; window.addEventListener("keydown", onKeyDown); return () => window.removeEventListener("keydown", onKeyDown); }, [selectedIds, busy, confirmOpen]);
+  const deletable = items.filter((form) => selectedIds.has(form.id) && form.access === "owner");
+  useEffect(() => { const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Delete" && deletable.length && !busy && !confirmOpen && !editableTarget(event.target)) { event.preventDefault(); setConfirmOpen(true); } }; window.addEventListener("keydown", onKeyDown); return () => window.removeEventListener("keydown", onKeyDown); }, [deletable.length, busy, confirmOpen]);
   async function create(language: FeedbackLanguage) {
     setBusy(true); setError(undefined);
     try {
@@ -130,7 +134,7 @@ export function FeedbackHome({ forms }: { forms: readonly FeedbackForm[] }) {
     if (!shiftKey) setAnchor(id);
   }
   async function removeSelected() {
-    const selected = items.filter((form) => selectedIds.has(form.id));
+    const selected = deletable;
     if (!selected.length || busy) return;
     setBusy(true); setError(undefined);
     const deleted: string[] = [];
@@ -145,14 +149,14 @@ export function FeedbackHome({ forms }: { forms: readonly FeedbackForm[] }) {
     <main id="main" className="tools-page">
       <PageHeader title="Forms" facts={`${items.filter((form) => form.status === "active").length} active forms`} actions={<DropdownMenu><DropdownMenuTrigger render={<Button size="sm" />}>New form</DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem disabled={busy} onClick={() => void create("en")}>English form</DropdownMenuItem><DropdownMenuItem disabled={busy} onClick={() => void create("de")}>German form</DropdownMenuItem></DropdownMenuContent></DropdownMenu>} />
       {error ? <p className="mb-3 text-sm text-destructive" role="alert">{error}</p> : null}
-      {selectedIds.size ? <div className="mb-2 flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong>{selectedIds.size === 1 ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void duplicate([...selectedIds][0]!)}><Copy />Duplicate</Button> : null}<Button size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setConfirmOpen(true)}><Trash2 />Delete selected…</Button><Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button></div> : null}
-      <section className="overflow-x-auto rounded-xl border bg-card" aria-label="Forms"><table className="a3-select-table w-full text-sm"><thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="w-10 px-3 py-2"><input type="checkbox" className="size-4 accent-primary" aria-label="Select all forms" checked={items.length > 0 && items.every((form) => selectedIds.has(form.id))} readOnly onClick={() => setSelectedIds((current) => toggleVisibleAll(current, items.map((form) => form.id)))} /></th><th className="px-3 py-2">Form</th><th className="px-3 py-2">Status</th><th className="hidden px-3 py-2 text-right sm:table-cell">Responses</th><th className="hidden px-3 py-2 text-right sm:table-cell">Unread</th><th className="hidden px-3 py-2 lg:table-cell">Updated</th></tr></thead><tbody className="divide-y">{items.map((form) => <tr key={form.id}><td className="px-3 py-2"><input type="checkbox" className="size-4 accent-primary" aria-label={`Select ${form.title || "Untitled form"}`} checked={selectedIds.has(form.id)} readOnly onClick={(event) => toggle(form.id, event.shiftKey)} /></td><td className="min-w-40 px-3 py-2"><Link to="/feedback/forms/$formId" params={{ formId: form.id }} preload="intent" className="block font-medium hover:text-primary">{form.title || `Untitled ${form.language === "de" ? "German" : "English"} form`}</Link><span className="text-xs text-muted-foreground">{form.language === "de" ? "German" : "English"} · {form.questions.length} questions<span className="sm:hidden"> · {form.responseCount} responses</span></span></td><td className="px-3 py-2"><span className="rounded-full border px-2 py-1 text-xs capitalize">{form.status}</span></td><td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{form.responseCount}</td><td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{form.unreadCount}</td><td className="hidden px-3 py-2 text-xs text-muted-foreground lg:table-cell">{formatDateTime(form.updatedAt)}</td></tr>)}</tbody></table>{items.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No forms yet. Create an English or German form to begin.</p> : null}</section>
-      <ConfirmAction open={confirmOpen} onOpenChange={setConfirmOpen} title={`Delete ${selectedIds.size} selected ${selectedIds.size === 1 ? "form" : "forms"}?`} description={`The forms and their ${items.filter((form) => selectedIds.has(form.id)).reduce((sum, form) => sum + form.responseCount, 0)} responses will be permanently deleted. This cannot be undone.`} action="Delete forms" onConfirm={() => void removeSelected()} />
+      {selectedIds.size ? <div className="mb-2 flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong>{selectedIds.size === 1 ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void duplicate([...selectedIds][0]!)}><Copy />Duplicate</Button> : null}<Button size="sm" variant="destructive-subtle" disabled={busy || !deletable.length} title={deletable.length < selectedIds.size ? "Only the person who created a form can delete it." : undefined} onClick={() => setConfirmOpen(true)}><Trash2 />Delete selected…</Button><Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button></div> : null}
+      <section className="overflow-x-auto rounded-xl border bg-card" aria-label="Forms"><table className="a3-select-table w-full text-sm"><thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="w-10 px-3 py-2"><input type="checkbox" className="size-4 accent-primary" aria-label="Select all forms" checked={items.length > 0 && items.every((form) => selectedIds.has(form.id))} readOnly onClick={() => setSelectedIds((current) => toggleVisibleAll(current, items.map((form) => form.id)))} /></th><th className="px-3 py-2">Form</th><th className="px-3 py-2">Status</th><th className="hidden px-3 py-2 text-right sm:table-cell">Responses</th><th className="hidden px-3 py-2 text-right sm:table-cell">Unread</th><th className="hidden px-3 py-2 lg:table-cell">Updated</th></tr></thead><tbody className="divide-y">{items.map((form) => <tr key={form.id}><td className="px-3 py-2"><input type="checkbox" className="size-4 accent-primary" aria-label={`Select ${form.title || "Untitled form"}`} checked={selectedIds.has(form.id)} readOnly onClick={(event) => toggle(form.id, event.shiftKey)} /></td><td className="min-w-40 px-3 py-2"><Link to="/feedback/forms/$formId" params={{ formId: form.id }} preload="intent" className="block font-medium hover:text-primary">{form.title || `Untitled ${form.language === "de" ? "German" : "English"} form`}</Link><span className="text-xs text-muted-foreground">{form.language === "de" ? "German" : "English"} · {form.questions.length} questions<span className="sm:hidden"> · {form.responseCount} responses</span></span></td><td className="px-3 py-2"><span className="rounded-full border px-2 py-1 text-xs capitalize">{form.status}</span>{form.access === "shared" ? <span className="ml-1 rounded-full border px-2 py-1 text-xs text-muted-foreground">Shared with you</span> : form.sharedWith.length ? <span className="ml-1 rounded-full border px-2 py-1 text-xs text-muted-foreground">Shared</span> : null}</td><td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{form.responseCount}</td><td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{form.unreadCount}</td><td className="hidden px-3 py-2 text-xs text-muted-foreground lg:table-cell">{formatDateTime(form.updatedAt)}</td></tr>)}</tbody></table>{items.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No forms yet. Create an English or German form to begin.</p> : null}</section>
+      <ConfirmAction open={confirmOpen} onOpenChange={setConfirmOpen} title={`Delete ${deletable.length} selected ${deletable.length === 1 ? "form" : "forms"}?`} description={`The forms and their ${deletable.reduce((sum, form) => sum + form.responseCount, 0)} responses will be permanently deleted for everyone they are shared with. This cannot be undone.${deletable.length < selectedIds.size ? " Forms shared with you stay, because only their creator can delete them." : ""}`} action="Delete forms" onConfirm={() => void removeSelected()} />
     </main>
   </>;
 }
 
-export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: FeedbackForm; submissions: readonly FeedbackSubmission[]; publicOrigin: string }) {
+export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: PersonalFeedbackForm; submissions: readonly FeedbackSubmission[]; publicOrigin: string }) {
   const router = useRouter(); const navigate = useNavigate();
   const [language, setLanguage] = useState<FeedbackLanguage>(form.language); const [title, setTitle] = useState(form.title); const [introduction, setIntroduction] = useState(form.introduction); const [busy, setBusy] = useState(false); const [error, setError] = useState<string>();
   const [questions, setQuestions] = useState<readonly FeedbackQuestion[]>(form.questions);
@@ -161,13 +165,14 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
   const [activePanel, setActivePanel] = useState<"responses" | "edit">("edit");
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<"delete" | "rotate">();
+  const [confirmAction, setConfirmAction] = useState<"delete" | "rotate" | "leave">();
+  const [shareEmail, setShareEmail] = useState("");
   const allowLeave = useRef(false);
   const unsaved = language !== form.language || title !== form.title || introduction !== form.introduction || JSON.stringify(questions) !== JSON.stringify(form.questions);
   useBlocker({ disabled: !unsaved, enableBeforeUnload: unsaved, shouldBlockFn: () => !allowLeave.current && !window.confirm("Discard unsaved form changes?") });
   const publicUrl = `${publicOrigin}/feedback/f/${form.publicToken}`;
   async function run(action: () => Promise<unknown>) { setBusy(true); setError(undefined); try { await action(); await router.invalidate(); } catch (caught) { setError(message(caught)); } finally { setBusy(false); } }
-  async function save(event: FormEvent) { event.preventDefault(); await run(() => updateFeedbackForm({ data: { formId: form.id, language, title, introduction, questions } })); }
+  async function save(event: FormEvent) { event.preventDefault(); await run(() => updateFeedbackForm({ data: { formId: form.id, language, title, introduction, questions, expectedUpdatedAt: form.updatedAt } })); }
   function setIdentityQuestion(enabled: boolean) {
     const identity = identityQuestion(language);
     setQuestions((current) => enabled ? current.some((question) => question.id === "identity") ? current.map((question) => question.id === "identity" ? identity : question) : [...current, identity] : current.filter((question) => question.id !== "identity"));
@@ -187,7 +192,8 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
     } catch (caught) { setSchemaNotice(message(caught)); }
   }
   async function duplicate() { await run(async () => { const copy = await duplicateFeedbackForm({ data: { formId: form.id } }); await navigate({ to: "/feedback/forms/$formId", params: { formId: copy.id } }); }); }
-  async function remove() { await run(async () => { await deleteFeedbackForm({ data: { formId: form.id } }); allowLeave.current = true; try { await navigate({ to: "/feedback" }); } catch (error) { allowLeave.current = false; throw error; } }); }
+  async function share(event: FormEvent) { event.preventDefault(); await run(async () => { await shareFeedbackForm({ data: { formId: form.id, email: shareEmail } }); setShareEmail(""); }); }
+  async function remove() { await run(async () => { if (form.access === "owner") await deleteFeedbackForm({ data: { formId: form.id } }); else await leaveFeedbackForm({ data: { formId: form.id } }); allowLeave.current = true; try { await navigate({ to: "/feedback" }); } catch (error) { allowLeave.current = false; throw error; } }); }
   return <>
     <AppShell product="Forms" icon={favicons.feedback} accent="rose" />
     <main id="main" className="tools-page">
@@ -219,11 +225,12 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
           <div id="feedback-more-tools" className={`${mobileToolsOpen ? "grid" : "hidden"} gap-4 lg:grid`}>
           <details className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.05] p-5" open><summary className="cursor-pointer font-semibold">Schema prompt <span className="ml-2 rounded-full border border-emerald-500/25 px-2 py-0.5 text-xs font-medium text-positive">Version 2</span></summary><p className="mt-3 text-sm text-muted-foreground">The prompt collects the form topic, audience, goals, constraints, language, and tone before generating it.</p><div className="mt-3 rounded-xl border border-emerald-500/20 bg-background/70 p-3 font-mono text-xs leading-5 text-positive">Ask before writing JSON:<br />language · topic · audience · goals · constraints · tone</div><div className="mt-3 grid grid-cols-2 gap-2"><button className={button} type="button" onClick={() => copySchema("json")}>Copy JSON</button><button className={primaryButton} type="button" onClick={() => copySchema("prompt")}>Copy prompt</button></div><textarea className={`${input} mt-3 min-h-48 font-mono text-xs`} placeholder="Paste Feedback schema JSON here" value={schemaText} onChange={(event) => setSchemaText(event.target.value)} /><button className={cn(button, "mt-2 w-full")} type="button" disabled={!schemaText.trim()} onClick={applySchema}>Apply pasted JSON</button>{schemaNotice ? <p className="mt-2 text-xs text-muted-foreground" role="status">{schemaNotice}</p> : null}</details>
           <section className={`${card} p-5`}><h2 className="font-semibold">Public link</h2><p className="mt-1 break-all text-xs text-muted-foreground">{publicUrl}</p><div className="mt-3 grid grid-cols-2 gap-2"><button className={button} type="button" onClick={() => void copyFeedbackText(publicUrl, "Link copied")}>Copy link</button><button className={button} type="button" onClick={() => setPreviewOpen(true)}>Preview form</button></div><div className="mt-2 grid grid-cols-2 gap-2"><button className={button} disabled={busy} onClick={() => run(() => setFeedbackFormStatus({ data: { formId: form.id, status: form.status === "active" ? "closed" : "active" } }))}>{form.status === "active" ? "Close" : "Activate"}</button><button className={button} disabled={busy} onClick={() => setConfirmAction("rotate")}>Rotate link</button></div><a className={cn(button, "mt-2 w-full")} href={`/api/feedback/forms/${form.id}/export`}>Export CSV</a></section>
-          <section className="rounded-2xl border border-destructive/35 p-5"><h2 className="font-semibold text-destructive">Delete form</h2><p className="mt-1 text-sm text-muted-foreground">This permanently deletes every response.</p><button className={cn(dangerButton, "mt-3 w-full")} disabled={busy} onClick={() => setConfirmAction("delete")}>Delete permanently</button></section>
+          <section className={`${card} p-5`} aria-label="Sharing"><h2 className="flex items-center gap-2 font-semibold"><Users className="size-4" />Sharing</h2>{form.access === "owner" ? <><p className="mt-1 text-sm text-muted-foreground">People you add can edit this form and read and manage its responses. They need Forms access.</p>{form.sharedWith.length ? <ul className="mt-3 grid gap-1.5">{form.sharedWith.map((email) => <li key={email} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"><span className="min-w-0 truncate">{email}</span><Button size="sm" variant="ghost" disabled={busy} aria-label={`Stop sharing with ${email}`} onClick={() => void run(() => unshareFeedbackForm({ data: { formId: form.id, email } }))}>Remove</Button></li>)}</ul> : null}<form className="mt-3 flex gap-2" onSubmit={share}><input className={input} type="email" required aria-label="Email address" placeholder="name@example.com" value={shareEmail} onChange={(event) => setShareEmail(event.target.value)} /><Button type="submit" size="sm" disabled={busy || !shareEmail.trim()}>Share</Button></form></> : <p className="mt-1 text-sm text-muted-foreground">This form was shared with you. You can edit it and manage its responses. Also shared with: {form.sharedWith.join(", ")}.</p>}</section>
+          {form.access === "owner" ? <section className="rounded-2xl border border-destructive/35 p-5"><h2 className="font-semibold text-destructive">Delete form</h2><p className="mt-1 text-sm text-muted-foreground">This permanently deletes every response, also for the people you shared it with.</p><button className={cn(dangerButton, "mt-3 w-full")} disabled={busy} onClick={() => setConfirmAction("delete")}>Delete permanently</button></section> : <section className="rounded-2xl border border-destructive/35 p-5"><h2 className="font-semibold text-destructive">Leave form</h2><p className="mt-1 text-sm text-muted-foreground">You lose access to this form and its responses. The creator keeps them.</p><button className={cn(dangerButton, "mt-3 w-full")} disabled={busy} onClick={() => setConfirmAction("leave")}>Leave form</button></section>}
           </div>
         </aside>
       </div>
-      <ConfirmAction open={confirmAction !== undefined} onOpenChange={(open) => { if (!open) setConfirmAction(undefined); }} title={confirmAction === "rotate" ? "Rotate this link?" : `Delete ${form.title || "this form"}?`} description={confirmAction === "rotate" ? "The current public link will stop working. Share the new link with respondents." : `This permanently deletes the form and all ${form.responseCount} responses. This cannot be undone.`} action={confirmAction === "rotate" ? "Rotate link" : "Delete form"} onConfirm={() => { if (confirmAction === "rotate") void run(() => rotateFeedbackToken({ data: { formId: form.id } })); else void remove(); }} />
+      <ConfirmAction open={confirmAction !== undefined} onOpenChange={(open) => { if (!open) setConfirmAction(undefined); }} title={confirmAction === "rotate" ? "Rotate this link?" : confirmAction === "leave" ? `Leave ${form.title || "this form"}?` : `Delete ${form.title || "this form"}?`} description={confirmAction === "rotate" ? "The current public link will stop working. Share the new link with respondents." : confirmAction === "leave" ? "You will no longer see this form or its responses. The creator can share it with you again." : `This permanently deletes the form and all ${form.responseCount} responses. This cannot be undone.`} action={confirmAction === "rotate" ? "Rotate link" : confirmAction === "leave" ? "Leave form" : "Delete form"} onConfirm={() => { if (confirmAction === "rotate") void run(() => rotateFeedbackToken({ data: { formId: form.id } })); else void remove(); }} />
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="max-h-[90vh] w-[min(760px,calc(100vw_-_2rem))] overflow-y-auto"><DialogHeader><DialogTitle>Form preview</DialogTitle><DialogDescription>Shows your current editor changes. Preview answers are never submitted.</DialogDescription></DialogHeader><PublicFeedbackPage form={localizeFeedbackForm({ ...form, language, title, introduction, questions })} submitted={false} preview /></DialogContent></Dialog>
     </main>
   </>;

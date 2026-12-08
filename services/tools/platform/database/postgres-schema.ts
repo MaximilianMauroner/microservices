@@ -87,6 +87,17 @@ export const feedbackForms = toolsSchema.table("feedback_forms", {
   index("feedback_forms_updated_idx").on(table.ownerSubject, table.updatedAt),
 ]);
 
+/** People besides the creator who can edit a form and read its responses, matched to the signed-in email. */
+export const feedbackFormMembers = toolsSchema.table("feedback_form_members", {
+  formId: uuid("form_id").notNull().references(() => feedbackForms.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.formId, table.email] }),
+  index("feedback_form_members_email_idx").on(table.email),
+  check("feedback_form_members_email_lowercase_check", sql`${table.email} = lower(${table.email})`),
+]);
+
 export const feedbackSubmissions = toolsSchema.table("feedback_submissions", {
   id: uuid("id").primaryKey(),
   formId: uuid("form_id").notNull().references(() => feedbackForms.id, { onDelete: "cascade" }),

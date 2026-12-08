@@ -2,15 +2,15 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FeedbackForm, FeedbackSubmission } from "../../../products/feedback/domain.js";
+import type { FeedbackSubmission, PersonalFeedbackForm } from "../../../products/feedback/domain.js";
 
-const api = vi.hoisted(() => ({ deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
+const api = vi.hoisted(() => ({ leave: vi.fn(), deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: api.invalidate }), useNavigate: () => api.navigate, useBlocker: api.blocker }));
 vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () => null }));
-vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn(), updateFeedbackSubmission: api.updateResponse }));
+vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: api.leave, shareFeedbackForm: vi.fn(), unshareFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn(), updateFeedbackSubmission: api.updateResponse }));
 import { FeedbackFormPage, FeedbackHome, FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
 
-const form: FeedbackForm = { id: "form-1", publicToken: "token", language: "en", title: "Workshop", introduction: "Intro", questions: [], status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T08:00:00.000Z", responseCount: 2, unreadCount: 2 };
+const form: PersonalFeedbackForm = { access: "owner", sharedWith: [], id: "form-1", publicToken: "token", language: "en", title: "Workshop", introduction: "Intro", questions: [], status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T08:00:00.000Z", responseCount: 2, unreadCount: 2 };
 const response: FeedbackSubmission = { id: "response-1", formId: form.id, formTitle: form.title, questionSnapshot: [], answers: { identity: "Alice" }, submittedAt: "2026-09-27T08:00:00.000Z", reviewState: "unread", followUpState: "none" };
 const secondResponse = { ...response, id: "response-2", answers: { identity: "Bob" } };
 const secondForm = { ...form, id: "form-2", title: "Other", responseCount: 3 };
@@ -93,6 +93,27 @@ describe("feedback action confirmations", () => {
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(api.deleteResponse).not.toHaveBeenCalled();
     input.remove();
+  });
+
+  it("deletes only the selected forms the person created", async () => {
+    await act(async () => root.render(<FeedbackHome forms={[form, { ...secondForm, access: "shared" }]} />));
+    await click(container.querySelector<HTMLInputElement>('[aria-label="Select all forms"]')!);
+    await click(button("Delete selected…", container));
+    expect(dialog().textContent).toContain("Delete 1 selected form?");
+    expect(dialog().textContent).toContain("Forms shared with you stay");
+    await click(button("Delete forms", dialog()));
+    expect(api.deleteForm).toHaveBeenCalledExactlyOnceWith({ data: { formId: form.id } });
+  });
+
+  it("offers a person a shared form to leave instead of delete", async () => {
+    await act(async () => root.render(<FeedbackFormPage form={{ ...form, access: "shared", sharedWith: ["friend@example.com"] }} submissions={[]} publicOrigin="https://example.test" />));
+    expect(container.textContent).not.toContain("Delete permanently");
+    expect(container.querySelector('[aria-label="Email address"]')).toBeNull();
+    await click(button("Leave form", container));
+    await click(button("Leave form", dialog()));
+    expect(api.leave).toHaveBeenCalledWith({ data: { formId: form.id } });
+    expect(api.deleteForm).not.toHaveBeenCalled();
+    expect(api.navigate).toHaveBeenCalledWith({ to: "/feedback" });
   });
 
   it("disables deletion and the shortcut while another action is pending", async () => {
