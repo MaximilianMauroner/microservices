@@ -23,6 +23,8 @@ button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visi
 select{width:100%;font-weight:400;margin:.2rem 0 .5rem}.stage button{font-size:.88rem}.range{display:grid;grid-template-columns:3.5em 1fr 3em;align-items:center;gap:.45rem;min-height:48px}.range input{width:100%;min-width:0}.range output{text-align:right;font-variant-numeric:tabular-nums}
 small,.hint{color:var(--muted)}.hint{margin:.4rem 0;font-size:.88rem}.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
 fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:pointer}textarea{width:100%;margin-top:.45rem;color:inherit;background:transparent;border:1px solid var(--line);border-radius:12px;padding:.5rem}.toggles{display:flex;gap:1rem;margin:.4rem 0}.toggles label{padding:.4rem 0}
+.body-pick{margin:.3rem 0 .2rem}.body-pick .label{margin-top:.3rem;padding:0;font-weight:600}.seg{display:flex;gap:.4rem;margin:.4rem 0}.seg button{flex:1;min-width:0}
+.seg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
 /*INLINE:role-key.css*/
 </style>
 <main data-exercise=""><script>if(document.querySelector("main").dataset.exercise)document.title="Pantrino";</script><h1>Model studio</h1><div class="layout">
@@ -30,6 +32,7 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 <div class="bar"><button data-view="Front">Front</button><button data-view="Side">Side</button><button data-view="Back">Back</button><button id="fit">Fit</button></div></div>
 <div id="motion" hidden><div class="player"><button id="playRep" type="button" class="primary">Play rep</button><input id="rep" type="range" min="0" max="100" step=".1" value="0" aria-label="Position in the rep"></div>
 <p id="cue" class="cue"><strong id="phase"></strong><span id="phaseCue"></span></p><div class="toggles"><label><input type="checkbox" id="gear" checked> <span data-text="equipment">Equipment</span></label><label><input type="checkbox" id="muscles" checked> <span data-text="muscles">Muscles</span></label></div></div>
+<fieldset class="body-pick" id="bodyPick" hidden><legend class="label" data-text="body">Body</legend><div class="seg" id="sexPick" role="group"></div><div class="seg" id="buildPick" role="group"></div></fieldset>
 <div class="role-legend" id="mapKey" hidden></div><p id="demandHint" class="hint" data-text="demandHint" hidden>Colors follow the demonstrated rep.</p>
 <label id="targetField" hidden><span data-text="pickMuscle">Muscle target</span><select id="targetChoice"><option value="" data-text="allMuscles">Exercise overview</option></select></label><p id="currentDemand" hidden></p><p id="targetNote" hidden></p><div id="roleKey" hidden><h2 class="label" data-text="mainMuscles">Primary targets</h2><ul id="primaryList" class="chips"></ul><details id="supportRole"><summary><span data-text="alsoWorking">Supporting muscles</span> (<span id="supportCount"></span>)</summary><p id="supportList" class="hint"></p></details></div><p class="hint" data-text="hint">Drag to orbit. Pinch or scroll to zoom.</p>
 </section>
@@ -134,6 +137,27 @@ el("playRep").onclick=()=>{
   playFrame=requestAnimationFrame(advance);
 };
 document.addEventListener("visibilitychange",()=>{if(document.hidden)pauseRep()});
+// Body type: the app saves the choice and passes it back in data-body for the next demo.
+let body=figs.bodies.includes(main.dataset.body)?main.dataset.body:"male-average";
+function showBody(){
+  const [sex,build]=body.split("-");
+  for(const button of document.querySelectorAll("#bodyPick button"))button.setAttribute("aria-pressed",String(button.value===(button.parentElement.id==="sexPick"?sex:build)));
+  figs.setBody(body);figs.drawAll();
+}
+for(const [group,options] of [["sexPick",["female","male"]],["buildPick",["lighter","average","heavier"]]]){
+  el(group).setAttribute("aria-label",ui[group==="sexPick"?"body":"build"]);
+  for(const option of options){
+    const button=Object.assign(document.createElement("button"),{type:"button",value:option,textContent:ui.bodies[option]});
+    button.onclick=()=>{
+      const [sex,build]=body.split("-"),next=group==="sexPick"?option+"-"+build:sex+"-"+option;
+      if(next===body||!(next==="male-average"||figs.bodies.includes(next)))return;
+      body=next;showBody();window.ReactNativeWebView?.postMessage("body:"+body);
+    };
+    el(group).append(button);
+  }
+}
+el("bodyPick").hidden=!figs.bodies.length;
+showBody();
 el("mapKey").innerHTML=muscleKey(ui);
 tile.onTick=info=>{
   const [phase,cue]=german?ui.phases[tile.key][info.i]:[info.name,info.cue];
@@ -245,7 +269,7 @@ function resetPose(){stopEdit();tile.resetSerial=(tile.resetSerial||0)+1;for(con
 function snapshot(){
   const round=n=>Number(n.toFixed(4));
   return {v:2,pose:el("preset").value,rep:Number(el("rep").value),joint:el("joint").value,rotations,
-    closeUp:Boolean(tile.focus),camera:[tile.yaw,tile.el,tile.zoom].map(round),equipment:tile.equipment,target:tile.targetMuscle,muscles:el("muscles").checked};
+    closeUp:Boolean(tile.focus),camera:[tile.yaw,tile.el,tile.zoom].map(round),equipment:tile.equipment,target:tile.targetMuscle,muscles:el("muscles").checked,body};
 }
 function validNumber(value,min,max){return Number.isFinite(value)&&value>=min&&value<=max}
 function apply(s){
@@ -254,7 +278,9 @@ function apply(s){
     !validNumber(s.rep,0,100)||!s.rotations||typeof s.rotations!=="object"||Array.isArray(s.rotations)||
     !Object.entries(s.rotations).every(([k,v])=>allowed(joints,k)&&Array.isArray(v)&&v.length===3&&v.every(n=>validNumber(n,-180,180)))||
     !Array.isArray(s.camera)||s.camera.length!==3||!Number.isFinite(s.camera[0])||!validNumber(s.camera[1],0,1.3)||!validNumber(s.camera[2],.7,s.closeUp?Math.max(2.4,(Fig3D.MOTIONS[s.pose]?.zoom||1)*1.6):2.4)||
-    (s.target!=null&&!allowed(targets,s.target))||typeof s.equipment!=="boolean"||typeof s.muscles!=="boolean")throw Error("Invalid pose data.");
+    (s.target!=null&&!allowed(targets,s.target))||typeof s.equipment!=="boolean"||typeof s.muscles!=="boolean"||
+    (s.body!==undefined&&s.body!=="male-average"&&!figs.bodies.includes(s.body)))throw Error("Invalid pose data.");
+  if(s.body!==undefined){body=s.body;showBody()}
   resetPose();Object.assign(rotations,s.rotations);
   el("preset").value=s.pose;el("joint").value=s.joint;el("rep").value=s.rep;
   tile.focus=s.closeUp?Fig3D.MOTIONS[s.pose]?.focus:null;

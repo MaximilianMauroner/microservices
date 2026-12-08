@@ -34,6 +34,9 @@ palette into the page as CSS variables. The page has no colors of its own.
 variable that the app does not set. Give a new variable a value in
 `viewerPalette()` before you use it in the page.
 
+`viewerDocument()` also passes the body type that the person picked in an
+earlier demo. The page shows the picker; the app saves the choice.
+
 `viewerDocument()` also sets the page language. English muscle names and
 cues stay with their data in `target-catalog.js` and the motion files. German
 text and the interface words are in `services/pantrino/exercise-viewer/viewer-text.js`.

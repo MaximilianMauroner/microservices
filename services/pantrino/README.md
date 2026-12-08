@@ -44,6 +44,9 @@ or merge the local kitchen. Return to the local kitchen from the sign-in screen.
   their clearance. A rebuild gives the same file byte for byte. To change a
   body type, edit `BODY_TYPES` in the script and `DEMO_BODIES` in
   `src/ui/train/viewer-document.ts`; a test fails when the two disagree.
+- The demo page owns the body picker and switches the body at once. The app
+  saves the choice as a setting and passes it into the next demo through
+  `viewerDocument()`, like the theme and the language.
 
 ## Expo development
 
