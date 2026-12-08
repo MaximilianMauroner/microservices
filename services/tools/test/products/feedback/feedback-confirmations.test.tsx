@@ -4,10 +4,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackSubmission, PersonalFeedbackForm } from "../../../products/feedback/domain.js";
 
-const api = vi.hoisted(() => ({ leave: vi.fn(), deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
+const api = vi.hoisted(() => ({ save: vi.fn(), leave: vi.fn(), deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: api.invalidate }), useNavigate: () => api.navigate, useBlocker: api.blocker }));
 vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () => null }));
-vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: api.leave, shareFeedbackForm: vi.fn(), unshareFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn(), updateFeedbackSubmission: api.updateResponse }));
+vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: api.leave, shareFeedbackForm: vi.fn(), unshareFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: vi.fn(), updateFeedbackForm: api.save, updateFeedbackSubmission: api.updateResponse }));
 import { FeedbackFormPage, FeedbackHome, FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
 
 const form: PersonalFeedbackForm = { access: "owner", sharedWith: [], id: "form-1", publicToken: "token", language: "en", title: "Workshop", introduction: "Intro", questions: [], status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T08:00:00.000Z", responseCount: 2, unreadCount: 2 };
@@ -103,6 +103,18 @@ describe("feedback action confirmations", () => {
     expect(dialog().textContent).toContain("Forms shared with you stay");
     await click(button("Delete forms", dialog()));
     expect(api.deleteForm).toHaveBeenCalledExactlyOnceWith({ data: { formId: form.id } });
+  });
+
+  it("saves against the version the edits started from, not a co-owner's newer save", async () => {
+    const page = (current: PersonalFeedbackForm) => <FeedbackFormPage form={current} submissions={[]} publicOrigin="https://example.test" />;
+    await act(async () => root.render(page(form)));
+    const closed = { ...form, status: "closed" as const, updatedAt: "2026-09-27T09:00:00.000Z" };
+    await act(async () => root.render(page(closed)));
+    await act(async () => container.querySelector<HTMLFormElement>("#feedback-form-editor")!.requestSubmit());
+    expect(api.save.mock.lastCall![0].data.expectedUpdatedAt).toBe(closed.updatedAt);
+    await act(async () => root.render(page({ ...closed, title: "Renamed by a co-owner", updatedAt: "2026-09-27T10:00:00.000Z" })));
+    await act(async () => container.querySelector<HTMLFormElement>("#feedback-form-editor")!.requestSubmit());
+    expect(api.save.mock.lastCall![0].data).toMatchObject({ title: "Workshop", expectedUpdatedAt: closed.updatedAt });
   });
 
   it("offers a person a shared form to leave instead of delete", async () => {

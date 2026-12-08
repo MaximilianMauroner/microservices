@@ -73,6 +73,7 @@ describe.skipIf(!sql)("Shared feedback forms", () => {
 
     const seen = (await coOwner.listForms()).map((form) => [form.id, form.access]);
     expect(seen).toEqual([[created.id, "shared"]]);
+    expect((await coOwner.getForm(created.id))?.sharedWith).toEqual([]);
     const edited = await coOwner.updateForm(created.id, { language: "en", title: "Retro", introduction: "How did it go?", questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: created.updatedAt });
     const active = (await coOwner.setFormStatus(created.id, "active"))!;
     const submission = await repository.createSubmission(active, { identity: "Guest" });
@@ -99,6 +100,10 @@ describe.skipIf(!sql)("Shared feedback forms", () => {
     const repository = feedbackRepository(sql!, randomBytes(32), "admin@example.com");
     const owner = repository.person(creator);
     const created = await owner.createForm({ language: "en" });
+
+    await sql!`update tools.feedback_forms set updated_at = '2026-12-01 10:00:00.123456+00' where id = ${created.id}`;
+    const stored = (await owner.getForm(created.id))!;
+    expect(await owner.updateForm(created.id, { language: "en", title: "Saved", introduction: "Intro", questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: stored.updatedAt })).toMatchObject({ title: "Saved" });
 
     await expect(owner.shareForm(created.id, "kitchen-only@example.com")).rejects.toThrow("cannot open Forms");
     await expect(owner.shareForm(created.id, "stranger@example.com")).rejects.toThrow("cannot open Forms");

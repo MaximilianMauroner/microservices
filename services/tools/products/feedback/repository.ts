@@ -78,7 +78,7 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
         count(s.id)::int as response_count, count(s.id) filter (where s.review_state = 'unread')::int as unread_count,
         coalesce((select array_agg(m.email order by m.email) from tools.feedback_form_members m where m.form_id = f.id), '{}') as shared_with
         from tools.feedback_forms f left join tools.feedback_submissions s on s.form_id = f.id`;
-      const personal = (row: PersonalFormRow): PersonalFeedbackForm => ({ ...formFromRow(row), access: row.owner_subject === who.subject ? "owner" : "shared", sharedWith: row.shared_with });
+      const personal = (row: PersonalFormRow): PersonalFeedbackForm => ({ ...formFromRow(row), access: row.owner_subject === who.subject ? "owner" : "shared", sharedWith: row.shared_with.filter((member) => member !== email) });
       return {
         async listForms() {
           const rows = await sql<PersonalFormRow[]>`${personalSelect} where ${visible} group by f.id order by f.updated_at desc`;
@@ -107,7 +107,7 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
         },
         async updateForm(id, input) {
           const rows = await sql`update tools.feedback_forms f set language = ${input.language}, title = ${input.title}, introduction = ${input.introduction}, questions = ${sql.json([...input.questions])}, updated_at = ${new Date()}
-            where f.id = ${id} and ${visible} and f.updated_at = ${new Date(input.expectedUpdatedAt)} returning f.id`;
+            where f.id = ${id} and ${visible} and date_trunc('milliseconds', f.updated_at) = ${new Date(input.expectedUpdatedAt)} returning f.id`;
           const form = await this.getForm(id);
           if (form && rows.length === 0) throw new FeedbackValidationError("form_changed", "Someone else saved this form after you opened it. Copy your changes, reload the page, and apply them again.");
           return form;
