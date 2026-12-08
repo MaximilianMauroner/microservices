@@ -70,7 +70,7 @@ export const MOTIONS = {
   squat: {
     name: "Squat", kitLabel: "Barbell", yaw: 0.95, el: 0.3, plates: 0.225,
     muscles: { quads: 1, glutes: 0.9, adductors: 0.6, lowerBack: 0.45, abs: 0.35, calves: 0.2 },
-    phases: [["Brace", 0.6, 0, 0, 0.35, "Big breath, brace your core. Bar over mid-foot."], ["Descend", 2, 0, 1, 0.75, "Hips back and down, knees track over your toes."], ["Bottom", 0.3, 1, 1, 1, "Hip crease just below the knee, back neutral."], ["Drive up", 1.2, 1, 0, 1, "Push the floor away. Chest and hips rise together."]],
+    phases: [["Brace", 0.6, 0, 0, 0.35, "Big breath, brace your core. Bar over mid-foot."], ["Descend", 2, 0, 1, 0.75, "Hips back and down, knees track over your toes."], ["Bottom", 0.3, 1, 1, 1, "Hips just below knee height, back straight."], ["Drive up", 1.2, 1, 0, 1, "Push the floor away. Chest and hips rise together."]],
     pose(u) {
       const stance = .16, kneeTravel = 30 * DEG;
       // Project both leg segments into the sagittal plane for this stance width.
@@ -115,7 +115,7 @@ export const MOTIONS = {
   row: {
     name: "Barbell row", kitLabel: "Barbell", yaw: 2.22, el: 0.3, plates: 0.225,
     muscles: { lats: 1, traps: 0.85, delts: 0.85, biceps: 0.5, lowerBack: 0.55, hamstrings: 0.3, forearms: 0.4 },
-    phases: [["Brace", 0.5, 0, 0, 0.5, "Hinge to about 45°, flat back, knees soft."], ["Pull", 1, 0, 1, 1, "Elbows back, bar to your lower ribs."], ["Squeeze", 0.5, 1, 1, 0.9, "Squeeze your shoulder blades together."], ["Lower", 1.5, 1, 0, 0.6, "Lower under control. Keep the hinge."]],
+    phases: [["Brace", 0.5, 0, 0, 0.5, "Bend forward from the hips to about 45°, back flat, knees slightly bent."], ["Pull", 1, 0, 1, 1, "Elbows back, bar to your lower ribs."], ["Squeeze", 0.5, 1, 1, 0.9, "Squeeze your shoulder blades together."], ["Lower", 1.5, 1, 0, 0.6, "Lower under control. Stay bent forward from the hips."]],
     pose(u) {
       const s = 8 * DEG, K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0], tk = trunk(42 * DEG);
       const t = bisect((t) => K[0] + L.thigh * Math.sin(t) + L.trunk * tk.up[0] - MID, -1.5, 0);
@@ -128,7 +128,7 @@ export const MOTIONS = {
   ohp: {
     name: "Overhead press", kitLabel: "Barbell", yaw: 0.8, el: 0.22, plates: 0.2,
     muscles: { delts: 1, triceps: 0.7, traps: 0.5, chest: 0.3, abs: 0.45, glutes: 0.3 },
-    phases: [["Set", 0.5, 0, 0, 0.4, "Bar on the front of the shoulders, glutes tight."], ["Press", 1.1, 0, 1, 1, "Draw your chin back just enough to clear the bar. Finish with your head under it."], ["Lockout", 0.4, 1, 1, 0.6, "Bar over mid-foot, ribs down."], ["Lower", 1.5, 1, 0, 0.7, "Lower to the front of the shoulders."]],
+    phases: [["Set", 0.5, 0, 0, 0.4, "Bar on the front of the shoulders, glutes tight."], ["Press", 1.1, 0, 1, 1, "Pull your chin back just enough for the bar to pass. Then move your head forward so it is under the bar."], ["Lockout", 0.4, 1, 1, 0.6, "Bar above the middle of your foot, lower ribs pulled in."], ["Lower", 1.5, 1, 0, 0.7, "Lower to the front of the shoulders."]],
     pose(u) {
       const k = -0.06 * (1 - u), t = trunk(k), P = [0, standingHip, 0], S = add(P, mul(t.up, L.trunk));
       const bot = add(add(S, mul(t.front, 0.13)), mul(t.up, 0.03)), top = [0.04, S[1] + Math.sqrt(R * R - (0.25 - L.shW) ** 2 - 0.0016) + .065, 0];
@@ -218,7 +218,6 @@ for (const [key, extraGroup, extraTargets] of [
   const m = MOTIONS[key];
   m.supportGroups = {...squatSupport, [extraGroup]: extraTargets};
   m.targetRoles = {primary: ["vastLat", "vastMed", "vastInt", "gluteMax", "adduct"], support: Object.values(m.supportGroups).flat()};
-  m.targetNames = {adduct: "Adductor magnus (inner thigh)"};
   m.roleNote = "The three vasti extend the knees. Rectus femoris also helps at the knee, but crosses the hip as well. Gluteus maximus and the hip-extending fibers of adductor magnus help you rise from depth. The inner-thigh highlight approximates that region. Hamstrings help steady the knees. The soleus controls forward shin travel as you descend.";
   m.biomechanicsSource = "https://pubmed.ncbi.nlm.nih.gov/20182386/";
 }

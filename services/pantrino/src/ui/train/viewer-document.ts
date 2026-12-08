@@ -1,9 +1,10 @@
+import type { KitchenLanguage } from "../language";
 import { colorsFor, tint, type Scheme } from "../theme";
 
-/** The 3D viewer page for one exercise, in the app's theme. Throws when the template lost an anchor. */
-export function viewerDocument(template: string, exercise: string | undefined, scheme: Scheme): string {
+/** The 3D viewer page for one exercise, in the app's theme and language. Throws when the template lost an anchor. */
+export function viewerDocument(template: string, exercise: string | undefined, scheme: Scheme, language: KitchenLanguage): string {
   const id = exercise !== undefined && /^[A-Za-z0-9_-]+$/.test(exercise) ? exercise : "";
-  const root = `<html lang="en" data-theme="${scheme}" style="${viewerPalette(scheme)}">`;
+  const root = `<html lang="${language}" data-theme="${scheme}" style="${viewerPalette(scheme)}">`;
   return fill(fill(template, '<html lang="en">', root), '<main data-exercise="">', `<main data-exercise="${id}">`);
 }
 

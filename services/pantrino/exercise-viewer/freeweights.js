@@ -76,12 +76,12 @@ export function freeweightMotions({body, feet, trunk, standingHip, R, L, DEG, ad
       return lift(upright(), () => [.035 + L.farm*Math.sin(a),-.235-L.farm*Math.cos(a),.335], s=>[-1,-1,s*(.3-.49*u)]);
     }),
     dbRow: motion("Bent-over dumbbell row", {lats:1,traps:.85,biceps:.5,lowerBack:.45}, [
-      ["Hinge", .5, 0, 0, .45, "Hinge forward and let the weights hang below your shoulders."],
+      ["Hinge", .5, 0, 0, .45, "Bend forward from the hips and let the weights hang below your shoulders."],
       ["Row", 1.1, 0, 1, 1, "Pull your elbows toward your hips."],
-      ["Reach", 1.8, 1, 0, .65, "Let your arms straighten while holding the hinge."]
+      ["Reach", 1.8, 1, 0, .65, "Let your arms straighten while staying bent forward."]
     ], u => lift(hinge(.84), () => [mix(.025,-.19,u),mix(-.55,-.185,u),mix(.32,.34,u)], s=>[-1,.45,s*.45]), 2.04),
     reverseFly: motion("Bent-over reverse fly", {delts:1,traps:.65,lowerBack:.35}, [
-      ["Hinge", .5, 0, 0, .4, "Hinge forward with a soft bend in your elbows."],
+      ["Hinge", .5, 0, 0, .4, "Bend forward from the hips with a soft bend in your elbows."],
       ["Open", 1.4, 0, 1, 1, "Lift the weights apart until your upper arms line up with your back."],
       ["Lower", 2, 1, 0, .65, "Bring your hands back beneath your shoulders."]
     ], u => {

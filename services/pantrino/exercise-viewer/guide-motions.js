@@ -53,7 +53,7 @@ export function guideMotions({body, feet, trunk, standingHip, L, add, sub, mul, 
       targetRoles:{primary:["oblique","lumbar"],support:["grip","hipAbd","erector","upperTrap"]},
       roleNote:"The load pulls the trunk toward the weight. The opposite side of the trunk helps keep you upright as the legs alternate support.",
       exerciseSource:"https://www.strengthlog.com/best-kettlebell-exercises/#h-suitcase-carry",kitLabel:"Dumbbell",yaw:.63,el:.19,linear:true,muscles:{lowerBack:1,abs:.85,forearms:.65,glutes:.45},
-      phases:[["Right step",.7,0,.5,.76,"Hold one weight at your right side. Keep your ribs stacked over your pelvis."],["Left step",.7,.5,1,.76,"Take even steps without leaning. Change hands on the next length."]],
+      phases:[["Right step",.7,0,.5,.76,"Hold one weight at your right side. Keep your upper body straight over your hips."],["Left step",.7,.5,1,.76,"Take even steps without leaning. Change hands on the next length."]],
       pose(u){
         const b=MOTIONS.walk.pose(u),arm=b.arms[0];
         const swing=.15*Math.atan2(arm.el[0]-arm.sh[0],arm.sh[1]-arm.el[1]);
@@ -79,7 +79,7 @@ export function guideMotions({body, feet, trunk, standingHip, L, add, sub, mul, 
       targetRoles:{primary:["rectusFem","vastLat","vastMed","vastInt"],support:[]},
       roleNote:"All four heads of the quadriceps straighten the knee. The seated position holds the hip angle steady.",
       exerciseSource:"https://www.strengthlog.com/leg-extension/",kitLabel:"Machine",gear:"legExtension",trace:b=>b.legs[0].ankle,yaw:1.03,el:.21,muscles:{quads:1},
-      phases:repeat("Extend","Align your knees with the machine pivot and set the roller above your ankles.","Straighten both knees while your thighs stay on the seat.","Bend the knees slowly and lower the roller."),pose:u=>seated("rectusFem",u)},
+      phases:repeat("Extend","Line your knees up with the machine's turning point and set the pad above your ankles.","Straighten both knees while your thighs stay on the seat.","Bend the knees slowly and lower the roller."),pose:u=>seated("rectusFem",u)},
     sartorius:{name:"Seated diagonal hip lift",
       targetRoles:{primary:["hipFlex","sartorius"],support:["hipAbd","hipRot"]},
       roleNote:"Iliopsoas helps lift the thigh. Sartorius assists the combined hip flexion, abduction and outward rotation.",

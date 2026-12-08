@@ -9,10 +9,10 @@ const template = studioDocument();
 
 describe("viewerDocument", () => {
   it("puts the app theme and the exercise into the built viewer page", () => {
-    const page = viewerDocument(template, "squat", "dark");
-    expect(page).toContain('<html lang="en" data-theme="dark" style="--page:#000000;--text:#ffffff;');
+    const page = viewerDocument(template, "squat", "dark", "de");
+    expect(page).toContain('<html lang="de" data-theme="dark" style="--page:#000000;--text:#ffffff;');
     expect(page).toContain('<main data-exercise="squat">');
-    expect(viewerDocument(template, "squat", "light")).toContain('data-theme="light"');
+    expect(viewerDocument(template, "squat", "light", "en")).toContain('<html lang="en" data-theme="light"');
   });
 
   it("sets every color the viewer reads", () => {
@@ -24,10 +24,10 @@ describe("viewerDocument", () => {
   });
 
   it("drops an exercise id that could break out of the attribute", () => {
-    expect(viewerDocument(template, '"><script>', "dark")).toContain('<main data-exercise="">');
+    expect(viewerDocument(template, '"><script>', "dark", "en")).toContain('<main data-exercise="">');
   });
 
   it("fails loudly when the template loses an anchor", () => {
-    expect(() => viewerDocument("<html>", "squat", "dark")).toThrow('<html lang="en">');
+    expect(() => viewerDocument("<html>", "squat", "dark", "en")).toThrow('<html lang="en">');
   });
 });

@@ -1,8 +1,8 @@
 import { MOTIONS } from "./motion.js";
 
 export const DEMAND_COLORS = ["#717982", "#fff1a8", "#ffb52e", "#f36a1c", "#cc341b"];
-const labels = ["Minimal", "Light", "Moderate", "High", "Very high"];
-export const demandLabel = value => labels[Math.round(Math.max(0, Math.min(1, value)) * 4)];
+/** The demand step from 0 (minimal) to 4 (very high), one per color in DEMAND_COLORS. */
+export const demandLevel = value => Math.round(Math.max(0, Math.min(1, value)) * 4);
 
 const motionKeys = new Map(Object.entries(MOTIONS).map(([key, motion]) => [motion, key]));
 

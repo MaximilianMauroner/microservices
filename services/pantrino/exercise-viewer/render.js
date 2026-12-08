@@ -14,7 +14,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { MOTIONS, MUSCLE_NAMES, timeline, L, DEG, add, sub, mul, norm, len, mix } from "./motion.js";
-import { demandAt, demandLabel, DEMAND_COLORS } from "./demand.js";
+import { demandAt, demandLevel, DEMAND_COLORS } from "./demand.js";
 import { bodyMaterial, SHADER_MUSCLES, demandRampGLSL, setDemandColor } from "./muscles.js";
 
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -38,20 +38,15 @@ function cameraViews(m){
   const facing=sideLying?Math.atan2(front[2],front[0]):0;
   const lyingFlat=Math.abs(up[0])>.94 && Math.abs(front[1])>.9;
   return {
-    "3/4":{label:"Demo angle",yaw:m.yaw,el:m.el},
-    Side:{label:sideLying?(up[0]*Math.cos(facing+Math.PI/2)>0?"Head end":"Foot end"):"Side",yaw:facing+Math.PI/2,el:0},
-    Front:{label:lyingFlat?(up[0]>0?"Head end":"Foot end"):"Front",yaw:facing,el:0},
-    Back:{label:lyingFlat?(up[0]>0?"Foot end":"Head end"):"Back",yaw:facing+Math.PI,el:0}
+    "3/4":{label:"angle",yaw:m.yaw,el:m.el},
+    Side:{label:sideLying?(up[0]*Math.cos(facing+Math.PI/2)>0?"head":"foot"):"side",yaw:facing+Math.PI/2,el:0},
+    Front:{label:lyingFlat?(up[0]>0?"head":"foot"):"front",yaw:facing,el:0},
+    Back:{label:lyingFlat?(up[0]>0?"foot":"head"):"back",yaw:facing+Math.PI,el:0}
   };
 }
 function targetSide(m,key){
   if(m.drivingLeg && m.targetRoles?.primary.includes(key))return m.drivingLeg+"-lead";
   return m.targetSides?.[key] || (m.workingRight?"right":"both");
-}
-function targetSideLabel(side){
-  if(side==="right-lead")return "Right leg primary, left leg supporting";
-  if(side==="left-lead")return "Left leg primary, right leg supporting";
-  return side==="right"?"Right side":side==="left"?"Left side":"";
 }
 // teal: true draws the equipment in the Train teal for dark tiles; the default is gym black for light tiles.
 // grid: false leaves out the floor grid, for a plain studio tile.
@@ -962,4 +957,4 @@ if(archDemand!=-1.){
     collisions,
   };
 }
-export { MOTIONS, MUSCLE_NAMES, TARGET_MASKS, targetSide, targetSideLabel, cameraViews, timeline, demandAt, demandLabel, DEMAND_COLORS };
+export { MOTIONS, MUSCLE_NAMES, TARGET_MASKS, targetSide, cameraViews, timeline, demandAt, demandLevel, DEMAND_COLORS };

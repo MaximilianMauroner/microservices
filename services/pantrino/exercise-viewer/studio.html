@@ -10,14 +10,14 @@ main[data-exercise]:not([data-exercise=""]):not([data-missing]) > h1{display:non
 .layout{display:grid;gap:.7rem;align-items:start}@container(min-width:680px){.layout{grid-template-columns:1.45fr 1fr}}
 .stage{background:var(--tile);border-radius:12px;padding:.45rem;overflow:hidden}.stage canvas{width:100%;height:clamp(240px,68vw,470px);display:block}
 .bar{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}.bar button{flex:1}.controls,.editor{min-width:0}
-.editor{margin:0}main[data-exercise=""] .editor>summary{display:none}.editor>summary,#supportRole>summary{padding:.72rem 0;font-weight:600}
+.editor{margin:0}main[data-exercise=""] .editor>summary{display:none}main[data-exercise]:not([data-exercise=""]) .editor{display:none}.editor>summary,#supportRole>summary{padding:.72rem 0;font-weight:600}
 main[data-missing] .layout{display:none}
-.player{display:flex;align-items:center;gap:.65rem;margin:.75rem 0 .25rem}.player button{flex:none;min-width:7.5em}.player input{flex:1;min-width:0}.player output{width:2.6em;text-align:right;font-variant-numeric:tabular-nums}
+.player{display:flex;align-items:center;gap:.65rem;margin:.75rem 0 .25rem}.player button{flex:none;min-width:7.5em}.player input{flex:1;min-width:0}
 input[type=range]{min-height:48px}.toggles label{display:inline-flex;align-items:center;gap:.4rem;min-height:48px}
 #targetField{font-weight:600}#targetField select{font-weight:400}.label{font-size:1rem;margin:.9rem 0 .4rem}
 .chips{list-style:none;display:flex;flex-wrap:wrap;gap:.4rem;margin:0;padding:0}.chips li{background:var(--tile);border-radius:999px;padding:.3rem .75rem}
 #supportRole{margin-top:.5rem}#supportList{margin-top:0}
-.cue{margin:.5rem 0;padding:.65rem .85rem;background:var(--tile);border-radius:12px;color:var(--text)}
+.cue strong{margin-right:.35em}.cue{margin:.5rem 0;padding:.65rem .85rem;background:var(--tile);border-radius:12px;color:var(--text)}
 button,select,input,textarea{font:inherit;accent-color:var(--ink)}button,select{color:inherit;background:var(--control);border:1px solid var(--line);border-radius:12px;min-height:48px;padding:.4rem .75rem;font-weight:500}
 button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 select{width:100%;font-weight:400;margin:.2rem 0 .5rem}.stage button{font-size:.88rem}.range{display:grid;grid-template-columns:3.5em 1fr 3em;align-items:center;gap:.45rem;min-height:48px}.range input{width:100%;min-width:0}.range output{text-align:right;font-variant-numeric:tabular-nums}
@@ -28,10 +28,10 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 <main data-exercise=""><script>if(document.querySelector("main").dataset.exercise)document.title="Pantrino";</script><h1>Model studio</h1><div class="layout">
 <section><div class="stage"><canvas id="figure" data-fig="squat" data-drag data-id="studio" data-show="" aria-label="Three-dimensional body model"></canvas>
 <div class="bar"><button data-view="Front">Front</button><button data-view="Side">Side</button><button data-view="Back">Back</button><button id="fit">Fit</button></div></div>
-<div id="motion" hidden><div class="player"><button id="playRep" type="button" class="primary">Play rep</button><input id="rep" type="range" min="0" max="100" step=".1" value="0" aria-label="Position in the rep"><output id="percent" for="rep"></output></div>
-<p id="cue" class="cue"></p><div class="toggles"><label><input type="checkbox" id="gear" checked> Equipment</label><label><input type="checkbox" id="muscles" checked> Muscles</label></div></div>
-<div class="role-legend" id="mapKey" hidden></div><p id="demandHint" class="hint" hidden>Colors follow the demonstrated rep. Your load, technique and joint edits can change actual demand.</p>
-<label id="targetField" hidden>Muscle target<select id="targetChoice"><option value="">Exercise overview</option></select></label><p id="currentDemand" hidden></p><p id="targetNote" class="hint" hidden></p><div id="roleKey" hidden><h2 class="label">Primary targets</h2><ul id="primaryList" class="chips"></ul><details id="supportRole"><summary>Supporting muscles (<span id="supportCount"></span>)</summary><p id="supportList" class="hint"></p></details></div><p class="hint">Drag to orbit. Pinch or scroll to zoom.</p>
+<div id="motion" hidden><div class="player"><button id="playRep" type="button" class="primary">Play rep</button><input id="rep" type="range" min="0" max="100" step=".1" value="0" aria-label="Position in the rep"></div>
+<p id="cue" class="cue"><strong id="phase"></strong><span id="phaseCue"></span></p><div class="toggles"><label><input type="checkbox" id="gear" checked> <span data-text="equipment">Equipment</span></label><label><input type="checkbox" id="muscles" checked> <span data-text="muscles">Muscles</span></label></div></div>
+<div class="role-legend" id="mapKey" hidden></div><p id="demandHint" class="hint" data-text="demandHint" hidden>Colors follow the demonstrated rep.</p>
+<label id="targetField" hidden><span data-text="pickMuscle">Muscle target</span><select id="targetChoice"><option value="" data-text="allMuscles">Exercise overview</option></select></label><p id="currentDemand" hidden></p><p id="targetNote" hidden></p><div id="roleKey" hidden><h2 class="label" data-text="mainMuscles">Primary targets</h2><ul id="primaryList" class="chips"></ul><details id="supportRole"><summary><span data-text="alsoWorking">Supporting muscles</span> (<span id="supportCount"></span>)</summary><p id="supportList" class="hint"></p></details></div><p class="hint" data-text="hint">Drag to orbit. Pinch or scroll to zoom.</p>
 </section>
 <details class="editor" id="editor" open><summary>Pose editor</summary><fieldset class="controls" id="controls" disabled>
 <label>Starting pose<select id="preset"><option value="base">Base model · T-pose</option></select></label>
@@ -41,13 +41,17 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 <h2>Review this pose</h2>
 <div class="bar"><button class="primary" id="share">Copy pose link</button></div>
 <details id="transfer"><summary>Copy or paste pose data</summary><textarea id="data" rows="3" aria-label="Pose data"></textarea><div class="bar"><button id="export">Show current data</button><button id="load">Apply pose data</button></div></details>
-</fieldset></details></div><p id="status" role="status" class="hint">Loading the model…</p></main>
+</fieldset></details></div><p id="status" role="status" class="hint" data-text="loading">Loading the model…</p></main>
 <script type="text/plain" id="model">/*ATHLETE*/</script><script>/*RENDERER*/</script>
 <script>
+/*INLINE:viewer-text.js*/
 (async function(){
 const el=id=>document.getElementById(id);
 const say=text=>{el("status").textContent=text};
 const main=document.querySelector("main"),initial=main.dataset.exercise;
+const german=document.documentElement.lang==="de",ui=VIEWER_TEXT[german?"de":"en"];
+for(const node of document.querySelectorAll("[data-text]"))node.textContent=ui[node.dataset.text];
+el("figure").setAttribute("aria-label",ui.model);el("rep").setAttribute("aria-label",ui.position);
 try {
 const data=Uint8Array.from(atob(el("model").textContent.trim()),c=>c.charCodeAt(0));
 const figs=await Fig3D.createFigures(data,{editable:true,grid:true});
@@ -59,9 +63,10 @@ tile.yaw=.62;
 const rotations={};
 /*INLINE:role-key.js*/
 /*INLINE:target-catalog.js*/
-for(const [,label,,foundation,focus] of regions){
- const group=document.createElement("optgroup");group.label=label;
- for(const k of (foundation+" "+focus).trim().split(/ +/))group.append(new Option(targets[k][0],k));
+const targetName=k=>german?ui.targets[k][0]:targets[k][0],targetDoes=k=>german?ui.targets[k][1]:targets[k][2];
+for(const [region,label,,foundation,focus] of regions){
+ const group=document.createElement("optgroup");group.label=german?ui.regions[region]:label;
+ for(const k of (foundation+" "+focus).trim().split(/ +/))group.append(new Option(targetName(k),k));
  el("targetChoice").append(group);
 }
 const joints={pelvis:"Pelvis",spine_01:"Lower spine",spine_02:"Mid spine",spine_03:"Upper spine",neck_01:"Neck",Head:"Head nod"};
@@ -104,7 +109,7 @@ const axes=["X","Y","Z"].map((name,index)=>{
 });
 let editFrame=0,playFrame=0;
 function pauseRep(){
-  cancelAnimationFrame(playFrame);playFrame=0;el("playRep").textContent="Play rep";
+  cancelAnimationFrame(playFrame);playFrame=0;el("playRep").textContent=ui.play;
 }
 function stopEdit(){cancelAnimationFrame(editFrame);editFrame=0;pauseRep()}
 el("playRep").onclick=()=>{
@@ -112,7 +117,7 @@ el("playRep").onclick=()=>{
   stopEdit();
   const duration=Fig3D.MOTIONS[tile.key].phases.reduce((sum,p)=>sum+p[1],0);
   let last=performance.now();
-  el("playRep").textContent="Pause rep";
+  el("playRep").textContent=ui.pause;
   function advance(now){
     const previous=tile.time;
     tile.time=(previous+Math.min(.10,Math.max(0,(now-last)/1000)))%duration;last=now;
@@ -123,18 +128,18 @@ el("playRep").onclick=()=>{
       say("Playback stopped because "+reason+".");return;
     }
     const pct=100*tile.time/duration;
-    el("rep").value=pct;el("percent").value=Math.round(pct)+"%";
+    el("rep").value=pct;
     playFrame=requestAnimationFrame(advance);
   }
   playFrame=requestAnimationFrame(advance);
 };
 document.addEventListener("visibilitychange",()=>{if(document.hidden)pauseRep()});
-el("mapKey").innerHTML=muscleKey();
+el("mapKey").innerHTML=muscleKey(ui);
 tile.onTick=info=>{
-  const cue=el("cue"), guide=info.name+" · "+info.cue;
-  if(cue.textContent!==guide)cue.textContent=guide;
+  const [phase,cue]=german?ui.phases[tile.key][info.i]:[info.name,info.cue];
+  if(el("phaseCue").textContent!==cue){el("phase").textContent=phase;el("phaseCue").textContent=cue}
   if(!tile.show.muscles||!tile.targetMuscle)return;
-  const label=selectedDemand(Fig3D.MOTIONS[tile.key],info,tile.targetMuscle);
+  const label=selectedDemand(Fig3D.MOTIONS[tile.key],info,tile.targetMuscle,ui);
   const output=el("currentDemand");
   if(output.textContent!==label)output.textContent=label;
 };
@@ -150,11 +155,11 @@ function update(){
   tile.time=duration*Number(el("rep").value)/100;
   const motion=Fig3D.MOTIONS[tile.key], start=motion.pose(0), kit=start.kit, kitType=kit.type;
   const views=Fig3D.cameraViews(motion);
-  for(const btn of document.querySelectorAll("[data-view]"))btn.textContent=views[btn.dataset.view].label;
-  el("fit").textContent=motion.focus?(tile.focus?"Whole body":"Close-up"):"Fit";
+  for(const btn of document.querySelectorAll("[data-view]"))btn.textContent=ui.views[views[btn.dataset.view].label];
+  el("fit").textContent=motion.focus?(tile.focus?ui.wholeBody:ui.closeUp):ui.fit;
   const hasGear=!tile.bindPose && (kitType!=="none" || Boolean(motion.gear));
   el("gear").disabled=!hasGear;tile.equipment=hasGear&&el("gear").checked;tile.show.muscles=!tile.bindPose&&el("muscles").checked;tile.rotations=rotations;
-  el("motion").hidden=tile.bindPose;el("percent").value=Math.round(Number(el("rep").value))+"%";
+  el("motion").hidden=tile.bindPose;
   tile.targetMuscle=tile.show.muscles?(el("targetChoice").value||null):null;
   el("targetField").hidden=!tile.show.muscles;
   el("targetNote").hidden=!tile.targetMuscle;
@@ -162,15 +167,15 @@ function update(){
   keyBox.hidden=!tile.show.muscles;el("demandHint").hidden=keyBox.hidden;
   el("currentDemand").hidden=!tile.targetMuscle;
   if(tile.targetMuscle){
-    const key=tile.targetMuscle,t=targets[key],roles=motion.targetRoles;
-    const role=roles.primary.includes(key)?"Primary target":roles.support.includes(key)?"Supporting muscle":"Selected region";
-    const side=Fig3D.targetSideLabel(Fig3D.targetSide(motion,key));
-    el("targetNote").textContent=[motion.targetNames?.[key]||t[0],role,side.toLowerCase()].filter(Boolean).join(" · ")+". "+(t[6]?"Approximate surface location. ":"")+t[2];
+    const key=tile.targetMuscle,roles=motion.targetRoles;
+    const role=ui.roles[roles.primary.includes(key)?"main":roles.support.includes(key)?"helps":"other"];
+    const side=ui.sides[Fig3D.targetSide(motion,key)];
+    el("targetNote").textContent=[role,side].filter(Boolean).join(" · ")+". "+targetDoes(key)+(targets[key][6]?" "+ui.deep:"");
   }
   el("roleKey").hidden=!tile.show.muscles||!!tile.targetMuscle;
   if(tile.show.muscles){
-    const roles=motion.targetRoles,name=k=>motion.targetNames?.[k]||targets[k][0],labels=keys=>keys.map(name).join(", ");
-    el("primaryList").replaceChildren(...roles.primary.map(k=>Object.assign(document.createElement("li"),{textContent:name(k)})));
+    const roles=motion.targetRoles,labels=keys=>keys.map(targetName).join(", ");
+    el("primaryList").replaceChildren(...roles.primary.map(k=>Object.assign(document.createElement("li"),{textContent:targetName(k)})));
     const supporting=labels(roles.support);
     el("supportList").textContent=supporting;el("supportCount").textContent=roles.support.length;el("supportRole").hidden=!supporting;
   }
@@ -291,10 +296,10 @@ if(initial && Object.hasOwn(Fig3D.MOTIONS,initial)){
 }else update();
 say("");
 if(initial && !Object.hasOwn(Fig3D.MOTIONS,initial)){
-  main.dataset.missing="";document.querySelector("h1").textContent="No 3D demo";document.title="Pantrino";
-  say("This exercise has no 3D demonstration yet. Go back to pick another exercise.");
+  main.dataset.missing="";document.querySelector("h1").textContent=ui.missingTitle;document.title="Pantrino";
+  say(ui.missingBody);
 }
 if(location.hash.startsWith("#pose=")){try{say(apply(JSON.parse(decodeURIComponent(location.hash.slice(6))))?"Shared pose adjusted to the contact or joint limit.":"Shared pose loaded.")}catch{say("Could not read that pose. Showing the base model.")}}
-}catch(error){window.ReactNativeWebView?.postMessage("renderer-failed");say("The 3D viewer could not start. Open this page in a browser with WebGL enabled.");console.error(error)}
+}catch(error){window.ReactNativeWebView?.postMessage("renderer-failed");say(ui.failed);console.error(error)}
 })();
 </script></html>

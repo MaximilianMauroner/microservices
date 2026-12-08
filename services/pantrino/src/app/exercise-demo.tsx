@@ -24,7 +24,7 @@ function Demo() {
   const layout = useWindowLayout();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const source = useMemo(() => ({ html: viewerDocument(require("../../.expo/exercise-viewer/studio.js"), id, scheme) }), [id, scheme]);
+  const source = useMemo(() => ({ html: viewerDocument(require("../../.expo/exercise-viewer/studio.js"), id, scheme, language) }), [id, scheme, language]);
   const exercise = id !== undefined && Object.hasOwn(exercises, id) ? exercises[id as ExerciseId] : undefined;
 
   return <View style={{ flex: 1, paddingBottom: layout.bottomInset }}>

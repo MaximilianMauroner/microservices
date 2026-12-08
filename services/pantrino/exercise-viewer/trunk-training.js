@@ -35,7 +35,7 @@ export function trunkMotions({body, feet, trunk, standingHip, add}) {
   exercises.pelvic={name:"Breathing and pelvic-floor coordination",kitLabel:"Bodyweight",exerciseSource:"https://teachmeanatomy.info/pelvis/muscles/pelvic-floor/",targetRoles:{primary:["pelvic"],support:["breathing"]},
     roleNote:"The diaphragm and pelvic floor coordinate with the breath. The internal diagram shows the pelvic floor yielding during inhalation and lifting gently with exhalation.",gear:"pelvicOverlay",
     yaw:.19,el:.14,focus:[0,.913,0],zoom:4.2,muscles:{abs:.4},
-    phases:[["Inhale and relax",2.8,1,0,.3,"Let your lower ribs widen and the pelvic floor soften. Watch the gold dot lower between the fixed edges of the pelvic floor."],
+    phases:[["Inhale and relax",2.8,1,0,.3,"Let your lower ribs widen and the pelvic floor soften. Watch the gold dot sink between the two fixed side edges."],
       ["Exhale and gently lift",3.4,0,1,.85,"As the breath leaves, gently lift the pelvic floor. The gold dot rises as the center lifts. Keep your hips still and relax on the next inhale."]],
     pose:u=>position("pelvic",u)};
   return exercises;

@@ -19,7 +19,7 @@ export function machineMotions({body, feet, trunk, standingHip, L, DEG, add, mul
     pullUp: {
       name: "Pull-up", kitLabel: "Pull-up bar", gear: "pullupRack", yaw: 2.79, el: .09,
       muscles: {lats: 1, biceps: .65, traps: .55, forearms: .55, abs: .3},
-      phases: [["Hang", .55, 0, 0, .4, "Hang with an overhand grip just outside shoulder width."], ["Pull", 1.25, 0, 1, 1, "Drive your elbows down and bring your chin above the bar."], ["Hold", .35, 1, 1, .95, "Keep your neck neutral."], ["Lower", 1.8, 1, 0, .65, "Lower to a controlled hang."]],
+      phases: [["Hang", .55, 0, 0, .4, "Hang with an overhand grip just outside shoulder width."], ["Pull", 1.25, 0, 1, 1, "Drive your elbows down and bring your chin above the bar."], ["Hold", .35, 1, 1, .95, "Keep your neck in line with your spine."], ["Lower", 1.8, 1, 0, .65, "Lower to a controlled hang."]],
       pose(u) {
         const c=[.15,2.14,0], P=[mix(.06,-.005,u),mix(1.041,1.57,u),0];
         const pose=body({P,...trunk(-.03*u), shoulderLift:.10*(1-u), feet:[1,-1].map(side=>({ankle:add(P,[-.212,-.80,side*.106])})),

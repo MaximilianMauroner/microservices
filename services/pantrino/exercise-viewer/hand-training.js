@@ -1,7 +1,7 @@
 const descriptions = {
   wristFlex: ["Wrist curl", "Dumbbell", "Palm up", "Curl", "Support the forearm with the wrist clear of the pad, palm up.", "Curl the palm toward the forearm. Keep the elbow on the pad.", "https://www.strengthlog.com/dumbbell-wrist-curl/"],
   wristExt: ["Reverse wrist curl", "Dumbbell", "Palm down", "Extend", "Support the forearm palm down, with the hand clear of the pad.", "Lift the knuckles with the wrist. Keep the forearm still.", "https://www.strengthlog.com/dumbbell-wrist-extension/"],
-  pronation: ["Resisted pronation", "Offset weight", "Thumb up", "Turn palm down", "Rest the elbow beside the trunk. Hold the offset weight below your hand.", "Turn the forearm palm down against the offset weight. Keep the wrist straight.", "https://teachmeanatomy.info/upper-limb/muscles/anterior-forearm/"],
+  pronation: ["Resisted pronation", "Offset weight", "Thumb up", "Turn palm down", "Rest the elbow beside your body. Hold the weight so it hangs off-centre below your hand.", "Turn the forearm palm down against the off-centre weight. Keep the wrist straight.", "https://teachmeanatomy.info/upper-limb/muscles/anterior-forearm/"],
   fingerExt: ["Finger-band extension", "Elastic loop", "Set the loop", "Open the hand", "Place a light elastic loop around your fingers and thumb.", "Spread and straighten the fingers and thumb against the loop.", "https://teachmeanatomy.info/upper-limb/muscles/posterior-forearm/"]
 };
 

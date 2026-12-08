@@ -24,15 +24,22 @@ dark.
 There is one exception. The scanner draws on a live camera image, so its bar,
 frame, and close control stay white in both themes.
 
-## Web content takes the app's colors
+## Web content takes the app's colors and language
 
 The 3D exercise viewer is an HTML page
 (`services/pantrino/exercise-viewer/studio.html`) inside a WebView.
-`viewerDocument()` in `src/ui/train/viewer-document.ts` writes the app's
+`viewerDocument()` in `services/pantrino/src/ui/train/viewer-document.ts` writes the app's
 palette into the page as CSS variables. The page has no colors of its own.
 `viewer-document.test.ts` fails when the page reads a
 variable that the app does not set. Give a new variable a value in
 `viewerPalette()` before you use it in the page.
+
+`viewerDocument()` also sets the page language. English muscle names and
+cues stay with their data in `target-catalog.js` and the motion files. German
+text and the interface words are in `services/pantrino/exercise-viewer/viewer-text.js`.
+`viewer-text.test.ts` fails when German misses a word, a muscle, or a phase.
+Write muscle names and cues for a person without training knowledge: use
+"Front of thigh", not "Vastus lateralis".
 
 The native screen owns the title and the back link. The page hides its own
 title in exercise mode and shows the title only when it has no demo for the
@@ -68,5 +75,3 @@ before you add another copy, and check each changed screen in both themes:
   notice use other values.
 - Type sizes. Section headings use 18, 19, and 20. A type scale in `theme.ts`
   would fix one size for each role.
-- The exercise viewer page is in English only. Its muscle names, cues, and
-  notes have no German text.
