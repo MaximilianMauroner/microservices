@@ -29,8 +29,8 @@ export const TOOLS_PRODUCTS: readonly ToolsProduct[] = [
   {
     id: "feedback", label: "Forms", to: "/feedback", icon: favicons.feedback, match: (path) => path.startsWith("/feedback"),
     pages: [
-      { label: "Responses", to: "/feedback", match: (path) => exact("/feedback")(path) || path.startsWith("/feedback/responses") },
-      { label: "Forms", to: "/feedback/forms", match: (path) => path.startsWith("/feedback/forms") }
+      { label: "Inbox", to: "/feedback", match: (path) => exact("/feedback")(path) || path.startsWith("/feedback/responses") },
+      { label: "All forms", to: "/feedback/forms", match: (path) => path.startsWith("/feedback/forms") }
     ]
   },
   {
