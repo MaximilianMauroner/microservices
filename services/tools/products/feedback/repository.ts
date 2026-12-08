@@ -33,6 +33,8 @@ export interface FeedbackRepository {
 export interface FeedbackOwnerRepository {
   listForms(): Promise<readonly FeedbackForm[]>;
   createForm(input: { language: FeedbackLanguage }): Promise<FeedbackForm>;
+  /** Copies the saved content into a new draft with its own public link and no responses. */
+  duplicateForm(id: string): Promise<FeedbackForm | undefined>;
   getForm(id: string): Promise<FeedbackForm | undefined>;
   updateForm(id: string, input: { language: FeedbackLanguage; title: string; introduction: string; questions: readonly FeedbackQuestion[] }): Promise<FeedbackForm | undefined>;
   setFormStatus(id: string, status: FeedbackFormStatus): Promise<FeedbackForm | undefined>;
@@ -70,6 +72,16 @@ export function feedbackRepository(sql: Sql, key: Buffer): FeedbackRepository {
           await sql`insert into tools.feedback_forms (id, owner_subject, public_token, language, title, introduction, questions, status, created_at, updated_at)
             values (${id}, ${owner}, ${publicToken()}, ${input.language}, '', '', ${sql.json([])}, 'draft', ${now}, ${now})`;
           return required(await this.getForm(id));
+        },
+        async duplicateForm(id) {
+          const now = new Date();
+          const [row] = await sql<{ id: string }[]>`insert into tools.feedback_forms (id, owner_subject, public_token, language, title, introduction, questions, status, created_at, updated_at)
+            select ${randomUUID()}, owner_subject, ${publicToken()}, language,
+              case when title = '' then '' else left(title, 111) || case when language = 'de' then ' (Kopie)' else ' (copy)' end end,
+              introduction, questions, 'draft', ${now}, ${now}
+            from tools.feedback_forms where id = ${id} and owner_subject = ${owner}
+            returning id`;
+          return row ? this.getForm(row.id) : undefined;
         },
         async getForm(id) {
           const [row] = await sql<FormRow[]>`${formSelect} where f.id = ${id} and f.owner_subject = ${owner} group by f.id`;

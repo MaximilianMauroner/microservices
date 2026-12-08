@@ -2,7 +2,7 @@
 
 import { Link, useBlocker, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Trash2 } from "lucide-react";
+import { Check, Copy, Trash2 } from "lucide-react";
 import { AppShell } from "../../platform/ui/components/app-shell.js";
 import { favicons } from "../../platform/ui/favicons.js";
 import { feedbackChoiceDetailsKey, localizeFeedbackForm, type FeedbackForm, type FeedbackFollowUpState, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState, type FeedbackSubmission } from "./domain.js";
@@ -17,6 +17,7 @@ import {
   createFeedbackForm,
   deleteFeedbackForm,
   deleteFeedbackSubmission,
+  duplicateFeedbackForm,
   rotateFeedbackToken,
   setFeedbackFormStatus,
   updateFeedbackForm,
@@ -117,6 +118,13 @@ export function FeedbackHome({ forms }: { forms: readonly FeedbackForm[] }) {
       await navigate({ to: "/feedback/forms/$formId", params: { formId: form.id } });
     } catch (caught) { setError(message(caught)); } finally { setBusy(false); }
   }
+  async function duplicate(formId: string) {
+    setBusy(true); setError(undefined);
+    try {
+      const copy = await duplicateFeedbackForm({ data: { formId } });
+      await navigate({ to: "/feedback/forms/$formId", params: { formId: copy.id } });
+    } catch (caught) { setError(message(caught)); } finally { setBusy(false); }
+  }
   function toggle(id: string, shiftKey: boolean) {
     setSelectedIds((current) => toggleVisibleRange(current, items.map((form) => form.id), anchor, id, shiftKey));
     if (!shiftKey) setAnchor(id);
@@ -137,7 +145,7 @@ export function FeedbackHome({ forms }: { forms: readonly FeedbackForm[] }) {
     <main id="main" className="tools-page">
       <PageHeader title="Forms" facts={`${items.filter((form) => form.status === "active").length} active forms`} actions={<DropdownMenu><DropdownMenuTrigger render={<Button size="sm" />}>New form</DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem disabled={busy} onClick={() => void create("en")}>English form</DropdownMenuItem><DropdownMenuItem disabled={busy} onClick={() => void create("de")}>German form</DropdownMenuItem></DropdownMenuContent></DropdownMenu>} />
       {error ? <p className="mb-3 text-sm text-destructive" role="alert">{error}</p> : null}
-      {selectedIds.size ? <div className="mb-2 flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong><Button size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setConfirmOpen(true)}><Trash2 />Delete selected…</Button><Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button></div> : null}
+      {selectedIds.size ? <div className="mb-2 flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong>{selectedIds.size === 1 ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void duplicate([...selectedIds][0]!)}><Copy />Duplicate</Button> : null}<Button size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setConfirmOpen(true)}><Trash2 />Delete selected…</Button><Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button></div> : null}
       <section className="overflow-x-auto rounded-xl border bg-card" aria-label="Forms"><table className="a3-select-table w-full text-sm"><thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="w-10 px-3 py-2"><input type="checkbox" className="size-4 accent-primary" aria-label="Select all forms" checked={items.length > 0 && items.every((form) => selectedIds.has(form.id))} readOnly onClick={() => setSelectedIds((current) => toggleVisibleAll(current, items.map((form) => form.id)))} /></th><th className="px-3 py-2">Form</th><th className="px-3 py-2">Status</th><th className="hidden px-3 py-2 text-right sm:table-cell">Responses</th><th className="hidden px-3 py-2 text-right sm:table-cell">Unread</th><th className="hidden px-3 py-2 lg:table-cell">Updated</th></tr></thead><tbody className="divide-y">{items.map((form) => <tr key={form.id}><td className="px-3 py-2"><input type="checkbox" className="size-4 accent-primary" aria-label={`Select ${form.title || "Untitled form"}`} checked={selectedIds.has(form.id)} readOnly onClick={(event) => toggle(form.id, event.shiftKey)} /></td><td className="min-w-40 px-3 py-2"><Link to="/feedback/forms/$formId" params={{ formId: form.id }} preload="intent" className="block font-medium hover:text-primary">{form.title || `Untitled ${form.language === "de" ? "German" : "English"} form`}</Link><span className="text-xs text-muted-foreground">{form.language === "de" ? "German" : "English"} · {form.questions.length} questions<span className="sm:hidden"> · {form.responseCount} responses</span></span></td><td className="px-3 py-2"><span className="rounded-full border px-2 py-1 text-xs capitalize">{form.status}</span></td><td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{form.responseCount}</td><td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{form.unreadCount}</td><td className="hidden px-3 py-2 text-xs text-muted-foreground lg:table-cell">{formatDateTime(form.updatedAt)}</td></tr>)}</tbody></table>{items.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No forms yet. Create an English or German form to begin.</p> : null}</section>
       <ConfirmAction open={confirmOpen} onOpenChange={setConfirmOpen} title={`Delete ${selectedIds.size} selected ${selectedIds.size === 1 ? "form" : "forms"}?`} description={`The forms and their ${items.filter((form) => selectedIds.has(form.id)).reduce((sum, form) => sum + form.responseCount, 0)} responses will be permanently deleted. This cannot be undone.`} action="Delete forms" onConfirm={() => void removeSelected()} />
     </main>
@@ -178,11 +186,12 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
       setSchemaNotice("Schema applied to the editor. Save the form to store it."); setError(undefined);
     } catch (caught) { setSchemaNotice(message(caught)); }
   }
+  async function duplicate() { await run(async () => { const copy = await duplicateFeedbackForm({ data: { formId: form.id } }); await navigate({ to: "/feedback/forms/$formId", params: { formId: copy.id } }); }); }
   async function remove() { await run(async () => { await deleteFeedbackForm({ data: { formId: form.id } }); allowLeave.current = true; try { await navigate({ to: "/feedback" }); } catch (error) { allowLeave.current = false; throw error; } }); }
   return <>
     <AppShell product="Forms" icon={favicons.feedback} accent="rose" />
     <main id="main" className="tools-page">
-      <PageHeader parent={{ label: "Forms", to: "/feedback/forms" }} title={<>{form.title || "Untitled form"} <span className="rounded-full border px-2 py-0.5 text-xs font-medium capitalize text-muted-foreground">{form.status}</span></>} facts={`${form.responseCount} responses · ${form.unreadCount} unread · ${language === "de" ? "German" : "English"}`} actions={<Button variant="ghost" size="sm" onClick={() => setPreviewOpen(true)}>Preview</Button>} />
+      <PageHeader parent={{ label: "Forms", to: "/feedback/forms" }} title={<>{form.title || "Untitled form"} <span className="rounded-full border px-2 py-0.5 text-xs font-medium capitalize text-muted-foreground">{form.status}</span></>} facts={`${form.responseCount} responses · ${form.unreadCount} unread · ${language === "de" ? "German" : "English"}`} actions={<><Button variant="ghost" size="sm" disabled={busy || unsaved} title={unsaved ? "Save your changes before you duplicate this form." : "Copy this form into a new draft with its own link and no responses."} onClick={() => void duplicate()}><Copy />Duplicate</Button><Button variant="ghost" size="sm" onClick={() => setPreviewOpen(true)}>Preview</Button></>} />
       <div className="mb-3 flex min-w-0 items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs"><span className="shrink-0 font-medium">Public link</span><code className="min-w-0 flex-1 truncate text-muted-foreground">{publicUrl}</code><Button size="sm" onClick={() => void copyFeedbackText(publicUrl, "Link copied")}>Copy</Button></div>
       <div className="mt-6 flex gap-2" role="tablist" aria-label="Feedback form sections"><button type="button" role="tab" aria-selected={activePanel === "responses"} aria-controls="feedback-responses" className={tab(activePanel === "responses")} onClick={() => setActivePanel("responses")}>Responses ({submissions.length})</button><button type="button" role="tab" aria-selected={activePanel === "edit"} aria-controls="feedback-form-editor" className={tab(activePanel === "edit")} onClick={() => setActivePanel("edit")}>Edit form{unsaved ? " · Unsaved" : ""}</button></div>
       <section className={`mt-5 ${activePanel === "responses" ? "lg:hidden" : "hidden"}`} aria-label="Form overview">

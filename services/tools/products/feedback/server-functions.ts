@@ -55,6 +55,15 @@ export const createFeedbackForm = createServerFn({ method: "POST" })
   .validator((input: { language: FeedbackLanguage }) => input)
   .handler(({ data, context }) => mine(context).createForm({ language: assertFeedbackLanguage(data.language) }));
 
+export const duplicateFeedbackForm = createServerFn({ method: "POST" })
+  .middleware([feedbackSession])
+  .validator((input: { formId: string }) => input)
+  .handler(async ({ data, context }) => {
+    const copy = await mine(context).duplicateForm(data.formId);
+    if (!copy) throw new Error("Feedback form not found.");
+    return copy;
+  });
+
 export const updateFeedbackForm = createServerFn({ method: "POST" })
   .middleware([feedbackSession])
   .validator((input: { formId: string; language: FeedbackLanguage; title: string; introduction: string; questions: readonly FeedbackQuestion[] }) => input)
