@@ -176,7 +176,7 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Pe
   useBlocker({ disabled: !unsaved, enableBeforeUnload: unsaved, shouldBlockFn: () => !allowLeave.current && !window.confirm("Discard unsaved form changes?") });
   const publicUrl = `${publicOrigin}/feedback/f/${form.publicToken}`;
   async function run(action: () => Promise<unknown>) { setBusy(true); setError(undefined); try { await action(); await router.invalidate(); } catch (caught) { setError(message(caught)); } finally { setBusy(false); } }
-  async function save(event: FormEvent) { event.preventDefault(); await run(async () => { const saved = await updateFeedbackForm({ data: { formId: form.id, language, title, introduction, questions, expectedUpdatedAt: base.updatedAt } }); if (saved) setBase(saved); }); }
+  async function save(event: FormEvent) { event.preventDefault(); await run(async () => { const saved = await updateFeedbackForm({ data: { formId: form.id, language, title, introduction, questions, expectedUpdatedAt: base.updatedAt } }); if (saved && sameContent(saved, { language, title, introduction, questions })) setBase(saved); }); }
   function setIdentityQuestion(enabled: boolean) {
     const identity = identityQuestion(language);
     setQuestions((current) => enabled ? current.some((question) => question.id === "identity") ? current.map((question) => question.id === "identity" ? identity : question) : [...current, identity] : current.filter((question) => question.id !== "identity"));
