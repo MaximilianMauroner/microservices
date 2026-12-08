@@ -9,7 +9,9 @@ main{max-width:920px;margin:auto;container-type:inline-size}h1{font-size:1.65rem
 main[data-exercise]:not([data-exercise=""]):not([data-ready]) > :is(h1,.layout){display:none}
 .layout{display:grid;gap:.7rem;align-items:start}@container(min-width:680px){.layout{grid-template-columns:1.45fr 1fr}}
 .stage{background:var(--tile);border-radius:18px;padding:.45rem;overflow:hidden}.stage canvas{width:100%;height:clamp(240px,68vw,470px);display:block}
-.bar{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}.bar button{flex:1}.controls{min-width:0}
+.bar{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}.bar button{flex:1}.controls,.editor{min-width:0}
+.editor{margin:0}main[data-exercise=""] .editor>summary{display:none}.editor>summary{padding:.6rem 0;font-weight:600}
+main[data-missing] .layout{display:none}
 button,select,input,textarea{font:inherit;accent-color:var(--accent)}button,select{color:inherit;background:transparent;border:1px solid var(--line);border-radius:9px;min-height:42px;padding:.4rem .65rem}
 button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 select{background:var(--page);width:100%;margin:.2rem 0 .5rem}.stage button{font-size:.88rem}.range{display:grid;grid-template-columns:3.5em 1fr 3em;align-items:center;gap:.45rem;min-height:38px}.range input{width:100%;min-width:0}.range output{text-align:right;font-variant-numeric:tabular-nums}
@@ -25,7 +27,7 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 <div class="role-legend" id="mapKey" hidden></div><p id="demandHint" class="hint" hidden>Colors follow the demonstrated rep. Your load, technique and joint edits can change actual demand.</p>
 <label id="targetField" hidden>Muscle target<select id="targetChoice"><option value="">Exercise overview</option></select></label><p id="currentDemand" hidden></p><p id="targetNote" class="hint" hidden></p><div id="roleKey" class="hint" hidden><p>Primary targets · <span id="primaryList"></span></p><p id="supportRole">Supporting muscles · <span id="supportList"></span></p></div><p class="hint">Drag to orbit. Pinch or scroll to zoom.</p>
 </section>
-<fieldset class="controls" id="controls" disabled>
+<details class="editor" id="editor" open><summary>Pose editor</summary><fieldset class="controls" id="controls" disabled>
 <label>Starting pose<select id="preset"><option value="base">Base model · T-pose</option></select></label>
 <h2>Pose a joint</h2><label>Joint<select id="joint"></select></label>
 <div id="axes"></div><p id="angleHelp" class="hint">Angles rotate the joint around its local axes. Child bones follow.</p>
@@ -33,7 +35,7 @@ fieldset{border:0;padding:0;margin:0}details{margin-top:1rem}summary{cursor:poin
 <h2>Review this pose</h2>
 <div class="bar"><button class="primary" id="share">Copy pose link</button></div>
 <details id="transfer"><summary>Copy or paste pose data</summary><textarea id="data" rows="3" aria-label="Pose data"></textarea><div class="bar"><button id="export">Show current data</button><button id="load">Apply pose data</button></div></details>
-</fieldset></div><p id="status" role="status" class="hint">Loading the model…</p></main>
+</fieldset></details></div><p id="status" role="status" class="hint">Loading the model…</p></main>
 <script type="text/plain" id="model">/*ATHLETE*/</script><script>/*RENDERER*/</script>
 <script>
 (async function(){
@@ -274,12 +276,17 @@ el("share").onclick=async()=>{
   catch{el("transfer").open=true;el("data").value=url.href;el("data").select();say("Copy the selected pose link.")}
 };
 el("controls").disabled=false;
+if(initial)el("editor").open=false;
 main.dataset.ready="";
 if(initial && Object.hasOwn(Fig3D.MOTIONS,initial)){
   el("preset").value=initial;
   el("preset").onchange();
 }else update();
 say("");
+if(initial && !Object.hasOwn(Fig3D.MOTIONS,initial)){
+  main.dataset.missing="";document.querySelector("h1").textContent="No 3D demo";document.title="Pantrino";
+  say("This exercise has no 3D demonstration yet. Go back to pick another exercise.");
+}
 if(location.hash.startsWith("#pose=")){try{say(apply(JSON.parse(decodeURIComponent(location.hash.slice(6))))?"Shared pose adjusted to the contact or joint limit.":"Shared pose loaded.")}catch{say("Could not read that pose. Showing the base model.")}}
 }catch(error){window.ReactNativeWebView?.postMessage("renderer-failed");say("The 3D viewer could not start. Open this page in a browser with WebGL enabled.");console.error(error)}
 })();
