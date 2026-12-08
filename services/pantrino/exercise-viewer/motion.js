@@ -91,12 +91,14 @@ export const MOTIONS = {
   deadlift: {
     name: "Deadlift", kitLabel: "Barbell", yaw: 2.07, el: 0.24, plates: 0.225,
     muscles: { glutes: 1, hamstrings: 0.7, lowerBack: 0.7, quads: 0.5, traps: 0.6, lats: 0.5, forearms: 0.5, abs: 0.4 },
-    phases: [["Set up", 0.7, 0, 0, 0.4, "Bar over mid-foot, bar close to your shins, flat back."], ["Pull", 1.5, 0, 1, 1, "Push the floor away. Keep the bar close to your legs."], ["Lockout", 0.5, 1, 1, 0.6, "Stand tall and squeeze your glutes. Don't lean back."], ["Lower", 1.6, 1, 0, 0.7, "Hips back first, keep the bar close to your thighs."]],
+    phases: [["Set up", 0.7, 0, 0, 0.4, "Bar over mid-foot, shins touching the bar, flat back. Hips higher than your knees, lower than your shoulders."], ["Pull", 1.5, 0, 1, 1, "Push the floor away. Keep the bar close to your legs."], ["Lockout", 0.5, 1, 1, 0.6, "Stand tall and squeeze your glutes. Don't lean back."], ["Lower", 1.6, 1, 0, 0.7, "Hips back first, bar close to your thighs. Bend your knees once the bar passes them."]],
     pose(u) {
       const barX = .087 + .044 * smooth(.5, 1, u), halfGrip = .31, gripLength = .341, reach = L.uarm + gripLength - .001, lateral = halfGrip - L.shW;
       const lockout = L.ank + L.shin + L.thigh + L.trunk - Math.sqrt(reach**2 - lateral**2 - barX**2) - .0006;
-      const by = mix(.225, lockout, u), s = 10 * DEG * (1 - smooth(0, 0.55, u)), K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0];
-      const sx = mix(barX + 0.012, 0, smooth(0, 1, u)), S = [sx, by + Math.sqrt(Math.max(0, reach**2 - (sx - barX)**2 - lateral**2)), 0];
+      // Set-up: shins forward to the bar, shoulders 6 cm in front of it. This body's arm reach keeps the
+      // hip angle near 35 degrees, so the hips sit about 10 cm above the knees with a 21 degree torso.
+      const by = mix(.225, lockout, u), s = 14 * DEG * (1 - smooth(0, 0.55, u)), K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0];
+      const sx = mix(barX + 0.06, 0, smooth(0, 1, u)), S = [sx, by + Math.sqrt(Math.max(0, reach**2 - (sx - barX)**2 - lateral**2)), 0];
       const P = hinge(K, S), up = norm(sub(S, P));
       return body({ P, up, gripLength, front: [up[1], -up[0], 0], feet: feet(0.12), legPole: (s) => [1, 0, s * 0.035], hands: [[barX, by, halfGrip], [barX, by, -halfGrip]], armPole: (s) => [-1, -0.2, s * 0.5], headTilt: 0.15, kit: { type: "bar", c: [barX, by, 0] } });
     },
