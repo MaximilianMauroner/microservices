@@ -60,7 +60,7 @@ export function freeweightMotions({body, feet, trunk, standingHip, R, L, DEG, ad
       ["Lower", 1.8, 1, 0, .6, "Lower the weights in the same arc."]
     ], u => raise(u,false), 1.05),
     dbSquat: motion("Dumbbell squat", {quads:1,glutes:.9,adductors:.55,abs:.35}, [
-      ["Brace", .45, 0, 0, .35, "Stand with a weight outside each thigh."],
+      ["Brace", .45, 0, 0, .35, "Stand with a weight outside each thigh. Brace your stomach."],
       ["Squat", 1.9, 0, 1, .8, "Bend your hips and knees together. Keep the weights outside your knees."],
       ["Stand", 1.2, 1, 0, 1, "Press through both feet to stand tall."]
     ], u => {
@@ -76,7 +76,7 @@ export function freeweightMotions({body, feet, trunk, standingHip, R, L, DEG, ad
       return lift(upright(), () => [.035 + L.farm*Math.sin(a),-.235-L.farm*Math.cos(a),.335], s=>[-1,-1,s*(.3-.49*u)]);
     }),
     dbRow: motion("Bent-over dumbbell row", {lats:1,traps:.85,biceps:.5,lowerBack:.45}, [
-      ["Hinge", .5, 0, 0, .45, "Bend forward from the hips and let the weights hang below your shoulders."],
+      ["Hinge", .5, 0, 0, .45, "Stay bent forward from the hips and let the weights hang below your shoulders."],
       ["Row", 1.1, 0, 1, 1, "Pull your elbows toward your hips."],
       ["Reach", 1.8, 1, 0, .65, "Let your arms straighten while staying bent forward."]
     ], u => lift(hinge(.84), () => [mix(.025,-.19,u),mix(-.55,-.185,u),mix(.32,.34,u)], s=>[-1,.45,s*.45]), 2.04),

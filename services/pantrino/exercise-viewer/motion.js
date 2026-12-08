@@ -70,7 +70,7 @@ export const MOTIONS = {
   squat: {
     name: "Squat", kitLabel: "Barbell", yaw: 0.95, el: 0.3, plates: 0.225,
     muscles: { quads: 1, glutes: 0.9, adductors: 0.6, lowerBack: 0.45, abs: 0.35, calves: 0.2 },
-    phases: [["Brace", 0.6, 0, 0, 0.35, "Big breath, brace your core. Bar over mid-foot."], ["Descend", 2, 0, 1, 0.75, "Hips back and down, knees track over your toes."], ["Bottom", 0.3, 1, 1, 1, "Hips just below knee height, back straight."], ["Drive up", 1.2, 1, 0, 1, "Push the floor away. Chest and hips rise together."]],
+    phases: [["Brace", 0.6, 0, 0, 0.35, "Big breath, brace your core. Bar over mid-foot."], ["Descend", 2, 0, 1, 0.75, "Hips back and down, knees track over your toes."], ["Bottom", 0.3, 1, 1, 1, "Thighs at least level with the floor, back straight."], ["Drive up", 1.2, 1, 0, 1, "Push the floor away. Chest and hips rise together."]],
     pose(u) {
       const stance = .16, kneeTravel = 30 * DEG;
       // Project both leg segments into the sagittal plane for this stance width.
@@ -166,7 +166,7 @@ export const MOTIONS = {
   split: {
     name: "Split squat", drivingLeg:"right", kitLabel: "Dumbbell", yaw: 1.25, el: 0.25,
     muscles: { quads: 1, glutes: 0.9, adductors: 0.5, hamstrings: 0.3, calves: 0.3, abs: 0.3 },
-    phases: [["Set", 0.5, 0, 0, 0.3, "Long stance, weight on the front foot."], ["Lower", 1.8, 0, 1, 0.8, "Torso upright, back knee straight down."], ["Bottom", 0.3, 1, 1, 1, "Back knee just above the floor."], ["Drive", 1, 1, 0, 1, "Press through the whole front foot to stand."]],
+    phases: [["Set", 0.5, 0, 0, 0.3, "Long stance, weight on the front foot."], ["Lower", 1.8, 0, 1, 0.8, "Torso upright, back knee straight down."], ["Bottom", 0.3, 1, 1, 1, "Back knee just above the floor."], ["Drive", 1, 1, 0, 1, "Press through the whole front foot to stand. Switch legs after the set."]],
     pose(u) {
       const t = trunk(4 * DEG), P = [mix(0, 0.04, u), mix(0.8, 0.5, u), 0], S = add(P, mul(t.up, L.trunk));
       const hands = [1, -1].map((s) => add(add(S, [0, 0, s * L.shW]), mul(norm([0.03, -1, s * 0.26]), R - 0.01))); // a little out from the thighs
@@ -180,16 +180,16 @@ Object.assign(MOTIONS,bodyweightMotions(api), freeweightMotions(api), machineMot
 
 const liftingTargets = {
   split: ["vastLat vastMed vastInt gluteMax", "adduct hipAbd deepAbs grip", "https://barbend.com/split-squat/", "The front leg supplies most of the drive. Its lateral glutes help keep the pelvis level."],
-  deadlift: ["gluteMax", "innerHam outerHam vastLat vastMed vastInt adduct erector lat deepAbs grip", "deadlift", "The quadriceps extend the knees, especially off the floor. The erectors resist spinal flexion. Only the long head of biceps femoris crosses the hip."],
+  deadlift: ["gluteMax innerHam outerHam erector", "vastLat vastMed vastInt adduct lat upperTrap midTrap rhomboid deepAbs grip", "deadlift", "The quadriceps extend the knees, especially off the floor. The erectors resist spinal flexion. Only the long head of biceps femoris crosses the hip."],
   rdl: ["gluteMax innerHam outerHam", "adduct erector grip deepAbs", "dumbbell-romanian-deadlift", "Semitendinosus, semimembranosus and the long head of biceps femoris extend the hip. The short head of biceps femoris acts only at the knee."],
   bench: ["midPec upperPec frontDelt", "tricepsLong tricepsOuter tricepsDeep", "bench-press", "Both regions of pectoralis major act on the upper arm. The triceps extend the elbows."],
   dbChestPress: ["midPec upperPec frontDelt", "tricepsLong tricepsOuter tricepsDeep", "dumbbell-chest-press"],
-  ohp: ["frontDelt", "sideDelt tricepsLong tricepsOuter tricepsDeep upperTrap lowerTrap serratus deepAbs", "overhead-press", "The triceps extend the elbows. Serratus anterior and the trapezius help rotate the shoulder blades upward."],
-  dbShoulderPress: ["frontDelt", "sideDelt tricepsLong tricepsOuter tricepsDeep upperTrap lowerTrap serratus deepAbs", "dumbbell-shoulder-press"],
+  ohp: ["frontDelt tricepsLong tricepsOuter tricepsDeep", "sideDelt upperTrap lowerTrap serratus deepAbs rectusAbs oblique gluteMax", "overhead-press", "The triceps extend the elbows. Serratus anterior and the trapezius help rotate the shoulder blades upward."],
+  dbShoulderPress: ["frontDelt tricepsLong tricepsOuter tricepsDeep", "sideDelt upperTrap lowerTrap serratus deepAbs", "dumbbell-shoulder-press"],
   row: ["lat midTrap rhomboid rearDelt", "teres biceps bicepsShort brachialis grip erector deepAbs", "barbell-row"],
   dbRow: ["lat midTrap rhomboid", "rearDelt teres biceps bicepsShort brachialis grip erector deepAbs", "https://barbend.com/bent-over-row/", "The elbows travel close to the body. Keep the torso steady as the upper arms draw back."],
   cableRow: ["lat midTrap rhomboid", "rearDelt teres biceps bicepsShort brachialis grip", "cable-wide-grip-seated-row"],
-  pulldown: ["lat", "teres biceps bicepsShort brachialis rearDelt grip", "lat-pulldown-with-pronated-grip"],
+  pulldown: ["lat", "teres midTrap lowerTrap rhomboid biceps bicepsShort brachialis rearDelt grip", "lat-pulldown-with-pronated-grip"],
   pullUp: ["lat", "teres midTrap lowerTrap rhomboid biceps bicepsShort brachialis rearDelt grip deepAbs", "pull-up", "The lats draw the upper arms toward the ribs. The elbow flexors bend the elbows while the trapezius and rhomboids help control the shoulder blades."],
   curl: ["biceps bicepsShort brachialis", "brachioradialis grip", "dumbbell-curl", "The palms stay up during this curl. Both biceps heads and brachialis flex the elbows."],
   cableCurl: ["biceps bicepsShort brachialis", "brachioradialis grip", "cable-curl-with-bar"],
