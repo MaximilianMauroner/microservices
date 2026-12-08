@@ -56,17 +56,17 @@ export function FeedbackQuestionEditor({
 
           <CardContent>
             <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
-              <div className="grid gap-1.5">
-                <Label htmlFor={`${question.id}-prompt`}>Question</Label>
-                <Textarea id={`${question.id}-prompt`} className="min-h-20 resize-y" maxLength={300} placeholder="Write the question" value={question.prompt} onChange={(event) => update(question.id, (current) => ({ ...current, prompt: event.target.value }))} />
-              </div>
-              <div className="grid content-start gap-1.5 max-sm:row-start-1">
+              <div className="grid content-start gap-1.5 sm:col-start-2 sm:row-start-1">
                 <Label htmlFor={`${question.id}-kind`}>Answer type</Label>
                 <NativeSelect className="w-full" id={`${question.id}-kind`} value={question.kind} onChange={(event) => update(question.id, (current) => changeFeedbackQuestionKind(current, event.target.value as QuestionKind))}>
                   <NativeSelectOption value="choice">Choice</NativeSelectOption>
                   <NativeSelectOption value="short_text">Short answer</NativeSelectOption>
                   <NativeSelectOption value="long_text">Long answer</NativeSelectOption>
                 </NativeSelect>
+              </div>
+              <div className="grid gap-1.5 sm:col-start-1 sm:row-start-1">
+                <Label htmlFor={`${question.id}-prompt`}>Question</Label>
+                <Textarea id={`${question.id}-prompt`} className="min-h-20 resize-y" maxLength={300} placeholder="Write the question" value={question.prompt} onChange={(event) => update(question.id, (current) => ({ ...current, prompt: event.target.value }))} />
               </div>
             </div>
 

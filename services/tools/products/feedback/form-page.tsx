@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../platform/ui/components/ui/dropdown-menu.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
 import { NativeSelect } from "../../platform/ui/components/ui/native-select.js";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../platform/ui/components/ui/tabs.js";
 import { Textarea } from "../../platform/ui/components/ui/textarea.js";
 import { favicons } from "../../platform/ui/favicons.js";
 import { cn } from "../../platform/ui/lib/utils.js";
@@ -22,7 +23,6 @@ import { feedbackSchemaJson, feedbackSchemaPrompt, parseFeedbackSchemaJson } fro
 import { deleteFeedbackForm, duplicateFeedbackForm, leaveFeedbackForm, rotateFeedbackToken, setFeedbackFormStatus, shareFeedbackForm, unshareFeedbackForm, updateFeedbackForm } from "./server-functions.js";
 import { ConfirmAction, ResponseRow, StatusBadge, identityQuestion, message, sameContent } from "./ui-parts.js";
 
-type Panel = "edit" | "responses";
 type Confirm = "delete" | "rotate" | "leave";
 
 export function FeedbackFormPage({ form, submissions, shareCandidates = [], publicOrigin }: { form: PersonalFeedbackForm; submissions: readonly FeedbackSubmission[]; shareCandidates?: readonly string[]; publicOrigin: string }) {
@@ -34,7 +34,6 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
   const [questions, setQuestions] = useState<readonly FeedbackQuestion[]>(form.questions);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [panel, setPanel] = useState<Panel>("edit");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<Confirm>();
   const allowLeave = useRef(false);
@@ -79,7 +78,9 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
     leave: { title: `Leave ${form.title || "this form"}?`, description: "You will no longer see this form or its responses. The creator can share it with you again.", action: "Leave form", run: () => void remove() },
     delete: { title: `Delete ${form.title || "this form"}?`, description: `This permanently deletes the form and all ${form.responseCount} responses${form.sharedWith.length ? ", also for the people it is shared with" : ""}. This cannot be undone.`, action: "Delete form", run: () => void remove() },
   } satisfies Record<Confirm, { title: string; description: string; action: string; run: () => void }>;
-  const pending = confirmAction ? confirm[confirmAction] : undefined;
+  const [lastConfirm, setLastConfirm] = useState<Confirm>("delete");
+  useEffect(() => { if (confirmAction) setLastConfirm(confirmAction); }, [confirmAction]);
+  const pending = confirm[confirmAction ?? lastConfirm];
   const unread = submissions.filter((submission) => submission.reviewState === "unread").length;
 
   return <>
@@ -97,7 +98,6 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More form actions" />}><MoreHorizontal /></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-56">
-              <DropdownMenuItem className="min-h-10" onClick={() => void copyFeedbackText(publicUrl, "Link copied")}><Link2 />Copy public link</DropdownMenuItem>
               <DropdownMenuItem className="min-h-10" disabled={busy || unsaved} onClick={() => void duplicate()}><Copy />{unsaved ? "Duplicate (save first)" : "Duplicate"}</DropdownMenuItem>
               <DropdownMenuItem className="min-h-10" render={<a href={`/api/feedback/forms/${form.id}/export`} />}><Download />Export responses as CSV</DropdownMenuItem>
               <DropdownMenuItem className="min-h-10" disabled={busy} onClick={() => setConfirmAction("rotate")}><RefreshCw />Make new public link…</DropdownMenuItem>
@@ -120,16 +120,15 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
 
       {error ? <p className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{error}</p> : null}
 
-      <div className="mt-5 flex gap-1 border-b" role="tablist" aria-label="Form sections">
-        <PanelTab id="edit" active={panel} onSelect={setPanel}>Edit{unsaved ? <span className="size-1.5 rounded-full bg-warning" aria-label="Unsaved changes" /> : null}</PanelTab>
-        <PanelTab id="responses" active={panel} onSelect={setPanel}>Responses <span className="tabular-nums text-muted-foreground">{submissions.length}</span>{unread ? <span className="rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground">{unread} new</span> : null}</PanelTab>
-      </div>
-
-      {panel === "responses"
-        ? <section id="panel-responses" role="tabpanel" aria-label="Responses" className="mt-4 grid gap-2">
+      <Tabs defaultValue="edit" className="mt-5">
+        <TabsList variant="line" aria-label="Form sections" className="h-auto w-full justify-start gap-1 border-b p-0">
+          <TabsTrigger value="edit" className="-mb-px h-11 flex-none rounded-none border-0 border-b-2 border-transparent px-3 after:hidden data-active:border-primary!">Edit{unsaved ? <><span className="size-1.5 rounded-full bg-warning" aria-hidden="true" /><span className="sr-only">, unsaved changes</span></> : null}</TabsTrigger>
+          <TabsTrigger value="responses" className="-mb-px h-11 flex-none rounded-none border-0 border-b-2 border-transparent px-3 after:hidden data-active:border-primary!">Responses <span className="tabular-nums text-muted-foreground">{submissions.length}</span>{unread ? <span className="rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground">{unread} new</span> : null}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="responses" keepMounted className="mt-4 grid gap-2 data-hidden:hidden">
             {submissions.length ? submissions.map((submission) => <ResponseRow key={submission.id} submission={submission} />) : <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{form.status === "active" ? "No responses yet. Send the public link to the people who should answer." : "No responses yet. Publish the form, then send its link."}</p>}
-          </section>
-        : <div id="panel-edit" role="tabpanel" aria-label="Edit" className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        </TabsContent>
+        <TabsContent value="edit" keepMounted className="mt-4 grid grid-cols-1 gap-4 data-hidden:hidden lg:grid-cols-[minmax(0,1fr)_22rem]">
             <form id="feedback-form-editor" className="grid min-w-0 grid-cols-1 gap-4 self-start" onSubmit={save}>
               <section className="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="form-details-title">
                 <h2 id="form-details-title" className="font-semibold">Details</h2>
@@ -150,13 +149,14 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
               </div>
             </form>
             <aside className="grid content-start gap-4">
-              <LivePreview title={title} introduction={introduction} questions={questions} onOpen={() => setPreviewOpen(true)} />
+              <LivePreview title={title} introduction={introduction} questions={questions} />
               <Sharing form={form} candidates={shareCandidates} busy={busy} run={run} />
               <SchemaAssistant content={content} onApply={applySchema} />
             </aside>
-          </div>}
+        </TabsContent>
+      </Tabs>
 
-      {pending ? <ConfirmAction open onOpenChange={(open) => { if (!open) setConfirmAction(undefined); }} title={pending.title} description={pending.description} action={pending.action} onConfirm={pending.run} /> : null}
+      <ConfirmAction open={confirmAction !== undefined} onOpenChange={(open) => { if (!open) setConfirmAction(undefined); }} title={pending.title} description={pending.description} action={pending.action} onConfirm={pending.run} />
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="max-h-[90vh] w-[min(760px,calc(100vw_-_2rem))] overflow-y-auto"><DialogHeader><DialogTitle>Preview</DialogTitle><DialogDescription>Shows your current edits, saved or not. Answers in the preview are never sent.</DialogDescription></DialogHeader><PublicFeedbackPage form={localizeFeedbackForm({ ...form, ...content })} submitted={false} preview /></DialogContent></Dialog>
     </main>
   </>;
@@ -169,16 +169,11 @@ function useEditBaseline(loaded: PersonalFeedbackForm) {
   return [baseline, setBaseline] as const;
 }
 
-function PanelTab({ id, active, onSelect, children }: { id: Panel; active: Panel; onSelect: (panel: Panel) => void; children: React.ReactNode }) {
-  const selected = id === active;
-  return <button type="button" role="tab" id={`tab-${id}`} aria-selected={selected} aria-controls={`panel-${id}`} onClick={() => onSelect(id)}
-    className={cn("-mb-px flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors", selected ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{children}</button>;
-}
-
-function LivePreview({ title, introduction, questions, onOpen }: { title: string; introduction: string; questions: readonly FeedbackQuestion[]; onOpen: () => void }) {
-  const shown = questions.filter((question) => question.id !== "identity").slice(0, 2);
+function LivePreview({ title, introduction, questions }: { title: string; introduction: string; questions: readonly FeedbackQuestion[] }) {
+  const visible = questions.filter((question) => question.id !== "identity");
+  const shown = visible.slice(0, 2);
   return <section className="hidden rounded-xl border bg-card p-4 lg:block" aria-labelledby="live-preview-title">
-    <div className="flex items-center justify-between gap-2"><h2 id="live-preview-title" className="text-sm font-semibold">What people see</h2><Button variant="ghost" size="sm" onClick={onOpen}>Full preview</Button></div>
+    <h2 id="live-preview-title" className="text-sm font-semibold">What people see</h2>
     <div className="mt-3 rounded-xl border bg-background p-4" aria-hidden="true">
       <p className="text-sm font-semibold">{title || "Untitled form"}</p>
       <p className="mt-1.5 line-clamp-3 text-xs text-muted-foreground">{introduction || "Add an introduction to explain this form."}</p>
@@ -186,7 +181,7 @@ function LivePreview({ title, introduction, questions, onOpen }: { title: string
         <p className="text-xs font-medium">{question.prompt || "Untitled question"}</p>
         {question.kind === "choice" ? <div className="mt-2 grid gap-1">{question.options?.slice(0, 3).map((option, index) => <div key={index} className="flex items-center gap-2 rounded-md border px-2 py-1 text-xs text-muted-foreground"><span className="size-2.5 rounded-full border" />{option || "Option"}</div>)}</div> : <div className={cn("mt-2 rounded-md border", question.kind === "long_text" ? "h-12" : "h-7")} />}
       </div>)}
-      {questions.length > shown.length + (questions.some((question) => question.id === "identity") ? 1 : 0) ? <p className="mt-3 text-xs text-muted-foreground">and {questions.length - shown.length} more</p> : null}
+      {visible.length > shown.length ? <p className="mt-3 text-xs text-muted-foreground">and {visible.length - shown.length} more</p> : null}
     </div>
   </section>;
 }

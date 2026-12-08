@@ -103,6 +103,14 @@ describe("feedback action confirmations", () => {
     expect(container.textContent).toContain("3 selected");
   });
 
+  it("opens the delete confirmation with the Delete key right after a checkbox click", async () => {
+    await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[response]} />));
+    const checkbox = container.querySelector<HTMLInputElement>('[aria-label="Select response from Alice"]')!;
+    await click(checkbox);
+    await key(checkbox, "Delete");
+    expect(dialog().textContent).toContain("Delete 1 selected response?");
+  });
+
   it("ignores the Delete shortcut in editable fields", async () => {
     await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[response]} />));
     await click(container.querySelector<HTMLInputElement>('[aria-label="Select response from Alice"]')!);

@@ -67,21 +67,27 @@ export function PublicFeedbackPage({ form, submitted, error, shareUrl, shareExpi
 
 function QuestionField({ question, de }: { question: LocalizedFeedbackForm["questions"][number]; de: boolean }) {
   const titleId = `question-${question.id}`;
-  const [choice, setChoice] = useState<string>();
-  return <section className="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby={titleId}>
+  // Plain CSS reveals the explanation box, so it also works before hydration and without JavaScript.
+  function clear(event: React.MouseEvent<HTMLButtonElement>) {
+    const section = event.currentTarget.closest("section");
+    section?.querySelectorAll<HTMLInputElement>('input[type="radio"]').forEach((radio) => { radio.checked = false; });
+    const details = section?.querySelector("textarea");
+    if (details) details.value = "";
+  }
+  return <section className="group rounded-xl border bg-card p-4 sm:p-5" aria-labelledby={titleId}>
     <h2 id={titleId} className="text-base font-semibold">{question.prompt}</h2>
     {question.kind === "choice" ? <>
       <div className="mt-3 grid gap-2" role="radiogroup" aria-labelledby={titleId}>
         {question.options?.map((option) => <label key={option} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors hover:bg-muted has-checked:border-primary has-checked:bg-primary/10">
-          <input className="size-5 shrink-0 cursor-pointer accent-primary" type="radio" name={question.id} value={option} checked={choice === option} onChange={() => setChoice(option)} /><span>{option}</span>
+          <input className="size-5 shrink-0 cursor-pointer accent-primary" type="radio" name={question.id} value={option} /><span>{option}</span>
         </label>)}
       </div>
-      {choice !== undefined ? <>
-        <Button type="button" variant="ghost" className="-ml-2 mt-1 h-11 text-muted-foreground" onClick={() => setChoice(undefined)}>{de ? "Auswahl aufheben" : "Clear choice"}</Button>
-        <label className="mt-2 grid gap-2 text-sm text-muted-foreground">{de ? "Möchtest du deine Auswahl erklären? (optional)" : "Would you like to explain your choice? (optional)"}
+      <div className="hidden group-has-checked:block">
+        <label className="mt-4 grid gap-2 text-sm text-muted-foreground">{de ? "Möchtest du deine Auswahl erklären? (optional)" : "Would you like to explain your choice? (optional)"}
           <Textarea className="min-h-24 text-foreground" name={feedbackChoiceDetailsKey(question.id)} maxLength={4000} placeholder={de ? "Mehr Kontext zu deiner Antwort" : "More context for your answer"} />
         </label>
-      </> : null}
+        <Button type="button" variant="ghost" className="-ml-2 mt-1 h-11 text-muted-foreground" onClick={clear}>{de ? "Antwort zurücksetzen" : "Clear answer"}</Button>
+      </div>
     </> : question.kind === "long_text"
       ? <Textarea className="mt-3 min-h-32" name={question.id} maxLength={4000} aria-labelledby={titleId} />
       : <Input className="mt-3 max-sm:h-11" name={question.id} maxLength={300} aria-labelledby={titleId} />}

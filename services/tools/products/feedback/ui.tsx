@@ -158,7 +158,7 @@ function Answers({ submission, large = false }: { submission: FeedbackSubmission
     return <div key={question.id} className={large ? "rounded-xl border bg-card p-4 sm:p-5" : "py-3"}>
       <dt className="text-sm text-muted-foreground">{question.prompt}</dt>
       <dd className={cn("mt-1 whitespace-pre-wrap", large ? "text-base" : "text-sm")}>{answer || <span className="text-muted-foreground">No answer</span>}</dd>
-      {details ? <dd className="mt-2 whitespace-pre-wrap border-l-2 pl-3 text-sm text-muted-foreground">{details}</dd> : null}
+      {details ? <dd className="mt-2 whitespace-pre-wrap border-l-2 pl-3 text-sm text-muted-foreground"><span className="block text-xs font-medium">Explanation</span>{details}</dd> : null}
     </div>;
   })}</dl>;
 }
@@ -217,6 +217,7 @@ export function FeedbackHome({ forms }: { forms: readonly PersonalFeedbackForm[]
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{untitled(form)}</span>
               <span className="mt-0.5 block truncate text-xs text-muted-foreground">{form.language === "de" ? "German" : "English"} · {form.questions.length} {form.questions.length === 1 ? "question" : "questions"}{form.access === "shared" ? " · Shared with you" : form.sharedWith.length ? ` · Shared with ${form.sharedWith.length}` : ""}<span className="hidden lg:inline"> · Updated {formatDateTime(form.updatedAt)}</span></span>
+              <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">{form.responseCount} {form.responseCount === 1 ? "response" : "responses"}{form.unreadCount ? <span className="font-medium text-primary"> · {form.unreadCount} new</span> : null}</span>
             </span>
             <span className="hidden shrink-0 text-right text-sm tabular-nums sm:block">{form.responseCount} {form.responseCount === 1 ? "response" : "responses"}{form.unreadCount ? <span className="block text-xs font-medium text-primary">{form.unreadCount} new</span> : null}</span>
             <StatusBadge status={form.status} />
