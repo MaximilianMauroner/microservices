@@ -130,6 +130,18 @@ export type ListGroup = Readonly<{ key: string; label: string; color: string; co
 export type TabChrome = Readonly<{ pill: ReactNode; notice: Notice | null; clearNotice: () => void }>;
 export const TabChromeContext = createContext<TabChrome | null>(null);
 
+/** The back link above a page title. */
+export function BackLink({ label, onPress }: { label: string; onPress: () => void }) {
+  const colors = useColors();
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
+      style={({ pressed }) => [styles.back, pressed && { opacity: 0.6 }]}>
+      <ChevronLeft size={24} color={colors.foreground} />
+      <T weight="medium" style={{ fontSize: 16 }}>{label}</T>
+    </Press>
+  );
+}
+
 /** `aside` sits beside the title on a page with a back link, where tab pages show Search and Profile. */
 export function Screen({ title, facts, actions, aside, back, fab, toolbar, floating, groups, children, top, fullWidth = false }: {
   title: ReactNode; facts?: ReactNode; actions?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; fab?: ReactNode; toolbar?: ReactNode; floating?: ReactNode;
@@ -149,13 +161,7 @@ export function Screen({ title, facts, actions, aside, back, fab, toolbar, float
   };
   const header = (
     <View style={styles.page}>
-      {back ? (
-        <Press accessibilityRole="button" accessibilityLabel={back.label} onPress={back.onPress} hitSlop={8}
-          style={({ pressed }) => [styles.back, pressed && { opacity: 0.6 }]}>
-          <ChevronLeft size={24} color={colors.foreground} />
-          <T weight="medium" style={{ fontSize: 16 }}>{back.label}</T>
-        </Press>
-      ) : null}
+      {back ? <BackLink {...back} /> : null}
       <View style={styles.header}>
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           {typeof title === "string" ? <T weight="semibold" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit

@@ -56,7 +56,11 @@ export function useScheme(): Scheme {
 }
 
 export function useColors(): Colors {
-  return useScheme() === "light" ? light : dark;
+  return colorsFor(useScheme());
+}
+
+export function colorsFor(scheme: Scheme): Colors {
+  return scheme === "light" ? light : dark;
 }
 
 /** A food color mixed into the card surface, like `color-mix(in srgb, color percent%, card)` on the web. */

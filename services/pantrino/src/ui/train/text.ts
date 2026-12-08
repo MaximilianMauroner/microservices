@@ -30,7 +30,7 @@ export const trainText = {
     setsLogged: "Sets logged", pending: "Waiting to save to Bodyshop.", invalid: "Enter a whole number above zero for reps or time. Load can include decimals. Reps in reserve must be a whole number from 0 to 10.",
     progress: "Workout progress", local: "Workouts stay on this phone.",
     dayLog: "Daily log", calories: "Food energy logged", protein: "Protein logged", sleep: "Sleep", missing: "No entry",
-    showSets: "Show sets", hideSets: "Hide sets",
+    showSets: "Show sets", hideSets: "Hide sets", demoFailed: "The 3D demo could not load.",
   },
   de: {
     title: "Training", programs: "Programme", exercises: "Übungen", history: "Verlauf", search: "Name oder Gerät suchen",
@@ -49,6 +49,6 @@ export const trainText = {
     setsLogged: "Erfasste Sätze", pending: "Wartet auf Übertragung an Bodyshop.", invalid: "Wiederholungen oder Zeit brauchen eine positive ganze Zahl. Gewichte dürfen Dezimalstellen haben. Für die Reserve sind ganze Zahlen von 0 bis 10 möglich.",
     progress: "Trainingsfortschritt", local: "Trainings bleiben auf diesem Gerät.",
     dayLog: "Tagesprotokoll", calories: "Erfasste Kalorien", protein: "Erfasstes Eiweiß", sleep: "Schlaf", missing: "Kein Eintrag",
-    showSets: "Sätze anzeigen", hideSets: "Sätze ausblenden",
+    showSets: "Sätze anzeigen", hideSets: "Sätze ausblenden", demoFailed: "Die 3D-Demo konnte nicht geladen werden.",
   },
 };
