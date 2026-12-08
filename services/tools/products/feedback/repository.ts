@@ -50,6 +50,8 @@ export interface FeedbackPersonRepository {
   shareForm(id: string, email: string): Promise<PersonalFeedbackForm | undefined>;
   /** The creator can remove anyone. Everyone else can only remove themselves. */
   unshareForm(id: string, email: string): Promise<boolean>;
+  /** Emails of the other accounts that can open Forms, which are the only ones a form can be shared with. */
+  shareCandidates(): Promise<readonly string[]>;
   listSubmissions(formId: string): Promise<readonly FeedbackSubmission[]>;
   listRecentSubmissions(limit: number): Promise<readonly FeedbackSubmission[]>;
   getSubmission(id: string): Promise<FeedbackSubmission | undefined>;
@@ -127,14 +129,19 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
         },
         async shareForm(id, rawEmail) {
           const invitee = rawEmail.trim().toLowerCase();
-          if (!/^[^\s@]+@[^\s@]+$/.test(invitee) || invitee.length > 320) throw new FeedbackValidationError("invalid_email", "Enter a valid email address.");
           if (invitee === email) throw new FeedbackValidationError("invalid_email", "You already have access to this form.");
           const [form] = await sql<{ id: string }[]>`select id from tools.feedback_forms where id = ${id} and owner_subject = ${who.subject}`;
           if (!form) return undefined;
-          const [grant] = await sql`select 1 from tools.people p join tools.product_grants g on g.person_id = p.id and g.product_id = 'feedback' where p.email = ${invitee}`;
-          if (!grant && invitee !== adminEmail?.toLowerCase()) throw new FeedbackValidationError("share_not_allowed", "This person cannot open Forms yet. Ask the admin to give them Forms access first.");
+          if (!(await this.shareCandidates()).includes(invitee)) throw new FeedbackValidationError("share_not_allowed", "This person cannot open Forms yet. Ask the admin to give them Forms access first.");
           await sql`insert into tools.feedback_form_members (form_id, email, added_at) values (${id}, ${invitee}, ${new Date()}) on conflict do nothing`;
           return this.getForm(id);
+        },
+        async shareCandidates() {
+          const rows = await sql<{ email: string }[]>`select p.email from tools.people p join tools.product_grants g on g.person_id = p.id and g.product_id = 'feedback'`;
+          const emails = new Set(rows.map((row) => row.email));
+          if (adminEmail) emails.add(adminEmail.toLowerCase());
+          emails.delete(email);
+          return [...emails].sort();
         },
         async unshareForm(id, rawEmail) {
           const target = rawEmail.trim().toLowerCase();

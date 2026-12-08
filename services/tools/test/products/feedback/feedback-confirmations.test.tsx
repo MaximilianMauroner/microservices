@@ -4,10 +4,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackSubmission, PersonalFeedbackForm } from "../../../products/feedback/domain.js";
 
-const api = vi.hoisted(() => ({ save: vi.fn(), leave: vi.fn(), deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
+const api = vi.hoisted(() => ({ share: vi.fn(), save: vi.fn(), leave: vi.fn(), deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: api.invalidate }), useNavigate: () => api.navigate, useBlocker: api.blocker }));
 vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () => null }));
-vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: api.leave, shareFeedbackForm: vi.fn(), unshareFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: vi.fn(), updateFeedbackForm: api.save, updateFeedbackSubmission: api.updateResponse }));
+vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: api.leave, shareFeedbackForm: api.share, unshareFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: vi.fn(), updateFeedbackForm: api.save, updateFeedbackSubmission: api.updateResponse }));
 import { FeedbackFormPage, FeedbackHome, FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
 
 const form: PersonalFeedbackForm = { access: "owner", sharedWith: [], id: "form-1", publicToken: "token", language: "en", title: "Workshop", introduction: "Intro", questions: [], status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T08:00:00.000Z", responseCount: 2, unreadCount: 2 };
@@ -123,6 +123,26 @@ describe("feedback action confirmations", () => {
     await act(async () => container.querySelector<HTMLFormElement>("#feedback-form-editor")!.requestSubmit());
     await act(async () => container.querySelector<HTMLFormElement>("#feedback-form-editor")!.requestSubmit());
     expect(api.save.mock.lastCall![0].data.expectedUpdatedAt).toBe("2026-09-27T11:00:00.000Z");
+  });
+
+  it("shares with an account picked from the searchable list", async () => {
+    await act(async () => root.render(<FeedbackFormPage form={{ ...form, sharedWith: ["sam@example.com"] }} shareCandidates={["alex@example.com", "robin@example.com", "sam@example.com"]} submissions={[]} publicOrigin="https://example.test" />));
+    const search = container.querySelector<HTMLInputElement>('[aria-label="Account to share with"]')!;
+    expect(button("Share", container).disabled).toBe(true);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => { search.focus(); search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    await act(async () => { setter.call(search, "rob"); search.dispatchEvent(new Event("input", { bubbles: true })); });
+    const options = Array.from(document.querySelectorAll('[role="option"]')).map((option) => option.textContent);
+    expect(options).toEqual(["robin@example.com"]);
+    await click(document.querySelector<HTMLElement>('[role="option"]')!);
+    await click(button("Share", container));
+    expect(api.share).toHaveBeenCalledWith({ data: { formId: form.id, email: "robin@example.com" } });
+  });
+
+  it("explains when no account can receive the form", async () => {
+    await act(async () => root.render(<FeedbackFormPage form={form} shareCandidates={[]} submissions={[]} publicOrigin="https://example.test" />));
+    expect(container.textContent).toContain("No other accounts can open Forms");
+    expect(container.querySelector('[aria-label="Account to share with"]')).toBeNull();
   });
 
   it("offers a person a shared form to leave instead of delete", async () => {
