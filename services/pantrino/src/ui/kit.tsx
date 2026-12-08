@@ -84,7 +84,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     actionsFor: (name: string) => `Aktionen für ${name}`,
     undo: "Rückgängig",
     refused: (message: string) => `Nicht gespeichert: ${message}`,
-    unsaved: "Nicht gespeichert. Das Telefon konnte diese Änderung nicht speichern. Versuch es noch einmal."
+    unsaved: "Nicht gespeichert. Das Gerät konnte diese Änderung nicht speichern. Versuch es noch einmal."
   }
 };
 
@@ -130,7 +130,6 @@ export type ListGroup = Readonly<{ key: string; label: string; color: string; co
 export type TabChrome = Readonly<{ pill: ReactNode; notice: Notice | null; clearNotice: () => void }>;
 export const TabChromeContext = createContext<TabChrome | null>(null);
 
-/** The back link above a page title. */
 export function BackLink({ label, onPress }: { label: string; onPress: () => void }) {
   const colors = useColors();
   return (

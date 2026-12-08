@@ -12,6 +12,9 @@ or merge the local kitchen. Return to the local kitchen from the sign-in screen.
 
 ## Decisions
 
+- Kitchen, Bodyshop, and Train share one design. Read
+  [Pantrino design](../../docs/tools-platform/pantrino-design.md) before you
+  add a color, a control, or a page state.
 - Local mode never uploads or merges into an account kitchen.
 - Health data is read only after permission. Food export and each import
   (weight, steps, sleep) have separate switches.

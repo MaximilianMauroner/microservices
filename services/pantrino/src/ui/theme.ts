@@ -12,7 +12,6 @@ const dark = {
   border: "#252525",
   control: "#121212",
   controlBorder: "#4a4a4a",
-  /** Text and icons on a solid page color, such as a primary button or a selected option. */
   onPage: "#ffffff",
   destructive: "#ff7474",
   positive: "#6ee7b7",

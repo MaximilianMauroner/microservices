@@ -59,7 +59,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     notFound: (code: string) => `Kein Produkt mit Nährwerten hat den Barcode ${code}.`,
     offline: "Für den Barcode braucht es eine Verbindung.",
     failed: "Tools konnte das Produkt nicht suchen.",
-    needsAccount: "Die Produktsuche per Barcode braucht ein Konto. Pantrino liest die Tabelle auf diesem Telefon.",
+    needsAccount: "Die Produktsuche per Barcode braucht ein Konto. Pantrino liest die Tabelle auf diesem Gerät.",
     readTable: "Nährwerttabelle lesen",
     scanAgain: "Nochmal scannen",
     takePhoto: "Foto machen",
@@ -281,7 +281,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#000000" },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, backgroundColor: "rgba(0,0,0,0.45)", paddingBottom: 8 },
   title: { color: "#ffffff", fontSize: 18 },
-  /** The camera bar is dark in both themes, so its close control stays white. */
   close: { alignItems: "center", justifyContent: "center", borderRadius: 24 },
   middle: { flex: 1, alignItems: "center", justifyContent: "center" },
   frame: { width: "78%", maxWidth: 360, aspectRatio: 1.8, borderRadius: 20, borderWidth: 3, borderColor: "#ffffff" },

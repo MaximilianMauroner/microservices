@@ -8,6 +8,7 @@ Decisions:
 - [runtime-boundaries.md](./runtime-boundaries.md): service and product ownership.
 - [people-and-access.md](./people-and-access.md): who can see what.
 - [ui.md](./ui.md): when to use a shadcn primitive.
+- [pantrino-design.md](./pantrino-design.md): one design across Kitchen, Bodyshop, and Train in the app.
 - [direct-transfers.md](./direct-transfers.md): upload release and recovery rules.
 - [kitchen-and-bodyshop.md](./kitchen-and-bodyshop.md): Kitchen and Bodyshop product decisions.
 - [kitchen-catalog.md](./kitchen-catalog.md): product catalog sources and licenses.

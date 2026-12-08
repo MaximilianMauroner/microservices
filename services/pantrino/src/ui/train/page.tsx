@@ -47,7 +47,6 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
   const [query, search] = useState("");
   const [journal, setJournal] = useState<Journal | null>(null);
   const [busy, setBusy] = useState(false);
-  /** A failed read or save shows as an alert; anything else is a confirmation. */
   const [message, say] = useState<{ text: string; failed: boolean } | null>(null);
   const [attempt, retry] = useState(0);
   const working = useRef(false);

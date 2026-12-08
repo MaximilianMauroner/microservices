@@ -2,9 +2,7 @@
 <title>Pantrino · Model studio</title>
 <style>
 /*FONTS*/
-/* The app passes its own colors in the root style attribute (viewer-document.ts); these defaults match them for the standalone studio. */
-:root{color-scheme:light;--page:#fafafa;--text:#171717;--muted:#686868;--line:#c4c4c4;--control:#fff;--tile:#e3eceb;--accent:#146965;--on:#fff;--ink:#146965}
-:root[data-theme=dark]{color-scheme:dark;--page:#000;--text:#fff;--muted:#ababab;--line:#4a4a4a;--control:#121212;--tile:#0a1614;--accent:#146965;--on:#fff;--ink:#69d7cd}
+:root{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--page);padding:clamp(8px,3vw,28px);color:var(--text);font:16px/1.42 "Instrument Sans",system-ui,sans-serif}
 main{max-width:920px;margin:auto;container-type:inline-size}h1{font-size:1.65rem;margin:.15em 0 .45em}h2{font-size:1.08rem;margin:.65rem 0}
 main[data-exercise]:not([data-exercise=""]):not([data-ready]) > :is(h1,.layout){display:none}
