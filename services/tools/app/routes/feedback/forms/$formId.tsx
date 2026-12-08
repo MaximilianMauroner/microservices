@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { FeedbackFormPage } from "../../../../products/feedback/ui.js";
+import { FeedbackFormPage } from "../../../../products/feedback/form-page.js";
 import { getFeedbackFormPage } from "../../../../products/feedback/server-functions.js";
 import { requireProductSession } from "../../../../platform/auth/session.js";
 

@@ -28,6 +28,16 @@ describe("feedback recovery and actions", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("try again");
     expect(input.value).toBe("My answer");
   });
+  it("lets a respondent clear a choice and asks for details only after a choice", async () => {
+    const choiceForm = { ...form, questions: [{ id: "mood", kind: "choice" as const, prompt: "Mood", options: ["Good", "Bad"] }] };
+    await act(async () => root.render(<PublicFeedbackPage form={localizeFeedbackForm(choiceForm)} submitted={false} />));
+    expect(container.querySelector("textarea")).toBeNull();
+    await act(async () => container.querySelector<HTMLInputElement>('input[value="Good"]')!.click());
+    expect(container.querySelector("textarea")).not.toBeNull();
+    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Clear choice")!.click());
+    expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[type="radio"]')).some((radio) => radio.checked)).toBe(false);
+    expect(container.querySelector("textarea")).toBeNull();
+  });
   it("offers follow-up actions only for requested follow-ups and reopens them in both views", async () => {
     await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[submission]} />));
     const reopen = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Reopen follow-up")!;
