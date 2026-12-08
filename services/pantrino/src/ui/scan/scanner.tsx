@@ -174,7 +174,9 @@ export function Scanner({ onResult, onClose }: { onResult: (result: ScanResult) 
           ) : null}
           <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
             <T weight="semibold" style={styles.title}>{reading ? text.labelTitle : text.scanTitle}</T>
-            <Button tone="ghost" icon={X} accessibilityLabel={text.cancel} onPress={onClose} />
+            <Press accessibilityRole="button" accessibilityLabel={text.cancel} onPress={onClose} style={styles.close}>
+              <X size={24} color="#ffffff" />
+            </Press>
           </View>
           <View style={styles.middle} pointerEvents="none">
             {permission?.granted ? <View style={[styles.frame, reading && styles.tableFrame]} /> : null}
@@ -279,6 +281,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#000000" },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, backgroundColor: "rgba(0,0,0,0.45)", paddingBottom: 8 },
   title: { color: "#ffffff", fontSize: 18 },
+  /** The camera bar is dark in both themes, so its close control stays white. */
+  close: { alignItems: "center", justifyContent: "center", borderRadius: 24 },
   middle: { flex: 1, alignItems: "center", justifyContent: "center" },
   frame: { width: "78%", maxWidth: 360, aspectRatio: 1.8, borderRadius: 20, borderWidth: 3, borderColor: "#ffffff" },
   tableFrame: { width: "86%", maxWidth: 440, aspectRatio: 0.8 },

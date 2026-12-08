@@ -12,6 +12,8 @@ const dark = {
   border: "#252525",
   control: "#121212",
   controlBorder: "#4a4a4a",
+  /** Text and icons on a solid page color, such as a primary button or a selected option. */
+  onPage: "#ffffff",
   destructive: "#ff7474",
   positive: "#6ee7b7",
   ripple: "rgba(255,255,255,0.14)",
@@ -33,6 +35,7 @@ const light: typeof dark = {
   border: "#dedede",
   control: "#ffffff",
   controlBorder: "#c4c4c4",
+  onPage: "#ffffff",
   destructive: "#c73333",
   positive: "#047857",
   ripple: "rgba(0,0,0,0.10)",

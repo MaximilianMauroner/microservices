@@ -246,10 +246,11 @@ const FAB_ROOM = 96;
 /** The one main action of a tab page: an extended floating action button at the end, above the tab bar. */
 export function FloatingButton({ label, icon: Icon, onPress }: { label: string; icon: LucideIcon; onPress: () => void }) {
   const { hue } = usePageColor();
+  const colors = useColors();
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} feel="firm" ripple={ON_COLOR_RIPPLE} style={({ pressed }) => [styles.fab, { backgroundColor: hue, opacity: pressed ? 0.85 : 1 }]}>
-      <Icon size={22} color="#ffffff" />
-      <T weight="semibold" style={{ color: "#ffffff", fontSize: 16 }}>{label}</T>
+      <Icon size={22} color={colors.onPage} />
+      <T weight="semibold" style={{ color: colors.onPage, fontSize: 16 }}>{label}</T>
     </Press>
   );
 }
@@ -452,7 +453,7 @@ function disabledLook(tone: ButtonTone, colors: Colors): ViewStyle & { color: st
 
 function buttonLook(tone: ButtonTone, colors: Colors, hue: string): ViewStyle & { color: string } {
   switch (tone) {
-    case "primary": return { backgroundColor: hue, borderColor: hue, color: "#ffffff" };
+    case "primary": return { backgroundColor: hue, borderColor: hue, color: colors.onPage };
     case "outline": return { backgroundColor: colors.control, borderColor: colors.controlBorder, color: colors.foreground };
     case "ghost": return { backgroundColor: "transparent", borderColor: "transparent", color: colors.foreground };
     case "destructive": return { backgroundColor: "transparent", borderColor: colors.controlBorder, color: colors.destructive };
@@ -462,7 +463,7 @@ function buttonLook(tone: ButtonTone, colors: Colors, hue: string): ViewStyle & 
 export function Pill({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "accent" | "warn" }) {
   const colors = useColors();
   const { hue } = usePageColor();
-  const look = tone === "accent" ? { bg: hue, fg: "#ffffff" } : tone === "warn" ? { bg: tint(colors.destructive, 12, colors.background), fg: colors.destructive } : { bg: colors.muted, fg: colors.mutedForeground };
+  const look = tone === "accent" ? { bg: hue, fg: colors.onPage } : tone === "warn" ? { bg: tint(colors.destructive, 12, colors.background), fg: colors.destructive } : { bg: colors.muted, fg: colors.mutedForeground };
   return (
     <View style={{ height: 24, borderRadius: 12, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: look.bg }}>
       <T weight="medium" style={{ fontSize: 12, color: look.fg }}>{children}</T>

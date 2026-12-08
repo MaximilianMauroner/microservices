@@ -1,11 +1,11 @@
 import { HEALTH_METRICS_TEXT as COPY } from "./health-metrics-text";
 import { useIsFocused } from "expo-router";
-import { Activity, ChevronDown, ChevronLeft, ChevronRight, HeartPulse } from "lucide-react-native";
+import { Activity, ChevronDown, HeartPulse } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Linking, Platform, StyleSheet, View } from "react-native";
 import { deviceMetricDays, DEVICE_METRIC_GROUPS as GROUPS, readDeviceMetricHistory, type DeviceMetric, type DeviceMetricPoint } from "../../health/device-metrics";
 import { deviceMetricGranted, deviceMetricsAvailability, openDeviceMetricsSettings, readDeviceMetric, requestDeviceMetrics } from "../../health/device-metrics-reader";
-import { Button, dayParts, Press, Sheet, T } from "../kit";
+import { Button, dayParts, Press, Sheet, StepNav, T } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { DayPlot } from "./day-plot";
 import { tint, useColors } from "../theme";
@@ -175,11 +175,7 @@ function MetricPlot({ metric, points }: { metric: DeviceMetric; points: DeviceMe
           <T weight="semibold" style={{ fontSize: 26 }}>{format(current.value)}</T>
           <T muted>{dayParts(current.day, language).dayMonth}{!level && selected === points.length - 1 ? ` · ${text.partial}` : ""}</T>
         </View>
-        {([[-1, ChevronLeft, text.previous], [1, ChevronRight, text.next]] as const).map(([step, Icon, label]) =>
-          <Press key={step} accessibilityRole="button" accessibilityLabel={label} disabled={!points[selected + step]}
-            onPress={() => move(step)} style={[styles.arrow, { borderColor: colors.border, opacity: points[selected + step] ? 1 : 0.4 }]}>
-            <Icon size={18} color={colors.foreground} />
-          </Press>)}
+        <StepNav labels={[text.previous, text.next]} canGoBack={!!points[selected - 1]} canGoForward={!!points[selected + 1]} onStep={move} />
       </View>
       <DayPlot points={points} selected={selected} onSelect={setIndex} label={text.metric[metric]}
         level={level} partial={!level} color={color} format={format} />
@@ -195,7 +191,6 @@ const styles = StyleSheet.create({
   icon: { width: 40, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   small: { fontSize: 12 },
   selector: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12 },
-  arrow: { width: 48, height: 48, borderWidth: 1, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   option: { minHeight: 44, borderRadius: 9, paddingHorizontal: 10, alignItems: "center", justifyContent: "center" },
   history: { gap: 8 },

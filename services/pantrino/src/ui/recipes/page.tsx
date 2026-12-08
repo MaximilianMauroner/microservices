@@ -121,8 +121,8 @@ export function Recipes({ data, top, initialRecipeId }: { data: OpenKitchen; top
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               <Press accessibilityRole="button" accessibilityState={{ selected: fromHome }} onPress={() => setFromHome((value) => !value)}
                 style={[styles.filter, { borderColor: fromHome ? hue : colors.controlBorder, backgroundColor: fromHome ? hue : colors.control }]}>
-                <Refrigerator size={16} color={fromHome ? "#ffffff" : colors.mutedForeground} />
-                <T weight="medium" textBreakStrategy="simple" style={{ fontSize: 14, flexShrink: 1, color: fromHome ? "#ffffff" : colors.foreground }}>{text.fromHome}</T>
+                <Refrigerator size={16} color={fromHome ? colors.onPage : colors.mutedForeground} />
+                <T weight="medium" textBreakStrategy="simple" style={{ fontSize: 14, flexShrink: 1, color: fromHome ? colors.onPage : colors.foreground }}>{text.fromHome}</T>
               </Press>
               {picking ? null : (
                 <Press accessibilityRole="button" onPress={() => setPicking(true)} style={[styles.filter, { borderColor: colors.controlBorder, backgroundColor: colors.control }]}>

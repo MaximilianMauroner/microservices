@@ -14,7 +14,7 @@ export function KitchenLists({ selected }: { selected: "recipes" | "home" | "ing
   return <View accessibilityRole="tablist" accessibilityLabel={text.kitchen} style={{ flexDirection: "row", flexWrap: "wrap", padding: 4, borderRadius: 16, backgroundColor: colors.muted, gap: 8 }}>
     {(["recipes", "home", "ingredients"] as const).map((list) => <Press key={list} accessibilityRole="tab" accessibilityState={{ selected: selected === list }}
       onPress={() => router.navigate({ pathname: "/kitchen", params: { list } })} style={{ flexGrow: 1, minHeight: 48, padding: 8, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: selected === list ? page.hue : "transparent" }}>
-      <T weight="medium" style={{ color: selected === list ? "#ffffff" : colors.foreground }}>{text[list]}</T>
+      <T weight="medium" style={{ color: selected === list ? colors.onPage : colors.foreground }}>{text[list]}</T>
     </Press>)}
   </View>;
 }

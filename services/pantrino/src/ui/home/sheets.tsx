@@ -155,9 +155,9 @@ export function AddStockSheet({
               }}
             >
               <GroupDot groups={kitchen.kitchen.groups} group={one.section} />
-              <T style={{ color: chosen ? "#ffffff" : colors.foreground, flexShrink: 1 }}>{one.name}</T>
+              <T style={{ color: chosen ? colors.onPage : colors.foreground, flexShrink: 1 }}>{one.name}</T>
               {home.get(one.id) ? (
-                <T style={{ fontSize: 12, color: chosen ? "#ffffff" : colors.mutedForeground }}>
+                <T style={{ fontSize: 12, color: chosen ? colors.onPage : colors.mutedForeground }}>
                   {formatAmount(home.get(one.id)!, one.unit, language)}
                 </T>
               ) : null}
@@ -207,7 +207,7 @@ export function AddStockSheet({
                     backgroundColor: selection.unit === unit ? colors.page.kitchen : colors.muted,
                   }}
                 >
-                  <T style={{ color: selection.unit === unit ? "#ffffff" : colors.foreground }}>
+                  <T style={{ color: selection.unit === unit ? colors.onPage : colors.foreground }}>
                     {unitName(unit, language)}
                   </T>
                 </Press>

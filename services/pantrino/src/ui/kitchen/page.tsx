@@ -137,7 +137,7 @@ function Choice<Option extends string>({ label, options, names, value, onValue, 
           return (
             <Press key={one} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => onValue(one)} feel={silent ? null : undefined}
               style={[styles.segment, selected && { backgroundColor: hue }]}>
-              <T weight={selected ? "semibold" : "medium"} style={{ color: selected ? "#ffffff" : colors.foreground }}>{names[one]}</T>
+              <T weight={selected ? "semibold" : "medium"} style={{ color: selected ? colors.onPage : colors.foreground }}>{names[one]}</T>
             </Press>
           );
         })}
