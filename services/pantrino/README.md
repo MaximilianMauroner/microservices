@@ -39,9 +39,15 @@ or merge the local kitchen. Return to the local kitchen from the sign-in screen.
   valid; only the flesh changes. Hands and feet keep the athlete's shape.
   A fuller body would sink into pads, bars and the floor, so the script poses
   every motion in a headless Chromium (`contactLimits()` in `render.js`) and
-  flattens the body where it touches them. Set `CHROMIUM` to use another
-  browser binary. Clothes, hair and shoes follow the body surface and keep
-  their clearance. A rebuild gives the same file byte for byte. To change a
+  finds where each motion must flatten the body. The body type gives up at
+  most 12 mm everywhere. Motions that need more share a few flattening morph
+  targets, which `render.js` adds only in those motions, so standing motions
+  keep the full belly, chest and back. Set `CHROMIUM` to use another browser
+  binary. Clothes, hair and shoes follow the body surface and keep their
+  clearance. Female body types use the MakeHuman female skin, thinner brows
+  and the ponytail01 hair, tied up into a bun that the script also keeps
+  clear of equipment (`hairLimits()`). Male body types keep the athlete's
+  hair and brows. A rebuild gives the same file byte for byte. To change a
   body type, edit `BODY_TYPES` in the script and `DEMO_BODIES` in
   `src/ui/train/viewer-document.ts`; a test fails when the two disagree.
 - The demo page owns the body picker and switches the body at once. The app

@@ -34,10 +34,9 @@ describe("viewerDocument", () => {
   it("offers only body types the model has", () => {
     const glb = gunzipSync(readFileSync(new URL("../../../exercise-viewer/athlete.glb.gz", import.meta.url)));
     const gltf = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString("utf8")) as { meshes: { extras?: { targetNames?: string[] } }[] };
-    for (const mesh of gltf.meshes) {
-      const bodies = (mesh.extras?.targetNames ?? []).filter(name => /^(female|male)-/.test(name));
-      expect([...bodies, "male-average"].sort()).toEqual([...DEMO_BODIES].sort());
-    }
+    // Hair and brows carry only their own sex's body types; "female-heavier~1" is a flattening target.
+    const bodies = new Set(gltf.meshes.flatMap(mesh => (mesh.extras?.targetNames ?? []).filter(name => /^(female|male)-[a-z]+$/.test(name))));
+    expect([...bodies, "male-average"].sort()).toEqual([...DEMO_BODIES].sort());
   });
 
   it("drops an exercise id that could break out of the attribute", () => {

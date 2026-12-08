@@ -54,6 +54,8 @@ export async function createFigures(gzBody, { teal = false, grid: showGrid = tru
   const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(await gunzip(gzBody), "");
   const model = gltf.scene;
   model.updateMatrixWorld(true);
+  // No mesh uses the female skin; setBody() swaps it in (optimize-athlete.mjs adds it).
+  const femaleSkin = (await gltf.parser.getDependencies("material")).find((m) => m.name === "MakeHuman Skin female")?.map ?? null;
   // The skin gets the muscle shader; hair, eyes and brows keep their own materials. Bind space is
   // taken before the model is turned, so muscle regions stay in T-pose metres.
   const mats = [], footDemand={value:new THREE.Vector2(-1,-1)};
@@ -374,8 +376,29 @@ if(archDemand!=-1.){
   floor.rotation.x = -Math.PI / 2; floor.position.y = 0.002; floor.receiveShadow = true; scene.add(floor);
 
   const main = rig(model); scene.add(model);
-  // Body types are morph targets named sex-build (female-average); optimize-athlete.mjs makes them.
-  const bodies = Object.keys(skin.morphTargetDictionary ?? {}).filter((name) => /^(female|male)-/.test(name));
+  // Body types are morph targets named sex-build (female-average). A target named body~n flattens
+  // that body type where some motions put it against a pad, a bar or the floor; the skin's
+  // extras list which motions (optimize-athlete.mjs makes both).
+  const bodies = Object.keys(skin.morphTargetDictionary ?? {}).filter((name) => /^(female|male)-[a-z]+$/.test(name));
+  const contacts = skin.userData.contacts ?? {}, maleSkin = skin.material.map;
+  let body = "male-average", shownShape = null;
+  function shapeFor(key) {
+    const flattened = contacts[body]?.[key], shape = `${body} ${flattened}`;
+    if (shape === shownShape) return;
+    shownShape = shape;
+    scene.traverse((o) => {
+      if (!o.morphTargetDictionary) return;
+      for (const [name, i] of Object.entries(o.morphTargetDictionary)) if (/^(female|male)-/.test(name)) o.morphTargetInfluences[i] = name === body || name === flattened ? 1 : 0;
+    });
+  }
+  // Hair and eyebrows marked wornBy "female" or "male" show only on that sex's body types.
+  function setBody(name) {
+    body = bodies.includes(name) ? name : "male-average";
+    const sex = femaleSkin && body.startsWith("female-") ? "female" : "male";
+    scene.traverse((o) => { if (o.userData.wornBy) o.visible = o.userData.wornBy === sex; });
+    for (const mat of mats) mat.map = sex === "female" ? femaleSkin : maleSkin;
+    shapeFor(null);
+  }
   const bind = new Map();
   if (editable) model.traverse((bone) => {
     if (bone.isBone) bind.set(bone.name, { bone, rotation: bone.quaternion.clone(), position: bone.position.clone() });
@@ -384,6 +407,7 @@ if(archDemand!=-1.){
 
   const ghostMat = new THREE.MeshBasicMaterial({ color: 0x8d96a0, transparent: true, opacity: 0.16, depthWrite: false });
   const ghosts = [0, 1].map(() => { const g = cloneSkinned(model); g.traverse((o) => { if (o.isSkinnedMesh) { o.material = ghostMat; o.castShadow = false; } }); scene.add(g); return rig(g); });
+  setBody("male-average");
 
   // Equipment as in a gym: black rubber bumper plates with a steel hub, a steel bar, black pads on a
   // light frame. Plates are layered discs (from the Sol example).
@@ -661,6 +685,7 @@ if(archDemand!=-1.){
 
   function draw(tile) {
     const m = MOTIONS[tile.key], k = kitOf(tile.key), info = timeline(m, tile.time), b = m.pose(info.u);
+    shapeFor(tile.key);
     for (const x in kits) { const on = x === tile.key; kits[x].gear.visible = on; kits[x].path.visible = on && tile.show.path; }
     if(editable) setEditorPose(tile,k,b);
     else if(!tile.bindPose) pose(main,b);else{footPose(main,{},poseTools);trunkPose(main,{},poseTools);}
@@ -817,6 +842,7 @@ if(archDemand!=-1.){
   };
   const matName = new Map(Object.entries(M).map(([n, m]) => [m, n]));
   function collisions(key, samples = 24) {
+    shapeFor(key);
     const m = MOTIONS[key], k = kitOf(key), hits = {}, note = (id, u, depth) => { const h = (hits[id] ??= { id, count: 0, depth: 0, at: u }); h.count++; if (depth > h.depth) { h.depth = depth; h.at = u; } };
     const solids = []; k.gear.traverse((o) => { if (o.isMesh && o.visible !== false && matName.has(o.material) && !/xray/.test(matName.get(o.material)) && o.geometry.parameters) solids.push(o); });
     const pos = new THREE.Vector3(), loc = new THREE.Vector3(), inv = new THREE.Matrix4(), si = skin.geometry.attributes.skinIndex, sw = skin.geometry.attributes.skinWeight;
@@ -922,19 +948,17 @@ if(archDemand!=-1.){
     return Object.values(hits).sort((a, b) => b.depth - a.depth).map((h) => ({ ...h, depth: +h.depth.toFixed(3), at: +h.at.toFixed(2) }));
   }
 
-  // Build step for body types (optimize-athlete.mjs). The skeleton is the same for every body, so
-  // a fuller body would sink into pads, the floor and bars. For each skin vertex and body type this
-  // finds the largest share (0 to 1, in 32 steps) of the body type's offset that, in every motion,
-  // keeps the vertex out of equipment and the floor where collisions() would see a new hit.
-  // The result for all motions is the smallest share over any split of them, so a build can run
-  // the motions in parallel.
-  function contactLimits(keys = Object.keys(MOTIONS), samples = 96) {
-    const g = skin.geometry, base = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = base.count, steps = 32;
-    const names = bodies.filter((name) => skin.morphTargetDictionary[name] !== undefined);
-    const offsets = names.map((name) => { const a = g.morphAttributes.position[skin.morphTargetDictionary[name]], out = new Float32Array(3 * n); for (let i = 0; i < n; i++) out.set([a.getX(i), a.getY(i), a.getZ(i)], 3 * i); return out; });
-    const limits = names.map(() => new Float32Array(n).fill(1));
-    const hand = Array.from({ length: n }, (_, i) => { let best = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, best)) best = j; return /hand|index|middle|ring|pinky|thumb/.test(skin.skeleton.bones[si.getComponent(i, best)].name); });
-    const bones = skin.skeleton.bones, K = new Float32Array(16 * bones.length), m4 = new THREE.Matrix4(), M = new Float32Array(12);
+  // Build steps (optimize-athlete.mjs). The skeleton is the same for every body, so a fuller body
+  // would sink into pads, the floor and bars, and so would hair that stands off the head. For each
+  // vertex of a skinned mesh at `base` (bind pose) and each of `offsets`, this finds the largest
+  // share (0 to 1, in 32 steps) of the offset that, in every motion, keeps the vertex out of
+  // equipment and the floor where collisions() would see a new hit. The result for all motions is
+  // the smallest share over any split of them, so a build can run the motions in parallel.
+  function contactShares(mesh, base, offsets, keys, samples) {
+    const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = base.length / 3, steps = 32;
+    const limits = offsets.map(() => new Float32Array(n).fill(1));
+    const hand = Array.from({ length: n }, (_, i) => { let best = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, best)) best = j; return /hand|index|middle|ring|pinky|thumb/.test(mesh.skeleton.bones[si.getComponent(i, best)].name); });
+    const bones = mesh.skeleton.bones, K = new Float32Array(16 * bones.length), m4 = new THREE.Matrix4(), M = new Float32Array(12);
     const p0 = new THREE.Vector3(), d = new THREE.Vector3(), loc = new THREE.Vector3(), dir = new THREE.Vector3();
     // Largest t on the 32-step grid with f(t) <= allowed for every step up to t; f is concave in t.
     const largest = (f, allowed) => { for (let s = 1; s <= steps; s++) if (f(s / steps) > allowed) return (s - 1) / steps; return 1; };
@@ -945,7 +969,7 @@ if(archDemand!=-1.){
         const b = m.pose(s / samples);
         pose(main, b); placeKit(k, b);
         k.gear.updateMatrixWorld(true); model.updateMatrixWorld(true);
-        bones.forEach((bone, j) => m4.copy(skin.matrixWorld).multiply(skin.bindMatrixInverse).multiply(bone.matrixWorld).multiply(skin.skeleton.boneInverses[j]).multiply(skin.bindMatrix).toArray(K, 16 * j));
+        bones.forEach((bone, j) => m4.copy(mesh.matrixWorld).multiply(mesh.bindMatrixInverse).multiply(bone.matrixWorld).multiply(mesh.skeleton.boneInverses[j]).multiply(mesh.bindMatrix).toArray(K, 16 * j));
         const shapes = solids.map((o) => {
           const p = o.geometry.parameters, inv = o.matrixWorld.clone().invert(), box = !(p.radiusTop != null) && (o.geometry.boundingBox ?? (o.geometry.computeBoundingBox(), o.geometry.boundingBox)).max;
           const cyl = (r) => (x, y, z) => Math.min(r - Math.hypot(x, z), p.height / 2 - Math.abs(y));
@@ -957,11 +981,11 @@ if(archDemand!=-1.){
         for (let i = 0; i < n; i++) {
           M.fill(0);
           for (let c = 0; c < 4; c++) { const w = sw.getComponent(i, c); if (!w) continue; const o = 16 * si.getComponent(i, c); for (let r = 0; r < 3; r++) for (let q = 0; q < 4; q++) M[4 * r + q] += w * K[o + 4 * q + r]; }
-          const x = base.getX(i), y = base.getY(i), z = base.getZ(i);
+          const x = base[3 * i], y = base[3 * i + 1], z = base[3 * i + 2];
           p0.set(M[0] * x + M[1] * y + M[2] * z + M[3], M[4] * x + M[5] * y + M[6] * z + M[7], M[8] * x + M[9] * y + M[10] * z + M[11]);
-          names.forEach((_, t) => {
+          offsets.forEach((o, t) => {
             if (!limits[t][i]) return;
-            const o = offsets[t], ox = o[3 * i], oy = o[3 * i + 1], oz = o[3 * i + 2];
+            const ox = o[3 * i], oy = o[3 * i + 1], oz = o[3 * i + 2];
             d.set(M[0] * ox + M[1] * oy + M[2] * oz, M[4] * ox + M[5] * oy + M[6] * oz, M[8] * ox + M[9] * oy + M[10] * oz);
             let limit = limits[t][i];
             // collisions() reports the floor below -1 cm; keep 3 mm of that margin.
@@ -980,7 +1004,21 @@ if(archDemand!=-1.){
         }
       }
     }
+    return limits;
+  }
+  const flat = (attribute) => Float32Array.from({ length: 3 * attribute.count }, (_, j) => attribute.getComponent(Math.floor(j / 3), j % 3));
+  // Body types: the share of each body type's offset per skin vertex.
+  function contactLimits(keys = Object.keys(MOTIONS), samples = 96) {
+    const g = skin.geometry;
+    const names = bodies.filter((name) => skin.morphTargetDictionary[name] !== undefined);
+    const offsets = names.map((name) => flat(g.morphAttributes.position[skin.morphTargetDictionary[name]]));
+    const limits = contactShares(skin, flat(g.attributes.position), offsets, keys, samples);
     return Object.fromEntries(names.map((name, t) => [name, limits[t]]));
+  }
+  // Hair: the share of each vertex's way out from `anchors` (its point on the scalp) to where it is.
+  function hairLimits(name, anchors, keys = Object.keys(MOTIONS), samples = 96) {
+    const mesh = model.getObjectByName(name), position = flat(mesh.geometry.attributes.position);
+    return contactShares(mesh, anchors, [position.map((v, i) => v - anchors[i])], keys, samples)[0];
   }
 
   return {
@@ -1017,16 +1055,12 @@ if(archDemand!=-1.){
     tile: (id) => byId[id],
     bodies,
     // Shows one body type from the model's morph targets; an unknown name shows the base body.
-    setBody(name) {
-      scene.traverse((o) => {
-        if (!o.morphTargetDictionary) return;
-        for (const body of bodies) { const i = o.morphTargetDictionary[body]; if (i !== undefined) o.morphTargetInfluences[i] = body === name ? 1 : 0; }
-      });
-    },
+    setBody,
     drawAll() { tiles.forEach(draw); },
     stop() { stopped = true; },
     collisions,
     contactLimits,
+    hairLimits,
   };
 }
 export { MOTIONS, MUSCLE_NAMES, TARGET_MASKS, targetSide, cameraViews, timeline, demandAt, demandLevel, DEMAND_COLORS };
