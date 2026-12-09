@@ -16,6 +16,7 @@ import { createLocalEngine } from "./sync/local";
 import { createKitchenSession } from "./kitchen-session";
 import { HapticsContext, parseVibration, setVibration, type Vibration } from "./ui/haptics";
 import { type KitchenLanguage, LanguageContext, pickLanguage } from "./ui/language";
+import { type DemoBody, demoBody } from "./ui/train/viewer-document";
 
 const kitchenSession = createKitchenSession({
   accountEngine: createSyncEngine({ vault, api: kitchenApi, project, diaryChanged: () => { void bodyStore.refresh(); void healthSync.sync(); }, newId: () => Crypto.randomUUID(), isSignedOut: (error) => error instanceof SignedOut, isOffline: (error) => error instanceof Offline }),
@@ -50,14 +51,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<KitchenLanguage>(() => pickLanguage(null));
   const [vibration, setVibrationState] = useState<Vibration>("on");
   const [bodyshopShown, setBodyshopShown] = useState(true);
+  const [demoBodyChoice, setDemoBodyChoice] = useState<DemoBody>("male-average");
 
   useEffect(() => { void kitchenSession.start().catch(() => undefined); }, []);
 
   useEffect(() => {
     let current = true;
-    void Promise.all([kitchenSession.setting("language"), kitchenSession.setting("haptics"), kitchenSession.setting(BODYSHOP_SHOWN)]).then(([savedLanguage, savedVibration, savedBodyshop]) => {
+    void Promise.all([kitchenSession.setting("language"), kitchenSession.setting("haptics"), kitchenSession.setting(BODYSHOP_SHOWN), kitchenSession.setting(DEMO_BODY)]).then(([savedLanguage, savedVibration, savedBodyshop, savedBody]) => {
       if (!current) return;
       setLanguage(pickLanguage(savedLanguage));
+      setDemoBodyChoice(demoBody(savedBody));
       setBodyshopShown(savedBodyshop !== "hidden");
       setVibration(parseVibration(savedVibration));
       setVibrationState(parseVibration(savedVibration));
@@ -120,9 +123,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }), [bodyshopShown]);
 
+  const demoBodyValue = useMemo(() => ({
+    body: demoBodyChoice,
+    setBody(next: DemoBody) {
+      setDemoBodyChoice(next);
+      void kitchenSession.saveSetting(DEMO_BODY, next);
+    }
+  }), [demoBodyChoice]);
+
   return (
     <AppContext.Provider value={value}>
-      <LanguageContext.Provider value={languageValue}><HapticsContext.Provider value={hapticsValue}><BodyshopContext.Provider value={bodyshopValue}>{children}</BodyshopContext.Provider></HapticsContext.Provider></LanguageContext.Provider>
+      <LanguageContext.Provider value={languageValue}><HapticsContext.Provider value={hapticsValue}><BodyshopContext.Provider value={bodyshopValue}><DemoBodyContext.Provider value={demoBodyValue}>{children}</DemoBodyContext.Provider></BodyshopContext.Provider></HapticsContext.Provider></LanguageContext.Provider>
     </AppContext.Provider>
   );
 }
@@ -136,6 +147,14 @@ export function useApp(): AppContextValue {
 /** Separate from the Body store, which caches its snapshot under `bodyshop`. */
 const BODYSHOP_SHOWN = "bodyshop-shown";
 const BodyshopContext = createContext<{ shown: boolean; setShown: (shown: boolean) => void }>({ shown: true, setShown: () => undefined });
+
+const DEMO_BODY = "demo-body";
+const DemoBodyContext = createContext<{ body: DemoBody; setBody: (body: DemoBody) => void }>({ body: "male-average", setBody: () => undefined });
+
+/** The body type the exercise demos show. The demo page picks it; the app keeps it for the next demo. */
+export function useDemoBody(): Readonly<{ body: DemoBody; setBody: (body: DemoBody) => void }> {
+  return useContext(DemoBodyContext);
+}
 
 /** Bodyshop is `none` without an account that has it, and `hidden` when the person turned it off in Profile. */
 export type BodyshopAccess = "none" | "hidden" | "shown";

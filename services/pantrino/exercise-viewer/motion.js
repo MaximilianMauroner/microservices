@@ -70,7 +70,7 @@ export const MOTIONS = {
   squat: {
     name: "Squat", kitLabel: "Barbell", yaw: 0.95, el: 0.3, plates: 0.225,
     muscles: { quads: 1, glutes: 0.9, adductors: 0.6, lowerBack: 0.45, abs: 0.35, calves: 0.2 },
-    phases: [["Brace", 0.6, 0, 0, 0.35, "Big breath, brace your core. Bar over mid-foot."], ["Descend", 2, 0, 1, 0.75, "Hips back and down, knees track over your toes."], ["Bottom", 0.3, 1, 1, 1, "Hip crease just below the knee, back neutral."], ["Drive up", 1.2, 1, 0, 1, "Push the floor away. Chest and hips rise together."]],
+    phases: [["Brace", 0.6, 0, 0, 0.35, "Big breath, brace your core. Bar over mid-foot."], ["Descend", 2, 0, 1, 0.75, "Hips back and down, knees track over your toes."], ["Bottom", 0.3, 1, 1, 1, "Thighs at least level with the floor, back straight."], ["Drive up", 1.2, 1, 0, 1, "Push the floor away. Chest and hips rise together."]],
     pose(u) {
       const stance = .16, kneeTravel = 30 * DEG;
       // Project both leg segments into the sagittal plane for this stance width.
@@ -91,12 +91,14 @@ export const MOTIONS = {
   deadlift: {
     name: "Deadlift", kitLabel: "Barbell", yaw: 2.07, el: 0.24, plates: 0.225,
     muscles: { glutes: 1, hamstrings: 0.7, lowerBack: 0.7, quads: 0.5, traps: 0.6, lats: 0.5, forearms: 0.5, abs: 0.4 },
-    phases: [["Set up", 0.7, 0, 0, 0.4, "Bar over mid-foot, bar close to your shins, flat back."], ["Pull", 1.5, 0, 1, 1, "Push the floor away. Keep the bar close to your legs."], ["Lockout", 0.5, 1, 1, 0.6, "Stand tall and squeeze your glutes. Don't lean back."], ["Lower", 1.6, 1, 0, 0.7, "Hips back first, keep the bar close to your thighs."]],
+    phases: [["Set up", 0.7, 0, 0, 0.4, "Bar over mid-foot, shins touching the bar, flat back. Hips higher than your knees, lower than your shoulders."], ["Pull", 1.5, 0, 1, 1, "Push the floor away. Keep the bar close to your legs."], ["Lockout", 0.5, 1, 1, 0.6, "Stand tall and squeeze your glutes. Don't lean back."], ["Lower", 1.6, 1, 0, 0.7, "Hips back first, bar close to your thighs. Bend your knees once the bar passes them."]],
     pose(u) {
       const barX = .087 + .044 * smooth(.5, 1, u), halfGrip = .31, gripLength = .341, reach = L.uarm + gripLength - .001, lateral = halfGrip - L.shW;
       const lockout = L.ank + L.shin + L.thigh + L.trunk - Math.sqrt(reach**2 - lateral**2 - barX**2) - .0006;
-      const by = mix(.225, lockout, u), s = 10 * DEG * (1 - smooth(0, 0.55, u)), K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0];
-      const sx = mix(barX + 0.012, 0, smooth(0, 1, u)), S = [sx, by + Math.sqrt(Math.max(0, reach**2 - (sx - barX)**2 - lateral**2)), 0];
+      // Set-up: shins forward to the bar, shoulders 6 cm in front of it. This body's arm reach keeps the
+      // hip angle near 35 degrees, so the hips sit about 10 cm above the knees with a 21 degree torso.
+      const by = mix(.225, lockout, u), s = 14 * DEG * (1 - smooth(0, 0.55, u)), K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0];
+      const sx = mix(barX + 0.06, 0, smooth(0, 1, u)), S = [sx, by + Math.sqrt(Math.max(0, reach**2 - (sx - barX)**2 - lateral**2)), 0];
       const P = hinge(K, S), up = norm(sub(S, P));
       return body({ P, up, gripLength, front: [up[1], -up[0], 0], feet: feet(0.12), legPole: (s) => [1, 0, s * 0.035], hands: [[barX, by, halfGrip], [barX, by, -halfGrip]], armPole: (s) => [-1, -0.2, s * 0.5], headTilt: 0.15, kit: { type: "bar", c: [barX, by, 0] } });
     },
@@ -115,12 +117,12 @@ export const MOTIONS = {
   row: {
     name: "Barbell row", kitLabel: "Barbell", yaw: 2.22, el: 0.3, plates: 0.225,
     muscles: { lats: 1, traps: 0.85, delts: 0.85, biceps: 0.5, lowerBack: 0.55, hamstrings: 0.3, forearms: 0.4 },
-    phases: [["Brace", 0.5, 0, 0, 0.5, "Hinge to about 45°, flat back, knees soft."], ["Pull", 1, 0, 1, 1, "Elbows back, bar to your lower ribs."], ["Squeeze", 0.5, 1, 1, 0.9, "Squeeze your shoulder blades together."], ["Lower", 1.5, 1, 0, 0.6, "Lower under control. Keep the hinge."]],
+    phases: [["Brace", 0.5, 0, 0, 0.5, "Bend forward from the hips until your upper body is halfway between upright and flat. Back flat, knees slightly bent."], ["Pull", 1, 0, 1, 1, "Elbows back, bar to your lower ribs."], ["Squeeze", 0.5, 1, 1, 0.9, "Squeeze your shoulder blades together."], ["Lower", 1.5, 1, 0, 0.6, "Lower under control. Stay bent forward from the hips."]],
     pose(u) {
-      const s = 8 * DEG, K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0], tk = trunk(42 * DEG);
+      const s = 8 * DEG, K = [L.shin * Math.sin(s), L.ank + L.shin * Math.cos(s), 0], tk = trunk(47 * DEG);
       const t = bisect((t) => K[0] + L.thigh * Math.sin(t) + L.trunk * tk.up[0] - MID, -1.5, 0);
       const P = [K[0] + L.thigh * Math.sin(t), K[1] + L.thigh * Math.cos(t), 0], S = add(P, mul(tk.up, L.trunk));
-      const hang = [S[0], S[1] - R + .009, 0], top = add(add(S, mul(tk.up, -0.33)), mul(tk.front, 0.15));
+      const hang = [S[0], S[1] - R + .009, 0], top = add(add(S, mul(tk.up, -0.24)), mul(tk.front, 0.15)); // lower ribs
       const c = add(mix(hang, top, u), [0.045 + 0.063 * Math.sin(Math.PI * u), 0, 0]); // clears the thighs on the way up
       return body({ P, ...tk, feet: feet(0.13), legPole: (s) => [1, 0, s * 0.07], hands: [add(c, [0, 0, 0.29]), add(c, [0, 0, -0.29])], armPole: (s) => [-tk.front[0], -tk.front[1], s * 0.5], headTilt: 0.2, kit: { type: "bar", c } });
     },
@@ -128,12 +130,12 @@ export const MOTIONS = {
   ohp: {
     name: "Overhead press", kitLabel: "Barbell", yaw: 0.8, el: 0.22, plates: 0.2,
     muscles: { delts: 1, triceps: 0.7, traps: 0.5, chest: 0.3, abs: 0.45, glutes: 0.3 },
-    phases: [["Set", 0.5, 0, 0, 0.4, "Bar on the front of the shoulders, glutes tight."], ["Press", 1.1, 0, 1, 1, "Draw your chin back just enough to clear the bar. Finish with your head under it."], ["Lockout", 0.4, 1, 1, 0.6, "Bar over mid-foot, ribs down."], ["Lower", 1.5, 1, 0, 0.7, "Lower to the front of the shoulders."]],
+    phases: [["Set", 0.5, 0, 0, 0.4, "Bar on the front of the shoulders, glutes tight."], ["Press", 1.1, 0, 1, 1, "Pull your chin back just enough for the bar to pass. Then move your head forward so it is under the bar."], ["Lockout", 0.4, 1, 1, 0.6, "Bar above the middle of your foot, lower ribs pulled in."], ["Lower", 1.5, 1, 0, 0.7, "Lower to the front of the shoulders."]],
     pose(u) {
       const k = -0.06 * (1 - u), t = trunk(k), P = [0, standingHip, 0], S = add(P, mul(t.up, L.trunk));
       const bot = add(add(S, mul(t.front, 0.13)), mul(t.up, 0.03)), top = [0.04, S[1] + Math.sqrt(R * R - (0.25 - L.shW) ** 2 - 0.0016) + .065, 0];
       const c = [u < 0.5 ? bot[0] : mix(bot[0], top[0], smooth(0.5, 1, u)), mix(bot[1], top[1], u), 0];
-      return body({ P, ...t, feet: feet(0.13), legPole: (s) => [1, 0, s * 0.2], shoulderLift: .065 * u, hands: [add(c, [0, 0, 0.25]), add(c, [0, 0, -0.25])], armPole: (s) => mix([0.35, -1, s * 0.48], [0, -0.2, s], u), headTilt: -0.3 * (1 - smooth(0.4, 0.65, u)), kit: { type: "bar", c } });
+      return body({ P, ...t, feet: feet(0.13), legPole: (s) => [1, 0, s * 0.2], shoulderLift: .065 * u, hands: [add(c, [0, 0, 0.25]), add(c, [0, 0, -0.25])], armPole: (s) => mix([0.35, -1, s * 0.48], [0, -0.2, s], u), headTilt: -0.1 * (1 - smooth(0.4, 0.65, u)), kit: { type: "bar", c } });
     },
   },
   curl: {
@@ -164,7 +166,7 @@ export const MOTIONS = {
   split: {
     name: "Split squat", drivingLeg:"right", kitLabel: "Dumbbell", yaw: 1.25, el: 0.25,
     muscles: { quads: 1, glutes: 0.9, adductors: 0.5, hamstrings: 0.3, calves: 0.3, abs: 0.3 },
-    phases: [["Set", 0.5, 0, 0, 0.3, "Long stance, weight on the front foot."], ["Lower", 1.8, 0, 1, 0.8, "Torso upright, back knee straight down."], ["Bottom", 0.3, 1, 1, 1, "Back knee just above the floor."], ["Drive", 1, 1, 0, 1, "Press through the whole front foot to stand."]],
+    phases: [["Set", 0.5, 0, 0, 0.3, "Long stance, weight on the front foot."], ["Lower", 1.8, 0, 1, 0.8, "Torso upright, back knee straight down."], ["Bottom", 0.3, 1, 1, 1, "Back knee just above the floor."], ["Drive", 1, 1, 0, 1, "Press through the whole front foot to stand. Switch legs after the set."]],
     pose(u) {
       const t = trunk(4 * DEG), P = [mix(0, 0.04, u), mix(0.8, 0.5, u), 0], S = add(P, mul(t.up, L.trunk));
       const hands = [1, -1].map((s) => add(add(S, [0, 0, s * L.shW]), mul(norm([0.03, -1, s * 0.26]), R - 0.01))); // a little out from the thighs
@@ -178,16 +180,16 @@ Object.assign(MOTIONS,bodyweightMotions(api), freeweightMotions(api), machineMot
 
 const liftingTargets = {
   split: ["vastLat vastMed vastInt gluteMax", "adduct hipAbd deepAbs grip", "https://barbend.com/split-squat/", "The front leg supplies most of the drive. Its lateral glutes help keep the pelvis level."],
-  deadlift: ["gluteMax", "innerHam outerHam vastLat vastMed vastInt adduct erector lat deepAbs grip", "deadlift", "The quadriceps extend the knees, especially off the floor. The erectors resist spinal flexion. Only the long head of biceps femoris crosses the hip."],
+  deadlift: ["gluteMax innerHam outerHam erector", "vastLat vastMed vastInt adduct lat upperTrap midTrap rhomboid deepAbs grip", "deadlift", "The quadriceps extend the knees, especially off the floor. The erectors resist spinal flexion. Only the long head of biceps femoris crosses the hip."],
   rdl: ["gluteMax innerHam outerHam", "adduct erector grip deepAbs", "dumbbell-romanian-deadlift", "Semitendinosus, semimembranosus and the long head of biceps femoris extend the hip. The short head of biceps femoris acts only at the knee."],
   bench: ["midPec upperPec frontDelt", "tricepsLong tricepsOuter tricepsDeep", "bench-press", "Both regions of pectoralis major act on the upper arm. The triceps extend the elbows."],
   dbChestPress: ["midPec upperPec frontDelt", "tricepsLong tricepsOuter tricepsDeep", "dumbbell-chest-press"],
-  ohp: ["frontDelt", "sideDelt tricepsLong tricepsOuter tricepsDeep upperTrap lowerTrap serratus deepAbs", "overhead-press", "The triceps extend the elbows. Serratus anterior and the trapezius help rotate the shoulder blades upward."],
-  dbShoulderPress: ["frontDelt", "sideDelt tricepsLong tricepsOuter tricepsDeep upperTrap lowerTrap serratus deepAbs", "dumbbell-shoulder-press"],
+  ohp: ["frontDelt tricepsLong tricepsOuter tricepsDeep", "sideDelt upperTrap lowerTrap serratus deepAbs rectusAbs oblique gluteMax", "overhead-press", "The triceps extend the elbows. Serratus anterior and the trapezius help rotate the shoulder blades upward."],
+  dbShoulderPress: ["frontDelt tricepsLong tricepsOuter tricepsDeep", "sideDelt upperTrap lowerTrap serratus deepAbs", "dumbbell-shoulder-press"],
   row: ["lat midTrap rhomboid rearDelt", "teres biceps bicepsShort brachialis grip erector deepAbs", "barbell-row"],
   dbRow: ["lat midTrap rhomboid", "rearDelt teres biceps bicepsShort brachialis grip erector deepAbs", "https://barbend.com/bent-over-row/", "The elbows travel close to the body. Keep the torso steady as the upper arms draw back."],
   cableRow: ["lat midTrap rhomboid", "rearDelt teres biceps bicepsShort brachialis grip", "cable-wide-grip-seated-row"],
-  pulldown: ["lat", "teres biceps bicepsShort brachialis rearDelt grip", "lat-pulldown-with-pronated-grip"],
+  pulldown: ["lat", "teres midTrap lowerTrap rhomboid biceps bicepsShort brachialis rearDelt grip", "lat-pulldown-with-pronated-grip"],
   pullUp: ["lat", "teres midTrap lowerTrap rhomboid biceps bicepsShort brachialis rearDelt grip deepAbs", "pull-up", "The lats draw the upper arms toward the ribs. The elbow flexors bend the elbows while the trapezius and rhomboids help control the shoulder blades."],
   curl: ["biceps bicepsShort brachialis", "brachioradialis grip", "dumbbell-curl", "The palms stay up during this curl. Both biceps heads and brachialis flex the elbows."],
   cableCurl: ["biceps bicepsShort brachialis", "brachioradialis grip", "cable-curl-with-bar"],
@@ -218,7 +220,6 @@ for (const [key, extraGroup, extraTargets] of [
   const m = MOTIONS[key];
   m.supportGroups = {...squatSupport, [extraGroup]: extraTargets};
   m.targetRoles = {primary: ["vastLat", "vastMed", "vastInt", "gluteMax", "adduct"], support: Object.values(m.supportGroups).flat()};
-  m.targetNames = {adduct: "Adductor magnus (inner thigh)"};
   m.roleNote = "The three vasti extend the knees. Rectus femoris also helps at the knee, but crosses the hip as well. Gluteus maximus and the hip-extending fibers of adductor magnus help you rise from depth. The inner-thigh highlight approximates that region. Hamstrings help steady the knees. The soleus controls forward shin travel as you descend.";
   m.biomechanicsSource = "https://pubmed.ncbi.nlm.nih.gov/20182386/";
 }

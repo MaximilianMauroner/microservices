@@ -1,8 +1,7 @@
 import { addDays, type BodyshopTrendDay } from "@tools-platform/service/bodyshop-contract";
-import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { dayParts, Press, T } from "../kit";
+import { dayParts, Press, StepNav, T } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { DayPlot } from "./day-plot";
 import { tint, useColors } from "../theme";
@@ -89,15 +88,8 @@ export function DailyTrends({ days, end, range, metric, onMetric, choices, prior
             <T weight="semibold" style={{ fontSize: 28 }}>{format(selected.value)}</T>
             <T muted>{dayParts(selected.day, language).dayMonth}</T>
           </View>
-          {([[-1, ChevronLeft, text.previousDay], [1, ChevronRight, text.nextDay]] as const).map(([step, Icon, label]) => {
-            const next = series[selectedIndex + step];
-            return (
-              <Press key={step} accessibilityRole="button" accessibilityLabel={label} disabled={!next}
-                onPress={() => setSelectedDay(next?.day)} style={[styles.arrow, { borderColor: colors.border, opacity: next ? 1 : 0.4 }]}>
-                <Icon size={18} color={colors.foreground} />
-              </Press>
-            );
-          })}
+          <StepNav labels={[text.previousDay, text.nextDay]} canGoBack={!!series[selectedIndex - 1]} canGoForward={!!series[selectedIndex + 1]}
+            onStep={step => setSelectedDay(series[selectedIndex + step]?.day)} />
         </View>
         <DayPlot points={series} selected={selectedIndex} onSelect={(index) => setSelectedDay(series[index]?.day)}
           label={metrics[metric].label} color={color} format={format} prior={prior} />
@@ -120,7 +112,6 @@ const styles = StyleSheet.create({
   controls: { flexDirection: "row", gap: 6 },
   option: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: 12, borderRadius: 9 },
   selection: { flexDirection: "row", alignItems: "center", gap: 8 },
-  arrow: { width: 48, minHeight: 48, justifyContent: "center", alignItems: "center", borderWidth: 1, borderRadius: 12 },
   stats: { flexDirection: "row", flexWrap: "wrap", gap: 12, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12 },
   stat: { flex: 1, minWidth: 100, gap: 2 },
 });

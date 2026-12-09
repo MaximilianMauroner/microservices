@@ -12,12 +12,41 @@ or merge the local kitchen. Return to the local kitchen from the sign-in screen.
 
 ## Decisions
 
+- Kitchen, Bodyshop, and Train share one design. Read
+  [Pantrino design](../../docs/tools-platform/pantrino-design.md) before you
+  add a color, a control, or a page state.
 - Local mode never uploads or merges into an account kitchen.
 - Health data is read only after permission. Food export and each import
   (weight, steps, sleep) have separate switches.
 - The 3D athlete uses [MakeHuman assets](https://github.com/makehumancommunity/makehuman)
   and a [Quaternius rig](https://quaternius.com/) under the
   [asset license](./exercise-viewer/LICENSE.ASSETS.md). Keep the attribution.
+  Rebuild `athlete.glb.gz` only with
+  [optimize-athlete.mjs](./exercise-viewer/optimize-athlete.mjs). The foot
+  exercises address body vertices by number, so the script keeps every vertex
+  in its original position and order. Its tools are not app dependencies:
+
+  ```sh
+  npm i --prefix "$TOOLS" @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer sharp playwright-core
+  npx --prefix "$TOOLS" playwright-core install chromium-headless-shell
+  node exercise-viewer/optimize-athlete.mjs "$TOOLS"
+  ```
+
+  The same run builds the body types (female and male, each lighter, average
+  and heavier) as morph targets from pinned MakeHuman macro targets, with
+  [athlete-shapes.mjs](./exercise-viewer/athlete-shapes.mjs). Each body type
+  keeps the athlete's skeleton and limb lengths, so every motion stays
+  valid; only the flesh changes. Hands and feet keep the athlete's shape.
+  A fuller body would sink into pads, bars and the floor, so the script poses
+  every motion in a headless Chromium (`contactLimits()` in `render.js`) and
+  flattens the body where it touches them. Set `CHROMIUM` to use another
+  browser binary. Clothes, hair and shoes follow the body surface and keep
+  their clearance. A rebuild gives the same file byte for byte. To change a
+  body type, edit `BODY_TYPES` in the script and `DEMO_BODIES` in
+  `src/ui/train/viewer-document.ts`; a test fails when the two disagree.
+- The demo page owns the body picker and switches the body at once. The app
+  saves the choice as a setting and passes it into the next demo through
+  `viewerDocument()`, like the theme and the language.
 
 ## Expo development
 

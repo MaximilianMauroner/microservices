@@ -105,7 +105,7 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
       <View accessibilityRole="radiogroup" style={[styles.ranges, { backgroundColor: colors.muted }]}>
         {RANGES.map((days) => <Press key={days} accessibilityRole="radio" accessibilityState={{ selected: days === range }}
           onPress={() => setRange(days)} style={[styles.range, days === range && { backgroundColor: colors.page.insights }]}>
-          <T weight="semibold" style={{ color: days === range ? "#fff" : colors.foreground }}>{text.trendDays(days)}</T>
+          <T weight="semibold" style={{ color: days === range ? colors.onPage : colors.foreground }}>{text.trendDays(days)}</T>
         </Press>)}
       </View>
       {snapshot.coaching ? <CoachingCard checkIn={snapshot.coaching} today={snapshot.today} /> : null}

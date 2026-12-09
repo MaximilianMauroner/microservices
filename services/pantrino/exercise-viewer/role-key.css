@@ -4,4 +4,4 @@
 .demand-scale{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
 .demand-scale span{display:grid;gap:3px;font:500 .75rem/1.25 "Instrument Sans",system-ui,sans-serif}
 .demand-scale i{height:7px;border-radius:2px;box-shadow:inset 0 0 0 1px #0002}
-.role-legend [data-hero-all]{justify-self:start;min-height:40px}
+.role-legend [data-hero-all]{justify-self:start}

@@ -12,6 +12,7 @@ const dark = {
   border: "#252525",
   control: "#121212",
   controlBorder: "#4a4a4a",
+  onPage: "#ffffff",
   destructive: "#ff7474",
   positive: "#6ee7b7",
   ripple: "rgba(255,255,255,0.14)",
@@ -33,6 +34,7 @@ const light: typeof dark = {
   border: "#dedede",
   control: "#ffffff",
   controlBorder: "#c4c4c4",
+  onPage: "#ffffff",
   destructive: "#c73333",
   positive: "#047857",
   ripple: "rgba(0,0,0,0.10)",
@@ -48,8 +50,19 @@ export type Colors = typeof dark;
 export const RADIUS = 12;
 export const FONT = { regular: "InstrumentSans_400Regular", medium: "InstrumentSans_500Medium", semibold: "InstrumentSans_600SemiBold", bold: "InstrumentSans_700Bold" };
 
+export type Scheme = "light" | "dark";
+
+/** The app's theme. It follows the system and treats an unknown system theme as dark. */
+export function useScheme(): Scheme {
+  return useColorScheme() === "light" ? "light" : "dark";
+}
+
 export function useColors(): Colors {
-  return useColorScheme() === "light" ? light : dark;
+  return colorsFor(useScheme());
+}
+
+export function colorsFor(scheme: Scheme): Colors {
+  return scheme === "light" ? light : dark;
 }
 
 /** A food color mixed into the card surface, like `color-mix(in srgb, color percent%, card)` on the web. */

@@ -72,8 +72,8 @@ export function AddSheet({
               },
             ]}
           >
-            <Repeat color={everyWeek ? "#ffffff" : colors.mutedForeground} size={16} />
-            <T weight="medium" style={{ fontSize: 14, color: everyWeek ? "#ffffff" : colors.foreground }}>
+            <Repeat color={everyWeek ? colors.onPage : colors.mutedForeground} size={16} />
+            <T weight="medium" style={{ fontSize: 14, color: everyWeek ? colors.onPage : colors.foreground }}>
               {text.addEveryWeek}
             </T>
           </Press>
@@ -163,8 +163,8 @@ function Chip({ label, on = false, onPress }: { label: string; on?: boolean; onP
         },
       ]}
     >
-      {on ? <Check color="#ffffff" size={16} /> : null}
-      <T style={{ color: on ? "#ffffff" : colors.foreground, flexShrink: 1 }}>{label}</T>
+      {on ? <Check color={colors.onPage} size={16} /> : null}
+      <T style={{ color: on ? colors.onPage : colors.foreground, flexShrink: 1 }}>{label}</T>
     </Press>
   );
 }

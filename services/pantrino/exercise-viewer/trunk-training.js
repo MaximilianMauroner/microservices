@@ -6,7 +6,8 @@ export function trunkMotions({body, feet, trunk, standingHip, add}) {
     const b = body({
       P:[0,standingHip,0], ...trunk(0), feet:feet(.135), legPole:()=>[1,0,0],
       hands:key==="pelvic" ? [[.015,1.18,.194],[.015,1.18,-.194]] : [rightHand, [.095,.94,-.28]],
-      armPole:s=>s===1 && rightHand ? [key==="neckBack"?-1:1,.14,.85] : [-1,-.22,s*.27],
+      // The elbow stays low so the shoulder can relax.
+      armPole:s=>s===1 && rightHand ? {neck:[1,-.45,.55],neckBack:[-1,-.25,.85],breathing:[.55,-.8,.25]}[key] : [-1,-.22,s*.27],
       kit:{type:"none"}
     });
     b.trunkTraining = {key,effort};
@@ -14,13 +15,13 @@ export function trunkMotions({body, feet, trunk, standingHip, add}) {
   }
   const exercises={};
   for(const key of neckKeys){
-    const back=key==="neckBack", contact=back?"back of your head":"forehead";
+    const back=key==="neckBack";
     exercises[key]={name:back?"Neck extension isometric":"Gentle neck isometric",kitLabel:"Hand resistance",exerciseSource:"https://my.clevelandclinic.org/health/body/21670-neck-muscles",
       targetRoles:{primary:[key],support:[]},roleNote:back?"The neck extensors press back into the hand while the head stays still.":"The neck flexors press the forehead into the hand while the head stays still.",
       yaw:back?-2.35:-1.08,el:.11,focus:[-.01,1.57,.015],zoom:2.45,
       muscles:back?{traps:.45}:{},gear:"pressureCue",
-      phases:[["Set your hand",.95,0,0,.15,"Place one palm against the "+contact+". Keep your eyes level."],
-        ["Build pressure",1.4,0,1,.72,"Press gently into your palm. The arrow shows the direction of head pressure."],
+      phases:[["Set your hand",.95,0,0,.15,back?"Place one palm against the back of your head. Keep your eyes level and do not tip your head back.":"Place one palm against your forehead. Keep your eyes level and your chin slightly tucked."],
+        ["Build pressure",1.4,0,1,.72,"Press gently into your palm, with about a quarter of your full strength. The arrow shows the direction of head pressure."],
         ["Hold steady",1.5,1,1,.9,"Match the pressure with your hand. Keep breathing with your head still."],
         ["Ease off",1.5,1,0,.25,"Ease the pressure gradually. Keep your hand in contact."]],
       pose:u=>position(key,u)};
@@ -28,15 +29,15 @@ export function trunkMotions({body, feet, trunk, standingHip, add}) {
   exercises.breathing={name:"Resisted inhalation",kitLabel:"Inspiratory trainer",exerciseSource:"https://my.clevelandclinic.org/health/articles/9445-diaphragmatic-breathing",targetRoles:{primary:["breathing"],support:[]},
     roleNote:"The diaphragm draws down and the inspiratory intercostals help expand the rib cage. The model shows rib movement during the breath.",gear:"breathTrainer",
     yaw:-.82,el:.08,focus:[.035,1.38,.025],zoom:1.95,muscles:{abs:.35},
-    phases:[["Set the trainer",.4,0,0,.2,"Seal your lips around the mouthpiece. Start after a comfortable exhale."],
-      ["Breathe in",2.4,0,1,1,"Draw air through the trainer. Let your lower ribs expand and keep your shoulders relaxed."],
-      ["Breathe out",3.2,1,0,.35,"Exhale comfortably and let your ribs settle."]],
+    phases:[["Set the trainer",.4,0,0,.2,"Seal your lips around the mouthpiece and breathe only through your mouth. Breathe out fully first."],
+      ["Breathe in",1.2,0,1,1,"Breathe in hard and fast through the trainer. Let your lower ribs expand and keep your shoulders relaxed."],
+      ["Breathe out",3.2,1,0,.35,"Breathe out slowly and let your ribs settle."]],
     pose:u=>position("breathing",u)};
-  exercises.pelvic={name:"Breathing and pelvic-floor coordination",kitLabel:"Bodyweight",exerciseSource:"https://teachmeanatomy.info/pelvis/muscles/pelvic-floor/",targetRoles:{primary:["pelvic"],support:["breathing"]},
+  exercises.pelvic={name:"Breathing and pelvic-floor coordination",kitLabel:"Bodyweight",exerciseSource:"https://teachmeanatomy.info/pelvis/muscles/pelvic-floor/",targetRoles:{primary:["pelvic"],support:["breathing","deepAbs"]},
     roleNote:"The diaphragm and pelvic floor coordinate with the breath. The internal diagram shows the pelvic floor yielding during inhalation and lifting gently with exhalation.",gear:"pelvicOverlay",
-    yaw:.19,el:.14,focus:[0,.913,0],zoom:4.2,muscles:{abs:.4},
-    phases:[["Inhale and relax",2.8,1,0,.3,"Let your lower ribs widen and the pelvic floor soften. Watch the gold dot lower between the fixed edges of the pelvic floor."],
-      ["Exhale and gently lift",3.4,0,1,.85,"As the breath leaves, gently lift the pelvic floor. The gold dot rises as the center lifts. Keep your hips still and relax on the next inhale."]],
+    yaw:.6,el:.35,focus:[0,1.0,0],zoom:2.2,muscles:{abs:.4},
+    phases:[["Inhale and relax",2.8,1,0,.3,"Let your lower ribs widen and the pelvic floor soften. The middle of the disc sinks while its rim stays still."],
+      ["Exhale and gently lift",3.4,0,1,.6,"As you breathe out, gently lift the pelvic floor and keep your hips still. The middle of the disc rises."]],
     pose:u=>position("pelvic",u)};
   return exercises;
 }
@@ -121,7 +122,7 @@ export function trunkPose(r,b,{THREE,aim,limb,grip,turnBone,wp,sub,add,mul,norm}
     const knuckle=object.clone().add(new THREE.Vector3(.006,.008,.039));
     aim(s.handFrame,fingers,knuckles);
     const wrist=sub(knuckle.toArray(),sub(wp(s.fingers[3]),wp(s.hand)));
-    limb(s.arm,s.fore,wrist,[.45,-.30,.76],Math.hypot(...s.arm.d),Math.hypot(...s.fore.d));
+    limb(s.arm,s.fore,wrist,a.pole,Math.hypot(...s.arm.d),Math.hypot(...s.fore.d));
     aim(s.handFrame,fingers,knuckles);grip(s,.55);
     // Wrap each phalanx tangentially around the vertical handle.
     function curl(bone,clockwise){
@@ -196,8 +197,6 @@ export function trunkGear(key,gear,{M},THREE){
     layer.position.set(-.01,.875,0);layer.renderOrder=6;layer.name="pelvic-floor";diagram.add(layer);
     const rim=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(Array.from({length:segments},(_,i)=>V(.088*Math.cos(i*2*Math.PI/segments),.035,.085*Math.sin(i*2*Math.PI/segments)))),new THREE.LineBasicMaterial({color:0xf9e8d3,depthTest:false,depthWrite:false,transparent:true,opacity:.83}));
     rim.position.copy(layer.position);rim.renderOrder=7;diagram.add(rim);
-    const centerMarker=new THREE.Mesh(new THREE.SphereGeometry(.006,12,8),new THREE.MeshBasicMaterial({color:0xffe79b,depthTest:false,depthWrite:false}));
-    centerMarker.renderOrder=8;diagram.add(centerMarker);
     const strands=[];
     for(const across of [-.78,-.54,-.28,0,.28,.54,.78]){
       const points=[];
@@ -217,7 +216,6 @@ export function trunkGear(key,gear,{M},THREE){
         for(let i=0;i<=segments;i++)data.setY(j*(segments+1)+i,y);
       }
       data.needsUpdate=true;
-      centerMarker.position.copy(layer.position);centerMarker.position.y+=.026*effort;
       for(const fiber of strands){
         fiber.position.copy(layer.position);
         const p=fiber.geometry.attributes.position;

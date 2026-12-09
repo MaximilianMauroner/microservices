@@ -1,18 +1,18 @@
 const descriptions = {
-  wristFlex: ["Wrist curl", "Dumbbell", "Palm up", "Curl", "Support the forearm with the wrist clear of the pad, palm up.", "Curl the palm toward the forearm. Keep the elbow on the pad.", "https://www.strengthlog.com/dumbbell-wrist-curl/"],
-  wristExt: ["Reverse wrist curl", "Dumbbell", "Palm down", "Extend", "Support the forearm palm down, with the hand clear of the pad.", "Lift the knuckles with the wrist. Keep the forearm still.", "https://www.strengthlog.com/dumbbell-wrist-extension/"],
-  pronation: ["Resisted pronation", "Offset weight", "Thumb up", "Turn palm down", "Rest the elbow beside the trunk. Hold the offset weight below your hand.", "Turn the forearm palm down against the offset weight. Keep the wrist straight.", "https://teachmeanatomy.info/upper-limb/muscles/anterior-forearm/"],
-  fingerExt: ["Finger-band extension", "Elastic loop", "Set the loop", "Open the hand", "Place a light elastic loop around your fingers and thumb.", "Spread and straighten the fingers and thumb against the loop.", "https://teachmeanatomy.info/upper-limb/muscles/posterior-forearm/"]
+  wristFlex: ["Wrist curl", "Dumbbell", "Palm up", "Curl", "Support the forearm with the wrist clear of the pad, palm up. Let the weight lower until the wrist bends back.", "Curl the palm toward the forearm. Keep the elbow on the pad.", "Pause at the top. Keep the elbow on the pad.", "https://www.strengthlog.com/dumbbell-wrist-curl/"],
+  wristExt: ["Reverse wrist curl", "Dumbbell", "Palm down", "Extend", "Support the forearm palm down, with the hand clear of the pad.", "Lift the knuckles with the wrist. Keep the forearm still.", "Pause with the knuckles up. Keep the forearm still.", "https://www.strengthlog.com/dumbbell-wrist-extension/"],
+  pronation: ["Resisted pronation", "Offset weight", "Thumb up", "Turn palm down", "Rest the elbow beside your body. Hold the handle near one end so the weighted end hangs below your little finger.", "Turn the forearm palm down against the off-centre weight. Keep the wrist straight.", "Pause with the palm down.", "https://teachmeanatomy.info/upper-limb/muscles/anterior-forearm/"],
+  fingerExt: ["Finger-band extension", "Elastic loop", "Set the loop", "Open the hand", "Place a light elastic loop around your fingers and thumb.", "Spread and straighten the fingers and thumb against the loop.", "Pause with the hand fully open.", "https://teachmeanatomy.info/upper-limb/muscles/posterior-forearm/"]
 };
 
 export function handMotions({body,trunk,standingHip,feet,add}) {
   const motions={};
-  for(const [key,[name,kitLabel,set,action,setup,cue,exerciseSource]] of Object.entries(descriptions)){
+  for(const [key,[name,kitLabel,set,action,setup,cue,hold,exerciseSource]] of Object.entries(descriptions)){
     const fingers=key==="fingerExt",pronation=key==="pronation";
     const note=fingers?"The finger and thumb extensors open the hand. The finger abductors help spread the digits.":pronation?"The forearm pronators turn the radius over the ulna. The finger flexors keep the offset handle in the hand.":"The wrist "+(key==="wristFlex"?"flexors curl the palm up":"extensors lift the knuckles")+". The finger flexors hold the dumbbell.";
-    motions[key]={name,kitLabel,exerciseSource,targetRoles:{primary:[key],support:fingers?[]:["grip"]},workingRight:true,roleNote:note,gear:"handStand",yaw:fingers?-.12:key==="wristFlex"?-.45:pronation?.45:.55,el:fingers?.72:pronation?.27:.34,
+    motions[key]={name,kitLabel,exerciseSource,targetRoles:{primary:[key],support:fingers?[]:key==="wristExt"?["grip","fingerExt"]:["grip"]},workingRight:true,roleNote:note,gear:"handStand",yaw:fingers?-.12:key==="wristFlex"?-.45:pronation?.45:.55,el:fingers?.72:pronation?.27:.34,
       focus:[fingers?.317:pronation?.31:.275,1.199,.273],zoom:fingers?6.25:pronation?4.9:4.7,muscles:{forearms:1},
-      phases:[[set,.8,0,0,.4,setup],[action,1.7,0,1,.9,cue],["Hold",.55,1,1,1,cue],["Release",1.9,1,0,.55,"Return slowly to the starting position."]],
+      phases:[[set,.8,0,0,.4,setup],[action,1.7,0,1,.9,cue],["Hold",.55,1,1,1,hold],["Release",1.9,1,0,.55,"Return slowly to the starting position."]],
       pose(u){
         const b=body({P:[0,standingHip,0],...trunk(0),feet:feet(.135),legPole:()=>[1,0,0],armPole:s=>[-1,-.4,s*.17],
           arm(sh,s){const el=add(sh,[.022,-.244,s*.052]);return [el,add(el,s===1?[.245,0,.006]:[.025,-.242,-.047])]},kit:{type:"none"}});
@@ -26,7 +26,7 @@ export function handMotions({body,trunk,standingHip,feet,add}) {
 export function handPose(r,b,{THREE,aim,grip,wp,turnBone,add,sub,norm,mul}){
   if(!b.handTraining)return;
   const {key,u}=b.handTraining,s=r.side[1];
-  const angle=(key==="wristFlex"?-.35+1.05*u:key==="wristExt"?-.40+.91*u:0);
+  const angle=(key==="wristFlex"?-.85+1.55*u:key==="wristExt"?-.40+1.27*u:0);
   const forward=[Math.cos(angle),Math.sin(angle),0];
   const twist=key==="pronation"?u*Math.PI*.46:key==="wristFlex"?-Math.PI/2:Math.PI/2;
   const palm=[Math.sin(angle)*Math.sin(twist),-Math.cos(angle)*Math.sin(twist),-Math.cos(twist)];

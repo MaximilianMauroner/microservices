@@ -59,7 +59,7 @@ export function PickSheet({ title, items, groups, confirm, onPick, onClose, quer
               <Press key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={() => toggle(item.id)}
                 style={({ pressed }) => ({ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: pressed ? colors.muted : "transparent" })}>
                 <View style={{ width: 24, height: 24, borderRadius: 7, alignItems: "center", justifyContent: "center", borderWidth: checked ? 0 : 1.5, borderColor: colors.controlBorder, backgroundColor: checked ? hue : "transparent" }}>
-                  {checked ? <Check size={16} color="#ffffff" strokeWidth={3} /> : null}
+                  {checked ? <Check size={16} color={colors.onPage} strokeWidth={3} /> : null}
                 </View>
                 <View style={{ flex: 1, gap: 2 }}>
                   <T weight={checked ? "medium" : "regular"}>{item.label}</T>

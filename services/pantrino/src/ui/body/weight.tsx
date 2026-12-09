@@ -1,11 +1,10 @@
 import { addDays, type BodyshopAppSnapshot, daysBetween, type WeightReading } from "@tools-platform/service/bodyshop-contract";
-import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import Svg, { Circle, Line, Polygon, Polyline } from "react-native-svg";
 import { bodyStore } from "../../body/store";
 import { rollingWeightAverages, weightSummary } from "../../body/weight";
-import { Button, dayParts, Empty, Field, type Notice, Press, Screen, Sheet, Snackbar, T, usePageColor } from "../kit";
+import { Button, dayParts, Empty, Field, type Notice, Press, Screen, Sheet, Snackbar, StepNav, T, usePageColor } from "../kit";
 import { type KitchenLanguage, useLanguage, useText } from "../language";
 import { useContentLayout } from "../responsive";
 import { SwipeStepArea } from "../swipe-step-area";
@@ -137,7 +136,7 @@ export function WeightTrend({ days, today, period }: { days: readonly { day: str
           <Press key={days} accessibilityRole="radio" accessibilityState={{ selected: range === days }}
             onPress={() => { setRange(days); setSelectedDay(undefined); }}
             style={[styles.range, range === days && { backgroundColor: hue }]}>
-            <T weight="medium" style={{ color: range === days ? "#fff" : colors.foreground }}>{text.trendDays(days)}</T>
+            <T weight="medium" style={{ color: range === days ? colors.onPage : colors.foreground }}>{text.trendDays(days)}</T>
           </Press>
         ))}
       </View> : null}
@@ -147,15 +146,7 @@ export function WeightTrend({ days, today, period }: { days: readonly { day: str
             <T weight="semibold" style={{ fontSize: 32 }}>{kg(selected.kg, language)} kg</T>
             <T muted>{text.dailyWeight(dayParts(selected.day, language).dayMonth)}</T>
           </View>
-          <View style={styles.trendSteps}>
-            {([[-1, ChevronLeft, text.previousReading], [1, ChevronRight, text.nextReading]] as const).map(([step, Icon, label]) => (
-              <Press key={step} accessibilityRole="button" accessibilityLabel={label} disabled={!visible[index + step]}
-                onPress={() => moveSelection(step)}
-                style={[styles.trendStep, { borderColor: colors.border, opacity: visible[index + step] ? 1 : 0.4 }]}>
-                <Icon size={18} color={colors.foreground} />
-              </Press>
-            ))}
-          </View>
+          <StepNav labels={[text.previousReading, text.nextReading]} canGoBack={!!visible[index - 1]} canGoForward={!!visible[index + 1]} onStep={moveSelection} />
         </View>
         {visible.length > 1 ? <Press accessibilityRole="checkbox" accessibilityState={{ checked: showAverage }}
           onPress={() => setShowAverage(!showAverage)} style={styles.averageToggle}>
@@ -238,8 +229,6 @@ const styles = StyleSheet.create({
   ranges: { flexDirection: "row", borderRadius: 12, padding: 4, gap: 4 },
   range: { flex: 1, minHeight: 44, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   trendHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  trendSteps: { flexDirection: "row", gap: 8 },
-  trendStep: { width: 44, height: 44, borderWidth: 1, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   averageToggle: { alignSelf: "flex-start", minHeight: 44, justifyContent: "center" },
   weightStats: { flexDirection: "row", gap: 12, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12 },
   axis: { fontSize: 12, fontVariant: ["tabular-nums"] },

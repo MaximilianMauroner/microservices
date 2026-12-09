@@ -60,17 +60,21 @@ export function conditioningMotions({body, trunk, L, add, mul}) {
         if(!running)return walkingPose(u);
         const stance=.40;
         const cycle=(s)=>(u+(s>0?0:.5))%1;
+        // Each half stride is a stance, then a short flight with both feet off the floor.
+        // The body sinks a little through stance and rises through the flight.
+        const half=(2*u)%1,contact=2*stance,flight=half<contact?-1:(half-contact)/(1-contact);
+        const bounce=flight<0?-.018*Math.sin(Math.PI*half/contact):.045*Math.sin(Math.PI*flight);
         const leg=(s)=>{
           const t=cycle(s),ground=t<stance,f=ground?t/stance:(t-stance)/(1-stance);
           const ease=v=>v*v*(3-2*v);
           const x=.27-joggingStrideLength*t+(ground?0:joggingStrideLength*ease(f));
-          const lift=ground?0:.220*Math.sin(Math.PI*f)**2*(1.3-.6*f);
+          const lift=ground?0:.220*Math.sin(Math.PI*f)**2*(1.3-.6*f)+Math.max(0,bounce);
           const heel=.08, push=.39;
           const pitch=ground ? heel*(1-ease(Math.min(1,f/.24)))-push*ease(Math.max(0,(f-.52)/.48))
             : -push+(push+heel)*ease(f);
           return rollingFoot(x,lift,pitch,s*.103,s*.023,.176);
         };
-        const angle=2*Math.PI*u, height=.904-.021*Math.cos(2*angle-2.39);
+        const angle=2*Math.PI*u, height=.904+bounce;
         const P=[0,height,.015*Math.cos(angle-1.2)],yaw=.063*Math.cos(angle+.15);
         const frame=trunk(.12);
         frame.front=[Math.cos(yaw),frame.front[1],-Math.sin(yaw)];
@@ -115,7 +119,7 @@ export function conditioningMotions({body, trunk, L, add, mul}) {
         const compression=phase<contact?landingDepth*Math.sin(Math.PI*phase/contact):0;
         const pelvisLift=jump*4*air*(1-air)-compression;
         const reach=L.thigh+L.shin-.027;
-        const armAngle=.16+1.31*(1-Math.cos(2*Math.PI*cycle-.55));
+        const armAngle=.16+1.395*(1-Math.cos(2*Math.PI*cycle-.55)); // peaks near 170 degrees while the feet are wide on the floor
         const P=[-.32*compression,L.ank+pelvisLift+Math.sqrt(reach*reach-(width-L.hipW)**2),0];
         const b=body({P,...trunk(.024+compression),feet:sides.map(s=>{
           const ankle=[0,ankleY,s*width];

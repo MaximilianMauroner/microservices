@@ -1,8 +1,8 @@
 import { MOTIONS } from "./motion.js";
 
 export const DEMAND_COLORS = ["#717982", "#fff1a8", "#ffb52e", "#f36a1c", "#cc341b"];
-const labels = ["Minimal", "Light", "Moderate", "High", "Very high"];
-export const demandLabel = value => labels[Math.round(Math.max(0, Math.min(1, value)) * 4)];
+/** The demand step from 0 (minimal) to 4 (very high), one per color in DEMAND_COLORS. */
+export const demandLevel = value => Math.round(Math.max(0, Math.min(1, value)) * 4);
 
 const motionKeys = new Map(Object.entries(MOTIONS).map(([key, motion]) => [motion, key]));
 
@@ -89,7 +89,7 @@ function jumpingJack(id, u) {
   if (quads.has(id) || id === "gluteMax") return sample(jackLeg, half);
   if (id === "hipAbd") return sample(u < .5 ? jackOpen : jackClose, half);
   if (id === "adduct") return sample(u < .5 ? jackClose : jackOpen, half) * .79;
-  const angle = .16 + 1.31 * (1 - Math.cos(2 * Math.PI * u - .55));
+  const angle = .16 + 1.395 * (1 - Math.cos(2 * Math.PI * u - .55));
   return (.23 + .59 * Math.sin(angle)) * (scapular.has(id) ? .73 : 1);
 }
 
@@ -145,7 +145,9 @@ export function demandAt(m, info, id, side) {
   if (key === "jumpingJack") return jumpingJack(id, u);
   if (key === "plank") return primary ? .76 : .48;
   if (key === "breathing" || key === "pelvic") {
-    if (id === "pelvic") return .10 + .50 * u;
+    // A gentle lift: the pelvic floor and the deep abs work together as the breath leaves.
+    if (id === "pelvic") return .10 + .42 * u;
+    if (id === "deepAbs") return .10 + .30 * u;
     if (key === "breathing" && info.i === 0) return .12;
     const inhaling = key === "breathing" ? info.i === 1 : info.i === 0;
     return .12 + (inhaling ? (primary ? .66 : .42) : .05) * Math.sin(Math.PI * info.p) ** 2;

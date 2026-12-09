@@ -84,7 +84,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     actionsFor: (name: string) => `Aktionen für ${name}`,
     undo: "Rückgängig",
     refused: (message: string) => `Nicht gespeichert: ${message}`,
-    unsaved: "Nicht gespeichert. Das Telefon konnte diese Änderung nicht speichern. Versuch es noch einmal."
+    unsaved: "Nicht gespeichert. Das Gerät konnte diese Änderung nicht speichern. Versuch es noch einmal."
   }
 };
 
@@ -130,6 +130,17 @@ export type ListGroup = Readonly<{ key: string; label: string; color: string; co
 export type TabChrome = Readonly<{ pill: ReactNode; notice: Notice | null; clearNotice: () => void }>;
 export const TabChromeContext = createContext<TabChrome | null>(null);
 
+export function BackLink({ label, onPress }: { label: string; onPress: () => void }) {
+  const colors = useColors();
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
+      style={({ pressed }) => [styles.back, pressed && { opacity: 0.6 }]}>
+      <ChevronLeft size={24} color={colors.foreground} />
+      <T weight="medium" style={{ fontSize: 16 }}>{label}</T>
+    </Press>
+  );
+}
+
 /** `aside` sits beside the title on a page with a back link, where tab pages show Search and Profile. */
 export function Screen({ title, facts, actions, aside, back, fab, toolbar, floating, groups, children, top, fullWidth = false }: {
   title: ReactNode; facts?: ReactNode; actions?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; fab?: ReactNode; toolbar?: ReactNode; floating?: ReactNode;
@@ -149,13 +160,7 @@ export function Screen({ title, facts, actions, aside, back, fab, toolbar, float
   };
   const header = (
     <View style={styles.page}>
-      {back ? (
-        <Press accessibilityRole="button" accessibilityLabel={back.label} onPress={back.onPress} hitSlop={8}
-          style={({ pressed }) => [styles.back, pressed && { opacity: 0.6 }]}>
-          <ChevronLeft size={24} color={colors.foreground} />
-          <T weight="medium" style={{ fontSize: 16 }}>{back.label}</T>
-        </Press>
-      ) : null}
+      {back ? <BackLink {...back} /> : null}
       <View style={styles.header}>
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           {typeof title === "string" ? <T weight="semibold" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
@@ -240,10 +245,11 @@ const FAB_ROOM = 96;
 /** The one main action of a tab page: an extended floating action button at the end, above the tab bar. */
 export function FloatingButton({ label, icon: Icon, onPress }: { label: string; icon: LucideIcon; onPress: () => void }) {
   const { hue } = usePageColor();
+  const colors = useColors();
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} feel="firm" ripple={ON_COLOR_RIPPLE} style={({ pressed }) => [styles.fab, { backgroundColor: hue, opacity: pressed ? 0.85 : 1 }]}>
-      <Icon size={22} color="#ffffff" />
-      <T weight="semibold" style={{ color: "#ffffff", fontSize: 16 }}>{label}</T>
+      <Icon size={22} color={colors.onPage} />
+      <T weight="semibold" style={{ color: colors.onPage, fontSize: 16 }}>{label}</T>
     </Press>
   );
 }
@@ -446,7 +452,7 @@ function disabledLook(tone: ButtonTone, colors: Colors): ViewStyle & { color: st
 
 function buttonLook(tone: ButtonTone, colors: Colors, hue: string): ViewStyle & { color: string } {
   switch (tone) {
-    case "primary": return { backgroundColor: hue, borderColor: hue, color: "#ffffff" };
+    case "primary": return { backgroundColor: hue, borderColor: hue, color: colors.onPage };
     case "outline": return { backgroundColor: colors.control, borderColor: colors.controlBorder, color: colors.foreground };
     case "ghost": return { backgroundColor: "transparent", borderColor: "transparent", color: colors.foreground };
     case "destructive": return { backgroundColor: "transparent", borderColor: colors.controlBorder, color: colors.destructive };
@@ -456,7 +462,7 @@ function buttonLook(tone: ButtonTone, colors: Colors, hue: string): ViewStyle & 
 export function Pill({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "accent" | "warn" }) {
   const colors = useColors();
   const { hue } = usePageColor();
-  const look = tone === "accent" ? { bg: hue, fg: "#ffffff" } : tone === "warn" ? { bg: tint(colors.destructive, 12, colors.background), fg: colors.destructive } : { bg: colors.muted, fg: colors.mutedForeground };
+  const look = tone === "accent" ? { bg: hue, fg: colors.onPage } : tone === "warn" ? { bg: tint(colors.destructive, 12, colors.background), fg: colors.destructive } : { bg: colors.muted, fg: colors.mutedForeground };
   return (
     <View style={{ height: 24, borderRadius: 12, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: look.bg }}>
       <T weight="medium" style={{ fontSize: 12, color: look.fg }}>{children}</T>

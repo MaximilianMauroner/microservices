@@ -57,6 +57,7 @@ export function SwipeRow({ right, left, children }: { right?: SwipeAction; left?
 
 /** The panel under a swiped row. It gets bright and ticks once the swipe passes the point where release runs it. */
 function Panel({ side, translation, action: { color, icon: Icon, label } }: { side: "left" | "right"; translation: SharedValue<number>; action: SwipeAction }) {
+  const colors = useColors();
   const sign = side === "left" ? 1 : -1;
   useAnimatedReaction(
     () => translation.value * sign >= THRESHOLD,
@@ -66,8 +67,8 @@ function Panel({ side, translation, action: { color, icon: Icon, label } }: { si
   return (
     <View style={[styles.action, { [side]: 0, backgroundColor: color }]}>
       <Animated.View style={[styles.actionBody, content]}>
-        <Icon size={20} color="#ffffff" />
-        <T weight="semibold" style={{ color: "#ffffff", fontSize: 12 }}>{label}</T>
+        <Icon size={20} color={colors.onPage} />
+        <T weight="semibold" style={{ color: colors.onPage, fontSize: 12 }}>{label}</T>
       </Animated.View>
     </View>
   );

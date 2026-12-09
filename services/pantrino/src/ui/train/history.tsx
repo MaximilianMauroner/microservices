@@ -2,7 +2,7 @@ import { addDays, exercises, programs, type BodyshopAppSnapshot, type Workout, t
 import { useState } from "react";
 import { View } from "react-native";
 import { DayPlot } from "../body/day-plot";
-import { Button, dayParts, T } from "../kit";
+import { Button, dayParts, Empty, T } from "../kit";
 import { LOCALES, type KitchenLanguage, useLanguage, useText } from "../language";
 import { useColors } from "../theme";
 import { trainText } from "./text";
@@ -40,7 +40,7 @@ export function History({ workouts, today, trends }: { workouts: readonly Workou
         </View>)}
     </View>}
     <T weight="semibold" style={{ fontSize: 20 }}>{text.historyWindow}</T>
-    {!workouts.length && <T muted>{text.historyEmpty}</T>}
+    {!workouts.length && <Empty title={text.historyNone} body={text.historyEmpty} />}
     {[...workouts].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(workout => {
       const exercise = workout.sets[0]!.exercise;
       const title = workout.program ? programs[workout.program][language] : exercises[exercise][language];

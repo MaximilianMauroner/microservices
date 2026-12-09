@@ -80,7 +80,7 @@ function GoalForm({ goal, today, close }: { goal?: Goal; today: string; close: (
       {[1, 2, 3, 4, 5, 6, 0].map((day) => <Press key={day} accessibilityRole="radio" accessibilityState={{ checked: weekday === day }}
         onPress={() => setWeekday(day)} style={{ justifyContent: "center", borderRadius: 9, paddingHorizontal: 10,
           backgroundColor: weekday === day ? colors.page.insights : colors.muted }}>
-        <T weight="medium" style={{ color: weekday === day ? "#fff" : colors.foreground }}>{copy.weekdays[day]}</T>
+        <T weight="medium" style={{ color: weekday === day ? colors.onPage : colors.foreground }}>{copy.weekdays[day]}</T>
       </Press>)}
     </View>
     {error ? <T accessibilityRole="alert">{error}</T> : null}

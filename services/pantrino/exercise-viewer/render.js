@@ -11,9 +11,10 @@ import { poseContacts } from "./pose-contacts.js";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { MOTIONS, MUSCLE_NAMES, timeline, L, DEG, add, sub, mul, norm, len, mix } from "./motion.js";
-import { demandAt, demandLabel, DEMAND_COLORS } from "./demand.js";
+import { demandAt, demandLevel, DEMAND_COLORS } from "./demand.js";
 import { bodyMaterial, SHADER_MUSCLES, demandRampGLSL, setDemandColor } from "./muscles.js";
 
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -37,25 +38,20 @@ function cameraViews(m){
   const facing=sideLying?Math.atan2(front[2],front[0]):0;
   const lyingFlat=Math.abs(up[0])>.94 && Math.abs(front[1])>.9;
   return {
-    "3/4":{label:"Demo angle",yaw:m.yaw,el:m.el},
-    Side:{label:sideLying?(up[0]*Math.cos(facing+Math.PI/2)>0?"Head end":"Foot end"):"Side",yaw:facing+Math.PI/2,el:0},
-    Front:{label:lyingFlat?(up[0]>0?"Head end":"Foot end"):"Front",yaw:facing,el:0},
-    Back:{label:lyingFlat?(up[0]>0?"Foot end":"Head end"):"Back",yaw:facing+Math.PI,el:0}
+    "3/4":{label:"angle",yaw:m.yaw,el:m.el},
+    Side:{label:sideLying?(up[0]*Math.cos(facing+Math.PI/2)>0?"head":"foot"):"side",yaw:m.sideYaw??facing+Math.PI/2,el:0},
+    Front:{label:lyingFlat?(up[0]>0?"head":"foot"):"front",yaw:facing,el:0},
+    Back:{label:lyingFlat?(up[0]>0?"foot":"head"):"back",yaw:facing+Math.PI,el:0}
   };
 }
 function targetSide(m,key){
   if(m.drivingLeg && m.targetRoles?.primary.includes(key))return m.drivingLeg+"-lead";
   return m.targetSides?.[key] || (m.workingRight?"right":"both");
 }
-function targetSideLabel(side){
-  if(side==="right-lead")return "Right leg primary, left leg supporting";
-  if(side==="left-lead")return "Left leg primary, right leg supporting";
-  return side==="right"?"Right side":side==="left"?"Left side":"";
-}
 // teal: true draws the equipment in the Train teal for dark tiles; the default is gym black for light tiles.
 // grid: false leaves out the floor grid, for a plain studio tile.
 export async function createFigures(gzBody, { teal = false, grid: showGrid = true, editable = false } = {}) {
-  const gltf = await new GLTFLoader().parseAsync(await gunzip(gzBody), "");
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(await gunzip(gzBody), "");
   const model = gltf.scene;
   model.updateMatrixWorld(true);
   // The skin gets the muscle shader; hair, eyes and brows keep their own materials. Bind space is
@@ -66,6 +62,7 @@ export async function createFigures(gzBody, { teal = false, grid: showGrid = tru
     if (!o.isSkinnedMesh) return;
     o.castShadow = true; o.frustumCulled = false;
     const isSkin = o.material.name === "MakeHuman Skin";
+    if (o.material.alphaTest > 0) o.material.alphaToCoverage = true;
     if(o.name==="shoes05"){
       o.material=o.material.clone();
       o.material.onBeforeCompile=shader=>{
@@ -330,7 +327,7 @@ if(archDemand!=-1.){
         const target=a.gripOffset ? add(wp(s.arm.b),a.gripOffset) : a.hand;
         limb(s.arm, s.fore, target, a.pole, L.uarm, L.farm);
       }
-      grip(s, 0.95);
+      grip(s, b.kit.gripClosure ?? 0.95);
     }
     handPose(r,b,poseTools);
     footPose(r,b,poseTools);
@@ -377,6 +374,8 @@ if(archDemand!=-1.){
   floor.rotation.x = -Math.PI / 2; floor.position.y = 0.002; floor.receiveShadow = true; scene.add(floor);
 
   const main = rig(model); scene.add(model);
+  // Body types are morph targets named sex-build (female-average); optimize-athlete.mjs makes them.
+  const bodies = Object.keys(skin.morphTargetDictionary ?? {}).filter((name) => /^(female|male)-/.test(name));
   const bind = new Map();
   if (editable) model.traverse((bone) => {
     if (bone.isBone) bind.set(bone.name, { bone, rotation: bone.quaternion.clone(), position: bone.position.clone() });
@@ -923,6 +922,65 @@ if(archDemand!=-1.){
     return Object.values(hits).sort((a, b) => b.depth - a.depth).map((h) => ({ ...h, depth: +h.depth.toFixed(3), at: +h.at.toFixed(2) }));
   }
 
+  // Build step for body types (optimize-athlete.mjs). The skeleton is the same for every body, so
+  // a fuller body would sink into pads, the floor and bars. For each skin vertex and body type this
+  // finds the largest share (0 to 1, in 32 steps) of the body type's offset that, in every motion,
+  // keeps the vertex out of equipment and the floor where collisions() would see a new hit.
+  function contactLimits(samples = 96) {
+    const g = skin.geometry, base = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = base.count, steps = 32;
+    const names = bodies.filter((name) => skin.morphTargetDictionary[name] !== undefined);
+    const offsets = names.map((name) => { const a = g.morphAttributes.position[skin.morphTargetDictionary[name]], out = new Float32Array(3 * n); for (let i = 0; i < n; i++) out.set([a.getX(i), a.getY(i), a.getZ(i)], 3 * i); return out; });
+    const limits = names.map(() => new Float32Array(n).fill(1));
+    const hand = Array.from({ length: n }, (_, i) => { let best = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, best)) best = j; return /hand|index|middle|ring|pinky|thumb/.test(skin.skeleton.bones[si.getComponent(i, best)].name); });
+    const bones = skin.skeleton.bones, K = new Float32Array(16 * bones.length), m4 = new THREE.Matrix4(), M = new Float32Array(12);
+    const p0 = new THREE.Vector3(), d = new THREE.Vector3(), loc = new THREE.Vector3(), dir = new THREE.Vector3();
+    // Largest t on the 32-step grid with f(t) <= allowed for every step up to t; f is concave in t.
+    const largest = (f, allowed) => { for (let s = 1; s <= steps; s++) if (f(s / steps) > allowed) return (s - 1) / steps; return 1; };
+    for (const key of Object.keys(MOTIONS)) {
+      const m = MOTIONS[key], k = kitOf(key);
+      const solids = []; k.gear.traverse((o) => { if (o.isMesh && o.visible !== false && matName.has(o.material) && !/xray/.test(matName.get(o.material)) && o.geometry.parameters) solids.push(o); });
+      for (let s = 0; s <= samples; s++) {
+        const b = m.pose(s / samples);
+        pose(main, b); placeKit(k, b);
+        k.gear.updateMatrixWorld(true); model.updateMatrixWorld(true);
+        bones.forEach((bone, j) => m4.copy(skin.matrixWorld).multiply(skin.bindMatrixInverse).multiply(bone.matrixWorld).multiply(skin.skeleton.boneInverses[j]).multiply(skin.bindMatrix).toArray(K, 16 * j));
+        const shapes = solids.map((o) => {
+          const p = o.geometry.parameters, inv = o.matrixWorld.clone().invert(), box = !(p.radiusTop != null) && (o.geometry.boundingBox ?? (o.geometry.computeBoundingBox(), o.geometry.boundingBox)).max;
+          const cyl = (r) => (x, y, z) => Math.min(r - Math.hypot(x, z), p.height / 2 - Math.abs(y));
+          const depth = box ? (x, y, z) => Math.min(box.x - Math.abs(x), box.y - Math.abs(y), box.z - Math.abs(z)) : cyl(p.radiusTop);
+          // collisions() casts rays along thin bars; a vertex that stays 15 mm off the bar keeps them clear.
+          const bar = p.radiusTop != null && p.radiusTop <= 0.02 && p.height >= 0.2 ? cyl(p.radiusTop + 0.015) : null;
+          return { inv, depth, bar, centre: o.getWorldPosition(new THREE.Vector3()), reach: (box ? Math.hypot(box.x, box.y, box.z) : Math.hypot(p.radiusTop + 0.015, p.height / 2)) * o.getWorldScale(new THREE.Vector3()).length() };
+        });
+        for (let i = 0; i < n; i++) {
+          M.fill(0);
+          for (let c = 0; c < 4; c++) { const w = sw.getComponent(i, c); if (!w) continue; const o = 16 * si.getComponent(i, c); for (let r = 0; r < 3; r++) for (let q = 0; q < 4; q++) M[4 * r + q] += w * K[o + 4 * q + r]; }
+          const x = base.getX(i), y = base.getY(i), z = base.getZ(i);
+          p0.set(M[0] * x + M[1] * y + M[2] * z + M[3], M[4] * x + M[5] * y + M[6] * z + M[7], M[8] * x + M[9] * y + M[10] * z + M[11]);
+          names.forEach((_, t) => {
+            if (!limits[t][i]) return;
+            const o = offsets[t], ox = o[3 * i], oy = o[3 * i + 1], oz = o[3 * i + 2];
+            d.set(M[0] * ox + M[1] * oy + M[2] * oz, M[4] * ox + M[5] * oy + M[6] * oz, M[8] * ox + M[9] * oy + M[10] * oz);
+            let limit = limits[t][i];
+            // collisions() reports the floor below -1 cm; keep 3 mm of that margin.
+            const floor = Math.min(p0.y, -0.007);
+            if (d.y < 0 && p0.y + d.y < floor) limit = Math.min(limit, Math.floor(((p0.y - floor) / -d.y) * steps) / steps);
+            for (const sh of shapes) {
+              if (p0.distanceTo(sh.centre) - d.length() > sh.reach) continue;
+              loc.copy(p0).applyMatrix4(sh.inv); dir.copy(p0).add(d).applyMatrix4(sh.inv).sub(loc);
+              const along = (f) => (u) => f(loc.x + u * dir.x, loc.y + u * dir.y, loc.z + u * dir.z);
+              // collisions() reports a vertex deeper than 4 mm; keep 2 mm of that margin.
+              limit = Math.min(limit, largest(along(sh.depth), Math.max(sh.depth(loc.x, loc.y, loc.z), 0.002)));
+              if (sh.bar && !hand[i]) limit = Math.min(limit, largest(along(sh.bar), Math.max(sh.bar(loc.x, loc.y, loc.z), 0)));
+            }
+            limits[t][i] = limit;
+          });
+        }
+      }
+    }
+    return Object.fromEntries(names.map((name, t) => [name, limits[t]]));
+  }
+
   return {
     // <canvas data-fig="squat" data-drag data-show="muscles,path,ghosts" data-id="v1"> becomes a live figure.
     // Drag turns it (sideways) and tilts it (up and down); pinch or the mouse wheel zooms.
@@ -955,9 +1013,18 @@ if(archDemand!=-1.){
       return tile;
     },
     tile: (id) => byId[id],
+    bodies,
+    // Shows one body type from the model's morph targets; an unknown name shows the base body.
+    setBody(name) {
+      scene.traverse((o) => {
+        if (!o.morphTargetDictionary) return;
+        for (const body of bodies) { const i = o.morphTargetDictionary[body]; if (i !== undefined) o.morphTargetInfluences[i] = body === name ? 1 : 0; }
+      });
+    },
     drawAll() { tiles.forEach(draw); },
     stop() { stopped = true; },
     collisions,
+    contactLimits,
   };
 }
-export { MOTIONS, MUSCLE_NAMES, TARGET_MASKS, targetSide, targetSideLabel, cameraViews, timeline, demandAt, demandLabel, DEMAND_COLORS };
+export { MOTIONS, MUSCLE_NAMES, TARGET_MASKS, targetSide, cameraViews, timeline, demandAt, demandLevel, DEMAND_COLORS };

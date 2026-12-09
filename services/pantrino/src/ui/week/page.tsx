@@ -100,7 +100,7 @@ export function Week({ data }: { data: OpenKitchen }) {
                     {past ? <T muted style={{ fontSize: 13 }}>{`${parts.weekday} ${parts.number}`}</T> : <>
                     <T weight={isToday ? "semibold" : "medium"} numberOfLines={1} adjustsFontSizeToFit style={[styles.small, { color: isToday ? page.ink : colors.mutedForeground }]}>{isToday ? text.today : parts.weekday}</T>
                     <View style={[styles.number, isToday && { backgroundColor: page.hue }]}>
-                      <T weight="medium" style={{ fontSize: 26, color: isToday ? "#ffffff" : past ? colors.mutedForeground : colors.foreground }}>{parts.number}</T>
+                      <T weight="medium" style={{ fontSize: 26, color: isToday ? colors.onPage : past ? colors.mutedForeground : colors.foreground }}>{parts.number}</T>
                     </View>
                     </>}
                   </View>

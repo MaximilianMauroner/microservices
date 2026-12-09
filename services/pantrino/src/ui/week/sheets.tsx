@@ -303,9 +303,9 @@ function DayStrip({ days, value, onValue, planned }: { days: readonly string[]; 
           return (
             <Press key={option} accessibilityRole="radio" accessibilityLabel={`${date.weekdayLong} ${date.dayMonth}`} accessibilityState={{ checked: selected }}
               onPress={() => onValue(option)} style={[styles.dayChoice, { width: chip, backgroundColor: selected ? page.hue : "transparent", borderLeftWidth: monday ? StyleSheet.hairlineWidth : 0, borderLeftColor: colors.border }]}>
-              <T weight={option === today ? "semibold" : "regular"} style={{ fontSize: 11, color: selected ? "#ffffff" : option === today ? page.ink : colors.mutedForeground }}>{option === today ? text.today : date.weekday}</T>
-              <T weight="semibold" style={{ color: selected ? "#ffffff" : colors.foreground }}>{date.number}</T>
-              <View style={[styles.planned, { backgroundColor: planned?.has(option) ? (selected ? "#ffffff" : page.ink) : "transparent" }]} />
+              <T weight={option === today ? "semibold" : "regular"} style={{ fontSize: 11, color: selected ? colors.onPage : option === today ? page.ink : colors.mutedForeground }}>{option === today ? text.today : date.weekday}</T>
+              <T weight="semibold" style={{ color: selected ? colors.onPage : colors.foreground }}>{date.number}</T>
+              <View style={[styles.planned, { backgroundColor: planned?.has(option) ? (selected ? colors.onPage : page.ink) : "transparent" }]} />
             </Press>
           );
         })}
@@ -324,7 +324,7 @@ function MealPicker({ value, onValue }: { value: Meal; onValue: (value: Meal) =>
       {MEALS.map((option) => (
         <Press key={option} accessibilityRole="radio" accessibilityState={{ checked: value === option }} onPress={() => onValue(option)}
           style={[styles.mealChoice, { backgroundColor: value === option ? page.hue : "transparent" }]}>
-          <T weight="medium" style={{ fontSize: 12, textAlign: "center", color: value === option ? "#ffffff" : colors.mutedForeground }}>{text.meals[option]}</T>
+          <T weight="medium" style={{ fontSize: 12, textAlign: "center", color: value === option ? colors.onPage : colors.mutedForeground }}>{text.meals[option]}</T>
         </Press>
       ))}
     </View>

@@ -1,5 +1,5 @@
 export function machineMotions({body, feet, trunk, standingHip, L, DEG, add, mul, norm, mix}) {
-  const high = [1.03, 1.92, 0], low = [1.03, .16, 0], row = [1.2, .70, 0];
+  const high = [.46, 1.92, 0], low = [.58, .16, 0], row = [1.2, .70, 0];
   const standing = (pulley, start, end, underhand = false) => u => {
     const angle = mix(start, end, u) * DEG;
     const b = body({
@@ -19,9 +19,9 @@ export function machineMotions({body, feet, trunk, standingHip, L, DEG, add, mul
     pullUp: {
       name: "Pull-up", kitLabel: "Pull-up bar", gear: "pullupRack", yaw: 2.79, el: .09,
       muscles: {lats: 1, biceps: .65, traps: .55, forearms: .55, abs: .3},
-      phases: [["Hang", .55, 0, 0, .4, "Hang with an overhand grip just outside shoulder width."], ["Pull", 1.25, 0, 1, 1, "Drive your elbows down and bring your chin above the bar."], ["Hold", .35, 1, 1, .95, "Keep your neck neutral."], ["Lower", 1.8, 1, 0, .65, "Lower to a controlled hang."]],
+      phases: [["Hang", .55, 0, 0, .4, "Hang with an overhand grip just outside shoulder width."], ["Pull", 1.25, 0, 1, 1, "Drive your elbows down and bring your chin above the bar."], ["Hold", .35, 1, 1, .95, "Keep your neck in line with your spine."], ["Lower", 1.8, 1, 0, .65, "Lower to a controlled hang."]],
       pose(u) {
-        const c=[.15,2.14,0], P=[mix(.06,-.005,u),mix(1.041,1.57,u),0];
+        const c=[.15,2.29,0], P=[mix(.06,-.005,u),mix(1.191,1.72,u),0];
         const pose=body({P,...trunk(-.03*u), shoulderLift:.10*(1-u), feet:[1,-1].map(side=>({ankle:add(P,[-.212,-.80,side*.106])})),
           legPole:side=>[1,0,side*.015], armPole:side=>[-.5,-.9,side*.85],
           hands:[1,-1].map(side=>add(c,[0,0,side*.33])), kit:{type:"fixedBar",c}});
@@ -48,13 +48,13 @@ export function machineMotions({body, feet, trunk, standingHip, L, DEG, add, mul
     pushdown: {
       name: "Triceps pushdown", kitLabel: "Cable", gear: "cableTower", pulley: high, yaw: 1.93, el: .18,
       muscles: {triceps: 1, forearms: .35, abs: .2},
-      phases: [["Set", .5, 0, 0, .3, "Stand close to the pulley with your elbows at your sides."], ["Extend", 1, 0, 1, 1, "Press the bar toward your thighs. Keep your upper arms still."], ["Hold", .35, 1, 1, .85, "Pause with your elbows straight."], ["Return", 1.6, 1, 0, .55, "Bend your elbows slowly."]],
+      phases: [["Set", .5, 0, 0, .3, "Stand close to the pulley with your elbows at your sides."], ["Extend", 1, 0, 1, 1, "Press the bar toward your thighs. Keep your upper arms still."], ["Hold", .35, 1, 1, .85, "Pause with your elbows straight."], ["Return", 1.6, 1, 0, .55, "Bend your elbows slowly until your forearms are about level with the floor."]],
       pose: standing(high, 103, 17),
     },
     cableCurl: {
       name: "Cable curl", kitLabel: "Cable", gear: "cableTower", pulley: low, yaw: 1.93, el: .18,
       muscles: {biceps: 1, forearms: .55},
-      phases: [["Set", .45, 0, 0, .3, "Face the low pulley and take an underhand grip."], ["Curl", 1.1, 0, 1, 1, "Bend your elbows and bring the bar toward your shoulders."], ["Hold", .35, 1, 1, .9, "Keep your shoulders still."], ["Lower", 1.65, 1, 0, .55, "Lower the bar slowly until your arms are nearly straight."]],
+      phases: [["Set", .45, 0, 0, .3, "Face the low pulley and take an underhand grip."], ["Curl", 1.1, 0, 1, 1, "Bend your elbows and bring the bar toward your shoulders. Keep your elbows at your sides."], ["Hold", .35, 1, 1, .9, "Pause at the top. Keep your shoulders still."], ["Lower", 1.65, 1, 0, .55, "Lower the bar slowly until your arms are nearly straight."]],
       pose: standing(low, 20, 139, true),
     },
   };
@@ -102,14 +102,14 @@ export function cableStation(m, gear, kit, {box, disc, M, obstructions}) {
 
 export function pullupRack(gear, {box, disc, M}) {
   for(const z of [-.58,.58]) {
-    box(gear,M.frame,[.40,1.07,z],[.065,2.14,.065]);
+    box(gear,M.frame,[.40,1.145,z],[.065,2.29,.065]);
     box(gear,M.frame,[.32,.03,z],[.83,.06,.085]);
-    box(gear,M.frame,[.275,2.14,z],[.315,.055,.055]);
+    box(gear,M.frame,[.275,2.29,z],[.315,.055,.055]);
   }
   const shaft=disc(.015,1.22,M.metal,0,24);
-  shaft.position.set(.15,2.14,0);gear.add(shaft);
+  shaft.position.set(.15,2.29,0);gear.add(shaft);
   for(const z of [-.33,.33]){
     const sleeve=disc(.016,.18,M.knurl,z,16);
-    sleeve.position.set(.15,2.14,z);gear.add(sleeve);
+    sleeve.position.set(.15,2.29,z);gear.add(sleeve);
   }
 }
