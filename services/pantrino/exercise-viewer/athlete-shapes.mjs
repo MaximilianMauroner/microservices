@@ -268,9 +268,9 @@ export function fitProxy({ skin, makehuman, mhclo, obj }) {
  * Ties long hair up. Lying on a bench or the floor puts the back of the head on it, and the hair
  * moves with the head bone only, so anything that hangs behind the skull would go through the pad.
  * This drops every part of the hair that stays behind the back of the skull (a ponytail's tail) and
- * puts a bun on the crown, tilted back 20 degrees: lying on a pad touches the back of the skull, not the crown. hair: a fitProxy()
- * result. head: the head bone's joint index. uvBox: [u0, v0, u1, v1], where the hair texture has
- * strands to wrap around the bun.
+ * puts a bun on the crown, tilted back 20 degrees: lying on a pad touches the back of the skull,
+ * not the crown. hair: a fitProxy() result. head: the head bone's joint index. uvBox:
+ * [u0, v0, u1, v1], where the hair texture has strands to wrap around the bun.
  */
 export function tieUp(hair, { skin, head, uvBox }) {
   const scalp = [];
@@ -507,11 +507,12 @@ export function bodyTypes({ skin, skeleton, attached, makehuman, shapes }) {
   // A layer keeps no more of its offset than the layers over it within keepOutside()'s reach.
   // Otherwise skin that keeps more than the shirt over it ends up outside the shirt, and layered()
   // pushes the shirt out over it, into the pad the shirt's share kept it out of.
-  const depthOf = [0, 2, 1]; // by garment: skin, shirt, shorts
+  const GARMENT = { skin: 0, shirt: 1, shorts: 2 }, outward = [GARMENT.skin, GARMENT.shorts, GARMENT.shirt];
+  const layerOf = (garment) => outward.indexOf(garment);
   const stacked = (share) => {
     const out = Float32Array.from(share);
-    for (const outer of [1, 2]) for (const i of ofGarment(outer))
-      for (const j of near[i]) if (depthOf[skin.garment[j]] < depthOf[outer]) out[j] = Math.min(out[j], out[i]);
+    for (const outer of [GARMENT.shirt, GARMENT.shorts]) for (const i of ofGarment(outer))
+      for (const j of near[i]) if (layerOf(skin.garment[j]) < layerOf(outer)) out[j] = Math.min(out[j], out[i]);
     return out;
   };
   const full = new Map();
