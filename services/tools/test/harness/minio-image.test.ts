@@ -120,9 +120,9 @@ describe("resolveMinioImage", () => {
     "ADD https://example.com/file /file", "COPY local /file", "COPY --chown=1000 local /file",
     "COPY local /file --from=build", "ONBUILD COPY file /file", "ONBUILD RUN true",
     "# syntax=docker/dockerfile:1", "  # SYNTAX = docker/dockerfile:1", "# escape=`",
-    "RUN --mount=type=bind,target=/src true", "RUN --mount=target=/src true",
-    "RUN --mount=type=bind,from=,target=/src true", "RUN --mount=\"type=bind,target=/src\" true",
-    "RUN --mount=type=bind,\\\n    target=/src true", "RUN <<EOF\ntrue\nEOF",
+    "RUN --mount=type=cache,target=/go/pkg/mod true", "RUN --mount=from=build,target=/src true",
+    "RUN --network=none true", "RUN --mount=type=cache,\\\n    target=/go/pkg/mod true", "RUN <<EOF\ntrue\nEOF",
+    "COPY --from=build --chmod=0644 /file /file", "COPY --from=build --exclude=*.txt / /",
     "COPY --from=$SOURCE /file /file", "UNKNOWN file",
   ])("blocks unsupported Dockerfile input before using a cached image, %s", async (instruction) => {
     const setup = await fixture();
@@ -131,13 +131,6 @@ describe("resolveMinioImage", () => {
     await expect(setup.resolve()).rejects.toBeInstanceOf(VerificationBlocked);
     expect(setup.calls).toEqual([]);
     expect(setup.state.builds).toBe(0);
-  });
-
-  it("accepts a bind mount with an explicit image source", async () => {
-    const setup = await fixture();
-    await writeFile(join(setup.options.root, "Dockerfile.minio.local"), `${setup.dockerfile.toString()}\nRUN --mount=from=build,target=/src true\n`);
-    expect((await setup.resolve()).source).toBe("built");
-    expect(setup.state.builds).toBe(1);
   });
 
   it("builds the bytes that were checked when the checkout Dockerfile changes during resolution", async () => {

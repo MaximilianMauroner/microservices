@@ -72,7 +72,6 @@ async function executeOwned(owner: Owner, spec: CommandSpec, scope: AbortSignal)
   let exit: ExitObservation | undefined;
   let sweep: string | undefined;
   let spawnError: string | undefined;
-  let deadline: NodeJS.Timeout | undefined;
   let signalReady: (value: boolean) => void = () => {};
   const readySeen = new Promise<boolean>((resolve) => (signalReady = resolve));
   void anchorEnd.then(() => signalReady(false));
@@ -136,19 +135,15 @@ async function executeOwned(owner: Owner, spec: CommandSpec, scope: AbortSignal)
 
   let ended: { code: number | null; signal: string | null } | undefined;
   let drained = false;
-  const startup = setTimeout(() => {
-    if (ready) return;
-    reasons.push("Anchor startup bound exceeded.");
-    requestStop({ kind: "owner", reason: "anchor-failed" });
+  const deadline = setTimeout(() => {
+    requestStop({ kind: "deadline", limitMs: spec.deadlineMs });
     signalReady(false);
-  }, 2_000);
+  }, spec.deadlineMs);
   try {
     await readySeen;
-    clearTimeout(startup);
     if (ready && !termination && !scope.aborted && !spec.signal?.aborted && anchor.connected) {
       launched = true;
       control({ type: "launch", command: spec.command, args: spec.args, cwd: spec.cwd, env: spec.env ?? process.env });
-      deadline = setTimeout(() => requestStop({ kind: "deadline", limitMs: spec.deadlineMs }), spec.deadlineMs);
     } else {
       termination ??= { kind: "owner", reason: "anchor-failed" };
       release();
@@ -165,7 +160,6 @@ async function executeOwned(owner: Owner, spec: CommandSpec, scope: AbortSignal)
       release();
     }
   } finally {
-    clearTimeout(startup);
     clearTimeout(deadline);
     spec.signal?.removeEventListener("abort", onWorkAbort);
     scope.removeEventListener("abort", onScopeAbort);
