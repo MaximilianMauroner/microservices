@@ -313,8 +313,9 @@ if (positions() !== before) throw new Error("Vertex positions or order changed; 
 doc.createExtension(EXTMeshoptCompression).setRequired(true)
   .setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
 
-const glb = await io.writeBinary(doc), gz = gzipSync(glb, { level: 9 });
 // The app ships the model inside the demo page; keep the page quick to open on a phone.
-if (gz.length > 1_600_000) throw new Error(`athlete.glb.gz would be ${gz.length} bytes; the limit is 1,600,000. Lower a texture size or raise spread in contactGroups()`);
+const MAX_GZIPPED_BYTES = 1_600_000;
+const glb = await io.writeBinary(doc), gz = gzipSync(glb, { level: 9 });
+if (gz.length > MAX_GZIPPED_BYTES) throw new Error(`athlete.glb.gz would be ${gz.length} bytes; the limit is ${MAX_GZIPPED_BYTES}. Lower a texture size or raise spread in contactGroups()`);
 writeFileSync(file, gz);
 console.log(`athlete.glb.gz: ${glb.length} bytes unpacked, ${readFileSync(file).length} bytes gzipped`);
