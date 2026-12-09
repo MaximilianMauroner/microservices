@@ -10,27 +10,38 @@ beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), "owned-command
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
 
 function node(code: string, overrides: Partial<CommandSpec> = {}): CommandSpec {
-  return { command: process.execPath, args: ["-e", code], deadlineMs: 3_000, log: join(directory, "command.log"), ...overrides };
+  return { command: process.execPath, args: ["-e", code], deadlineMs: 20_000, log: join(directory, "command.log"), ...overrides };
 }
 
 async function waitForFile(path: string) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  for (;;) {
     const text = await readFile(path, "utf8").catch(() => undefined);
     if (text) return text;
     await delay(5);
   }
-  throw new Error(`Fixture did not become ready. ${path}`);
 }
 
-async function isAbsent(pid: number) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+async function waitForExit(pid: number) {
+  for (;;) {
     try { process.kill(pid, 0); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
       throw error;
     }
     await delay(10);
   }
-  return false;
+}
+
+async function executeWithClockAdvancedBeforeReady(deadlineMs: number, advanceMs: number) {
+  return withOwnedCommands({ graceMs: 100 }, async (commands) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = commands.execute(node("process.exit(0)", { deadlineMs }));
+      vi.advanceTimersByTime(advanceMs);
+      return pending;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 }
 
 describe("owned command lifecycle", () => {
@@ -53,6 +64,16 @@ describe("owned command lifecycle", () => {
     expect(outcome).toMatchObject({ kind: "failed", termination: { kind: "deadline" }, exit: { kind: "exited", code: 0 }, ownership: "released" });
   });
 
+  it("allows slow anchor startup within the command deadline", async () => {
+    expect(await executeWithClockAdvancedBeforeReady(10_000, 9_000)).toMatchObject({ kind: "succeeded" });
+  });
+
+  it("counts anchor startup against the command deadline", async () => {
+    expect(await executeWithClockAdvancedBeforeReady(10_000, 10_000)).toMatchObject({
+      kind: "failed", termination: { kind: "deadline", limitMs: 10_000 }, exit: { kind: "unavailable" },
+    });
+  });
+
   it("sweeps an in-group descendant after the target exits naturally", async () => {
     const marker = join(directory, "descendant");
     const code = `const {spawn}=require('node:child_process'); const fs=require('node:fs');
@@ -60,7 +81,7 @@ describe("owned command lifecycle", () => {
       fs.writeFileSync(${JSON.stringify(marker)}, String(child.pid)); console.log('finished'); process.exit(0);`;
     const outcome = await withOwnedCommands({ graceMs: 100 }, (commands) => commands.execute(node(code)));
     expect(outcome).toMatchObject({ kind: "succeeded", stdout: "finished\n" });
-    expect(await isAbsent(Number(await readFile(marker, "utf8")))).toBe(true);
+    await waitForExit(Number(await readFile(marker, "utf8")));
   });
 
   it("closes active commands when readiness or an assertion throws", async () => {
@@ -71,7 +92,7 @@ describe("owned command lifecycle", () => {
       await waitForFile(marker);
       throw new Error("readiness failed");
     })).rejects.toThrow("readiness failed");
-    expect(await isAbsent(Number(await readFile(marker, "utf8")))).toBe(true);
+    await waitForExit(Number(await readFile(marker, "utf8")));
   });
 
   it("does not admit pre-aborted or already-due work", async () => {

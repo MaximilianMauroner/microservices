@@ -34,28 +34,18 @@ function requireContextFreeDockerfile(bytes: Buffer): void {
     const name = match![1]!.toUpperCase();
     let argumentsText = match![2] ?? "";
     if (name === "ADD" || name === "ONBUILD") blocked(`${name} is unsupported.`);
-    if (name === "COPY" || name === "RUN") {
+    if (name === "RUN") {
+      if (argumentsText.startsWith("--")) blocked("RUN flags need BuildKit, and Docker without buildx cannot build them.");
+    } else if (name === "COPY") {
       let from = false;
       while (argumentsText.startsWith("--")) {
         const flag = /^--([a-z]+)=([^\s]+)(?:\s+|$)/.exec(argumentsText);
-        if (!flag || /["'\\$]/.test(flag[2]!)) blocked(`The ${name} flag is unsupported.`);
-        const [, key, value] = flag!;
+        if (!flag || /["'\\$]/.test(flag[2]!)) blocked("The COPY flag is unsupported.");
         argumentsText = argumentsText.slice(flag![0].length);
-        if (name === "COPY") {
-          if (key === "from") from = true;
-          else if (!["chown", "chmod", "exclude"].includes(key!)) blocked("The COPY flag is unsupported.");
-        } else {
-          if (key !== "mount") blocked("The RUN flag is unsupported.");
-          const mount = new Map(value!.split(",").map((part) => {
-            const equals = part.indexOf("=");
-            return equals < 0 ? [part, ""] : [part.slice(0, equals), part.slice(equals + 1)];
-          }));
-          const type = mount.get("type") ?? "bind";
-          if (type === "bind" && !mount.get("from")) blocked("RUN bind mounts need an explicit from source.");
-          if (!["bind", "cache", "tmpfs"].includes(type)) blocked("The RUN mount type is unsupported.");
-        }
+        if (flag![1] === "from") from = true;
+        else if (flag![1] !== "chown") blocked("COPY supports only --from and --chown without BuildKit.");
       }
-      if (name === "COPY" && !from) blocked("COPY needs an explicit --from source.");
+      if (!from) blocked("COPY needs an explicit --from source.");
     } else if (!["FROM", "ENV", "ARG", "LABEL", "ENTRYPOINT", "CMD", "USER", "WORKDIR", "EXPOSE", "VOLUME", "STOPSIGNAL", "SHELL", "HEALTHCHECK"].includes(name)) {
       blocked(`The ${name} instruction is unsupported.`);
     }
