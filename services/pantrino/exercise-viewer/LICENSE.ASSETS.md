@@ -1,3 +1,23 @@
+# Asset sources
+
+`athlete.glb.gz` contains these assets. `optimize-athlete.mjs` pins each
+download by URL and SHA-256.
+
+- MakeHuman 1.x base mesh and macro targets (gender, muscle, weight), from
+  [makehumancommunity/makehuman](https://github.com/makehumancommunity/makehuman).
+- MakeHuman 1.x system assets, from
+  [dmaugis/makehuman-py3-assets](https://github.com/dmaugis/makehuman-py3-assets):
+  the young light-skinned male and female skin textures, the short02 and
+  ponytail01 hair, and the eyebrow003 and eyebrow001 eyebrows. The script
+  ties the ponytail01 hair up into a bun.
+- The rig from [Quaternius](https://quaternius.com/).
+
+The MakeHuman project releases its assets under CC0 1.0 (see the
+[MakeHuman license](https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md),
+section C). Some asset files still carry an older AGPL header; section C
+applies to them. Quaternius releases its models under CC0 1.0. The CC0 1.0
+text follows.
+
 # Creative Commons CC0 1.0 Universal
 
 CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE LEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN ATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS INFORMATION ON AN "AS-IS" BASIS. CREATIVE COMMONS MAKES NO WARRANTIES REGARDING THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS PROVIDED HEREUNDER, AND DISCLAIMS LIABILITY FOR DAMAGES RESULTING FROM THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS PROVIDED HEREUNDER.
