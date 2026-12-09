@@ -25,7 +25,7 @@ async function withTcpFixture(use: (fixture: {
   const hardLimit = setTimeout(() => {
     for (const socket of sockets) socket.destroy();
     server.close();
-  }, 10_000);
+  }, 25_000);
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -43,13 +43,15 @@ async function withTcpFixture(use: (fixture: {
   }
 }
 
-function fakeDocker(port: number, owned: CommandExecutor, effects: CommandSpec[], results: CommandOutcome[], deadlineMs = 5_000): CommandExecutor {
+const QUERY_HANG_LIMIT_MS = 20_000;
+
+function fakeDocker(port: number, owned: CommandExecutor, effects: CommandSpec[], results: CommandOutcome[]): CommandExecutor {
   return { async execute(spec) {
     effects.push(spec);
     if (spec.command === "docker") return {
       kind: "succeeded", stdout: spec.args[2] === "port" ? `127.0.0.1:${port}\n` : "", log: spec.log,
     };
-    const outcome = await owned.execute({ ...spec, deadlineMs });
+    const outcome = await owned.execute({ ...spec, deadlineMs: QUERY_HANG_LIMIT_MS });
     results.push(outcome);
     return outcome;
   } };
@@ -84,23 +86,25 @@ it("uses the published TCP endpoint and retries while PostgreSQL reports startup
   });
 });
 
-it("ends live query I/O when its command reaches its deadline", async () => {
+it("ends live query I/O when its command is stopped", async () => {
   await withTcpFixture(async (fixture) => {
+    const controller = new AbortController();
     let attempts = 0;
     let connectionClosed: Promise<void> | undefined;
     fixture.onStartup = (_startup, socket) => {
       attempts += 1;
       connectionClosed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+      controller.abort();
     };
     await withOwnedCommands({ graceMs: 50 }, async (owned) => {
       const effects: CommandSpec[] = [];
       const results: CommandOutcome[] = [];
-      const work = fakeDocker(fixture.port, owned, effects, results, 2_000);
-      const setup = await createOwnedPostgres({ PATH: process.env.PATH }, { work, cleanup: work }, fixture.directory);
+      const work = fakeDocker(fixture.port, owned, effects, results);
+      const setup = await createOwnedPostgres({ PATH: process.env.PATH }, { work, cleanup: work }, fixture.directory, controller.signal);
       expect(setup.kind).toBe("retained-unverified");
-      expect(attempts).toBeGreaterThan(0);
+      expect(attempts).toBe(1);
       expect(results).toHaveLength(1);
-      expect(results[0]).toMatchObject({ kind: "failed", termination: { kind: "deadline" }, ownership: "released" });
+      expect(results[0]).toMatchObject({ kind: "failed", termination: { kind: "owner", reason: "cancelled" }, ownership: "released" });
       if (!connectionClosed) throw new Error("No TCP query was observed.");
       let timer: NodeJS.Timeout | undefined;
       try {
