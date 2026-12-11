@@ -65,7 +65,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
     if (session.target_id) {
       const rows = await tx`select id from artifacts.objects where id = ${session.target_id}
         and owner_subject = ${session.owner_subject} and kind = ${session.description.kind} and revoked_at is null
-        and (expires_at is null or expires_at > now())`;
+        and (expires_at is null or expires_at > clock_timestamp())`;
       if (!rows.length) throw unavailable();
     }
     if (!session.upload_link_id) return;
@@ -164,7 +164,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
         await active(session);
         if (session.state === "completed") {
           const [object] = await tx<{ created_at: Date }[]>`select created_at from artifacts.objects where id = ${canonicalId(session)}
-            and revoked_at is null and (expires_at is null or expires_at > now())`;
+            and revoked_at is null and (expires_at is null or expires_at > clock_timestamp())`;
           if (!object || !session.sha256 || (session.target_id && !session.receipt)) throw unavailable();
           if (expectedSha256 !== undefined && session.sha256 !== expectedSha256) {
             throw new DirectUploadError(409, "source_changed", "The source file does not match the stored upload.");

@@ -19,7 +19,7 @@ export type VersionBody = { kind: "html" | "file"; objectKey: string; filename?:
 export async function lockArtifactVersion(tx: Sql | TransactionSql, id: string, ownerSubject: string, kind: VersionBody["kind"]) {
   const [row] = await tx<ArtifactRow[]>`select *, bytes::text from artifacts.objects
     where id = ${id} and owner_subject = ${ownerSubject} and kind = ${kind} and revoked_at is null
-      and upload_link_id is null and (expires_at is null or expires_at > now()) for update`;
+      and upload_link_id is null and (expires_at is null or expires_at > clock_timestamp()) for update`;
   if (!row) throw new DirectUploadError(404, "upload_not_found", "The upload was not found, expired, or was revoked.");
   return row;
 }
@@ -37,8 +37,8 @@ export async function commitArtifactVersion(tx: TransactionSql, id: string, owne
     object_key = ${body.objectKey}, filename = coalesce(${body.filename ?? null}, filename), bytes = ${body.bytes},
     sha256 = ${body.sha256}, content_type = ${body.contentType},
     project = coalesce(${body.project ?? null}, project), updated_at = clock_timestamp()
-    where id = ${id} returning *, bytes::text`;
-  if (!after) throw new Error("Version commit returned no artifact");
+    where id = ${id} and (expires_at is null or expires_at > clock_timestamp()) returning *, bytes::text`;
+  if (!after) throw new DirectUploadError(404, "upload_not_found", "The upload expired during replacement.");
   return { format: 1, before: snapshot(before), after: snapshot(after) };
 }
 

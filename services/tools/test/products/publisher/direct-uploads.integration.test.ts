@@ -667,6 +667,51 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     expect(await raw(before!.object_key)).toBe("before interruption");
   });
 
+  it("rejects a target that expires during stored-byte verification", async () => {
+    const created = await initialize(3);
+    await put(created, 1, Buffer.from("old"));
+    const { id } = await (await request(created.path + "/complete")).json() as { id: string };
+    const replacement = await initialize(3, { replaceId: id });
+    await put(replacement, 1, Buffer.from("new"));
+    const verify = bucket.verify.bind(bucket);
+    const expire = vi.spyOn(bucket, "verify").mockImplementationOnce(async (...args) => {
+      const hash = await verify(...args);
+      await sql`update artifacts.objects set expires_at = clock_timestamp() where id = ${id}`;
+      return hash;
+    });
+    try {
+      expect((await request(replacement.path + "/complete")).status).toBe(404);
+      const [row] = await sql`select sha256 from artifacts.objects where id = ${id}`;
+      expect(row!.sha256).toBe(digest(Buffer.from("old")));
+    } finally { expire.mockRestore(); }
+  });
+
+  it("resumes an interrupted multi-version revoke after restart without reopening the original URL", async () => {
+    const created = await html("original");
+    const { id, url } = await (await request(created.path + "/complete")).json() as { id: string; url: string };
+    expect((await legacyReplace(id, "legacy")).status).toBe(200);
+    const replacement = await html("direct", id);
+    expect((await request(replacement.path + "/complete")).status).toBe(201);
+    expect(await (await app(new Request(url))).text()).toContain("direct");
+    const versions = await sql`select receipt from artifacts.upload_sessions where target_id = ${id}`;
+    const keys = new Set<string>(versions.flatMap(({ receipt }) => [receipt.before.object_key, receipt.after.object_key]));
+    expect(keys.size).toBe(3);
+    const remove = bodies.deleteUpload.bind(bodies);
+    const interruption = vi.spyOn(bodies, "deleteUpload").mockImplementationOnce(remove)
+      .mockRejectedValueOnce(new Error("interrupted revoke"));
+    try {
+      await expect(storage.owner(ADMIN).deleteUpload(id)).rejects.toThrow("interrupted revoke");
+    } finally { interruption.mockRestore(); }
+    await storage.close?.();
+    sql = postgres(databaseUrl!, { max: 3, idle_timeout: 1 });
+    attach();
+    expect((await app(new Request(url))).status).toBe(404);
+    await sql`update artifacts.operations set lease_until = now() where artifact_id = ${id}`;
+    expect((await app(new Request(url))).status).toBe(404);
+    expect(await sql`select operation_id from artifacts.operations where artifact_id = ${id}`).toHaveLength(0);
+    for (const key of keys) await expect(raw(key)).rejects.toMatchObject({ name: "NoSuchKey" });
+  });
+
   it("prevents replacement resurrection when revocation wins during stored-byte verification", async () => {
     const created = await html("revocation original");
     const { id } = await (await request(created.path + "/complete")).json() as { id: string };
