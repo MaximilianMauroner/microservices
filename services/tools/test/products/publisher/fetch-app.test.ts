@@ -559,6 +559,30 @@ describe("native artifact fetch handler", () => {
     }
   });
 
+  it("signs covers inline and streams feeds inline only inside a sandbox", async () => {
+    class SignedStorage extends MemoryUploadStorage {
+      readonly presignTemporaryFile = vi.fn(async () => "https://storage.example.test/signed-cover");
+    }
+    const storage = new SignedStorage();
+    const coverId = "a".repeat(32);
+    const feedId = "b".repeat(32);
+    storage.files.set(coverId, { body: Buffer.from("png"),
+      metadata: { originalName: "cover.png", contentType: "image/png", bytes: 3, sha256: "c".repeat(64) } });
+    storage.files.set(feedId, { body: Buffer.from("<rss/>"),
+      metadata: { originalName: "feed.xml", contentType: "application/rss+xml", bytes: 6, sha256: "d".repeat(64) } });
+    const app = createFetchApp({ storage, uploadToken: "upload-token", adminSubject: "admin-subject" });
+
+    expect((await app(new Request(`https://tools.example.test/files/${coverId}/cover.png`))).status).toBe(307);
+    expect(storage.presignTemporaryFile).toHaveBeenCalledWith(coverId, 14_400,
+      { kind: "inline", filename: "cover.png", contentType: "image/png" });
+    const feed = await app(new Request(`https://tools.example.test/files/${feedId}/feed.xml`, { method: "HEAD" }));
+    expect(feed.status).toBe(200);
+    expect(feed.headers.get("content-type")).toBe("application/rss+xml");
+    expect(feed.headers.get("content-disposition")).toBe('inline; filename="feed.xml"');
+    expect(feed.headers.get("content-security-policy")).toBe("sandbox");
+    expect(feed.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
   it("creates an expiring guest upload link, serves its files to the owner, and revokes access", async () => {
     const storage = new MemoryUploadStorage();
     const uploadLinks = new MemoryUploadLinkRepository();
