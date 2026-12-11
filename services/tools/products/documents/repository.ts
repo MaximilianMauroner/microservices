@@ -22,6 +22,8 @@ function validateVersion(version: number) {
 }
 export function documentChangeKey(token: string): string { return createHash("sha256").update(token).digest("hex"); }
 
+export type DocumentSummary = { total: number; due: number; earliest: number | null; examples: { filename: string; expiresAt: number }[] };
+
 export function createMarkdownShareRepository(databaseUrl: string) {
   const sql = connectPostgres(databaseUrl, { max: 4, idle_timeout: 120, connection: { jit: "off" } });
   async function live(tx: Sql, token: string, lock = false): Promise<Row> {
@@ -139,6 +141,16 @@ export function createMarkdownShareRepository(databaseUrl: string) {
     /** The private operations of one person. Capability operations above stay open to anyone with the link. */
     owner(subject: string) {
       return {
+        async summary(now = Date.now()): Promise<DocumentSummary> {
+          const [row] = await sql<{ total: number; earliest: string | null; due: number; examples: { filename: string; expiresAt: number }[] }[]>`
+            with live as (select filename, expires_at, token from tools.markdown_documents
+              where owner_subject = ${subject} and expires_at > ${now}),
+            soon as (select * from live where expires_at <= ${now + DAY})
+            select count(*)::int total, min(expires_at) earliest, (select count(*)::int from soon) due,
+              coalesce((select json_agg(json_build_object('filename', filename, 'expiresAt', expires_at) order by expires_at, token)
+                from (select * from soon order by expires_at, token limit 3) examples), '[]'::json) examples from live`;
+          return { total: row!.total, due: row!.due, examples: row!.examples, earliest: row!.earliest === null ? null : Number(row!.earliest) };
+        },
         async list(cursor?: string, asOf = Date.now()): Promise<MarkdownAdminSnapshot> {
           if (!Number.isSafeInteger(asOf) || asOf < 0 || (cursor !== undefined && !/^[A-Za-z0-9_-]{20,128}$/.test(cursor))) throw invalid("Invalid document list cursor.");
           const rows = await sql`SELECT d.token, d.filename, d.format, d.created_at, d.updated_at, d.expires_at, d.pinned, (SELECT count(*)::int FROM tools.markdown_checkpoints c WHERE c.token=d.token) AS checkpoint_count FROM tools.markdown_documents d WHERE owner_subject=${subject} AND expires_at>${Date.now()} AND created_at<=${asOf} AND token>${cursor ?? ""} ORDER BY token LIMIT 201`;

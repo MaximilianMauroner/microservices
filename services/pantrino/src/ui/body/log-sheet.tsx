@@ -1,5 +1,6 @@
 import { type Meal } from "@tools-platform/service/bodyshop-contract";
 import { fieldNumber, formatNumber, unitName, type IngredientUnit, INGREDIENT_UNITS } from "@tools-platform/service/kitchen-contract";
+import * as Crypto from "expo-crypto";
 import { ScanBarcode } from "lucide-react-native";
 import { type ReactNode, useRef, useState } from "react";
 import { View } from "react-native";
@@ -163,6 +164,11 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const energy = unknownKcal ? typedKcal : values?.kcal;
   const canSave = !initialFood.batch && !food.savedId && initialFood.nutrients.kcal !== null;
 
+  const [act] = useState(() => bodyStore.actionSender(Crypto.randomUUID));
+  const [duplicate, setDuplicate] = useState<string>();
+  const action = logAction(food, { name, amount: value, meal, day, kcal: typedKcal, range: rangeValue(range), notes });
+  const keepBoth = duplicate === JSON.stringify(action);
+
   async function log() {
     if (!ready || busy) return;
     setBusy(true);
@@ -175,16 +181,19 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
       onClose();
       return;
     }
-    const act = bodyStore.actionSender();
-    if (save && canSave) {
+    if (save && canSave && !keepBoth) {
       const saved = await act({ type: "food.save", id: defaults?.id, kitchenFoodKey: food.foodKey, name: name.trim(), amount: food.per, unit: food.unit,
         nutrients: { ...initialFood.nutrients, kcal: initialFood.nutrients.kcal! }, source: origin(food), range: rangeValue(range), notes });
       if (!saved.ok) { setBusy(false); setError(saved.message ?? (saved.reason === "offline" ? text.needsConnection : text.failed)); return; }
     }
-    const result = await act(logAction(food, { name, amount: value, meal, day, kcal: typedKcal, range: rangeValue(range), notes }));
+    const result = await act(keepBoth ? { ...action, repeat: true } : action);
     setBusy(false);
     if (result.ok) {
-      notify({ message: result.repeated ? text.alreadyLogged(name.trim()) : text.logged(name.trim()) });
+      if (result.repeated) {
+        setDuplicate(JSON.stringify(action));
+        return;
+      }
+      notify({ message: text.logged(name.trim()) });
       onClose();
       return;
     }
@@ -246,10 +255,11 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
           <T style={{ flex: 1 }}>{text.saveToFoods}</T>
         </Press>
       ) : null}
+      {keepBoth ? <T accessibilityRole="alert">{text.alreadyLogged(name.trim())}</T> : null}
       {error ? <T accessibilityRole="alert" style={{ color: colors.destructive }}>{error}</T> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
         {onBack ? <Button tone="ghost" label={text.back} onPress={onBack} /> : null}
-        <Button wide label={text.log} disabled={!ready || busy} onPress={() => void log()} />
+        <Button wide label={keepBoth ? (language === "de" ? "Beide behalten" : "Keep both") : text.log} disabled={!ready || busy} onPress={() => void log()} />
       </View>
     </>
   );

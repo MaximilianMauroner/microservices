@@ -1,4 +1,5 @@
 import type { AppActionResult } from "@tools-platform/service/kitchen-contract";
+import { BlockedChange, pushChanges } from "./batch";
 import type { KitchenApi } from "./api";
 import type { KitchenSync, OutboxItem, QueuedAction, SyncNotice, SyncStatus } from "./model";
 import type { Vault } from "../storage/vault";
@@ -14,7 +15,7 @@ export type SyncState = Readonly<{
 }>;
 
 type Deps = Readonly<{
-  vault: Pick<Vault, "snapshot" | "outbox" | "enqueue" | "commit" | "notices" | "dismiss">;
+  vault: Pick<Vault, "snapshot" | "outbox" | "enqueue" | "repair" | "commit" | "notices" | "dismiss">;
   api: KitchenApi;
   project: (snapshot: KitchenSync, outbox: readonly OutboxItem[]) => KitchenSync;
   newId: () => string;
@@ -23,8 +24,6 @@ type Deps = Readonly<{
   now?: () => Date;
   diaryChanged?: () => void;
 }>;
-
-const BATCH = 200;
 
 /** A change waits this long for the next one, so a run of taps goes to the server in one sync. */
 const SETTLE_MS = 1000;
@@ -101,11 +100,7 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
     try {
       await writes.catch(() => undefined);
       const sending = await vault.outbox();
-      const results: AppActionResult[] = [];
-      for (let start = 0; start < sending.length; start += BATCH) {
-        if (mine !== epoch) return;
-        results.push(...await api.push(sending.slice(start, start + BATCH)));
-      }
+      const results = await pushChanges(sending, api.push, () => mine === epoch);
       if (mine !== epoch) return;
       const fresh = await api.pull();
       if (mine !== epoch) return;
@@ -122,6 +117,26 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
       if (mine !== epoch) return;
       if (isSignedOut(error)) publish({ status: { kind: "idle", syncedAt }, signedOut: true });
       else if (isOffline(error)) publish({ status: { kind: "offline", syncedAt } });
+      else if (error instanceof BlockedChange) {
+        const item = error.item;
+        const repair = async (instructions: string | null) => {
+          if (mine !== epoch || state.status.kind !== "failed" || state.status.blocked?.item !== item) return;
+          if (instructions !== null && item.action.type !== "recipe.save") return;
+          const replacement = instructions === null ? null : { id: newId(), action: { ...item.action, instructions } };
+          publish({ status: { kind: "syncing" } });
+          const write = writes.catch(() => undefined).then(() => vault.repair(item.clientActionId, replacement));
+          writes = write;
+          try {
+            await write;
+            if (mine !== epoch) return;
+            await reload(mine);
+            if (mine === epoch) await engine.sync();
+          } catch {
+            if (mine === epoch) publish({ status: { kind: "failed", message: "Could not update the queue. Retry sync." } });
+          }
+        };
+        publish({ status: { kind: "failed", message: error.message, blocked: { item, repair } } });
+      }
       else publish({ status: { kind: "failed", message: error instanceof Error ? error.message : String(error) } });
     }
   }
@@ -155,7 +170,7 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
         do {
           again = false;
           await once(mine);
-        } while (again && !state.signedOut && mine === epoch);
+        } while (again && !(state.status.kind === "failed" && state.status.blocked) && !state.signedOut && mine === epoch);
       })().finally(() => { if (running?.epoch === mine) running = undefined; });
       running = { epoch: mine, done };
       return done;

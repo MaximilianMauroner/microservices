@@ -56,7 +56,7 @@ const en = {
   saveChanges: "Save changes",
   markCooked: "Mark cooked",
   cookedLeftover: (count: number) => `Cooked. ${count} ${count === 1 ? "serving" : "servings"} kept for later.`,
-  cookedTaken: "Cooked. Ingredients taken from At home.",
+  cookedTaken: "Cooked. No servings left.",
   cookedSuffix: ". Cooked.",
   day: "Day",
   leftoverLabel: "Servings left over",
@@ -125,7 +125,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     saveChanges: "Änderungen speichern",
     markCooked: "Als gekocht markieren",
     cookedLeftover: (count: number) => `Gekocht. ${count === 1 ? "1 Portion" : `${count} Portionen`} für später aufgehoben.`,
-    cookedTaken: "Gekocht. Die Zutaten sind aus dem Vorrat abgebucht.",
+    cookedTaken: "Gekocht. Keine Portionen übrig.",
     cookedSuffix: ". Gekocht.",
     day: "Tag",
     leftoverLabel: "Portionen übrig",
@@ -403,7 +403,7 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
   const [lastId, setLastId] = useState<string | undefined>();
   if (entry?.id !== lastId) {
     setLastId(entry?.id);
-    if (entry) { setServings(entry.servings); setDay(entry.day); setMeal(entry.meal); setLeftover(0); setDraft(undefined); setError(undefined); }
+    if (entry) { setServings(entry.servings); setDay(entry.day); setMeal(entry.meal); setLeftover(entry.servings); setDraft(undefined); setError(undefined); }
   }
   if (!entry) return <KitchenSheet open={false} onOpenChange={() => {}} title="">{null}</KitchenSheet>;
   const changed = servings !== entry.servings || day !== entry.day || meal !== entry.meal;
@@ -445,7 +445,7 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
             {!entry.cooked ? (
               <Button size="lg" className="px-4" disabled={pending || changed} onClick={async () => {
                 const useBy = addDays(data.today, 3);
-                if (await run({ type: "plan.cook", id: entry.id, leftover: leftover ? { servings: leftover, useBy } : undefined }, { title: leftover ? text.cookedLeftover(leftover) : text.cookedTaken })) onClose();
+                if (await run({ type: "plan.cook", id: entry.id, leftover: { servings: leftover, useBy } }, { title: leftover ? text.cookedLeftover(leftover) : text.cookedTaken })) onClose();
               }}><ChefHatIcon aria-hidden /> {text.markCooked}</Button>
             ) : null}
           </div>

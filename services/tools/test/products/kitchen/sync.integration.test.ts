@@ -174,6 +174,18 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     expect(await kitchen.leftovers()).toEqual([item]);
   });
 
+  it.each([0, 1, 4])("keeps exactly %i servings after cooking and debits stock once", async (servings) => {
+    const { kitchen } = await homeWithFriend();
+    const rice = await kitchen.saveIngredient(undefined, { name: "Rice", unit: "g", section: "", notes: "", nutrition: noNutrition });
+    const recipe = await kitchen.saveRecipe(undefined, { name: "Lunch", servings: 4, minutes: null, instructions: "", lines: [{ ingredientId: rice.id, amount: 100, note: "" }] });
+    const meal = await kitchen.plan({ day: "2026-11-03", meal: "lunch", recipeId: recipe.id, servings: 4 });
+    await kitchen.setStock(rice.id, 300);
+    await kitchen.cook(meal.id, { servings, useBy: "2026-11-06" });
+    await expect(kitchen.cook(meal.id, undefined)).rejects.toMatchObject({ code: "not_found" });
+    expect((await kitchen.stock())[0]!.amount).toBe(200);
+    expect((await kitchen.leftovers()).map(item => item.servings)).toEqual(servings ? [servings] : []);
+  });
+
   it("restores only the stock used by cooking and refuses to undo once someone takes a portion", async () => {
     const { kitchen } = await homeWithFriend();
     const rice = await kitchen.saveIngredient(undefined, { name: "Rice", unit: "g", section: "", notes: "", nutrition: noNutrition });

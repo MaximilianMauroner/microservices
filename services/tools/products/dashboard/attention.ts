@@ -1,18 +1,18 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { PrivateSnapshotDocument } from "#domain";
-import type { MarkdownAdminSnapshot } from "#dashboard";
+import type { DocumentSummary } from "../documents/repository.js";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
 import { internalPlatformRequest, readPlatformJson, readPlatformResponse } from "../../platform/server-data.js";
 import type { FeedbackForm } from "../feedback/domain.js";
 import type { UploadInventorySummary } from "../../platform/protected-data.js";
 
-const DAY_MS = 86_400_000;
 
 /** Work waiting in each tool. A part is left out when its source cannot be read, so one slow tool does not hide the others. */
 export type AttentionSummary = Readonly<{
   moneyReview?: number;
   feedbackUnread?: number;
   reportsOpen?: number;
+  expiringCount?: number;
   documentsExpiring?: ReadonlyArray<Readonly<{ filename: string; expiresAt: number }>>;
   servicesDown?: ReadonlyArray<Readonly<{ name: string; since: string | null }>>;
 }>;
@@ -33,12 +33,12 @@ export const getAttentionSummary = createServerFn({ method: "GET" })
     const [money, forms, documents, snapshot, reports] = await Promise.allSettled([
       context.runtime.moneyImports.owner(principal.subject).readReviewCounts(),
       context.runtime.feedback.person(principal).listForms(),
-      context.runtime.documentShare.owner(principal.subject).list(),
+      context.runtime.documentShare.owner(principal.subject).summary(),
       readSnapshot(context),
       context.runtime.devFeedback.countOpen()
     ]);
     return {
-      ...attentionFrom({ money: settled(money), forms: settled(forms), documents: settled(documents), snapshot: settled(snapshot) }, Date.now()),
+      ...attentionFrom({ money: settled(money), forms: settled(forms), documents: settled(documents), snapshot: settled(snapshot) }),
       ...(reports.status === "fulfilled" ? { reportsOpen: reports.value } : {})
     };
   });
@@ -51,40 +51,30 @@ export const getDashboardData = createServerFn({ method: "GET" })
       readSnapshot(context),
       context.runtime.moneyImports.owner(principal.subject).readReviewCounts().catch(() => undefined),
       context.runtime.feedback.person(principal).listForms().catch(() => undefined),
-      context.runtime.documentShare.owner(principal.subject).list().catch(() => undefined),
+      context.runtime.documentShare.owner(principal.subject).summary().catch(() => undefined),
       readUploadSummary(context).catch(() => undefined)
     ]);
-    const now = Date.now();
-    const active = documents?.documents.filter((document) => document.expiresAt > now);
     return {
       publicOrigin: context.runtime.publicOrigin,
       snapshot,
-      attention: attentionFrom({ money, forms, documents, snapshot }, now),
+      attention: attentionFrom({ money, forms, documents, snapshot }),
       facts: {
         ...(uploads ? { artifacts: uploads.total } : {}),
         ...(forms ? { activeForms: forms.filter((form) => form.status === "active").length } : {}),
-        ...(active ? { documents: active.length, documentsTruncated: Boolean(documents?.nextCursor), ...(!documents?.nextCursor && active.length ? { nextDocumentExpiry: Math.min(...active.map((document) => document.expiresAt)) } : {}) } : {})
+        ...(documents ? { documents: documents.total, ...(documents.earliest === null ? {} : { nextDocumentExpiry: documents.earliest }) } : {})
       }
     };
   });
 
 export function attentionFrom(
-  sources: { money?: { uncategorized: number; transfers: number }; forms?: readonly FeedbackForm[]; documents?: MarkdownAdminSnapshot; snapshot?: PrivateSnapshotDocument },
-  now: number
+  sources: { money?: { uncategorized: number; transfers: number }; forms?: readonly FeedbackForm[]; documents?: DocumentSummary; snapshot?: PrivateSnapshotDocument }
 ): AttentionSummary {
   return {
     ...(sources.money ? { moneyReview: sources.money.uncategorized + sources.money.transfers } : {}),
     ...(sources.forms ? { feedbackUnread: sources.forms.reduce((sum, form) => sum + form.unreadCount, 0) } : {}),
-    ...(sources.documents ? { documentsExpiring: expiringDocuments(sources.documents, now) } : {}),
+    ...(sources.documents ? { documentsExpiring: sources.documents.examples, expiringCount: sources.documents.due } : {}),
     ...(sources.snapshot ? { servicesDown: servicesDown(sources.snapshot) } : {})
   };
-}
-
-export function expiringDocuments(snapshot: MarkdownAdminSnapshot, now: number) {
-  return snapshot.documents
-    .filter((document) => document.expiresAt > now && document.expiresAt - now <= DAY_MS)
-    .map(({ filename, expiresAt }) => ({ filename, expiresAt }))
-    .toSorted((left, right) => left.expiresAt - right.expiresAt);
 }
 
 export function servicesDown(snapshot: PrivateSnapshotDocument) {

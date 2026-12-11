@@ -10,7 +10,7 @@ import { getVersion, sendableSteps } from "prosemirror-collab";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { markdownFromJson } from "./lib.js";
 
-type SyncFailureKind = "document-unavailable" | "retryable";
+type SyncFailureKind = "document-unavailable" | "history-gap" | "retryable";
 
 export type SyncFailure = {
   kind: SyncFailureKind;
@@ -31,7 +31,10 @@ function structuredErrorCode(error: Error): string | null {
 }
 
 export function classifySyncError(error: Error): SyncFailure {
-  if (["DOCUMENT_UNAVAILABLE", "HISTORY_UNAVAILABLE"].includes(structuredErrorCode(error) ?? "")) {
+  if (structuredErrorCode(error) === "HISTORY_UNAVAILABLE") {
+    return { kind: "history-gap", message: "This tab fell behind. Your text is preserved here. Open the latest version in a new tab to compare and reapply your edits." };
+  }
+  if (structuredErrorCode(error) === "DOCUMENT_UNAVAILABLE") {
     return {
       kind: "document-unavailable",
       message:
@@ -80,12 +83,12 @@ export function useSyncFailure() {
   const onSyncError = useCallback((error: Error) => {
     const nextFailure = classifySyncError(error);
     setFailure((current) =>
-      current?.kind === "document-unavailable" ? current : nextFailure,
+      current && current.kind !== "retryable" ? current : nextFailure,
     );
   }, []);
 
   const onSyncRecovered = useCallback(() => {
-    setFailure((current) => current?.kind === "document-unavailable" ? current : null);
+    setFailure((current) => current && current.kind !== "retryable" ? current : null);
   }, []);
   return { failure, onSyncError, onSyncRecovered };
 }
@@ -108,7 +111,7 @@ export function useLiveDocumentEditor({
   const [inputError, setInputError] = useState<string | null>(null);
   const acknowledgedVersion = useRef<number | null>(null);
   const [saveStatus, setSaveStatus] = useState<EditorSaveStatus>("saved");
-  const documentUnavailable = syncFailure?.kind === "document-unavailable";
+  const documentUnavailable = syncFailure?.kind === "document-unavailable" || syncFailure?.kind === "history-gap";
   const editor = useEditor({
     extensions: [
       Document.extend({ content: "codeBlock" }),

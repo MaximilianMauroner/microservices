@@ -30,7 +30,7 @@ import {
   parseLines,
   parseDay,
   parseGroups,
-  parseLeftoverServings,
+  cookedRemaining, parseLeftoverServings,
   parseMeal,
   parseRecipeInput,
   parseRecipeUses,
@@ -625,8 +625,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         }
         await tx`update tools.kitchen_plan_entries set cooked_at = now() where kitchen_id = ${k} and id = ${id}`;
         const batch = cookedBatch(cooked, await scope(tx, kitchen).ingredients(), cookedGrams ?? null, stockTaken);
-        const servings = parseLeftoverServings(leftover?.servings ?? cooked.servings);
-        if (servings > cooked.servings) throw new KitchenError("Leftovers exceed the cooked servings.");
+        const servings = cookedRemaining(cooked.servings, leftover?.servings);
         await insertBatch(tx, { id: leftover?.newId ?? id, name: cooked.recipe, servings,
           useBy: parseDay(leftover?.useBy ?? addDays(today(), 3)), batch });
       });

@@ -172,6 +172,7 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
   const [day, setDay] = useState(entry.day);
   const [meal, setMeal] = useState(entry.meal);
   const [weight, setWeight] = useState("");
+  const [remaining, setRemaining] = useState(entry.servings);
   const grams = weight.trim() ? Number(weight.replace(",", ".")) : undefined;
   const validWeight = grams === undefined || (Number.isFinite(grams) && grams > 0);
   const batchText = useText(BATCH_TEXT);
@@ -208,7 +209,7 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
 
   function cook() {
     if (changed || entry.cooked || !validWeight) return;
-    markCooked(entry, grams);
+    markCooked(entry, grams, remaining);
     onClose();
   }
 
@@ -249,6 +250,11 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
             <DayStrip days={moveStrip(entry.day)} value={day} onValue={setDay} />
           </View>
           <MealPicker value={meal} onValue={setMeal} />
+          <View style={{ gap: 6 }}>
+            <T weight="medium">{batchText.remaining}</T>
+            <Stepper label={batchText.remaining} value={remaining} min={0} max={entry.servings} onValue={setRemaining} />
+            {remaining !== entry.servings ? <T muted>{batchText.noUndo}</T> : null}
+          </View>
           <View style={{ gap: 6 }}>
             <T weight="medium">{batchText.weight}</T>
             <Field accessibilityLabel={batchText.weight} inputMode="decimal" value={weight} onChangeText={setWeight} />

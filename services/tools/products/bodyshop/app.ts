@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { principalSeesProduct } from "../../platform/access/product-access.js";
 import type { KitchenStore } from "../kitchen/repository.js";
 import { foodLibraryAction } from "./food-library.js";
@@ -8,7 +9,7 @@ import { weeklyCheckIn } from "./coaching.js";
 import { bodyshopAction } from "./actions.js";
 import { addDays, BodyshopError, MEALS, parseDay, type FoodEntry } from "./domain.js";
 import type { BodyshopStore } from "./repository.js";
-import { applyAction, dayPanel, history as readHistory } from "./service.js";
+import { applyAction, dayPanel, dayView, history as readHistory } from "./service.js";
 import { dayStatus } from "./model/day.js";
 import { runModel } from "./model/engine.js";
 import type { BodyshopAppSnapshot } from "./snapshot.js";
@@ -82,8 +83,10 @@ function failure(error: unknown): Response {
 export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenResolver, store: BodyshopStore): Promise<Response> {
   return asAppProduct(request, resolveAppToken, "bodyshop", async (who) => {
     try {
-      const day = new URL(request.url).searchParams.get("day");
-      return Response.json(await snapshot(store, who.subject, day === null ? undefined : parseDay(day)), { headers: NO_STORE });
+      const params = new URL(request.url).searchParams;
+      const day = params.has("day") ? parseDay(params.get("day")!) : undefined;
+      const view = params.get("view") === "day" ? await dayView(store.owner(who.subject), day) : await snapshot(store, who.subject, day);
+      return Response.json(view, { headers: NO_STORE });
     } catch (error) {
       return failure(error);
     }
@@ -92,7 +95,7 @@ export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenR
 
 /**
  * `POST /api/bodyshop/app/actions` with `{ action, day? }`: runs one change and answers with the day after it.
- * A food log sent again within ten minutes returns the first entry, so a retry after a lost answer logs nothing twice.
+ * A food log with clientActionId returns only its durable receipt, including on replay.
  */
 export function handleBodyshopActions(request: Request, resolveAppToken: AppTokenResolver, store: BodyshopStore, kitchen?: KitchenStore): Promise<Response> {
   return asAppProduct(request, resolveAppToken, "bodyshop", async (who) => {
@@ -103,10 +106,18 @@ export function handleBodyshopActions(request: Request, resolveAppToken: AppToke
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) return Response.json({ error: "request_too_large" }, { status: 413, headers: NO_STORE });
     }
-    const record = body && typeof body === "object" ? body as { action?: unknown; day?: unknown } : {};
+    const record = body && typeof body === "object" ? body as { action?: unknown; day?: unknown; clientActionId?: unknown } : {};
     const action = bodyshopAction.safeParse(record.action);
     try {
       const day = typeof record.day === "string" ? parseDay(record.day) : undefined;
+      if (record.clientActionId !== undefined) {
+        const id = z.string().uuid().safeParse(record.clientActionId);
+        if (!id.success || !action.success || action.data.type !== "food.log") {
+          return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
+        }
+        const result = await store.applyOnce(who.subject, id.data.toLowerCase(), action.data, (scope) => applyAction(scope, action.data));
+        return Response.json({ result }, { headers: NO_STORE });
+      }
       let result;
       if (action.success) {
         result = await applyAction(store.owner(who.subject), action.data);

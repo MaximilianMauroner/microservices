@@ -192,12 +192,12 @@ export function registerKitchenTools(server: McpServer, store: KitchenStore, pri
   tool("plan_cook", "Mark a meal cooked", "write", "Use this when a planned meal was cooked. Its ingredients come out of stock, and leftover servings are kept.", {
     kitchen: kitchenRef,
     entryId: z.string().describe("The meal's id from kitchen_week."),
-    leftoverServings: z.number().positive().optional(),
+    leftoverServings: z.number().nonnegative().optional().describe("Servings still available. Omit for the full batch, use 0 for none."),
     leftoverUseBy: z.string().optional().describe("YYYY-MM-DD. Default: in 3 days.")
   }, async ({ kitchen: ref, entryId, leftoverServings, leftoverUseBy }) => {
     const scope = await kitchen(ref);
     const useBy = leftoverUseBy ?? new Date(Date.parse(`${today()}T00:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
-    return scope.cook(entryId, leftoverServings ? { servings: leftoverServings, useBy } : undefined);
+    return scope.cook(entryId, { servings: leftoverServings, useBy });
   });
 
   tool("shopping_list", "Shopping list", "read", "Use this to see what to buy for a week's planned meals, minus what is at home, plus extra items.", {

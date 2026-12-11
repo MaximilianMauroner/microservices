@@ -122,13 +122,17 @@ function entryFrom(item: LogItem, foods: readonly SavedFood[], day: string, time
 }
 
 function isRepeat(existing: FoodEntry, entry: FoodEntry, now: number) {
-  return (!existing.foodKey || !entry.foodKey || existing.foodKey === entry.foodKey) && existing.day === entry.day && existing.meal === entry.meal && sameName(existing.food, entry.food) && existing.amount === entry.amount
+  return existing.reference !== null && entry.reference !== null && existing.foodKey === entry.foodKey && existing.day === entry.day && existing.meal === entry.meal && sameName(existing.food, entry.food) && existing.amount === entry.amount
+    && existing.unit === entry.unit && existing.time === entry.time && existing.notes === entry.notes
+    && existing.range === entry.range && existing.fiberRange === entry.fiberRange && existing.source === entry.source
+    && existing.reference.amount === entry.reference.amount && existing.reference.unit === entry.reference.unit
+    && isDeepStrictEqual(existing.reference.nutrients, entry.reference.nutrients)
     && now - Date.parse(existing.createdAt) <= REPEAT_WINDOW_MS;
 }
 
 /**
  * Logs one or more foods in one transaction. An item that repeats an entry of the last ten minutes
- * (same day, meal, food, and amount) returns that entry, unless `repeat` is set.
+ * (same food, quantity, nutrition, time and notes) returns that entry, unless `repeat` is set.
  */
 export async function logFood(scope: BodyshopScope, input: { items: readonly LogItem[]; day?: string; time?: string | null; repeat?: boolean }, now = new Date()): Promise<LogResult> {
   if (!input.items.length) throw new BodyshopError("Add at least one food.");
@@ -647,7 +651,7 @@ export async function dayPanel(scope: BodyshopScope, day?: string) {
   const [view, foods, templates] = await Promise.all([dayView(scope, day), scope.list("food"), scope.list("template")]);
   const names = [...new Set(templates.map((one) => one.template))];
   const meals = await Promise.all(names.map(async (name) => {
-    const { parts } = await templateParts(scope, name, view.day);
+    const parts = templateOn(templates, name, view.day).map((part) => ({ ...part, saved: findFood(foods, part.food) }));
     return { name, meal: parts[0]?.meal ?? "Other", parts: parts.map((part) => ({ part: part.food, amount: part.amount, unit: part.unit, saved: Boolean(part.saved), variable: part.quantity === "Variable" })) };
   }));
   return {

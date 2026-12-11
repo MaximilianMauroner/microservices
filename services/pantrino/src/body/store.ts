@@ -57,11 +57,16 @@ export const bodyStore = {
   },
 
   /** Reads `day`, or the shown day, or today. A signed-out error is left to the Kitchen sync, which owns the session. */
-  async refresh(day = state.snapshot?.day) {
+  async refresh(day = state.snapshot?.day, dayFirst = false) {
     const mine = epoch;
     const version = ++readVersion;
     if (state.status !== "no-access") set({ status: "loading" });
     try {
+      if (dayFirst && day && state.snapshot) {
+        const panel = await bodyshopApi.day(day);
+        if (mine !== epoch || version !== readVersion) return;
+        set({ snapshot: { ...state.snapshot, ...panel } });
+      }
       const snapshot = await bodyshopApi.today(day);
       if (mine === epoch && version === readVersion) set({ snapshot, status: "ready" });
     } catch (error) {
@@ -74,13 +79,17 @@ export const bodyStore = {
   },
 
   /** Sends one change and shows the day Tools answers with. Nothing is queued: an offline change says so and stays in its form. */
-  async act(action: BodyshopAction | FoodLibraryAction, mine = epoch): Promise<BodyResult> {
+  async act(action: BodyshopAction | FoodLibraryAction, mine = epoch, clientActionId?: string): Promise<BodyResult> {
     if (mine !== epoch) return { ok: false, reason: "cancelled" };
     try {
-      const { result, snapshot } = await bodyshopApi.act(action, state.snapshot?.day);
+      const { result, snapshot } = await bodyshopApi.act(action, state.snapshot?.day, clientActionId);
       if (mine !== epoch) return { ok: false, reason: "cancelled" };
-      readVersion += 1;
-      set({ snapshot, status: "ready" });
+      if (snapshot) {
+        readVersion += 1;
+        set({ snapshot, status: "ready" });
+      } else {
+        void bodyStore.refresh(state.snapshot?.day, true);
+      }
       void healthSync.sync();
       return { ok: true, repeated: Boolean(result.repeated) };
     } catch (error) {
@@ -92,9 +101,19 @@ export const bodyStore = {
     }
   },
 
-  actionSender() {
+  actionSender(newId?: () => string) {
     const mine = epoch;
-    return (action: BodyshopAction | FoodLibraryAction) => bodyStore.act(action, mine);
+    // Only the open form holds retry identity. Never persist unsent diary data.
+    const pending = new Map<string, string>();
+    return async (action: BodyshopAction | FoodLibraryAction) => {
+      if (!newId || action.type !== "food.log") return bodyStore.act(action, mine);
+      const key = JSON.stringify(action);
+      const id = pending.get(key) ?? newId();
+      pending.set(key, id);
+      const result = await bodyStore.act(action, mine, id);
+      if (result.ok || result.reason === "refused") pending.delete(key);
+      return result;
+    };
   },
 
   reset() {

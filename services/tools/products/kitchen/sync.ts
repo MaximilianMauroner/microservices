@@ -2,7 +2,7 @@ import type { BodyshopStore } from "../bodyshop/repository.js";
 import { principalSeesProduct } from "../../platform/access/product-access.js";
 import type { PlatformPrincipal } from "#security";
 import { asAppProduct, type AppTokenResolver } from "../../platform/app-api.js";
-import { addDays, type Ingredient, type Kitchen, type Leftover, type PlanEntry, type Recipe, type StockItem, type StoredExtra, today, weekStart } from "./domain.js";
+import { MAX_ACTION_BYTES, addDays, type Ingredient, type Kitchen, type Leftover, type PlanEntry, type Recipe, type StockItem, type StoredExtra, today, weekStart } from "./domain.js";
 import { applyAppActions, appActionBatch } from "./actions.js";
 import type { KitchenCatalog } from "./catalog.js";
 import type { KitchenStore } from "./repository.js";
@@ -10,9 +10,6 @@ import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/reques
 
 /** The app keeps this many past weeks of the plan offline. Older weeks need a connection. */
 export const SYNC_WEEKS_BACK = 4;
-
-/** Far above a real offline queue, and low enough that one request cannot hold the database pool. */
-const MAX_ACTIONS_BODY_BYTES = 1024 * 1024;
 
 export type KitchenSnapshot = Readonly<{
   kitchen: Kitchen;
@@ -57,7 +54,7 @@ export function handleKitchenActions(request: Request, resolveAppToken: AppToken
   return asAppProduct(request, resolveAppToken, "kitchen", async (who) => {
     let body: unknown;
     try {
-      const bytes = await readBoundedBody(request, MAX_ACTIONS_BODY_BYTES);
+      const bytes = await readBoundedBody(request, MAX_ACTION_BYTES);
       body = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : undefined;
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) return Response.json({ error: "request_too_large" }, { status: 413, headers: { "Cache-Control": "no-store" } });

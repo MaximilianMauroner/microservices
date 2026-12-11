@@ -869,3 +869,10 @@ export const bodyshopImports = toolsSchema.table("bodyshop_imports", {
   payload: text("payload").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 }, (table) => [uniqueIndex("bodyshop_imports_digest_idx").on(table.ownerSubject, table.digest)]);
+
+export const bodyshopCommands = toolsSchema.table("bodyshop_commands", {
+  ownerSubject: text("owner_subject").notNull(),
+  id: uuid("id").notNull(),
+  payload: text("payload").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+}, (table) => [primaryKey({ columns: [table.ownerSubject, table.id] })]);

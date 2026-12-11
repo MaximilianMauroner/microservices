@@ -18,6 +18,9 @@ export type SyncStatus =
   | Readonly<{ kind: "idle"; syncedAt: string | null }>
   | Readonly<{ kind: "syncing" }>
   | Readonly<{ kind: "offline"; syncedAt: string | null }>
-  | Readonly<{ kind: "failed"; message: string }>;
+  | Readonly<{ kind: "failed"; message: string; blocked?: {
+      item: OutboxItem;
+      repair: (instructions: string | null) => Promise<void>;
+    } }>;
 
 export type { KitchenSync };

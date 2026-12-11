@@ -63,7 +63,7 @@ export function ToolsSidebar() {
   const counts: Partial<Record<ToolsProduct["id"], ReactNode>> = {
     money: countBadge(moneyRouteReview ? moneyReviewCount(moneyRouteReview) : attention?.moneyReview, "transaction rows to review"),
     feedback: countBadge(attention?.feedbackUnread, "unread responses"),
-    markdown: countBadge(attention?.documentsExpiring?.length, "documents expiring soon"),
+    markdown: countBadge(attention?.expiringCount, "documents expiring soon"),
     status: attention?.servicesDown?.length ? <span className="size-2 rounded-full bg-negative" aria-hidden="true" /> : null
   };
 

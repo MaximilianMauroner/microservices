@@ -309,6 +309,16 @@ export function parseStockAmount(value: number): number {
   return round(value);
 }
 
+export const MAX_ACTION_BYTES = 1024 * 1024;
+export const MAX_ACTION_COUNT = 200;
+
+export function cookedRemaining(yieldServings: number, remaining = yieldServings): number {
+  if (remaining === 0) return 0;
+  const servings = parseLeftoverServings(remaining);
+  if (servings > yieldServings) throw new KitchenError("Leftovers exceed the cooked servings.");
+  return servings;
+}
+
 export function parseLeftoverServings(value: number): number {
   if (!Number.isFinite(value) || round(value) <= 0 || value > 100) throw new KitchenError("Enter between 0.001 and 100 servings.");
   return round(value);

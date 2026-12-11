@@ -454,6 +454,10 @@ function EditorWorkspace({
           role="alert"
         >
           {syncFailure.message}
+          {syncFailure.kind === "history-gap" ? <>
+            {" "}<a href={window.location.href} target="_blank" rel="noopener noreferrer">Open latest version</a>
+            <textarea aria-label="Your unsaved source" readOnly value={session.markdown} onFocus={event => event.currentTarget.select()} />
+          </> : null}
         </div>
       ) : null}
 
