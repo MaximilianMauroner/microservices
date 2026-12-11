@@ -12,6 +12,15 @@ expiry, signed redirects, and cleanup. `config.ts` lists the variables. The
   issued. Revoke the capability to stop access.
 - The browser never receives the native upload token.
 - The production CDN leaves HTML caching disabled.
+- A file replacement keeps the file's ID, filename, URL, and expiry. Each body
+  gets a new key. Earlier bodies stay until the file is deleted or expires.
+  Change the expiry with the existing PATCH route.
+- Files download by default. PNG, JPEG, WebP, and GIF images, common audio,
+  RSS and XML feeds, and PDFs are served inline with their stored type, so
+  podcast apps show covers. SVG and HTML stay downloads. Inline XML can run
+  XHTML script in a browser. On the storage origin no credentials or other
+  objects are reachable without a signature. Tools-origin responses add
+  `Content-Security-Policy: sandbox`.
 
 ## Bucket CORS
 

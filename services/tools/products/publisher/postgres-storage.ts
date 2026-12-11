@@ -22,7 +22,7 @@ import { createS3BodyStorage, summarizeUploads, matchesUploadProject } from "./s
 import { createDirectUploads, DIRECT_PART_BYTES } from "./direct-uploads.js";
 import { createMultipartStorage } from "./multipart-storage.js";
 import { DirectUploadError } from "./multipart-storage.js";
-import { commitHtmlVersion, replacementKey, type HtmlVersionReceipt } from "./html-versions.js";
+import { commitArtifactVersion, replacementKey, type HtmlVersionReceipt } from "./html-versions.js";
 
 import { classifyUpload, DEFAULT_UPLOAD_LIST_CRITERIA, serializeUploadListCriteria, type UploadListSort } from "./upload-list.js";
 
@@ -288,8 +288,8 @@ async function finalizePut(sql: Sql, operation: OperationOwner, value: UpsertArt
       : true;
     if (finalized) {
       if (value.kind === "html" && expectedObjectKey && stagingId) {
-        const receipt = await commitHtmlVersion(tx, value.id, value.ownerSubject, expectedObjectKey, {
-          objectKey: value.objectKey, filename: value.filename, bytes: value.bytes,
+        const receipt = await commitArtifactVersion(tx, value.id, value.ownerSubject, expectedObjectKey, {
+          kind: "html", objectKey: value.objectKey, filename: value.filename, contentType: value.contentType, bytes: value.bytes,
           sha256: value.sha256, project: value.project
         }, operation.operationId);
         await tx`insert into artifacts.upload_sessions

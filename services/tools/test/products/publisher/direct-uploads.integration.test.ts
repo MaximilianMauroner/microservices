@@ -813,6 +813,57 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     expect((await fetch(signed, { method: "PUT", body: Buffer.from("test") })).ok).toBe(false);
   });
 
+  it("replaces a temporary file in place, keeps its URL and expiry, and serves the new feed type inline", async () => {
+    const feed = Buffer.from("<rss><channel><title>old</title></channel></rss>");
+    const created = await initialize(feed.length, { filename: "feed.xml" });
+    await put(created, 1, feed);
+    const original = await (await request(created.path + "/complete")).json() as { id: string; url: string; expiresAt: string };
+    expect(original.expiresAt).toBeDefined();
+    const [before] = await sql`select * from artifacts.objects where id = ${original.id}`;
+
+    const next = Buffer.from("<rss><channel><title>new</title><item/></channel></rss>");
+    const replacement = await initialize(next.length, { filename: "renamed.xml", contentType: "application/rss+xml", replaceId: original.id });
+    await put(replacement, 1, next);
+    const result = await (await request(replacement.path + "/complete")).json();
+    expect(result).toMatchObject({ id: original.id, url: original.url, expiresAt: original.expiresAt, filename: "feed.xml",
+      contentType: "application/rss+xml", bytes: next.length, sha256: digest(next) });
+    expect(await (await request(replacement.path + "/complete")).json()).toEqual(result);
+    const [after] = await sql`select * from artifacts.objects where id = ${original.id}`;
+    expect(after).toMatchObject({ filename: "feed.xml", content_type: "application/rss+xml", expires_at: before!.expires_at,
+      created_at: before!.created_at, upload_link_id: null });
+    expect(await raw(before!.object_key)).toBe(feed.toString());
+
+    const redirect = await app(new Request(original.url));
+    expect(redirect.status).toBe(307);
+    const served = await fetch(redirect.headers.get("location")!);
+    expect(served.headers.get("content-type")).toBe("application/rss+xml");
+    expect(served.headers.get("content-disposition")).toMatch(/^inline;/);
+    expect(Buffer.from(await served.arrayBuffer())).toEqual(next);
+    const head = await app(new Request(original.url, { method: "HEAD" }));
+    expect(head.headers.get("content-security-policy")).toBe("sandbox");
+    expect(head.headers.get("x-content-type-options")).toBe("nosniff");
+
+    expect((await request("/api/uploads/sessions", "POST", { requestId: crypto.randomUUID(), filename: "feed.html",
+      contentType: "text/html", totalBytes: 5, kind: "html", replaceId: original.id })).status).toBe(404);
+    await sql`update artifacts.objects set expires_at = now() - interval '1 second' where id = ${original.id}`;
+    expect((await request("/api/uploads/sessions", "POST", { requestId: crypto.randomUUID(), filename: "feed.xml",
+      contentType: "application/rss+xml", totalBytes: 4, kind: "file", replaceId: original.id })).status).toBe(404);
+    await storage.owner(ADMIN).deleteUpload(original.id);
+    await expect(raw(before!.object_key)).rejects.toThrow();
+    await expect(raw(after!.object_key)).rejects.toThrow();
+
+    const link = await links.owner(ADMIN).create(new Date(Date.now() + 60_000));
+    const guest = await initialize(4, { base: `/api/drop/${link.token}/uploads/sessions` });
+    await put(guest, 1, Buffer.from("hey!"));
+    const received = await (await request(guest.path + "/complete")).json() as { id: string };
+    expect((await request("/api/uploads/sessions", "POST", { requestId: crypto.randomUUID(), filename: "x.bin",
+      contentType: "application/octet-stream", totalBytes: 4, kind: "file", replaceId: received.id })).status).toBe(404);
+    expect((await request(`/api/drop/${link.token}/uploads/sessions`, "POST", { requestId: crypto.randomUUID(), filename: "x.bin",
+      contentType: "application/octet-stream", totalBytes: 4, kind: "file", replaceId: received.id })).status).toBe(400);
+    await storage.owner(ADMIN).deleteUpload(received.id);
+    await links.owner(ADMIN).revoke(link.id, new Date());
+  });
+
   it("keeps browser sessions and replacement targets with their owner and gives guest uploads to the link owner", async () => {
     const mine = await initialize(4, { base: "/api/external-uploads/sessions" });
     await put(mine, 1, Buffer.from("test"));

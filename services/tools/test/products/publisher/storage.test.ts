@@ -50,6 +50,19 @@ describe("S3 body storage", () => {
     storage.close?.();
   });
 
+  it("signs an inline read with the stored content type", async () => {
+    const storage = createS3BodyStorage(storageConfig);
+
+    const signed = await storage.presignTemporaryFile?.("file-id", 60, {
+      kind: "inline", filename: "cover.png", contentType: "image/png"
+    });
+    const url = new URL(signed ?? "");
+
+    expect(url.searchParams.get("response-content-disposition")).toBe('inline; filename="cover.png"');
+    expect(url.searchParams.get("response-content-type")).toBe("image/png");
+    storage.close?.();
+  });
+
   it("maps conditional S3 write failures to an HTML update conflict", async () => {
     vi.spyOn(S3Client.prototype, "send").mockRejectedValue(
       Object.assign(new Error("precondition failed"), {

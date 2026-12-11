@@ -32,13 +32,22 @@ export function contentDisposition(originalName: string, kind: "attachment" | "i
   return `${kind}; filename="${fallbackName}"; filename*=UTF-8''${encodeRfc5987(safeName)}`;
 }
 
-export type FileDelivery = { kind: "inline" | "attachment"; filename: string };
+export type FileDelivery = { kind: "inline"; filename: string; contentType: string } | { kind: "attachment"; filename: string };
+
+// Podcast apps need covers, audio, and feeds inline. SVG and HTML can run
+// script, so they stay downloads.
+const INLINE_TYPES = new Set([
+  "image/png", "image/jpeg", "image/webp", "image/gif",
+  "audio/mpeg", "audio/mp4", "audio/aac", "audio/x-m4a", "audio/ogg", "audio/wav", "audio/x-wav", "audio/wave",
+  "application/rss+xml", "application/xml", "text/xml"
+]);
 
 export function fileDelivery(file: { originalName: string; contentType: string }, download: boolean): FileDelivery | undefined {
   const type = normalizeMimeType(file.contentType);
   if (!download && type === "video/mp4") return undefined;
   const pdf = type === "application/pdf" || (type === "application/octet-stream" && /\.pdf$/i.test(file.originalName));
-  return { kind: !download && pdf ? "inline" : "attachment", filename: file.originalName };
+  if (download || (!pdf && !INLINE_TYPES.has(type))) return { kind: "attachment", filename: file.originalName };
+  return { kind: "inline", filename: file.originalName, contentType: pdf ? "application/pdf" : type };
 }
 
 export function artifactUrls(baseUrl: string, artifact: { id: string; kind: "html" | "file"; filename: string }) {

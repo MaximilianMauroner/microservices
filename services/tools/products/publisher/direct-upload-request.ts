@@ -28,8 +28,8 @@ export async function handleDirectUpload(request: Request, remainder: string, up
     if (input.project !== undefined && (kind !== "html" || !project)) throw invalid("Project name is invalid.");
     let intent: DirectUploadIntent = { kind: "create" };
     if (input.replaceId !== undefined) {
-      if (kind !== "html" || owner.audience === "drop" || typeof input.replaceId !== "string"
-        || !/^[A-Za-z0-9_-]{32}$/.test(input.replaceId)) throw invalid("Replacement requires an existing HTML ID.");
+      if (owner.audience === "drop" || typeof input.replaceId !== "string"
+        || !/^[A-Za-z0-9_-]{32}$/.test(input.replaceId)) throw invalid("Replacement requires an existing upload ID.");
       intent = { kind: "replace", targetId: input.replaceId };
     }
     const description: DirectUploadDescription = {
@@ -37,7 +37,8 @@ export async function handleDirectUpload(request: Request, remainder: string, up
       contentType: kind === "html" ? "text/html; charset=utf-8" : contentType,
       totalBytes: input.totalBytes, partBytes: DIRECT_PART_BYTES,
       ...(project ? { project } : {}),
-      ...(kind === "file" ? { retentionMs: options.retentionMs, fileExpiresAt: new Date(Math.max(Date.now() + options.retentionMs,
+      // A replacement keeps the target's expiry, so it carries no retention.
+      ...(kind === "file" && intent.kind === "create" ? { retentionMs: options.retentionMs, fileExpiresAt: new Date(Math.max(Date.now() + options.retentionMs,
         options.link?.expiresAt.getTime() ?? 0)).toISOString() } : {})
     };
     await uploads.cleanup(controlSignal);

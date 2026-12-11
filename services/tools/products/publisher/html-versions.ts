@@ -11,30 +11,34 @@ export type ArtifactSnapshot = Omit<ArtifactRow, "created_at" | "updated_at" | "
   created_at: string; updated_at: string; expires_at: string | null; revoked_at: string | null;
 };
 export type HtmlVersionReceipt = { format: 1; before: ArtifactSnapshot; after: ArtifactSnapshot };
-export type HtmlBody = { objectKey: string; filename: string; bytes: number; sha256: string; project?: string };
+/** A file version keeps its filename, and so its URL, when `filename` is omitted. */
+export type VersionBody = { kind: "html" | "file"; objectKey: string; filename?: string; contentType: string;
+  bytes: number; sha256: string; project?: string };
 
-export async function lockHtmlVersion(tx: Sql | TransactionSql, id: string, ownerSubject: string) {
+/** Drop-link uploads and expired files cannot be replaced. */
+export async function lockArtifactVersion(tx: Sql | TransactionSql, id: string, ownerSubject: string, kind: VersionBody["kind"]) {
   const [row] = await tx<ArtifactRow[]>`select *, bytes::text from artifacts.objects
-    where id = ${id} and owner_subject = ${ownerSubject} and kind = 'html' and revoked_at is null for update`;
-  if (!row) throw new DirectUploadError(404, "upload_not_found", "The HTML upload was not found or was revoked.");
+    where id = ${id} and owner_subject = ${ownerSubject} and kind = ${kind} and revoked_at is null
+      and upload_link_id is null and (expires_at is null or expires_at > now()) for update`;
+  if (!row) throw new DirectUploadError(404, "upload_not_found", "The upload was not found, expired, or was revoked.");
   return row;
 }
 
-export async function commitHtmlVersion(tx: TransactionSql, id: string, ownerSubject: string, expectedObjectKey: string,
-  body: HtmlBody, journalId?: string): Promise<HtmlVersionReceipt> {
-  const before = await lockHtmlVersion(tx, id, ownerSubject);
+export async function commitArtifactVersion(tx: TransactionSql, id: string, ownerSubject: string, expectedObjectKey: string,
+  body: VersionBody, journalId?: string): Promise<HtmlVersionReceipt> {
+  const before = await lockArtifactVersion(tx, id, ownerSubject, body.kind);
   const pending = await tx`select operation_id from artifacts.operations where artifact_id = ${id}
     and (${journalId ?? null}::uuid is null or operation_id <> ${journalId ?? null}::uuid)`;
-  if (pending.length) throw new DirectUploadError(409, "upload_busy", "The HTML page has a pending operation. Retry shortly.");
+  if (pending.length) throw new DirectUploadError(409, "upload_busy", "The upload has a pending operation. Retry shortly.");
   if (before.object_key !== expectedObjectKey) {
-    throw new DirectUploadError(409, "replace_conflict", "The HTML page changed after this replacement started. Start a new replacement.");
+    throw new DirectUploadError(409, "replace_conflict", "The upload changed after this replacement started. Start a new replacement.");
   }
   const [after] = await tx<ArtifactRow[]>`update artifacts.objects set
-    object_key = ${body.objectKey}, filename = ${body.filename}, bytes = ${body.bytes},
-    sha256 = ${body.sha256}, content_type = 'text/html; charset=utf-8',
+    object_key = ${body.objectKey}, filename = coalesce(${body.filename ?? null}, filename), bytes = ${body.bytes},
+    sha256 = ${body.sha256}, content_type = ${body.contentType},
     project = coalesce(${body.project ?? null}, project), updated_at = clock_timestamp()
     where id = ${id} returning *, bytes::text`;
-  if (!after) throw new Error("HTML version commit returned no artifact");
+  if (!after) throw new Error("Version commit returned no artifact");
   return { format: 1, before: snapshot(before), after: snapshot(after) };
 }
 

@@ -408,7 +408,7 @@ export function createS3BodyStorage(config: S3UploadStorageConfig): UploadBodySt
           Key: options?.objectKey ?? temporaryFileKey(id),
           ...(delivery ? {
             ResponseContentDisposition: contentDisposition(delivery.filename, delivery.kind),
-            ResponseContentType: delivery.kind === "inline" ? "application/pdf" : "application/octet-stream",
+            ResponseContentType: delivery.kind === "inline" ? delivery.contentType : "application/octet-stream",
             ResponseCacheControl: "private, no-store"
           } : {})
         }),
