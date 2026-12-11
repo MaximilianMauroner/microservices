@@ -106,6 +106,19 @@ describe("money market-data service", () => {
     });
   });
 
+  it("replays missing prices older than the rolling window during scheduled reconciliation", async () => {
+    const repository = fakeRepository();
+    repository.syncTargets = vi.fn().mockResolvedValue([{ seriesId: "a", providerKey: "TEST", currency: "EUR",
+      firstRequiredDate: "2025-01-01", lastPriceDate: "2026-08-08" }]);
+    const missing = { date: "2025-03-10", close: "200", currency: "EUR" };
+    const yahoo = { dailySeries: vi.fn().mockResolvedValue({ bars: [missing] }) };
+    const service = new MoneyMarketDataService(repository, yahoo, undefined, () => new Date("2026-08-10T12:00:00Z"),
+      { euroAreaHicp: vi.fn().mockResolvedValue([]) });
+    await service.sync({ reconcile: true });
+    expect(yahoo.dailySeries).toHaveBeenCalledWith({ providerKey: "TEST", currency: "EUR" }, "2025-01-01", "2026-08-10");
+    expect(repository.saveSeriesSuccess).toHaveBeenCalledWith(expect.objectContaining({ bars: [missing] }));
+  });
+
   it("continues other series after a provider failure and refreshes ECB rates", async () => {
     const repository = fakeRepository();
     repository.syncTargets = vi.fn().mockResolvedValue([

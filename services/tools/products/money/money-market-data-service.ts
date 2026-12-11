@@ -72,8 +72,8 @@ export class MoneyMarketDataService {
     return this.repository.syncCatalog(MONEY_MARKET_INSTRUMENTS);
   }
 
-  sync(): Promise<MoneyMarketSyncResult> {
-    this.currentSync ??= this.performSync().finally(() => {
+  sync(options: { reconcile?: boolean; signal?: AbortSignal } = {}): Promise<MoneyMarketSyncResult> {
+    this.currentSync ??= this.performSync(options.reconcile, options.signal).finally(() => {
       this.currentSync = undefined;
     });
     return this.currentSync;
@@ -156,15 +156,16 @@ export class MoneyMarketDataService {
     return this.repository.close();
   }
 
-  private async performSync(): Promise<MoneyMarketSyncResult> {
+  private async performSync(reconcile = false, signal?: AbortSignal): Promise<MoneyMarketSyncResult> {
     await this.initializeCatalog();
     const targets = await this.repository.syncTargets();
     const today = this.now().toISOString().slice(0, 10);
     let succeeded = 0;
-    let failed = 0;
+    const failures: unknown[] = [];
     let pricesSaved = 0;
     for (const target of targets) {
-      const from = target.lastPriceDate ? maxDate(target.firstRequiredDate, addDays(target.lastPriceDate, -7)) : target.firstRequiredDate;
+      signal?.throwIfAborted();
+      const from = !reconcile && target.lastPriceDate ? maxDate(target.firstRequiredDate, addDays(target.lastPriceDate, -7)) : target.firstRequiredDate;
       try {
         const series = await this.yahoo.dailySeries({ providerKey: target.providerKey, currency: target.currency }, from, today);
         const bars = series.bars.filter((bar) => bar.date >= from && bar.date <= today);
@@ -177,13 +178,14 @@ export class MoneyMarketDataService {
           errorCode: error instanceof MoneyMarketProviderError ? error.code : "provider_unavailable",
           attemptedAt: this.now()
         });
-        failed += 1;
+        failures.push(error);
       }
     }
 
     let ratesSaved = 0;
     const usdTargets = targets.filter((target) => target.currency === "USD");
     if (usdTargets.length) {
+      signal?.throwIfAborted();
       const from = usdTargets.map((target) => target.firstRequiredDate).sort()[0]!;
       const rates = await this.ecb.usdRates(from, today);
       await this.repository.saveUsdRates(rates, this.now());
@@ -191,16 +193,19 @@ export class MoneyMarketDataService {
     }
     let inflationIndicesSaved = 0;
     if (targets.length) {
+      signal?.throwIfAborted();
       const from = addDays(targets.map((target) => target.firstRequiredDate).sort()[0]!, -62);
       try {
         const indices = await this.inflation.euroAreaHicp(from, today);
         await this.repository.saveInflationIndices(indices, this.now());
         inflationIndicesSaved = indices.length;
-      } catch {
+      } catch (error) {
+        if (reconcile) failures.push(error);
         // Portfolio prices remain useful when the independent inflation feed is unavailable.
       }
     }
-    return { series: targets.length, succeeded, failed, pricesSaved, ratesSaved, inflationIndicesSaved };
+    if (reconcile && failures.length) throw new AggregateError(failures, "Incomplete market data");
+    return { series: targets.length, succeeded, failed: failures.length, pricesSaved, ratesSaved, inflationIndicesSaved };
   }
 }
 

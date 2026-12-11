@@ -1,3 +1,4 @@
+import type { CommitFence } from "../../platform/scheduler/leases.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { type Sql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
@@ -158,13 +159,18 @@ export function createMarkdownShareRepository(databaseUrl: string) {
         },
       };
     },
-    async expire(limit = 100): Promise<number> {
+    async oldestExpired() {
+      const [row] = await sql`select min(expires_at) oldest from tools.markdown_documents where expires_at <= ${Date.now()}`;
+      return row?.oldest == null ? undefined : new Date(Number(row.oldest));
+    },
+    async expire(limit = 100, fence?: CommitFence): Promise<number> {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw invalid("Expiry batch must contain 1 to 1,000 documents.");
       return sql.begin(async transaction => {
         const tx = transaction as unknown as Sql;
         const rows = await tx`WITH expired AS (SELECT token FROM tools.markdown_documents WHERE expires_at<=${Date.now()} ORDER BY expires_at FOR UPDATE SKIP LOCKED LIMIT ${limit}) DELETE FROM tools.markdown_documents d USING expired e WHERE d.token=e.token RETURNING d.token`;
         for (const row of rows) await notify(tx, String(row.token));
         await tx`DELETE FROM tools.markdown_presence WHERE ctid IN (SELECT ctid FROM tools.markdown_presence WHERE greatest(touched_at, COALESCE(disconnected_at,0))<${Date.now()-DAY} LIMIT 1000 FOR UPDATE SKIP LOCKED)`;
+        await fence?.(transaction);
         return rows.length;
       });
     },

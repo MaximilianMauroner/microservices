@@ -13,6 +13,7 @@ export default defineConfig({
       "test/products/kitchen/kitchen.integration.test.ts",
       "test/products/kitchen/catalog.integration.test.ts",
       "test/platform/dev-feedback.integration.test.ts",
+      "test/platform/scheduler.integration.test.ts",
       "test/products/money/money-repository.integration.test.ts",
       "test/products/money/money-ledger-contributions.integration.test.ts",
       "test/products/documents/repository.test.ts",

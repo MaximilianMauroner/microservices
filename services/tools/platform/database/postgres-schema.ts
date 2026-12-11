@@ -63,6 +63,9 @@ export const monitorOverrides = toolsSchema.table("monitor_overrides", {
 export const scheduledTaskRuns = toolsSchema.table("scheduled_task_runs", {
   taskId: text("task_id").notNull(),
   slot: timestamp("slot", { withTimezone: true }).notNull(),
+  attempts: integer("attempts").notNull().default(1),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
+  oldestBacklog: timestamp("oldest_backlog", { withTimezone: true }),
   ownerId: text("owner_id").notNull(),
   leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
   completedAt: timestamp("completed_at", { withTimezone: true }),

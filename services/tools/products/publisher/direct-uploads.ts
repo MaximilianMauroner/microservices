@@ -1,3 +1,4 @@
+import { commitTask, type CommitFence } from "../../platform/scheduler/leases.js";
 import crypto from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 import { commitArtifactVersion, lockArtifactVersion, replacementKey, type HtmlVersionReceipt } from "./html-versions.js";
@@ -249,7 +250,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
       });
     },
 
-    async cleanup(signal: AbortSignal = AbortSignal.timeout(60_000)) {
+    async cleanup(signal: AbortSignal = AbortSignal.timeout(60_000), fence?: CommitFence) {
       const sessions = await sql<Session[]>`select s.* from artifacts.upload_sessions s
         left join artifacts.upload_links l on l.id = s.upload_link_id
         left join artifacts.objects o on o.id = s.target_id
@@ -264,23 +265,24 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
             const session = await load(candidate.session_id, { audience: candidate.audience,
               subject: candidate.owner_subject, uploadLinkId: candidate.upload_link_id ?? undefined });
             if (session.state !== "completed") {
-              await sql`update artifacts.upload_sessions set state = 'aborted' where session_id = ${session.session_id}::uuid`;
+              await commitTask(sql, fence, async (tx) => tx`update artifacts.upload_sessions set state = 'aborted' where session_id = ${session.session_id}::uuid`);
               await removeUnpublished(session, signal);
             }
-            await sql`update artifacts.upload_sessions set cleaned_at = now() where session_id = ${session.session_id}::uuid`;
+            await commitTask(sql, fence, async (tx) => tx`update artifacts.upload_sessions set cleaned_at = now() where session_id = ${session.session_id}::uuid`);
           });
         } catch (error) {
           if (error instanceof DirectUploadError && error.code === "upload_busy") continue;
           signal.throwIfAborted();
+          if (fence) throw error;
           // Keep the reservation for the next sweep and continue other cleanup,
           // including the existing published-file retention work.
           console.error(JSON.stringify({ event: "publisher.upload_cleanup_failed",
             errorType: error instanceof Error ? error.name : "UnknownError" }));
         }
       }
-      await sql`delete from artifacts.upload_sessions where session_id in (
+      await commitTask(sql, fence, async (tx) => tx`delete from artifacts.upload_sessions where session_id in (
         select session_id from artifacts.upload_sessions where (cleaned_at is not null or state = 'completed')
-        and target_id is null and expires_at < now() - interval '1 day' order by expires_at limit 500)`;
+        and target_id is null and expires_at < now() - interval '1 day' order by expires_at limit 500)`);
     },
     async close() { bucket.close(); await locks.end(); }
   };

@@ -10,8 +10,8 @@ Repository location defines runtime ownership:
   preserve the same documents.
 - Scheduled work belongs to the product that owns its state. Tools products retain
   their scheduled state. Status probes run in a dedicated bounded cron process;
-  other Tools leased tasks run in the web process. Document Share owns its
-  retention work in Tools.
+  the [Tools job runner](scheduled-work.md) and web timers share leases for
+  catalog updates, market data and retention.
 
 Authentication is independent of deployment. Public, session-protected, and
 private-network products may exist on either side of a runtime boundary.

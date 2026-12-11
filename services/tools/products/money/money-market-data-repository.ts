@@ -1,3 +1,4 @@
+import { commitTask, type CommitFence } from "../../platform/scheduler/leases.js";
 import { randomUUID } from "node:crypto";
 import { type Sql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
@@ -66,15 +67,15 @@ export interface MoneyMarketDataRepository {
   close(): Promise<void>;
 }
 
-export function createPostgresMoneyMarketDataRepository(databaseUrl: string, options: { readOnly?: boolean } = {}) {
+export function createPostgresMoneyMarketDataRepository(databaseUrl: string, options: { readOnly?: boolean; fence?: CommitFence } = {}) {
   // Valuation reads join the effective-row query; JIT compilation of it costs about half a second, running it takes milliseconds.
-  return postgresMoneyMarketDataRepository(connectPostgres(databaseUrl, { max: 3, idle_timeout: 120, connection: { jit: "off", ...(options.readOnly ? { default_transaction_read_only: true } : {}) } }));
+  return postgresMoneyMarketDataRepository(connectPostgres(databaseUrl, { max: 3, idle_timeout: 120, connection: { jit: "off", ...(options.readOnly ? { default_transaction_read_only: true } : {}) } }), options.fence);
 }
 
-export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepository {
+export function postgresMoneyMarketDataRepository(sql: Sql, fence?: CommitFence): MoneyMarketDataRepository {
   return {
     syncCatalog(definitions) {
-      return sql.begin(async (tx) => {
+      return commitTask(sql, fence, async (tx) => {
         const now = new Date();
         for (const definition of definitions) {
           const [instrument] = await tx<{ id: string }[]>`
@@ -146,7 +147,7 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
     },
 
     saveSeriesSuccess(input) {
-      return sql.begin(async (tx) => {
+      return commitTask(sql, fence, async (tx) => {
         for (const batch of chunks(input.bars, 500)) {
           if (!batch.length) continue;
           const values = batch.map((bar) => ({ series_id: input.seriesId, price_date: bar.date, close: bar.close, currency: bar.currency, fetched_at: input.fetchedAt }));
@@ -160,17 +161,17 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
     },
 
     async saveSeriesFailure(input) {
-      await sql`update tools.money_market_series set last_attempt_at = ${input.attemptedAt}, last_error_code = ${input.errorCode},
-        updated_at = ${input.attemptedAt} where id = ${input.seriesId}`;
+      await commitTask(sql, fence, async (tx) => tx`update tools.money_market_series set last_attempt_at = ${input.attemptedAt}, last_error_code = ${input.errorCode},
+        updated_at = ${input.attemptedAt} where id = ${input.seriesId}`);
     },
 
     async saveUsdRates(rates, fetchedAt) {
       for (const batch of chunks(rates, 500)) {
         if (!batch.length) continue;
         const values = batch.map((rate) => ({ rate_date: rate.date, quote_currency: rate.quoteCurrency, quote_per_euro: rate.quotePerEuro, provider: "ecb", fetched_at: fetchedAt }));
-        await sql`insert into tools.money_fx_rates ${sql(values)}
+        await commitTask(sql, fence, async (tx) => tx`insert into tools.money_fx_rates ${tx(values)}
           on conflict (rate_date, quote_currency) do update set quote_per_euro = excluded.quote_per_euro,
-            provider = excluded.provider, fetched_at = excluded.fetched_at`;
+            provider = excluded.provider, fetched_at = excluded.fetched_at`);
       }
     },
 
@@ -178,9 +179,9 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
       for (const batch of chunks(indices, 500)) {
         if (!batch.length) continue;
         const values = batch.map((index) => ({ index_date: index.date, value: index.value, provider: "ecb_hicp", fetched_at: fetchedAt }));
-        await sql`insert into tools.money_inflation_indices ${sql(values)}
+        await commitTask(sql, fence, async (tx) => tx`insert into tools.money_inflation_indices ${tx(values)}
           on conflict (index_date) do update set value = excluded.value,
-            provider = excluded.provider, fetched_at = excluded.fetched_at`;
+            provider = excluded.provider, fetched_at = excluded.fetched_at`);
       }
     },
 

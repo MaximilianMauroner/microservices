@@ -29,6 +29,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run && node --test test/products/publisher/release-paired-backup.test.mjs",
     "test:money-postgres": "tsx test/harness/run.ts money-postgres",
+    "jobs:run": "tsx app/run-jobs.ts",
     "status:start": "tsx products/status/cli.ts",
     "status:seed-local": "tsx products/status/local-seed.ts",
     "publisher:upload-direct": "tsx products/publisher/scripts/upload-direct.ts",
