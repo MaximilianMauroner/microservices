@@ -268,8 +268,6 @@ function ChartTooltipContent({
   )
 }
 
-const ChartLegend = RechartsPrimitive.Legend
-
 function getPayloadConfigFromPayload(
   config: ChartConfig,
   payload: unknown,
@@ -310,6 +308,4 @@ export {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  ChartLegend,
-  ChartStyle,
 }

@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { marketValueMinor, parseEcbEuroAreaHicp, parseEcbUsdRates, parseYahooDailySeries } from "../../../products/money/money-market-data-domain.js";
-import { moneyMarketInstrument } from "../../../products/money/money-market-data-catalog.js";
+import { MONEY_MARKET_INSTRUMENTS, type MoneyMarketSourceProvider } from "../../../products/money/money-market-data-catalog.js";
 import { YahooChartClient } from "../../../products/money/money-market-data-provider.js";
 
 describe("money market-data domain", () => {
-  it("resolves personal aliases without treating a ticker as global identity", () => {
-    expect(moneyMarketInstrument("revolut", "VUSA")).toMatchObject({ canonicalKey: "isin:IE00B3XXRP09", series: { providerKey: "VUSA.DE", currency: "EUR" } });
-    expect(moneyMarketInstrument("portfolio_export", "IE00B4L5Y983")).toMatchObject({ series: { providerKey: "EUNL.DE" } });
-    expect(moneyMarketInstrument("portfolio_export", "ETH")).toMatchObject({ canonicalKey: "crypto:ethereum", series: { providerKey: "ETH-EUR" } });
-    expect(moneyMarketInstrument("portfolio_export", "AAPL")).toBeUndefined();
+  it("keeps catalog aliases scoped to the source provider", () => {
+    const byAlias = (provider: MoneyMarketSourceProvider, symbol: string) =>
+      MONEY_MARKET_INSTRUMENTS.find(({ aliases }) => aliases.some(alias => alias.provider === provider && alias.symbol === symbol));
+    expect(byAlias("revolut", "VUSA")).toMatchObject({ canonicalKey: "isin:IE00B3XXRP09", series: { providerKey: "VUSA.DE", currency: "EUR" } });
+    expect(byAlias("portfolio_export", "IE00B4L5Y983")).toMatchObject({ series: { providerKey: "EUNL.DE" } });
+    expect(byAlias("portfolio_export", "ETH")).toMatchObject({ canonicalKey: "crypto:ethereum", series: { providerKey: "ETH-EUR" } });
+    expect(byAlias("portfolio_export", "AAPL")).toBeUndefined();
   });
 
   it("reconstructs raw pre-split closes while keeping split-day closes unchanged", () => {

@@ -25,8 +25,6 @@ export function unitName(unit: IngredientUnit, language: "en" | "de" = "en", amo
 export const MEALS = ["breakfast", "lunch", "dinner", "snack"] as const;
 export type Meal = (typeof MEALS)[number];
 
-export const MEAL_LABELS: Record<Meal, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
-
 /** Nutrition per 100 g or 100 ml, or per counted item. A missing value is unknown, not zero. */
 export type Nutrition = Readonly<{ kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber?: number | null }>;
 

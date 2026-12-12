@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
-import { FEEDBACK_TEMPLATE, type FeedbackForm } from "../../../products/feedback/domain.js";
+import { FEEDBACK_TEMPLATE } from "./form-fixture.js";
+import { type FeedbackForm } from "../../../products/feedback/domain.js";
 import { isEncryptedFeedbackValue } from "../../../products/feedback/encryption.js";
 import { feedbackRepository } from "../../../products/feedback/repository.js";
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FEEDBACK_TEMPLATE, FeedbackValidationError, feedbackChoiceDetailsKey, parseFeedbackShareDays, validateFeedbackAnswers, validateFeedbackQuestions, wantsFeedbackFollowUp } from "../../../products/feedback/domain.js";
+import { FEEDBACK_TEMPLATE } from "./form-fixture.js";
+import { FeedbackValidationError, feedbackChoiceDetailsKey, parseFeedbackShareDays, validateFeedbackAnswers, validateFeedbackQuestions, wantsFeedbackFollowUp } from "../../../products/feedback/domain.js";
 import { addFeedbackFollowUpQuestions } from "../../../products/feedback/question-editor.js";
 
 describe("feedback answer validation", () => {

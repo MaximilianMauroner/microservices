@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { submitPublicFeedback } from "../../../products/feedback/public-handler.js";
-import { DEFAULT_FEEDBACK_INTRODUCTION, FEEDBACK_TEMPLATE, feedbackChoiceDetailsKey, type FeedbackForm } from "../../../products/feedback/domain.js";
+import { DEFAULT_FEEDBACK_INTRODUCTION, FEEDBACK_TEMPLATE } from "./form-fixture.js";
+import { feedbackChoiceDetailsKey, type FeedbackForm } from "../../../products/feedback/domain.js";
 
 const form: FeedbackForm = { id: "d9a728ca-4953-44bd-bc46-c636fb6e39d4", publicToken: "token", language: "en", title: "Post-hangout feedback", introduction: DEFAULT_FEEDBACK_INTRODUCTION, questions: FEEDBACK_TEMPLATE, status: "active", createdAt: "2026-08-24T12:00:00.000Z", updatedAt: "2026-08-24T12:00:00.000Z", responseCount: 0, unreadCount: 0 };
 

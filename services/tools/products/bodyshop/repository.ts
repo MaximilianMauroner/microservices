@@ -18,7 +18,6 @@ export type BodyshopKinds = {
   setting: Setting;
 };
 export type BodyshopKind = keyof BodyshopKinds;
-export const BODYSHOP_KINDS = ["food", "entry", "template", "weight", "checkin", "allocation", "setting", "workout"] as const satisfies readonly BodyshopKind[];
 
 export type BodyshopChange = { [K in BodyshopKind]: { kind: K; record: BodyshopKinds[K] } | { kind: K; remove: string } }[BodyshopKind];
 
