@@ -9,49 +9,10 @@ import { sourceSizeError } from "./source-limits.js";
 import { getVersion, sendableSteps } from "prosemirror-collab";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { markdownFromJson } from "./lib.js";
-
-type SyncFailureKind = "document-unavailable" | "retryable";
-
-export type SyncFailure = {
-  kind: SyncFailureKind;
-  message: string;
-};
+import { classifySyncError, type SyncFailure } from "./sync-failure.js";
+export { classifySyncError, type SyncFailure } from "./sync-failure.js";
 
 export type EditorSaveStatus = "saved" | "saving" | "error";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function structuredErrorCode(error: Error): string | null {
-  if (!("data" in error) || !isRecord(error.data)) {
-    return null;
-  }
-  return typeof error.data.code === "string" ? error.data.code : null;
-}
-
-export function classifySyncError(error: Error): SyncFailure {
-  if (["DOCUMENT_UNAVAILABLE", "HISTORY_UNAVAILABLE"].includes(structuredErrorCode(error) ?? "")) {
-    return {
-      kind: "document-unavailable",
-      message:
-        "This document is no longer available. Editing and new checkpoints are disabled. Copy any unsaved text before leaving this page.",
-    };
-  }
-
-  if (structuredErrorCode(error) === "DOCUMENT_TOO_LARGE") {
-    return {
-      kind: "retryable",
-      message: "The document exceeds the save size limit. Undo or shorten your latest edit. Copy your source before leaving this page.",
-    };
-  }
-
-  return {
-    kind: "retryable",
-    message:
-      "Changes could not be synchronized. Your latest edits may not be saved. Keep this page open and copy your source before leaving. Reconnection is automatic.",
-  };
-}
 
 export function editorSaveStatus(
   hasPendingSteps: boolean,
@@ -80,12 +41,12 @@ export function useSyncFailure() {
   const onSyncError = useCallback((error: Error) => {
     const nextFailure = classifySyncError(error);
     setFailure((current) =>
-      current?.kind === "document-unavailable" ? current : nextFailure,
+      current && current.kind !== "retryable" ? current : nextFailure,
     );
   }, []);
 
   const onSyncRecovered = useCallback(() => {
-    setFailure((current) => current?.kind === "document-unavailable" ? current : null);
+    setFailure((current) => current && current.kind !== "retryable" ? current : null);
   }, []);
   return { failure, onSyncError, onSyncRecovered };
 }
@@ -107,8 +68,9 @@ export function useLiveDocumentEditor({
   );
   const [inputError, setInputError] = useState<string | null>(null);
   const acknowledgedVersion = useRef<number | null>(null);
-  const [saveStatus, setSaveStatus] = useState<EditorSaveStatus>("saved");
-  const documentUnavailable = syncFailure?.kind === "document-unavailable";
+  const [hasPendingSteps, setHasPendingSteps] = useState(false);
+  const saveStatus = editorSaveStatus(hasPendingSteps, syncFailure);
+  const documentUnavailable = syncFailure?.kind === "document-unavailable" || syncFailure?.kind === "history-gap";
   const editor = useEditor({
     extensions: [
       Document.extend({ content: "codeBlock" }),
@@ -166,16 +128,14 @@ export function useLiveDocumentEditor({
         onSyncRecovered();
       }
       acknowledgedVersion.current = version;
-      setSaveStatus(
-        editorSaveStatus(hasPendingSteps, syncFailure),
-      );
+      setHasPendingSteps(hasPendingSteps);
     };
     editor.on("transaction", updateSession);
     updateSession();
     return () => {
       editor.off("transaction", updateSession);
     };
-  }, [editor, syncFailure, onSyncRecovered]);
+  }, [editor, onSyncRecovered]);
 
   useEffect(() => {
     editor?.setEditable(!documentUnavailable);
@@ -185,6 +145,7 @@ export function useLiveDocumentEditor({
     editor,
     inputError,
     markdown,
+    hasPendingSteps,
     saveStatus,
     saveLabel: editorSaveLabel(saveStatus),
     canCreateCheckpoint: !documentUnavailable,

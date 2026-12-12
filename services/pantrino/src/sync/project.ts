@@ -1,6 +1,6 @@
 import {
   editedFiber, matchScannedIngredient, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
-  parseIngredientInput, parseLeftoverServings, parseLines, parseMeal, parseRecipeInput,
+  parseIngredientInput, cookedRemaining, parseLeftoverServings, parseLines, parseMeal, parseRecipeInput,
   parseRecipeUses, parseServings, parseStockAmount, requiredName, scaledLines, weekStart,
   type KitchenSnapshot, type KitchenSync, type RecipeLine, type RecipeLineInput,
 } from "@tools-platform/service/kitchen-contract";
@@ -52,18 +52,19 @@ function stockAmount(kitchen: KitchenSnapshot, ingredientId: string, amount: num
 }
 
 function derived(kitchen: KitchenSnapshot): KitchenSnapshot {
+  const recipes = kitchen.recipes.map((recipe) => ({ ...recipe, lines: linesFor(kitchen, recipe.lines) }));
   return {
     ...kitchen,
     ingredients: kitchen.ingredients.map((ingredient) => ({
       ...ingredient,
       recipeCount: kitchen.recipes.filter((recipe) => recipe.lines.some((line) => line.ingredientId === ingredient.id)).length,
     })),
-    recipes: kitchen.recipes.map((recipe) => ({ ...recipe, lines: linesFor(kitchen, recipe.lines) })),
+    recipes,
     plan: kitchen.plan.map((entry) => {
-      const recipe = find(kitchen.recipes, entry.recipeId);
+      const recipe = find(recipes, entry.recipeId);
       return {
         ...entry, recipe: recipe.name,
-        lines: entry.custom ? linesFor(kitchen, entry.lines) : scaledLines({ ...recipe, lines: linesFor(kitchen, recipe.lines) }, entry.servings),
+        lines: entry.custom ? linesFor(kitchen, entry.lines) : scaledLines(recipe, entry.servings),
       };
     }),
     stock: kitchen.stock.filter((item) => item.amount > 0).map((item) => {
@@ -193,15 +194,14 @@ const reducers = {
       .filter((one) => one.amount > 0);
     const leftover = {
       id: unusedId(kitchen.leftovers, action.leftover?.createId ?? entry.id), name: requiredName(entry.recipe, "leftover"),
-      servings: parseLeftoverServings(action.leftover?.servings ?? entry.servings), useBy: parseDay(action.leftover?.useBy ?? addDays(entry.day, 3)),
+      servings: cookedRemaining(entry.servings, action.leftover?.servings), useBy: parseDay(action.leftover?.useBy ?? addDays(entry.day, 3)),
       batch: cookedBatch(entry, kitchen.ingredients, action.cookedGrams ?? null, stockTaken),
     };
-    if (leftover.servings > entry.servings) throw new KitchenError("Leftovers exceed the cooked servings.");
     return {
       ...kitchen,
       plan: kitchen.plan.map((item) => item.id === entry.id ? { ...item, cooked: true } : item),
       stock: kitchen.stock.map((item) => ({ ...item, amount: Math.max(0, item.amount - (amounts.get(item.ingredientId) ?? 0)) })),
-      leftovers: [...kitchen.leftovers, leftover],
+      leftovers: leftover.servings ? [...kitchen.leftovers, leftover] : kitchen.leftovers,
     };
   },
   "plan.uncook": (kitchen, action) => {
@@ -221,12 +221,13 @@ const reducers = {
   "stock.set": (kitchen, action) => stockAmount(kitchen, action.ingredientId, parseStockAmount(action.amount)),
   "stock.add": (kitchen, action) => stockAmount(kitchen, action.ingredientId,
     (kitchen.stock.find((item) => item.ingredientId === action.ingredientId)?.amount ?? 0) + parseStockAmount(action.amount)),
-  "leftover.add": (kitchen, action) => ({
-    ...kitchen, leftovers: [...kitchen.leftovers, {
-      id: unusedId(kitchen.leftovers, action.createId), name: requiredName(action.name, "leftover"),
-      servings: parseLeftoverServings(action.servings), useBy: parseDay(action.useBy), batch: manualBatch(parseLeftoverServings(action.servings), action.kcal ?? null),
-    }],
-  }),
+  "leftover.add": (kitchen, action) => {
+    const id = unusedId(kitchen.leftovers, action.createId);
+    const name = requiredName(action.name, "leftover");
+    const servings = parseLeftoverServings(action.servings);
+    const useBy = parseDay(action.useBy);
+    return { ...kitchen, leftovers: [...kitchen.leftovers, { id, name, servings, useBy, batch: manualBatch(servings, action.kcal ?? null) }] };
+  },
   "leftover.eat": (kitchen, action) => {
     const item = find(kitchen.leftovers, action.id);
     const remaining = item.servings - parseLeftoverServings(action.servings);

@@ -35,6 +35,10 @@ export function formatEuro(value: number, options: { precise?: boolean; signed?:
   return `${value < 0 && Math.round(Math.abs(value) * (options.precise ? 100 : 1)) !== 0 ? "−" : options.signed && value > 0 ? "+" : ""}${text}`;
 }
 
+export function formatAmount(valueMinor: number, currency: string) {
+  return new Intl.NumberFormat("de-DE", { style: "currency", currency }).format(valueMinor / 100);
+}
+
 export function formatMinor(minor: number, options: { precise?: boolean; signed?: boolean } = {}) {
   return formatEuro(minor / 100, options);
 }

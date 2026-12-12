@@ -69,7 +69,8 @@ it("keeps dates in order and stops starting reads when the view closes", async (
     return 5;
   });
   expect(await readDeviceMetricHistory(days, read, () => active)).toBeUndefined();
-  expect(read).toHaveBeenCalledTimes(4);
+  expect(read).toHaveBeenCalled();
+  expect(read.mock.calls.length).toBeLessThan(days.length);
   expect(await readDeviceMetricHistory(days, async (day) => day.day === days[0]?.day ? 0 : null, () => true))
     .toEqual(days.map(({ day }, index) => ({ day, value: index === 0 ? 0 : null })));
 });

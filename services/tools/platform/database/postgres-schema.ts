@@ -63,6 +63,9 @@ export const monitorOverrides = toolsSchema.table("monitor_overrides", {
 export const scheduledTaskRuns = toolsSchema.table("scheduled_task_runs", {
   taskId: text("task_id").notNull(),
   slot: timestamp("slot", { withTimezone: true }).notNull(),
+  attempts: integer("attempts").notNull().default(1),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
+  oldestBacklog: timestamp("oldest_backlog", { withTimezone: true }),
   ownerId: text("owner_id").notNull(),
   leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -869,3 +872,10 @@ export const bodyshopImports = toolsSchema.table("bodyshop_imports", {
   payload: text("payload").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 }, (table) => [uniqueIndex("bodyshop_imports_digest_idx").on(table.ownerSubject, table.digest)]);
+
+export const bodyshopCommands = toolsSchema.table("bodyshop_commands", {
+  ownerSubject: text("owner_subject").notNull(),
+  id: uuid("id").notNull(),
+  payload: text("payload").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+}, (table) => [primaryKey({ columns: [table.ownerSubject, table.id] })]);

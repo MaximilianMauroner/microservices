@@ -1,5 +1,8 @@
 # Publisher
 
+The browser procedures below are optional diagnostics. They do not block
+a merge. The automated suite uses local fixtures and needs no Google login.
+
 ## Storage prerequisites
 
 The owned local stack maps MinIO to loopback and gives the host-run Tools

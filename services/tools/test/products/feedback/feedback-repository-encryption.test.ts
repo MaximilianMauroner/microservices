@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
-import { FEEDBACK_TEMPLATE, type FeedbackForm } from "../../../products/feedback/domain.js";
+import { FEEDBACK_TEMPLATE } from "./form-fixture.js";
+import { type FeedbackForm } from "../../../products/feedback/domain.js";
 import { isEncryptedFeedbackValue } from "../../../products/feedback/encryption.js";
 import { feedbackRepository } from "../../../products/feedback/repository.js";
 
@@ -16,7 +17,7 @@ describe("Feedback repository encryption boundary", () => {
     let stored: unknown[] = [];
     const query = Object.assign((strings: TemplateStringsArray, ...values: unknown[]) => {
       const statement = strings.join("?");
-      if (statement.includes("insert into tools.feedback_submissions")) stored = values;
+      if (statement.includes("insert into tools.feedback_submissions")) { stored = values; return Promise.resolve([{ id: stored[0] }]); }
       if (statement.includes("where s.id =")) return Promise.resolve([{
         id: stored[0], form_id: form.id, form_title: form.title, question_snapshot: stored[2], answers: stored[3],
         submitted_at: new Date(), review_state: "unread", follow_up_state: "none",

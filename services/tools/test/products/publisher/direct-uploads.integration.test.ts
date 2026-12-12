@@ -2,7 +2,7 @@ import { DEFAULT_UPLOAD_LIST_CRITERIA } from "../../../products/publisher/upload
 import crypto from "node:crypto";
 import postgres, { type Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { CreateBucketCommand, GetObjectCommand, HeadObjectCommand, ListMultipartUploadsCommand, PutObjectCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3";
+import { CreateBucketCommand, GetObjectCommand, ListMultipartUploadsCommand, PutObjectCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3";
 import { attachPlatformPrincipal } from "#security";
 import { createFetchApp } from "../../../products/publisher/fetch-app.js";
 import { createDirectUploads, DIRECT_PART_BYTES, DROP_LINK_MAX_BYTES, DROP_LINK_MAX_FILES } from "../../../products/publisher/direct-uploads.js";
@@ -667,6 +667,51 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     expect(await raw(before!.object_key)).toBe("before interruption");
   });
 
+  it("rejects a target that expires during stored-byte verification", async () => {
+    const created = await initialize(3);
+    await put(created, 1, Buffer.from("old"));
+    const { id } = await (await request(created.path + "/complete")).json() as { id: string };
+    const replacement = await initialize(3, { replaceId: id });
+    await put(replacement, 1, Buffer.from("new"));
+    const verify = bucket.verify.bind(bucket);
+    const expire = vi.spyOn(bucket, "verify").mockImplementationOnce(async (...args) => {
+      const hash = await verify(...args);
+      await sql`update artifacts.objects set expires_at = clock_timestamp() where id = ${id}`;
+      return hash;
+    });
+    try {
+      expect((await request(replacement.path + "/complete")).status).toBe(404);
+      const [row] = await sql`select sha256 from artifacts.objects where id = ${id}`;
+      expect(row!.sha256).toBe(digest(Buffer.from("old")));
+    } finally { expire.mockRestore(); }
+  });
+
+  it("resumes an interrupted multi-version revoke after restart without reopening the original URL", async () => {
+    const created = await html("original");
+    const { id, url } = await (await request(created.path + "/complete")).json() as { id: string; url: string };
+    expect((await legacyReplace(id, "legacy")).status).toBe(200);
+    const replacement = await html("direct", id);
+    expect((await request(replacement.path + "/complete")).status).toBe(201);
+    expect(await (await app(new Request(url))).text()).toContain("direct");
+    const versions = await sql`select receipt from artifacts.upload_sessions where target_id = ${id}`;
+    const keys = new Set<string>(versions.flatMap(({ receipt }) => [receipt.before.object_key, receipt.after.object_key]));
+    expect(keys.size).toBe(3);
+    const remove = bodies.deleteUpload.bind(bodies);
+    const interruption = vi.spyOn(bodies, "deleteUpload").mockImplementationOnce(remove)
+      .mockRejectedValueOnce(new Error("interrupted revoke"));
+    try {
+      await expect(storage.owner(ADMIN).deleteUpload(id)).rejects.toThrow("interrupted revoke");
+    } finally { interruption.mockRestore(); }
+    await storage.close?.();
+    sql = postgres(databaseUrl!, { max: 3, idle_timeout: 1 });
+    attach();
+    expect((await app(new Request(url))).status).toBe(404);
+    await sql`update artifacts.operations set lease_until = now() where artifact_id = ${id}`;
+    expect((await app(new Request(url))).status).toBe(404);
+    expect(await sql`select operation_id from artifacts.operations where artifact_id = ${id}`).toHaveLength(0);
+    for (const key of keys) await expect(raw(key)).rejects.toMatchObject({ name: "NoSuchKey" });
+  });
+
   it("prevents replacement resurrection when revocation wins during stored-byte verification", async () => {
     const created = await html("revocation original");
     const { id } = await (await request(created.path + "/complete")).json() as { id: string };
@@ -754,7 +799,8 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     const first = await request(session.path + "/complete");
     expect(first.status).toBe(201);
     const completed = await first.json() as { id: string; bytes: number; sha256: string; url: string; updatedAt: string };
-    const [committed] = await sql`select created_at, updated_at from artifacts.objects where id = ${completed.id}`;
+    const [committed] = await sql`select object_key, created_at, updated_at from artifacts.objects where id = ${completed.id}`;
+    expect(committed!.object_key).toMatch(/^transfers\//);
     expect(completed.updatedAt).toBe(committed!.updated_at.toISOString());
     expect(committed!.created_at).toEqual(committed!.updated_at);
     expect(completed.bytes).toBe(total);
@@ -1045,13 +1091,34 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     expect((await client.send(new ListMultipartUploadsCommand({ Bucket: config.bucket, Prefix: prefix }))).Uploads ?? []).toHaveLength(0);
   });
 
+  it("makes a failed expiry deletion eligible for the next retry", async () => {
+    const created = await initialize(4);
+    await put(created, 1, Buffer.from("test"));
+    const { id } = await (await request(created.path + "/complete")).json() as { id: string };
+    await sql`update artifacts.objects set expires_at = now() - interval '1 second' where id = ${id}`;
+    const deleteUpload = bodies.deleteUpload.bind(bodies);
+    const remove = vi.spyOn(bodies, "deleteUpload").mockImplementation(async (artifactId, options) => {
+      if (artifactId === id) throw new Error("unavailable");
+      await deleteUpload(artifactId, options);
+    });
+    const options = { fence: async () => {} };
+    try {
+      await expect(storage.deleteExpiredTemporaryFiles(new Date(), options)).rejects.toThrow("Upload cleanup failed");
+    } finally { remove.mockRestore(); }
+    expect(await sql`select operation_id from artifacts.operations where artifact_id = ${id}
+      and lease_until <= now() + interval '1 minute'`).toHaveLength(1);
+    await sql`update artifacts.operations set lease_until = now() where artifact_id = ${id}`;
+    await storage.deleteExpiredTemporaryFiles(new Date(), options);
+    expect(await sql`select operation_id from artifacts.operations where artifact_id = ${id}`).toHaveLength(0);
+  });
+
   it("continues cleanup after one storage failure and retains its retry record", async () => {
     const first = await initialize(4);
     const second = await initialize(4);
     await sql`update artifacts.upload_sessions set expires_at = now() - interval '1 second'
       where session_id in (${first.sessionId}::uuid, ${second.sessionId}::uuid)`;
     const remove = vi.spyOn(bucket, "remove").mockRejectedValueOnce(new Error("Isolated storage outage"));
-    await storage.directUploads!.cleanup();
+    await expect(storage.directUploads!.cleanup(undefined, async () => {})).rejects.toThrow("Upload session cleanup failed");
     const rows = await sql<{ cleaned: boolean }[]>`select cleaned_at is not null cleaned from artifacts.upload_sessions
       where session_id in (${first.sessionId}::uuid, ${second.sessionId}::uuid)`;
     expect(rows.filter(row => row.cleaned)).toHaveLength(1);
@@ -1131,10 +1198,6 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     expect(noToken.status).toBe(401);
     const crossOrigin = await app(new Request(origin + "/api/external-uploads/sessions", { method: "POST", headers: { Origin: "https://untrusted.example" } }));
     expect(crossOrigin.status).toBe(403);
-    // The completed body prefix is excluded from the legacy pages/files scan.
-    const [row] = await sql<{ object_key: string }[]>`select object_key from artifacts.objects where revoked_at is null and object_key like 'transfers/%' limit 1`;
-    expect(row?.object_key).toMatch(/^transfers\//);
-    expect(await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: row!.object_key }))).toHaveProperty("ContentLength");
   });
 });
 

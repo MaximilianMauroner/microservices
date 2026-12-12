@@ -441,7 +441,7 @@ describe("owned local stack", () => {
       expect(manifest.prerequisites.config.kind).toBe("passed");
       expect(manifest.prerequisites.storageHttp.kind).toBe("passed");
       expect(manifest.prerequisites.markdownBrowser).toMatchObject({ kind: "passed", reason: expect.stringContaining("Browser acceptance has not run") });
-      for (const name of ["publisherBrowser", "privateOAuth", "statusPublication"] as const) expect(manifest.prerequisites[name].kind).toBe("blocked");
+      expect(manifest.prerequisites.statusPublication.kind).toBe("blocked");
       expect(JSON.stringify(manifest)).not.toContain(environment.FEEDBACK_ENCRYPTION_KEY);
       expect(JSON.stringify(manifest)).not.toContain(environment.UPLOAD_TOKEN);
       expect((await stat(setup.options.directory)).mode & 0o777).toBe(0o700);

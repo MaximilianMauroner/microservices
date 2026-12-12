@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type Sql, type TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { createSealer, type Sealer } from "../../platform/security/sealed.js";
@@ -18,7 +18,6 @@ export type BodyshopKinds = {
   setting: Setting;
 };
 export type BodyshopKind = keyof BodyshopKinds;
-export const BODYSHOP_KINDS = ["food", "entry", "template", "weight", "checkin", "allocation", "setting", "workout"] as const satisfies readonly BodyshopKind[];
 
 export type BodyshopChange = { [K in BodyshopKind]: { kind: K; record: BodyshopKinds[K] } | { kind: K; remove: string } }[BodyshopKind];
 
@@ -63,7 +62,10 @@ export interface BodyshopScope {
   exclusive<T>(work: (scope: BodyshopScope) => Promise<T>): Promise<T>;
 }
 
+type CommandResult = { id?: string; repeated?: number };
+
 export interface BodyshopStore {
+  applyOnce(subject: string, id: string, action: unknown, work: (scope: BodyshopScope) => Promise<CommandResult>): Promise<CommandResult>;
   owner(subject: string, transaction?: TransactionSql): BodyshopScope;
   readiness(): Promise<void>;
   close(): Promise<void>;
@@ -194,6 +196,23 @@ export function bodyshopStore(sql: Sql, sealer: Sealer): BodyshopStore {
 
   return {
     owner: scope,
+    async applyOnce(owner, id, action, work) {
+      const context = `${owner}:command:${id}`;
+      const hash = createHash("sha256").update(JSON.stringify(action)).digest("hex");
+      return sql.begin(async (tx) => {
+        await tx`select pg_advisory_xact_lock(hashtext(${`bodyshop-write:${owner}`}))`;
+        const [row] = await tx<{ payload: string }[]>`select payload from tools.bodyshop_commands where owner_subject = ${owner} and id = ${id}`;
+        if (row) {
+          const receipt = sealer.open<{ hash: string; result: CommandResult }>(row.payload, context);
+          if (receipt.hash !== hash) throw new BodyshopError("This save ID was already used for a different change.", "conflict");
+          return receipt.result;
+        }
+        const result = await work(scope(owner, tx));
+        await tx`insert into tools.bodyshop_commands (owner_subject, id, payload, created_at)
+          values (${owner}, ${id}, ${sealer.seal({ hash, result }, context)}, now())`;
+        return result;
+      });
+    },
     async readiness() { await sql`select 1 from tools.bodyshop_records limit 1`; },
     async close() { await sql.end({ timeout: 5 }); }
   };

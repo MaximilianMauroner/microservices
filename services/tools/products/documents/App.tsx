@@ -1,5 +1,6 @@
+import { useLocation } from "@tanstack/react-router";
 import { shareRequest, documentRequest } from "./transport.js";
-import type { PublicDocument, DocumentSnapshot } from "./types.js";
+import type { PublicDocument, DocumentSnapshot, DocumentFormat } from "./types.js";
 import { useEffect, useState } from "react";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { favicons } from "../../platform/ui/favicons.js";
@@ -9,11 +10,10 @@ import {
   documentPath,
   formatExpiry,
   initialSource,
-  type DocumentFormat,
   normalizeFilename,
   parseDocumentRoute,
 } from "./lib";
-import { useTheme } from "../../platform/ui/components/theme-provider.js";
+import { ThemeControl } from "./theme-control.js";
 import {
   forgetRecentDocument,
   readRecentDocuments,
@@ -22,9 +22,10 @@ import {
 } from "./recent-documents";
 
 export function App() {
-  const route = parseDocumentRoute(window.location.pathname);
+  const pathname = useLocation({ select: location => location.pathname });
+  const route = parseDocumentRoute(pathname);
   return route ? (
-    <DocumentPage routeToken={route.token} />
+    <DocumentPage key={route.token} routeToken={route.token} />
   ) : (
     <LandingPage />
   );
@@ -36,7 +37,6 @@ function LandingPage() {
   const [format, setFormat] = useState<DocumentFormat>("markdown");
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { theme: themeChoice, setTheme: setThemeChoice } = useTheme();
   const [recentDocuments, setRecentDocuments] =
     useState<RecentDocument[]>(readRecentDocuments);
 
@@ -111,21 +111,7 @@ function LandingPage() {
           {error ? <p className="form-error">{error}</p> : null}
         </form>
 
-        <div className="theme-control landing-theme">
-          <p>Theme</p>
-          <div className="theme-options" role="group" aria-label="Color theme">
-            {(["light", "dark", "system"] as const).map((choice) => (
-              <button
-                key={choice}
-                type="button"
-                aria-pressed={themeChoice === choice}
-                onClick={() => setThemeChoice(choice)}
-              >
-                {choice.slice(0, 1).toUpperCase() + choice.slice(1)}
-              </button>
-            ))}
-          </div>
-        </div>
+        <ThemeControl landing />
 
         <section
           className="recent-documents"
@@ -194,7 +180,7 @@ function DocumentPage({ routeToken }: { routeToken: string }) {
     }
     const canonicalPath = documentPath(document.filename, document.token, "/share");
     if (window.location.pathname !== canonicalPath) {
-      window.history.replaceState(null, "", canonicalPath);
+      window.history.replaceState(window.history.state, "", canonicalPath);
     }
     window.document.title = `${document.filename} · Document Share`;
     rememberRecentDocument({
@@ -218,7 +204,7 @@ function DocumentPage({ routeToken }: { routeToken: string }) {
     );
   }
 
-  return <CollaborativeWorkspace key={routeToken} snapshot={snapshot!} />;
+  return <CollaborativeWorkspace snapshot={snapshot!} />;
 }
 
 function CenteredStatus({

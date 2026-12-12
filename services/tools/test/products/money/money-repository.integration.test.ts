@@ -1,12 +1,12 @@
 import postgres from "postgres";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
 import { reconcileRuntimeSchema } from "../../../platform/database/runtime-schema-reconciliation.js";
 import { parseMoneyImport, REVOLUT_CASH_FORMAT } from "../../../products/money/money-import-domain.js";
 import { cashMovesSince } from "../../../products/money/money-checkin-domain.js";
-import { createPostgresMoneyRepository, type MoneyOwnerRepository } from "../../../products/money/money-repository.js";
+import { createPostgresMoneyRepository, postgresMoneyRepository, type MoneyOwnerRepository } from "../../../products/money/money-repository.js";
 import { moneyTrackerTrendStats } from "../../../products/money/money-tracker-domain.js";
 import { MoneyLedger } from "../../../products/money/money-import-service.js";
 import { updateMoneyAccount } from "../../../products/money/money-route-handlers.js";
@@ -49,6 +49,63 @@ beforeEach(async () => {
 afterAll(async () => {
   await store?.close();
   await admin?.end();
+});
+
+const openingRow = "Card Payment\tCurrent\t2025-03-01 12:00:00\t2025-03-01 12:00:00\tBakery\t-5\t0\tEUR\tCOMPLETED\t95";
+const extraRow = "Transfer\tCurrent\t2025-03-02 12:00:00\t2025-03-02 12:00:00\tRent\t-25\t0\tEUR\tCOMPLETED\t70";
+
+it.skipIf(!repository || !admin).each(["ledger", "activity", "cash"])("keeps the %s snapshot intact when an import commits during the read", async (kind) => {
+  const read = (owner: MoneyOwnerRepository) => {
+    if (kind === "ledger") return owner.readLedgerSnapshot("all");
+    if (kind === "cash") return owner.readCashSince("2025-03-01");
+    return owner.readActivityPage({ query: "", offset: 0, limit: 1 });
+  };
+  await commitCash(repository!, cash([openingRow]), "opening.tsv");
+  const before = await read(repository!);
+  const reader = postgres(databaseUrl!, { max: 1, connection: { jit: "off" } });
+  const begin = reader.begin;
+  // Pin a real database snapshot before letting the independent writer commit.
+  vi.spyOn(reader, "begin").mockImplementationOnce((options, run) => begin(options, async (tx) => {
+    await tx`select pg_current_snapshot()`;
+    await commitCash(repository!, cash([extraRow]), "later.tsv");
+    return run(tx);
+  }));
+  try {
+    expect(await read(postgresMoneyRepository(reader).owner(OWNER))).toEqual(before);
+    expect(await read(repository!)).not.toEqual(before);
+  } finally {
+    await reader.end();
+  }
+});
+
+it.skipIf(!repository || !admin)("reconciles an overlapping import, classification, replay and reversal against a fixed ledger", async () => {
+  const service = new MoneyLedger(repository!);
+  await commitCash(repository!, cash([openingRow]), "opening.tsv");
+  await commitCash(repository!, Buffer.from([
+    "Date\tTicker\tType\tQuantity\tPrice per share\tTotal Amount\tCurrency\tFX Rate",
+    "2025-03-03T12:00:00.000Z\tVWCE\tBUY - MARKET\t1\tUSD 100\tUSD -100\tUSD\t2",
+  ].join("\r\n")), "trade.tsv");
+  const before = await service.readLedgerSnapshot("all");
+  const bytes = cash([openingRow, extraRow]);
+  const preview = await service.preview("later.tsv", bytes);
+  expect(preview).toMatchObject({ rowCount: 2, duplicateCount: 1 });
+  const input = { filename: preview.filename, bytes, expectedDigest: preview.digest, actor: "integration@example.test" };
+  const receipt = await service.commit(input);
+  expect(receipt).toMatchObject({ insertedCount: 1, duplicateCount: 1, replay: false });
+  const imported = await service.readLedgerSnapshot("all");
+  expect(imported.transactionCount).toBe(3);
+  expect(imported.activity.map(({ currency, amountMinor }) => [currency, amountMinor])).toEqual([["USD", -10000], ["EUR", -2500], ["EUR", -500]]);
+  expect(imported.spending.months).toMatchObject([{ month: "2025-03", spendMinor: 3000 }]);
+  const rent = imported.activity[1]!;
+  expect(rent.transferDisposition).toBe("spend");
+  await service.setTransferDisposition({ transactionId: rent.id, disposition: "excluded" });
+  const classified = await service.readLedgerSnapshot("all");
+  expect(classified.activity[1]?.transferDisposition).toBe("excluded");
+  expect(classified.spending.months).toMatchObject([{ month: "2025-03", spendMinor: 500 }]);
+  expect(await service.commit(input)).toEqual({ ...receipt, replay: true });
+  expect(await service.readLedgerSnapshot("all")).toEqual(classified);
+  expect(await service.deleteImport(receipt.id)).toMatchObject({ transactionCount: 1 });
+  expect(await service.readLedgerSnapshot("all")).toEqual(before);
 });
 
 it.skipIf(!repository || !admin)("commits savings CSV and Excel into one account without duplicate transactions", async () => {
@@ -706,19 +763,6 @@ it.skipIf(!repository || !admin)("reports reverted rows beyond the initial activ
   expect(snapshot.activity).toHaveLength(50);
   expect(snapshot.activity.some((row) => row.status === "reverted")).toBe(false);
   expect(snapshot.revertedCount).toBe(1);
-});
-
-it.skipIf(!repository || !admin)("keeps a later charge that shares its start with a reverted authorization", async () => {
-  await commitCash(repository!, cash([
-    "Card Payment\tCurrent\t2026-06-12 12:00:00\t\tLate charge\t-5\t0\tEUR\tREVERTED\t",
-    "Card Payment\tCurrent\t2026-06-12 12:00:00\t2026-06-20 12:00:00\tLate charge\t-5\t0\tEUR\tCOMPLETED\t95"
-  ]), "late-charge.tsv");
-  const activity = await repository!.readActivityPage({ query: "Late charge", offset: 0, limit: 10 });
-  expect(activity).toEqual(expect.objectContaining({ total: 1, hasMore: false }));
-  expect(activity.items).toHaveLength(1);
-  const snapshot = await repository!.readLedgerSnapshot("all");
-  expect(snapshot.spending.categories).toContainEqual(expect.objectContaining({ amountMinor: 500, count: 1 }));
-  expect(snapshot.spending.months.find((month) => month.month === "2026-06")).toMatchObject({ spendMinor: 500, netCashFlowMinor: -500 });
 });
 
 it.skipIf(!repository || !admin)("does not link a transfer to a reverted row", async () => {

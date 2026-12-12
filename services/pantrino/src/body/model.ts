@@ -12,7 +12,7 @@ export type Loggable = Readonly<{
   unit: string;
   nutrients: Nutrients;
   usual: number;
-  origin: "bodyshop" | "recipe" | "ingredient" | "scan" | "batch";
+  origin: "bodyshop" | "recipe" | "ingredient" | "scan" | "batch" | "estimate";
   batch?: { kitchenId: string; id: string; revision: number };
   savedId?: string;
   foodKey?: string;
@@ -25,6 +25,7 @@ export type Loggable = Readonly<{
 }>;
 
 const NONE = { kcal: null, protein: null, carbs: null, fat: null, fiber: null } as const;
+export const privateEstimate: Loggable = { origin: "estimate", name: "", unit: "portion", per: 1, usual: 1, nutrients: NONE };
 
 export function fromBatch(kitchenId: string, item: Leftover): Loggable {
   return { name: item.name, origin: "batch", batch: { kitchenId, id: item.id, revision: item.batch?.revision ?? 1 }, per: 1, unit: "portion",

@@ -1,13 +1,9 @@
 import { useRouter } from "@tanstack/react-router";
 import { createContext, useContext } from "react";
 
-export const KITCHEN_LANGUAGES = ["en", "de"] as const;
-export type KitchenLanguage = (typeof KITCHEN_LANGUAGES)[number];
-
+import type { KitchenLanguage } from "../display.js";
+export { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LOCALES } from "../display.js";
 export const LANGUAGE_COOKIE = "kitchen-language";
-export const LANGUAGE_NAMES: Record<KitchenLanguage, string> = { en: "English", de: "Deutsch" };
-/** Kitchen is used in Austria, so German dates use Austrian month names. */
-export const LOCALES: Record<KitchenLanguage, string> = { en: "en-GB", de: "de-AT" };
 
 /** The saved choice wins. Without one, the first supported language that the browser asks for. */
 export function pickLanguage(saved: string | undefined, acceptLanguage: string | undefined): KitchenLanguage {

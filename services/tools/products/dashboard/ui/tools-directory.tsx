@@ -1,6 +1,6 @@
 "use client";
 
-import type { CatalogEntry, PrivateSnapshotDocument, PublicMonitorStatus, PublicSnapshotDocument } from "#domain";
+import type { CatalogEntry, PrivateSnapshotDocument, PublicMonitorStatus } from "#domain";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, type ReactElement, type ReactNode } from "react";
 import { ArrowUpRight, CheckCircle2, ChevronRight } from "lucide-react";
@@ -19,11 +19,11 @@ const TIME_ZONE = "Europe/Berlin";
 const dayFormatter = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: TIME_ZONE });
 const clockFormatter = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TIME_ZONE });
 
-type Snapshot = PublicSnapshotDocument | PrivateSnapshotDocument;
+type DirectoryStatus = Pick<PublicMonitorStatus, "status" | "latencyMs">;
 type CatalogProduct = Pick<ProductDefinition, "id" | "name" | "description" | "href" | "monitorId">;
 type NeedsItem = { key: string; icon: string; text: string; tool: string; link: ReactNode; urgent: boolean };
 
-export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snapshot: Snapshot; publicOrigin: string; attention?: AttentionSummary; facts?: DashboardData["facts"] }) {
+export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snapshot: PrivateSnapshotDocument; attention?: AttentionSummary; facts?: DashboardData["facts"] }) {
   const router = useRouter();
   useEffect(() => {
     const refresh = () => {
@@ -133,7 +133,7 @@ function needsItems(attention: AttentionSummary, now: number): NeedsItem[] {
   return items;
 }
 
-function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: DashboardData["facts"]; statuses: Record<string, PublicMonitorStatus>; operational: number; total: number; now: number; monitorId?: string }): ReactNode {
+function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: DashboardData["facts"]; statuses: Record<string, DirectoryStatus>; operational: number; total: number; now: number; monitorId?: string }): ReactNode {
   const { attention, facts } = input;
   const strong = (value: ReactNode, tone = "") => <strong className={`font-semibold tabular-nums ${tone || "text-foreground"}`}>{value}</strong>;
   switch (id) {
@@ -146,7 +146,7 @@ function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: D
     case "status":
       return <span>{strong(`${input.operational} of ${input.total}`)} operational</span>;
     case "markdown-share":
-      return facts.documents === undefined ? <span>Share rendered Markdown</span> : <><span>{strong(`${facts.documents}${facts.documentsTruncated ? "+" : ""}`)} {facts.documents === 1 ? "document" : "documents"}</span>{facts.nextDocumentExpiry ? <span>next expiry {strong(timeLeft(facts.nextDocumentExpiry - input.now))}</span> : null}</>;
+      return facts.documents === undefined ? <span>Share rendered Markdown</span> : <><span>{strong(String(facts.documents))} {facts.documents === 1 ? "document" : "documents"}</span>{facts.nextDocumentExpiry ? <span>next expiry {strong(timeLeft(facts.nextDocumentExpiry - input.now))}</span> : null}</>;
     case "network-console": {
       const status = input.monitorId ? input.statuses[input.monitorId] : undefined;
       return <><span>Tailnet only</span><span className={status?.status === "up" ? "text-positive" : status?.status === "down" ? "text-negative" : ""}>{infrastructureStatus(status)}</span></>;
@@ -159,8 +159,7 @@ export function timeLeft(ms: number) {
   return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} d`;
 }
 
-function catalogProducts(snapshot: Snapshot): CatalogProduct[] {
-  if (!("catalog" in snapshot)) return [];
+function catalogProducts(snapshot: PrivateSnapshotDocument): CatalogProduct[] {
   const standardMonitorIds = new Set<string>(products.flatMap(({ monitorId }) => monitorId ? [monitorId] : []));
   return snapshot.catalog.entries
     .filter((entry) => entry.lifecycle === "active" && entry.monitor?.enabled && !standardMonitorIds.has(entry.id))
@@ -175,24 +174,18 @@ function preferredCatalogLink(entry: CatalogEntry) {
   return entry.links.find(({ access }) => access === "private") ?? entry.links.find(({ access }) => access === "restricted") ?? entry.links[0];
 }
 
-function statusMap(snapshot: Snapshot): Record<string, PublicMonitorStatus> {
-  if (!("catalog" in snapshot)) return snapshot.statuses;
+function statusMap(snapshot: PrivateSnapshotDocument): Record<string, DirectoryStatus> {
   return Object.fromEntries(snapshot.catalog.entries.flatMap((entry) => {
     if (!entry.monitor?.enabled) return [];
     const monitor = snapshot.state.monitors[entry.id];
     return [[entry.id, {
-      monitorId: entry.id,
       status: monitor?.status ?? (entry.monitor.paused ? "paused" : "checking"),
-      checkedAt: monitor?.latestObservation?.checkedAt ?? null,
-      latencyMs: monitor?.latestObservation?.latencyMs ?? null,
-      statusCode: monitor?.latestObservation?.statusCode ?? null,
-      uptimeDays: [],
-      downtimeRecords: []
-    } satisfies PublicMonitorStatus]];
+      latencyMs: monitor?.latestObservation?.latencyMs ?? null
+    } satisfies DirectoryStatus]];
   }));
 }
 
-function infrastructureStatus(status: PublicMonitorStatus | undefined) {
+function infrastructureStatus(status: DirectoryStatus | undefined) {
   if (status?.status === "up") return "Operational";
   if (status?.status === "down") return "Unavailable";
   if (status?.status === "paused") return "Paused";

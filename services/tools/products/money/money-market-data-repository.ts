@@ -1,3 +1,4 @@
+import { commitTask, type CommitFence } from "../../platform/scheduler/leases.js";
 import { randomUUID } from "node:crypto";
 import { type Sql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
@@ -44,8 +45,6 @@ export type MoneyLatestPrice = Readonly<{
   priceDate: string;
   currency: "EUR" | "USD";
   quotePerEuro?: string;
-  lastSuccessAt?: string;
-  lastErrorCode?: string;
 }>;
 
 export interface MoneyMarketDataRepository {
@@ -56,8 +55,7 @@ export interface MoneyMarketDataRepository {
   saveUsdRates(rates: readonly MoneyFxRate[], fetchedAt: Date): Promise<void>;
   saveInflationIndices(indices: readonly MoneyInflationIndex[], fetchedAt: Date): Promise<void>;
   readValuationInputs(subject: string): Promise<Readonly<{ events: readonly MoneyMarketValuationEvent[]; prices: readonly MoneyLatestPrice[] }>>;
-  readHistoryInputs(subject: string): Promise<Readonly<{
-    events: readonly MoneyMarketValuationEvent[];
+  readHistoryInputs(): Promise<Readonly<{
     prices: readonly MoneyHistoricalPrice[];
     usdRates: readonly MoneyFxRate[];
     inflationIndices: readonly MoneyInflationIndex[];
@@ -66,15 +64,15 @@ export interface MoneyMarketDataRepository {
   close(): Promise<void>;
 }
 
-export function createPostgresMoneyMarketDataRepository(databaseUrl: string, options: { readOnly?: boolean } = {}) {
+export function createPostgresMoneyMarketDataRepository(databaseUrl: string, options: { readOnly?: boolean; fence?: CommitFence } = {}) {
   // Valuation reads join the effective-row query; JIT compilation of it costs about half a second, running it takes milliseconds.
-  return postgresMoneyMarketDataRepository(connectPostgres(databaseUrl, { max: 3, idle_timeout: 120, connection: { jit: "off", ...(options.readOnly ? { default_transaction_read_only: true } : {}) } }));
+  return postgresMoneyMarketDataRepository(connectPostgres(databaseUrl, { max: 3, idle_timeout: 120, connection: { jit: "off", ...(options.readOnly ? { default_transaction_read_only: true } : {}) } }), options.fence);
 }
 
-export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepository {
+export function postgresMoneyMarketDataRepository(sql: Sql, fence?: CommitFence): MoneyMarketDataRepository {
   return {
     syncCatalog(definitions) {
-      return sql.begin(async (tx) => {
+      return commitTask(sql, fence, async (tx) => {
         const now = new Date();
         for (const definition of definitions) {
           const [instrument] = await tx<{ id: string }[]>`
@@ -146,9 +144,8 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
     },
 
     saveSeriesSuccess(input) {
-      return sql.begin(async (tx) => {
+      return commitTask(sql, fence, async (tx) => {
         for (const batch of chunks(input.bars, 500)) {
-          if (!batch.length) continue;
           const values = batch.map((bar) => ({ series_id: input.seriesId, price_date: bar.date, close: bar.close, currency: bar.currency, fetched_at: input.fetchedAt }));
           await tx`insert into tools.money_daily_prices ${tx(values)}
             on conflict (series_id, price_date) do update set close = excluded.close, currency = excluded.currency,
@@ -160,27 +157,25 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
     },
 
     async saveSeriesFailure(input) {
-      await sql`update tools.money_market_series set last_attempt_at = ${input.attemptedAt}, last_error_code = ${input.errorCode},
-        updated_at = ${input.attemptedAt} where id = ${input.seriesId}`;
+      await commitTask(sql, fence, async (tx) => tx`update tools.money_market_series set last_attempt_at = ${input.attemptedAt}, last_error_code = ${input.errorCode},
+        updated_at = ${input.attemptedAt} where id = ${input.seriesId}`);
     },
 
     async saveUsdRates(rates, fetchedAt) {
       for (const batch of chunks(rates, 500)) {
-        if (!batch.length) continue;
         const values = batch.map((rate) => ({ rate_date: rate.date, quote_currency: rate.quoteCurrency, quote_per_euro: rate.quotePerEuro, provider: "ecb", fetched_at: fetchedAt }));
-        await sql`insert into tools.money_fx_rates ${sql(values)}
+        await commitTask(sql, fence, async (tx) => tx`insert into tools.money_fx_rates ${tx(values)}
           on conflict (rate_date, quote_currency) do update set quote_per_euro = excluded.quote_per_euro,
-            provider = excluded.provider, fetched_at = excluded.fetched_at`;
+            provider = excluded.provider, fetched_at = excluded.fetched_at`);
       }
     },
 
     async saveInflationIndices(indices, fetchedAt) {
       for (const batch of chunks(indices, 500)) {
-        if (!batch.length) continue;
         const values = batch.map((index) => ({ index_date: index.date, value: index.value, provider: "ecb_hicp", fetched_at: fetchedAt }));
-        await sql`insert into tools.money_inflation_indices ${sql(values)}
+        await commitTask(sql, fence, async (tx) => tx`insert into tools.money_inflation_indices ${tx(values)}
           on conflict (index_date) do update set value = excluded.value,
-            provider = excluded.provider, fetched_at = excluded.fetched_at`;
+            provider = excluded.provider, fetched_at = excluded.fetched_at`);
       }
     },
 
@@ -196,7 +191,7 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
           where t.base_currency = 'EUR'
           order by t.occurred_at, t.source_row, t.source_key`,
         sql<LatestPriceRow[]>`select i.canonical_key, s.provider_key, p.close::text close, p.price_date::text price_date,
-          p.currency, fx.quote_per_euro::text quote_per_euro, s.last_success_at, s.last_error_code
+          p.currency, fx.quote_per_euro::text quote_per_euro
           from tools.money_market_series s
           join tools.money_instruments i on i.id = s.instrument_id
           join lateral (
@@ -211,43 +206,20 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
           where s.active`
       ]);
       return {
-        events: eventRows.map((row) => ({
-          accountKey: row.account_id,
-          canonicalKey: row.canonical_key,
-          name: row.name,
-          assetClass: row.asset_class,
-          occurredAt: row.occurred_at.toISOString(),
-          localDate: row.local_date,
-          sourceOrder: `${String(row.source_row).padStart(10, "0")}\0${row.source_key}`,
-          eventKind: row.event_kind,
-          ...(row.quantity ? { quantity: normalizeDecimal(row.quantity) } : {}),
-          baseAmountMinor: integer(row.base_amount_minor),
-          baseFeeMinor: integer(row.base_fee_minor)
-        })),
+        events: eventRows.map(valuationEvent),
         prices: priceRows.map((row) => ({
           canonicalKey: row.canonical_key,
           providerKey: row.provider_key,
           close: normalizeDecimal(row.close),
           priceDate: row.price_date,
           currency: currency(row.currency),
-          ...(row.quote_per_euro ? { quotePerEuro: normalizeDecimal(row.quote_per_euro) } : {}),
-          ...(row.last_success_at ? { lastSuccessAt: row.last_success_at.toISOString() } : {}),
-          ...(row.last_error_code ? { lastErrorCode: row.last_error_code } : {})
+          ...(row.quote_per_euro ? { quotePerEuro: normalizeDecimal(row.quote_per_euro) } : {})
         }))
       };
     },
 
-    async readHistoryInputs(subject) {
-      const own = ownedMoneyTables(sql, subject);
-      const [eventRows, priceRows, rateRows, inflationRows] = await Promise.all([
-        sql<ValuationEventRow[]>`select t.account_id::text account_id, i.canonical_key, i.name, i.asset_class,
-          t.occurred_at, t.local_date::text local_date, t.source_row, t.source_key, e.event_kind, e.quantity::text quantity,
-          t.base_amount_minor::text base_amount_minor, t.base_fee_minor::text base_fee_minor
-          from ${own.events} e
-          join (${effectiveTransactions(sql, own)}) t on t.id = e.transaction_id
-          join tools.money_instruments i on i.id = e.instrument_id
-          where t.base_currency = 'EUR'
-          order by t.occurred_at, t.source_row, t.source_key`,
+    async readHistoryInputs() {
+      const [priceRows, rateRows, inflationRows] = await Promise.all([
         sql<HistoricalPriceRow[]>`select i.canonical_key, p.price_date::text price_date, p.close::text close, p.currency
           from tools.money_daily_prices p
           join tools.money_market_series s on s.id = p.series_id
@@ -259,7 +231,6 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
           from tools.money_inflation_indices order by index_date`
       ]);
       return {
-        events: eventRows.map(valuationEvent),
         prices: priceRows.map((row) => ({
           canonicalKey: row.canonical_key,
           date: row.price_date,
@@ -281,7 +252,7 @@ export function postgresMoneyMarketDataRepository(sql: Sql): MoneyMarketDataRepo
 
 type SyncTargetRow = { id: string; canonical_key: string; provider_key: string; quote_currency: string; timezone: string; first_required_date: string; last_price_date: string | null };
 type ValuationEventRow = { account_id: string; canonical_key: string; name: string; asset_class: string; occurred_at: Date; local_date: string; source_row: number; source_key: string; event_kind: MoneyInvestmentEventKind; quantity: string | null; base_amount_minor: string; base_fee_minor: string };
-type LatestPriceRow = { canonical_key: string; provider_key: string; close: string; price_date: string; currency: string; quote_per_euro: string | null; last_success_at: Date | null; last_error_code: string | null };
+type LatestPriceRow = { canonical_key: string; provider_key: string; close: string; price_date: string; currency: string; quote_per_euro: string | null };
 type HistoricalPriceRow = { canonical_key: string; price_date: string; close: string; currency: string };
 type FxRateRow = { rate_date: string; quote_per_euro: string };
 type InflationIndexRow = { index_date: string; value: string };

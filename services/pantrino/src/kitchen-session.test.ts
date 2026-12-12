@@ -19,6 +19,7 @@ function memoryVault() {
       settings.set("snapshot", JSON.stringify(next));
       outbox = outbox.filter((one) => !answered.includes(one.clientActionId));
     },
+    repair: vi.fn(),
     notices: async () => [] as Notice[],
     dismiss: async () => undefined,
     setting: async (key: string) => settings.get(key) ?? null,

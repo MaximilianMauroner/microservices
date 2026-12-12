@@ -12,10 +12,10 @@ import { DeviceWorkouts } from "../body/device-workouts";
 import { Button, dayParts, Empty, Press, Screen, SearchField, T } from "../kit";
 import { useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
-import { openJournal, visibleWorkouts } from "./journal";
+import { openJournal, readTraining, visibleWorkouts } from "./journal";
 import { History } from "./history";
 import { Session } from "./session";
-import { readJournal, stepsFor, type Draft, type Journal } from "./model";
+import { stepsFor, type Draft, type Journal } from "./model";
 import { equipmentName, trainText } from "./text";
 
 type Section = "programs" | "exercises" | "history";
@@ -54,23 +54,19 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
   const controller = useRef<ReturnType<typeof openJournal> | null>(null);
   const sync = useRef<() => void>(() => undefined);
   const [syncNote, setSyncNote] = useState<{ text: string; failed: boolean } | null>(null);
-  const storage = local ? localVault : vault;
 
   useEffect(() => {
     let current = true;
     mounted.current = true;
     const send = bodyStore.actionSender();
     async function read() {
-      const account = local ? "local" : await storage.setting("account");
-      if (!account) throw new Error("Missing training owner.");
-      const key = "training-v1:" + account;
-      const saved = readJournal(await storage.setting(key));
+      const { saved, save, canUpload } = await readTraining(local, { local: localVault, account: vault });
       if (!current) return;
-      const opened = openJournal(saved, value => storage.saveSetting(key, JSON.stringify(value)), setJournal);
+      const opened = openJournal(saved, save, setJournal);
       controller.current = opened;
       setJournal(saved);
       say(null);
-      if (!local) {
+      if (canUpload) {
         sync.current = () => {
           void opened.sync(workout => send({ type: "workout.log", workout })).then(result => {
             if (current) setSyncNote(result.ok ? null : result.reason === "offline" ? { text: text.offline, failed: false } : { text: result.message || text.failed, failed: true });
@@ -91,7 +87,7 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
       connection?.();
       foreground?.remove();
     };
-  }, [local, storage, attempt, text.storage, text.failed, text.offline]);
+  }, [local, attempt, text.storage, text.failed, text.offline]);
 
   async function commit(change: () => Promise<void>) {
     if (working.current) return;

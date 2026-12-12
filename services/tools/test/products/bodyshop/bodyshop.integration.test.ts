@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import postgres from "postgres";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformPrincipal } from "#security";
 import { handleMcpRequest } from "../../../platform/access/mcp.js";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
@@ -37,7 +37,7 @@ beforeEach(async () => {
       select sentinel_value value from public.tools_runtime_test_sentinel
       where sentinel_key = ${DISPOSABLE_DATABASE_SENTINEL.key}`)[0]?.value,
   }, async () => {
-    await sql`truncate tools.bodyshop_records, tools.bodyshop_imports`;
+    await sql`truncate tools.bodyshop_records, tools.bodyshop_imports, tools.bodyshop_commands`;
   });
 });
 
@@ -238,6 +238,13 @@ describe.skipIf(!store)("Bodyshop logging", () => {
     const view = await dayView(scope, "2026-10-20", at("10:00"));
     expect(view.entries).toEqual([]);
     expect(view.summary?.kcal).toBeCloseTo(358);
+    const person = { role: "admin" as const, subject: "owner-subject", email: "owner@example.test" };
+    const url = "https://tools.example.test/api/bodyshop/app/today?day=2026-10-20";
+    const full = await handleBodyshopToday(new Request(url), async () => person, store!);
+    const panel = await handleBodyshopToday(new Request(url + "&view=day"), async () => person, store!);
+    expect(full.status).toBe(200);
+    expect(panel.status).toBe(200);
+    expect(await full.json()).toMatchObject(await panel.json());
   });
 
   it("puts food eaten before 04:00 on the day before", async () => {
@@ -353,6 +360,44 @@ async function connect(store: BodyshopStore, principal: PlatformPrincipal) {
 describe.skipIf(!store)("Bodyshop app API", () => {
   const person: PlatformPrincipal = { role: "member", subject: "app-person", email: "app@example.test", products: ["bodyshop"] };
   const act = (body: unknown) => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", { method: "POST", body: JSON.stringify(body) }), async () => person, store!);
+
+  it("commits an explicit second meal once even on concurrent replay and rejects changed payloads", async () => {
+    const clientActionId = randomUUID();
+    const day = "2026-11-03";
+    const item = { food: "Rice", meal: "Lunch", unit: "portion", amount: 1, nutrients: { kcal: 200 } };
+    const action = { type: "food.log", day, items: [item], repeat: true };
+    const send = async () => (await act({ clientActionId, action })).json();
+    const [first, second] = await Promise.all([send(), send()]);
+    expect(first).toEqual({ result: { id: expect.any(String), repeated: 0 } });
+    expect(second).toEqual(first);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      expect(await send()).toEqual(first);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await act({ clientActionId, action: { ...action, repeat: false } })).status).toBe(409);
+    await act({ clientActionId: randomUUID(), action });
+    for (const change of [{ unit: "bowl" }, { nutrients: { kcal: 400 } }]) {
+      const answer = await act({ clientActionId: randomUUID(), action: { ...action, repeat: false, items: [{ ...item, ...change }] } });
+      expect((await answer.json()).result.repeated).toBe(0);
+    }
+    const panel = await handleBodyshopToday(new Request(`https://tools.example.test/api/bodyshop/app/today?day=${day}&view=day`), async () => person, store!);
+    const view = await panel.json();
+    expect(view.entries).toHaveLength(4);
+    for (const edit of [
+      { type: "entry.correct", id: first.result.id, amount: 2 },
+      { type: "food.save", name: "Cooked rice", amount: 1, unit: "portion", nutrients: { kcal: 200 } },
+    ]) {
+      const command = { action: edit, clientActionId: randomUUID() };
+      const receipt = await (await act(command)).json();
+      expect(receipt).toEqual({ result: { id: expect.any(String) } });
+      expect(await (await act(command)).json()).toEqual(receipt);
+      expect((await act({ ...command, action: { ...edit, amount: 3 } })).status).toBe(409);
+    }
+    expect(view).not.toHaveProperty("history");
+  });
 
   it("logs a food estimate from the app and answers with the day after it, once also when the app sends it again", async () => {
     const action = { type: "food.log", day: "2026-11-03", items: [{ food: "Linsencurry", meal: "Dinner", amount: 1, unit: "serving", nutrients: { kcal: 520, protein: 24 } }] };

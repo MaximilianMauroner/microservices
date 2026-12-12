@@ -244,14 +244,16 @@ export function postgresMoneyRepository(sql: Sql): MoneyRepository {
   };
 }
 
-function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
+const SNAPSHOT_READ = "isolation level repeatable read read only";
+
+function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
   return {
-    async existingSourceKeys(transactions) {
+    existingSourceKeys: (transactions) => pool.begin(SNAPSHOT_READ, async (sql) => {
       return new Set((await existingTransactionIds(sql, own, transactions)).keys());
-    },
+    }),
 
     commitImport(input) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         await lockMoneyBalances(tx, own);
         const committedAt = new Date();
@@ -330,7 +332,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     reimportAll() {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const [count] = await tx<{ import_count: string }[]>`select count(*)::text import_count from ${own.imports} owned_imports`;
         const rows = await tx<{ id: string }[]>`select id from tools.money_transactions where owner_subject = ${own.subject} and import_id is not null order by id for update`;
@@ -348,7 +350,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     deleteImport(importId) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         await lockMoneyBalances(tx, own);
         const [moneyImport] = await tx<{ id: string }[]>`select id from tools.money_imports where owner_subject = ${own.subject} and id = ${importId} for update`;
@@ -390,7 +392,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
       });
     },
 
-    async readLedgerSnapshot(scope) {
+    readLedgerSnapshot: (scope) => pool.begin(SNAPSHOT_READ, async (sql) => {
       const queries = new Set(moneyLedgerQueriesFor(scope));
       const needs = (query: MoneyLedgerQuery) => queries.has(query);
       const [transferRuleSet, imports, currentMonthTransactions, categoryRules, activity, count, transfers, transferReviewItems, monthly, categories, categoryMonths, merchantMonths, categoryActivity, events, investmentTotals, tradeMarkers, realizedEvents, snapshotRows, transferRuleOptions, reviewCounts, reviewQueue] = await Promise.all([
@@ -529,12 +531,12 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
         spending, investments: investmentAnalytics(events, investmentTotals[0], tradeMarkers, realizedEvents), planning: planningAnalytics(spending.months, transferReview(transfers[0])), ...balanceSnapshot(snapshotRows),
         reviewCounts: reviewCountsFrom(reviewCounts), reviewQueue
       };
-    },
+    }),
 
     async readReviewCounts() {
-      return reviewCountsFrom(await reviewCountRows(sql, own));
+      return reviewCountsFrom(await reviewCountRows(pool, own));
     },
-    async readActivityPage(input) {
+    readActivityPage: (input) => pool.begin(SNAPSHOT_READ, async (sql) => {
       const pattern = `%${input.query.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
       const accountName = sql`case when a.provider = 'portfolio_export' then case a.role when 'investment' then 'Trade Republic Investments' else 'Trade Republic Cash' end else a.display_name end`;
       const order = input.sort === "description" ? sql`t.description`
@@ -548,33 +550,27 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
       // Review work: transfers without a treatment, and spending without a category.
       const needsReview = sql`(t.status = 'completed' and ((t.flow_kind = 'transfer' and t.transfer_group_id is null and t.transfer_disposition is null)
         or (t.category = 'uncategorized' and (t.flow_kind = 'spend' or (t.flow_kind = 'transfer' and t.transfer_group_id is null and t.transfer_disposition = 'spend')))))`;
+      const matching = sql`from (${effectiveTransactions(sql, own)}) t join ${own.accounts} a on a.id = t.account_id
+        where (${input.query} = '' or t.description ilike ${pattern} escape '\\' or ${accountName} ilike ${pattern} escape '\\' or t.source_type ilike ${pattern} escape '\\')
+          and (${input.flow ?? null}::text is null or t.flow_kind = ${input.flow ?? null})
+          and (${input.accountId ?? null}::uuid is null or t.account_id = ${input.accountId ?? null}::uuid)
+          and (${input.category ?? null}::text is null or t.category = ${input.category ?? null})
+          and (${input.fromMonth ? `${input.fromMonth}-01` : null}::date is null or t.local_date >= ${input.fromMonth ? `${input.fromMonth}-01` : null}::date)
+          and (${input.toMonth ? `${input.toMonth}-01` : null}::date is null or t.local_date < (${input.toMonth ? `${input.toMonth}-01` : null}::date + interval '1 month'))
+          and (${input.reviewOnly ?? false} = false or ${needsReview})`;
       const [rows, count] = await Promise.all([
         sql<ActivityRow[]>`select t.id, t.occurred_at, t.account_id::text account_id, ${accountName} account_name, t.description, t.amount_minor, t.fee_minor, t.tax_minor, t.currency, t.status, t.source_type, t.flow_kind, t.category, t.category_origin, t.transfer_group_id, t.transfer_disposition
-          from (${effectiveTransactions(sql, own)}) t join ${own.accounts} a on a.id = t.account_id
-          where (${input.query} = '' or t.description ilike ${pattern} escape '\\' or ${accountName} ilike ${pattern} escape '\\' or t.source_type ilike ${pattern} escape '\\')
-            and (${input.flow ?? null}::text is null or t.flow_kind = ${input.flow ?? null})
-            and (${input.accountId ?? null}::uuid is null or t.account_id = ${input.accountId ?? null}::uuid)
-            and (${input.category ?? null}::text is null or t.category = ${input.category ?? null})
-            and (${input.fromMonth ? `${input.fromMonth}-01` : null}::date is null or t.local_date >= ${input.fromMonth ? `${input.fromMonth}-01` : null}::date)
-            and (${input.toMonth ? `${input.toMonth}-01` : null}::date is null or t.local_date < (${input.toMonth ? `${input.toMonth}-01` : null}::date + interval '1 month'))
-            and (${input.reviewOnly ?? false} = false or ${needsReview})
+          ${matching}
           order by ${order} ${direction}, t.occurred_at desc, t.source_row desc, t.id desc limit ${input.limit} offset ${input.offset}`,
-        sql<{ count: string }[]>`select count(*)::text count from (${effectiveTransactions(sql, own)}) t join ${own.accounts} a on a.id = t.account_id
-          where (${input.query} = '' or t.description ilike ${pattern} escape '\\' or ${accountName} ilike ${pattern} escape '\\' or t.source_type ilike ${pattern} escape '\\')
-            and (${input.flow ?? null}::text is null or t.flow_kind = ${input.flow ?? null})
-            and (${input.accountId ?? null}::uuid is null or t.account_id = ${input.accountId ?? null}::uuid)
-            and (${input.category ?? null}::text is null or t.category = ${input.category ?? null})
-            and (${input.fromMonth ? `${input.fromMonth}-01` : null}::date is null or t.local_date >= ${input.fromMonth ? `${input.fromMonth}-01` : null}::date)
-            and (${input.toMonth ? `${input.toMonth}-01` : null}::date is null or t.local_date < (${input.toMonth ? `${input.toMonth}-01` : null}::date + interval '1 month'))
-            and (${input.reviewOnly ?? false} = false or ${needsReview})`
+        sql<{ count: string }[]>`select count(*)::text count ${matching}`
       ]);
       const total = Number(count[0]?.count ?? 0);
       return { items: rows.map(activityItem), total, hasMore: input.offset + rows.length < total };
-    },
+    }),
 
     setTransactionCategory(input) {
       if (!MONEY_CATEGORIES.includes(input.category)) throw new Error("Unsupported money category.");
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const [row] = await tx<{ description: string; account_id: string; flow_kind: MoneyLedgerTransaction["flowKind"]; transfer_group_id: string | null; transfer_disposition: MoneyTransferDisposition | null }[]>`update tools.money_transactions
           set category = ${input.category}, category_origin = 'manual', category_rule_id = null
@@ -588,13 +584,13 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
       });
     },
 
-    async previewCategoryRule(input) {
+    previewCategoryRule: (input) => pool.begin(SNAPSHOT_READ, async (sql) => {
       const [rules, targets] = await Promise.all([readCategoryRules(sql, own), readCategoryRuleTargets(sql, own)]);
       return categoryRulePreview(rules, targets, input);
-    },
+    }),
 
     saveCategoryRule(input) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const rules = await readCategoryRules(tx, own);
         if (input.ruleId && !rules.some((rule) => rule.id === input.ruleId)) throw new MoneyImportValidationError('rule_not_found', 'The rule no longer exists. Reload the rules.');
@@ -606,7 +602,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     deleteCategoryRule(ruleId) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const [rule] = await tx<{ id: string }[]>`delete from tools.money_category_rules where owner_subject = ${own.subject} and id = ${ruleId} returning id`;
         if (!rule) return undefined;
@@ -615,7 +611,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     async previewTransferRule(input) {
-      const rows = await unresolvedTransferRuleMatches(sql, own, input);
+      const rows = await unresolvedTransferRuleMatches(pool, own, input);
       return {
         matchCount: rows.length,
         examples: rows.slice(0, 20).map((row) => ({ id: row.id, date: row.local_date, accountName: row.account_name, description: row.description, amountMinor: integer(row.amount_minor), currency: row.currency }))
@@ -623,7 +619,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     createTransferRule(input) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const matches = await unresolvedTransferRuleMatches(tx, own, input);
         if (matches.length !== input.expectedMatchCount) throw new MoneyImportValidationError("rule_preview_stale", "The unresolved transfers changed. Preview the rule again.");
@@ -640,7 +636,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     deleteTransferRule(ruleId) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const deleted = await tx`delete from tools.money_transfer_rules where owner_subject = ${own.subject} and id = ${ruleId} returning id`;
         return deleted.length === 1;
@@ -648,7 +644,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     async setTransferDisposition(input) {
-      await sql.begin(async (tx) => {
+      await pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         await recordManualTransferDisposition(tx, own, input);
         await applyCategoryRules(tx, own);
@@ -656,7 +652,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     setTransferDispositions(input) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const updated = await tx<{ id: string }[]>`update tools.money_transactions set transfer_disposition = ${input.disposition}, transfer_origin = 'manual'
           where owner_subject = ${own.subject} and id in ${tx(input.transactionIds)} and status = 'completed' and flow_kind = 'transfer'
@@ -667,7 +663,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     setAccountDeprecated(input) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockMoneyBalances(tx, own);
         const [account] = await tx<{ id: string }[]>`select id::text id from ${own.accounts} owned_accounts where id = ${input.accountId}::uuid and role = 'cash'`;
         if (!account) throw new MoneyImportValidationError("account_not_found", "The selected cash account was not found.");
@@ -680,7 +676,7 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     addManualBalance(input) {
-      return sql.begin(async (tx) => {
+      return pool.begin(async (tx) => {
         await lockMoneyBalances(tx, own);
         const account = "accountId" in input
           ? (await tx<{ id: string }[]>`select id from ${own.accounts} owned_accounts where id = ${input.accountId} and role = 'cash' and currency = ${input.currency}`)[0]
@@ -694,12 +690,12 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
     },
 
     async readCheckInDays() {
-      const rows = await sql<{ day: string }[]>`select distinct (committed_at at time zone 'Europe/Berlin')::date::text as day
+      const rows = await pool<{ day: string }[]>`select distinct (committed_at at time zone 'Europe/Berlin')::date::text as day
         from ${own.imports} owned_imports order by day`;
       return rows.map((row) => row.day);
     },
 
-    async readCashSince(baseline) {
+    readCashSince: (baseline) => pool.begin(SNAPSHOT_READ, async (sql) => {
       const snapshots = (await balanceSnapshotRows(sql, own)).flatMap((row): MoneyCashSnapshotPoint[] =>
         row.role === "cash" && row.currency === "EUR" && row.snapshot_date !== null && row.value_minor !== null
           ? [{ accountId: row.account_id, date: row.snapshot_date, valueMinor: integer(row.value_minor) }]
@@ -747,12 +743,12 @@ function ownerRepository(sql: Sql, own: MoneyOwner): MoneyOwnerRepository {
           amountMinor: integer(row.amount_minor)
         }))
       };
-    },
+    }),
 
     async readSpendingSince(from) {
-      const rows = await sql<SpendingRow[]>`select local_date::text local_date, category, description, source_type,
+      const rows = await pool<SpendingRow[]>`select local_date::text local_date, category, description, source_type,
           sum(category_spend_minor)::text amount_minor
-        from (${ledgerContributions(sql, own)}) contributions
+        from (${ledgerContributions(pool, own)}) contributions
         where base_currency = 'EUR' and local_date > ${from} and effective_flow in ('spend', 'refund')
         group by local_date, category, description, source_type`;
       return rows.map((row) => ({
@@ -812,7 +808,7 @@ function activityCategory(row: ActivityRow): MoneyCategory {
 }
 
 /** The newest uncategorized spending with category suggestions from other rows with the same description. */
-async function readReviewQueue(sql: Sql, own: MoneyOwner): Promise<MoneyReviewQueue> {
+async function readReviewQueue(sql: TransactionSql, own: MoneyOwner): Promise<MoneyReviewQueue> {
   const [rows, common] = await Promise.all([
     sql<ReviewQueueRow[]>`with effective as materialized (${effectiveTransactions(sql, own)}), queue as (
         select t.id, t.occurred_at, t.account_id::text account_id, a.display_name account_name, t.description, t.amount_minor, t.fee_minor, t.tax_minor,
@@ -900,7 +896,7 @@ function planningAnalytics(months: MoneySpendingAnalytics["months"], review: Mon
 }
 
 /** Cash-account transactions after a day. Trade Republic rows count toward its derived cash account. */
-function classifiedCashTransactions(sql: Sql, own: MoneyOwner, from: string) {
+function classifiedCashTransactions(sql: TransactionSql, own: MoneyOwner, from: string) {
   return sql`select c.cash_id, t.local_date, t.flow_kind, t.description, t.source_type, t.base_amount_minor, t.base_fee_minor, t.base_tax_minor,
       case
         when t.flow_kind = 'transfer' and t.transfer_group_id is not null then 'internal_transfer'
@@ -1467,7 +1463,7 @@ function day(value: string) { return Date.parse(`${value}T00:00:00Z`) / 86_400_0
 function chunks<Value>(values: readonly Value[], size: number): Value[][] { return Array.from({ length: Math.ceil(values.length / size) }, (_, index) => values.slice(index * size, (index + 1) * size)); }
 function emptyRows<Row>(): Promise<Row[]> { return Promise.resolve([]); }
 
-function reviewCountRows(sql: Sql, own: MoneyOwner) {
+function reviewCountRows(sql: Sql | TransactionSql, own: MoneyOwner) {
   return sql<ReviewCountRow[]>`select
       count(*) filter (where category = 'uncategorized' and (flow_kind in ('spend', 'refund') or (flow_kind = 'transfer' and transfer_group_id is null and transfer_disposition in ('spend', 'refund'))) and base_currency = 'EUR')::text uncategorized,
       count(*) filter (where (flow_kind in ('spend', 'refund') or (flow_kind = 'transfer' and transfer_group_id is null and transfer_disposition in ('spend', 'refund'))) and base_currency = 'EUR')::text spending_rows,

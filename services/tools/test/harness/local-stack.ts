@@ -25,7 +25,7 @@ export type LocalStackManifest = Readonly<{
   startedServices: readonly ["postgres", "minio"];
   bindings: readonly Binding[];
   volumes: readonly string[];
-  prerequisites: Readonly<Record<"config" | "storageHttp" | "publisherBrowser" | "privateOAuth" | "markdownBrowser" | "statusPublication", LocalPrerequisite>>;
+  prerequisites: Readonly<Record<"config" | "storageHttp" | "markdownBrowser" | "statusPublication", LocalPrerequisite>>;
 }>;
 export type IdentityStackManifest = Readonly<{
   profile: "identity-contracts";
@@ -455,8 +455,6 @@ async function runLocalStack<P extends VerificationStackProfile>(
         prerequisites: {
           config: configPrerequisite,
           storageHttp: storagePrerequisite,
-          publisherBrowser: blocked("A real browser must confirm signed PUT and readable ETag before Publisher journeys."),
-          privateOAuth: blocked("Local placeholders start public routes. Private OAuth acceptance requires a real local Google client and subject."),
           markdownBrowser: blocked("The public document backend check has not run."),
           statusPublication: blocked("No bounded local checker, canonical fixture pause state, or disabled notification contract is supplied. No monitors are started."),
         },

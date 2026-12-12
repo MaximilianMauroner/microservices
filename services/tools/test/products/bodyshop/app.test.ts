@@ -28,11 +28,13 @@ describe("Bodyshop app API access", () => {
       { day: "2026-10-31", steps: null, sleep: 7.5 },
       { day: "2026-11-01", steps: 9000, sleep: 9 },
     ];
+    const reads: string[] = [];
     const store = {
       owner(subject: string) {
         expect(subject).toBe(member.subject);
         return {
           async list(kind: string, range?: { from: string; to: string }) {
+            reads.push(kind);
             return kind === "checkin" ? rows.filter(({ day }) => !range || day >= range.from && day <= range.to) : [];
           },
         };
@@ -46,6 +48,8 @@ describe("Bodyshop app API access", () => {
       expect(response.status).toBe(200);
       const snapshot = await response.json() as BodyshopAppSnapshot;
       expect(snapshot.day).toBe("2026-10-02");
+      expect(snapshot.checkIn).toEqual(rows[4]);
+      expect(new Set(reads).size).toBe(reads.length);
       expect(snapshot.energy).toMatchObject({ state: "Building", closedThrough: "2026-10-30", tdeeMid: null });
       expect(snapshot.trends?.map(({ day, steps, sleep, status }) => ({ day, steps, sleep, status }))).toEqual([
         { day: "2026-05-04", steps: 7000, sleep: 7, status: "Unknown" },

@@ -25,8 +25,6 @@ export function unitName(unit: IngredientUnit, language: "en" | "de" = "en", amo
 export const MEALS = ["breakfast", "lunch", "dinner", "snack"] as const;
 export type Meal = (typeof MEALS)[number];
 
-export const MEAL_LABELS: Record<Meal, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
-
 /** Nutrition per 100 g or 100 ml, or per counted item. A missing value is unknown, not zero. */
 export type Nutrition = Readonly<{ kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber?: number | null }>;
 
@@ -309,6 +307,16 @@ export function parseStockAmount(value: number): number {
   return round(value);
 }
 
+export const MAX_ACTION_BYTES = 1024 * 1024;
+export const MAX_ACTION_COUNT = 200;
+
+export function cookedRemaining(yieldServings: number, remaining = yieldServings): number {
+  if (remaining === 0) return 0;
+  const servings = parseLeftoverServings(remaining);
+  if (servings > yieldServings) throw new KitchenError("Leftovers exceed the cooked servings.");
+  return servings;
+}
+
 export function parseLeftoverServings(value: number): number {
   if (!Number.isFinite(value) || round(value) <= 0 || value > 100) throw new KitchenError("Enter between 0.001 and 100 servings.");
   return round(value);
@@ -447,4 +455,33 @@ const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year
 /** Today in the same fixed time zone as every other Tools date, so the server and browser agree. */
 export function today(now = new Date()): string {
   return TODAY.format(now);
+}
+
+/** Items in the kitchen's group order, keyed by group. */
+export function byGroup<T>(groups: readonly string[], items: readonly T[], groupOf: (item: T) => string): [string, T[]][] {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const group = groupOf(item);
+    const bucket = map.get(group);
+    if (bucket) bucket.push(item);
+    else map.set(group, [item]);
+  }
+  const order = byGroupOrder(groups);
+  return [...map].sort(([a], [b]) => order(a, b));
+}
+
+/** The group that most of a dish's ingredients belong to, which tints its tile. */
+export function mainGroup(groups: readonly string[], sections: readonly string[]): string | undefined {
+  return byGroup(groups, sections, (section) => section).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
+}
+
+export function defaultMeal(entries: readonly Pick<PlanEntry, "meal">[]): Meal {
+  const taken = new Set(entries.map((entry) => entry.meal));
+  return (["dinner", "lunch", "breakfast", "snack"] as const).find((meal) => !taken.has(meal)) ?? "dinner";
+}
+
+export function useByStatus(useBy: string, today: string): "past" | "today" | "tomorrow" | "later" {
+  if (useBy < today) return "past";
+  if (useBy === today) return "today";
+  return useBy === addDays(today, 1) ? "tomorrow" : "later";
 }

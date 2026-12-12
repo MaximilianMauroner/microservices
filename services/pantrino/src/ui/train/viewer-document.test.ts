@@ -12,7 +12,7 @@ const template = studioDocument();
 describe("viewerDocument", () => {
   it("puts the app theme and the exercise into the built viewer page", () => {
     const page = viewerDocument(template, "squat", "dark", "de");
-    expect(page).toContain('<html lang="de" data-theme="dark" style="--page:#000000;--text:#ffffff;');
+    expect(page).toContain(`<html lang="de" data-theme="dark" style="${viewerPalette("dark")}"`);
     expect(page).toContain('<main data-exercise="squat" data-body="male-average">');
     expect(viewerDocument(template, "squat", "light", "en")).toContain('<html lang="en" data-theme="light"');
   });

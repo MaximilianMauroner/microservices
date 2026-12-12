@@ -213,8 +213,14 @@ describe.skipIf(!sql)("Kitchen catalog", () => {
     const pages = source("open-food-facts", [[product("1", "Reis")], [product("2", "Nudeln")]], { pauseMs: 60_000 });
     const catalog = kitchenCatalog(sql!, [pages.reader]);
     const first = catalog.refresh({ signal: stop.signal });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    stop.abort();
+    try {
+      await expect.poll(async () => {
+        const [state] = await sql!`select next_page from tools.kitchen_catalog_refresh where source = 'open-food-facts'`;
+        return state?.next_page;
+      }, { timeout: 5000 }).toBe(2);
+    } finally {
+      stop.abort();
+    }
     expect(await first).toEqual({ "open-food-facts": { status: "stopped", nextPage: 2 } });
     expect(await kitchenCatalog(sql!, [{ ...pages.reader, pauseMs: 0 }]).refresh()).toEqual({ "open-food-facts": { status: "finished", products: 2 } });
     expect(pages.asked).toEqual([1, 2]);

@@ -4,10 +4,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackSubmission, PersonalFeedbackForm } from "../../../products/feedback/domain.js";
 
-const api = vi.hoisted(() => ({ share: vi.fn(), save: vi.fn(), leave: vi.fn(), deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), status: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
+const api = vi.hoisted(() => ({ older: vi.fn(), share: vi.fn(), save: vi.fn(), leave: vi.fn(), deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), status: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: api.invalidate }), useNavigate: () => api.navigate, useBlocker: api.blocker }));
 vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () => null }));
-vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: api.leave, shareFeedbackForm: api.share, unshareFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: api.status, updateFeedbackForm: api.save, updateFeedbackSubmission: api.updateResponse }));
+vi.mock("../../../products/feedback/server-functions.js", () => ({ getOlderFeedbackResponses: api.older, createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: api.leave, shareFeedbackForm: api.share, unshareFeedbackForm: vi.fn(), rotateFeedbackToken: api.rotate, setFeedbackFormStatus: api.status, updateFeedbackForm: api.save, updateFeedbackSubmission: api.updateResponse }));
 import { FeedbackHome, FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
 import { FeedbackFormPage } from "../../../products/feedback/form-page.js";
 
@@ -45,6 +45,8 @@ describe("feedback action confirmations", () => {
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     Object.values(api).forEach((mock) => mock.mockReset().mockResolvedValue(undefined));
+    api.save.mockResolvedValue(form);
+    api.rotate.mockResolvedValue(form);
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -131,10 +133,44 @@ describe("feedback action confirmations", () => {
     expect(api.deleteForm).toHaveBeenCalledExactlyOnceWith({ data: { formId: form.id } });
   });
 
+  it("loads older responses even if the first page has no unread matches", async () => {
+    const cursor = { id: response.id, submittedAt: response.submittedAt };
+    api.older.mockResolvedValue({ submissions: [secondResponse] });
+    await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[{ ...response, reviewState: "reviewed" }]} nextCursor={cursor} />));
+    await click(button("Load older responses"));
+    expect(api.older).toHaveBeenCalledWith({ data: { cursor } });
+    expect(container.textContent).toContain("Bob");
+    expect(container.textContent).not.toContain("Load older responses");
+  });
+
+  it("keeps a conflicting draft for comparison and only retries against the reviewed revision", async () => {
+    const draft = { ...form, status: "draft" as const, questions: [{ id: "topic", kind: "long_text" as const, prompt: "Old question" }] };
+    const newer = { ...draft, title: "Their title", updatedAt: "2026-09-27T12:00:00.000Z", questions: [{ ...draft.questions[0]!, prompt: "New question" }] };
+    api.save.mockResolvedValueOnce({ conflict: newer });
+    await act(async () => root.render(<FeedbackFormPage form={draft} submissions={[]} publicOrigin="https://example.test" />));
+    const title = container.querySelector<HTMLInputElement>('input[placeholder="Enter a title"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, "My title");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(button("Publish"));
+    expect(api.status).not.toHaveBeenCalled();
+    await act(async () => root.render(<FeedbackFormPage form={newer} submissions={[]} publicOrigin="https://example.test" />));
+    const comparison = container.querySelector('[aria-label="Compare changes"]')!;
+    for (const text of ["My title", "Their title", "Old question", "New question"]) expect(comparison.textContent).toContain(text);
+    expect(title.value).toBe("My title");
+    expect(button("Save").disabled).toBe(true);
+    await click(button("Keep editing my draft"));
+    expect(api.save).toHaveBeenCalledTimes(1);
+    await click(button("Save"));
+    expect(api.save.mock.lastCall![0].data).toMatchObject({ title: "My title", expectedUpdatedAt: newer.updatedAt, questions: draft.questions });
+  });
+
   it("saves against the version the edits started from, not a co-owner's newer save", async () => {
     const page = (current: PersonalFeedbackForm) => <FeedbackFormPage form={current} submissions={[]} publicOrigin="https://example.test" />;
     await act(async () => root.render(page(form)));
     const closed = { ...form, status: "closed" as const, updatedAt: "2026-09-27T09:00:00.000Z" };
+    api.save.mockResolvedValue(closed);
     await act(async () => root.render(page(closed)));
     await act(async () => container.querySelector<HTMLFormElement>("#feedback-form-editor")!.requestSubmit());
     expect(api.save.mock.lastCall![0].data.expectedUpdatedAt).toBe(closed.updatedAt);
@@ -215,7 +251,7 @@ describe("feedback action confirmations", () => {
   it("stores pending edits before publishing a draft", async () => {
     const order: string[] = [];
     api.save.mockImplementation(async () => { order.push("save"); return { ...form, status: "draft", title: "Changed", updatedAt: "2026-09-27T12:00:00.000Z" }; });
-    api.status.mockImplementation(async () => { order.push("publish"); });
+    api.status.mockImplementation(async () => { order.push("publish"); return { ...form, title: "Changed" }; });
     await act(async () => root.render(<FeedbackFormPage form={{ ...form, status: "draft" }} submissions={[]} publicOrigin="https://example.test" />));
     const title = container.querySelector<HTMLInputElement>('input[placeholder="Enter a title"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -223,7 +259,7 @@ describe("feedback action confirmations", () => {
     await click(button("Publish", container));
     expect(order).toEqual(["save", "publish"]);
     expect(api.save.mock.lastCall![0].data.title).toBe("Changed");
-    expect(api.status).toHaveBeenCalledWith({ data: { formId: form.id, status: "active" } });
+    expect(api.status).toHaveBeenCalledWith({ data: { formId: form.id, status: "active", expectedUpdatedAt: "2026-09-27T12:00:00.000Z" } });
   });
 
   it("confirms form deletion and link rotation separately", async () => {
@@ -234,7 +270,7 @@ describe("feedback action confirmations", () => {
     expect(api.rotate).not.toHaveBeenCalled();
     await menuAction("Make new public link…");
     await click(button("Make new link", dialog()));
-    expect(api.rotate).toHaveBeenCalledWith({ data: { formId: form.id } });
+    expect(api.rotate).toHaveBeenCalledWith({ data: { formId: form.id, expectedUpdatedAt: form.updatedAt } });
     await menuAction("Delete form…");
     expect(dialog().textContent).toContain("all 2 responses");
     await click(button("Cancel", dialog()));

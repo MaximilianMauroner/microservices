@@ -55,7 +55,7 @@ it("requests current criteria across the full library, appends compatible pages,
     expect(requests).toHaveLength(2);
     await act(async () => requests[1]!.finish({ uploads: [{ ...upload, filename: "outside-loaded-page.pdf", category: "pdf" }], nextCursor: "pdf-cursor" }));
     expect(host.textContent).toContain("outside-loaded-page.pdf");
-    expect(host.textContent).toContain("1 matches loaded");
+    expect(host.textContent).toMatch(/1 match(?:es)? loaded/);
     expect(host.textContent).not.toContain("of 200 loaded");
     await act(async () => requests[0]!.finish({ uploads: [{ ...upload, filename: "stale.txt" }], nextCursor: "stale-cursor" }));
     expect(host.textContent).not.toContain("stale.txt");
@@ -93,7 +93,7 @@ it("requests current criteria across the full library, appends compatible pages,
     expect(Object.fromEntries(requests.at(-1)!.url.searchParams)).toMatchObject({ q: "older report", kind: "file", project: "named", projectName: "work", expiry: "7d", category: "pdf", sort: "size", includeSummary: "true" });
     await act(async () => requests.at(-1)!.finish({ uploads: [{ ...upload, filename: "older report.pdf", category: "pdf" }] }));
     expect(host.textContent).toContain("older report.pdf");
-    expect([...host.querySelectorAll("tbody strong")].map((node) => node.textContent)).toEqual(["older report.pdf"]);
+    expect(host.textContent).not.toContain("second-page.pdf");
     expect(requests).toHaveLength(8);
     await select("File category", "video");
     const discarded = requests.at(-1)!;

@@ -3,6 +3,7 @@ import type { AppActionResult, CatalogProduct, KitchenSync } from "@tools-platfo
 import { accessToken, currentSession, Offline, SignedOut, TOOLS_ORIGIN } from "../auth/session";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
+import { encodeActions, RequestTooLarge } from "./batch";
 import type { OutboxItem } from "./model";
 
 /**
@@ -50,6 +51,7 @@ async function call(path: string, init: RequestInit = {}, forbidden: "signed-out
       const body = await response.json().catch(() => undefined) as { message?: unknown } | undefined;
       if (typeof body?.message === "string") throw new Refused(body.message);
     }
+    if (response.status === 413 && path === "/api/kitchen/actions") throw new RequestTooLarge();
     if (!response.ok) throw new Error(`Tools answered ${response.status} on ${path}.`);
     return response;
   }
@@ -58,7 +60,7 @@ async function call(path: string, init: RequestInit = {}, forbidden: "signed-out
 export const kitchenApi: KitchenApi = {
   pull: async () => (await call("/api/kitchen/sync")).json(),
   async push(items) {
-    const body = JSON.stringify({ actions: items.map(({ clientActionId, kitchenId, queuedAt, action }) => ({ clientActionId, kitchenId, queuedAt, action })) });
+    const body = encodeActions(items);
     const response = await call("/api/kitchen/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body });
     return ((await response.json()) as { results: AppActionResult[] }).results;
   }
@@ -78,8 +80,12 @@ export const bodyshopApi = {
   async today(day?: string): Promise<BodyshopAppSnapshot> {
     return (await call(`/api/bodyshop/app/today${day ? `?${new URLSearchParams({ day })}` : ""}`, {}, "no-access")).json();
   },
-  async act(action: BodyshopAction | FoodLibraryAction, day?: string): Promise<{ result: { id?: string; repeated?: number }; snapshot: BodyshopAppSnapshot }> {
-    const response = await call("/api/bodyshop/app/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, day }) }, "no-access");
+  async day(day: string): Promise<Pick<BodyshopAppSnapshot, "day" | "today" | "entries" | "summary" | "targets" | "weights" | "checkIn" | "foods" | "templates">> {
+    const response = await call(`/api/bodyshop/app/today?${new URLSearchParams({ day, view: "day" })}`, {}, "no-access");
+    return response.json();
+  },
+  async act(action: BodyshopAction | FoodLibraryAction, day?: string, clientActionId?: string): Promise<{ result: { id?: string; repeated?: number }; snapshot?: BodyshopAppSnapshot }> {
+    const response = await call("/api/bodyshop/app/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, day, clientActionId }) }, "no-access");
     return response.json();
   }
 };

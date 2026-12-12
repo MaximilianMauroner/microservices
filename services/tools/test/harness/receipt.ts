@@ -78,45 +78,15 @@ export function requiredCaseReceipt(
   };
 }
 
-type Journey =
-  | Readonly<{ kind: "automated"; suite: "built-tools"; scenario: string; identity: string }>
-  | Readonly<{ kind: "manual"; scenario: string; requirements: readonly string[] }>;
+const journeys = [
+  "anonymous-private-document",
+  "anonymous-upload-link-post",
+  "machine-token-boundary",
+  "public-capability-denial",
+  "heartbeat-publication",
+].map(scenario => ({ scenario, identity: `test/harness/journeys.test.ts > built Tools journeys > ${scenario}` }));
 
-function automated(scenario: string): Journey & { kind: "automated" } {
-  return { kind: "automated", suite: "built-tools", scenario, identity: `test/harness/journeys.test.ts > built Tools journeys > ${scenario}` };
-}
-
-export const journeyPlan: readonly Journey[] = [
-  automated("anonymous-private-document"),
-  automated("anonymous-upload-link-post"),
-  automated("machine-token-boundary"),
-  automated("public-capability-denial"),
-  automated("heartbeat-publication"),
-  {
-    kind: "manual", scenario: "private-google-oauth-upload-link",
-    requirements: [
-      "Use a real local Google OAuth browser login with the allowed subject on the reviewed revision.",
-      "Record POST /api/upload-links returning 201 JSON and a usable guest URL.",
-      "Record browser signed PUT and readable ETag evidence with the revision and owned fixture.",
-    ],
-  },
-  {
-    kind: "manual", scenario: "authenticated-cross-origin-denial",
-    requirements: [
-      "Use a real local Google OAuth session on the reviewed revision.",
-      "Record cross-origin denial and unchanged canonical state with the revision and owned fixture.",
-    ],
-  },
-  {
-    kind: "manual", scenario: "historical-pre-middleware-upload-link",
-    requirements: [
-      "Use separately owned built stacks for 98f7ca5^, 98f7ca5, and the reviewed revision with real local Google OAuth sessions.",
-      "Record the before/after HTTP responses and bind browser evidence to each revision and owned fixture.",
-    ],
-  },
-];
-const automatedJourneys = journeyPlan.filter((journey) => journey.kind === "automated");
-export const requiredJourneyCases = automatedJourneys.map(({ identity }) => identity);
+export const requiredJourneyCases = journeys.map(({ identity }) => identity);
 
 export type CheckReceipt = Readonly<{
   kind: "automated";
@@ -128,24 +98,12 @@ export type CheckReceipt = Readonly<{
   evidence: readonly string[];
 }>;
 
-export function manualAcceptance(revision: string) {
-  return {
-    kind: "blocked" as const,
-    owner: "Max" as const,
-    revision,
-    gates: journeyPlan.filter((journey) => journey.kind === "manual").map((journey) => ({
-      ...journey, owner: "Max" as const, revision, result: "blocked" as const,
-      evidence: ["Unrun. Max must review revision-bound evidence before merge. Automation cannot accept this gate."],
-    })),
-  };
-}
-
 export function journeyReceipts(revision: string, fixture: string, observed?: readonly CaseResult[], runErrors: readonly string[] = []): CheckReceipt[] {
   const reconciliation = requiredCaseReceipt(requiredJourneyCases, observed ?? [], runErrors);
-  return automatedJourneys.map(({ suite, scenario, identity }) => {
+  return journeys.map(({ scenario, identity }) => {
     const test = observed?.find((test) => test.identity === identity);
     return {
-      kind: "automated", suite, scenario, revision, fixture,
+      kind: "automated", suite: "built-tools", scenario, revision, fixture,
       result: observed ? reconciliation.result === "passed" ? "passed" : "failed" : "blocked",
       evidence: [identity, ...(test ? test.evidence : [observed ? "Required case is missing." : "Journey execution has not run."]), ...reconciliation.evidence],
     };

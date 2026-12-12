@@ -23,7 +23,6 @@ it('reconstructs an offline Convex snapshot and refuses missing component histor
     for (const [name,rows] of Object.entries(tables)) { await mkdir(join(directory,name),{recursive:true}); await writeFile(join(directory,name,'documents.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n')); }
     const documents = await readConvexExport(directory,join(directory,'sync'));
     expect(documents).toMatchObject([{token,source:'Xabc',version:2,pinned:false,format:'markdown',checkpoints:[{source:'abc',version:1}]}]);
-    expect(exportDigest(documents)).toBe(exportDigest(documents.map(d=>({...d,checkpoints:[...d.checkpoints].reverse()}))));
     await writeFile(join(directory,'sync/deltas/documents.jsonl'),JSON.stringify({id:token,version:4,steps:[JSON.stringify({stepType:'replace',from:1,to:1,slice:{content:[{type:'text',text:'X'}]}})]}));
     await expect(readConvexExport(directory,join(directory,'sync'))).rejects.toThrow('gap');
   } finally { await rm(directory,{recursive:true,force:true}); }
@@ -36,6 +35,7 @@ describe.skipIf(!url)('PostgreSQL import safety',()=>{
       {id:crypto.randomUUID(),version:2,createdAt:now-500,createdBy:'A',source:'old'},
       {id:crypto.randomUUID(),version:2,createdAt:now-400,createdBy:'B',source:'old'},
     ]}];
+    expect(exportDigest(documents)).toBe(exportDigest(documents.map(d=>({...d,checkpoints:[...d.checkpoints].reverse()}))));
     try {
       await applyMarkdownShareSchema(sql, 'admin-subject');
       await importDocuments(sql,documents,'admin-subject'); await importDocuments(sql,documents,'admin-subject');

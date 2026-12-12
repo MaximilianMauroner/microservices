@@ -28,7 +28,8 @@ function retainedReplacement() {
   const [before, after, current] = objects.map(body => ({ id, object_key: body.key,
     bytes: String(body.bytes), sha256: body.sha256, revoked_at: null }));
   const state = { 'artifacts.objects': [JSON.stringify({ ...current, bytes: Number(current.bytes) })],
-    'artifacts.upload_sessions': [JSON.stringify({ target_id: id, receipt: { format: 1, before, after } })],
+    'artifacts.upload_sessions': [JSON.stringify({ target_id: id, state: 'completed', expected_object_key: before.object_key,
+      sha256: after.sha256, receipt: { format: 1, before, after } })],
     'artifacts.operations': [] };
   return { state, objects };
 }
@@ -62,6 +63,21 @@ for (const invalid of ['format', 'before', 'after']) {
     assert.throws(() => references(state, objects), /Invalid retained replacement receipt/);
   });
 }
+
+for (const change of [{ receipt: null }, { expected_object_key: 'versions/C' }, { sha256: '0'.repeat(64) }]) {
+  test(`completed replacements require a receipt matching the session: ${Object.keys(change)[0]}`, () => {
+    const { state, objects } = retainedReplacement();
+    const sessions = state['artifacts.upload_sessions'];
+    sessions[0] = JSON.stringify({ ...JSON.parse(sessions[0]), ...change });
+    assert.throws(() => references(state, objects), /Invalid retained replacement receipt/);
+  });
+}
+
+test('uncommitted replacements do not require a receipt', () => {
+  const { state, objects } = retainedReplacement();
+  state['artifacts.upload_sessions'] = [JSON.stringify({ target_id: 'a'.repeat(32), state: 'failed', receipt: null })];
+  assert.doesNotThrow(() => references(state, objects));
+});
 
 test('a retained old body with a null digest still requires its recorded size', () => {
   const { state, objects } = retainedReplacement();
@@ -201,7 +217,6 @@ test('the callable CLI documents commands and rejects unknown flags', () => {
   const help = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.equal(help.status, 0, help.stderr);
   for (const command of ['preflight', 'backup', 'restore', 'verify']) assert(help.stdout.includes(command));
-  assert(help.stdout.includes('services/tools/products/publisher/direct-transfers.md'));
   const invalid = spawnSync(process.execPath, [script, 'restore', '--clean'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /Unknown option/);

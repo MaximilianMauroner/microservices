@@ -165,3 +165,29 @@ describe("aligned scheduler", () => {
     expect(repository.close).toHaveBeenCalledOnce();
   });
 });
+
+it("uses the persisted retry time and skips missed catalog slots after sleep", async () => {
+  vi.useFakeTimers();
+  try {
+    const hour = 3_600_000;
+    vi.setSystemTime(60 * hour + 50 * 60_000);
+    const repository = {
+      acquire: vi.fn().mockResolvedValue(true),
+      complete: vi.fn().mockResolvedValueOnce(new Date(Date.now() + 60_000)),
+      close: vi.fn()
+    };
+    const run = vi.fn().mockRejectedValueOnce(new DOMException("timeout", "TimeoutError")).mockResolvedValue(undefined);
+    const scheduler = startAlignedScheduler({ intervalMs: hour, phaseOffsetMs: 40 * 60_000,
+      lease: { repository, taskId: "kitchen-catalog:hourly", ownerId: "one", durationMs: 30 * 60_000 },
+      run, logger: { info: vi.fn(), error: vi.fn() } });
+    await scheduler.wait();
+    expect(repository.complete).toHaveBeenCalledWith(expect.objectContaining({ slot: new Date(60 * hour + 40 * 60_000),
+      result: { outcome: "failed", errorType: "TimeoutError", retryable: true } }));
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(run).toHaveBeenCalledTimes(2);
+    await scheduler.close();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});

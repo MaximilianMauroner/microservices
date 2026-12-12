@@ -1,6 +1,6 @@
 "use client";
 
-import { feedbackChoiceDetailsKey, type LocalizedFeedbackForm, type SharedFeedbackResponse } from "./domain.js";
+import { feedbackChoiceDetailsKey, type FeedbackForm, type SharedFeedbackResponse } from "./domain.js";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
@@ -10,10 +10,10 @@ import { NativeSelect } from "../../platform/ui/components/ui/native-select.js";
 import { Textarea } from "../../platform/ui/components/ui/textarea.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
 
-export function PublicFeedbackPage({ form, submitted, error, shareUrl, shareExpiresAt, preview = false }: { form: LocalizedFeedbackForm; submitted: boolean; error?: string; shareUrl?: string; shareExpiresAt?: string; preview?: boolean }) {
+export function PublicFeedbackPage({ form, submitted, error, shareUrl, shareExpiresAt, preview = false }: { form: FeedbackForm; submitted: boolean; error?: string; shareUrl?: string; shareExpiresAt?: string; preview?: boolean }) {
   const [submitError, setSubmitError] = useState(error);
   const [submitting, setSubmitting] = useState(false);
-  const de = form.locale === "de";
+  const de = form.language === "de";
   const offersFollowUp = form.questions.some((question) => question.id === "follow_up_contact");
   const errorMessage = submitError === "follow_up_contact_required"
     ? (de ? "Bitte gib eine Kontaktmöglichkeit für die Rückfrage oder das Treffen an." : "Add a way to contact you for the follow-up or meeting.")
@@ -24,7 +24,7 @@ export function PublicFeedbackPage({ form, submitted, error, shareUrl, shareExpi
     : ["empty_submission", "answer_too_long", "invalid_answer", "invalid_choice", "request_too_large"].includes(submitError ?? "")
       ? (de ? "Bitte beantworte mindestens eine Frage und prüfe, ob eine Antwort zu lang ist." : "Please write or select at least one answer and check that no answer is too long.")
       : (de ? "Deine Rückmeldung konnte nicht gesendet werden. Prüfe deine Verbindung und versuche es erneut." : "Your feedback could not be sent. Check your connection and try again.");
-  if (submitted) return <PublicFrame locale={form.locale} wide><FeedbackThankYou de={de} shareUrl={shareUrl} shareExpiresAt={shareExpiresAt} /></PublicFrame>;
+  if (submitted) return <PublicFrame locale={form.language} wide><FeedbackThankYou de={de} shareUrl={shareUrl} shareExpiresAt={shareExpiresAt} /></PublicFrame>;
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (preview) return;
@@ -42,7 +42,7 @@ export function PublicFeedbackPage({ form, submitted, error, shareUrl, shareExpi
   const requirement = offersFollowUp
     ? (de ? "Fragen sind freiwillig. Wenn du eine Rückfrage oder ein Treffen möchtest, gib bitte eine Kontaktmöglichkeit an." : "Questions are optional. If you request follow-up or a meeting, add contact details.")
     : (de ? "Alle Fragen sind freiwillig, aber mindestens eine Antwort ist nötig." : "Every question is optional, but the form needs at least one answer.");
-  return <PublicFrame locale={form.locale}>
+  return <PublicFrame locale={form.language}>
     {preview ? <p className="mb-5 rounded-lg border border-primary/40 bg-primary/10 p-3 text-sm" role="status">{de ? "Vorschau: Antworten werden nicht gesendet." : "Preview: answers will not be submitted."}</p> : null}
     <header>
       <h1 className="text-3xl font-semibold tracking-tight text-balance">{form.title}</h1>
@@ -65,7 +65,7 @@ export function PublicFeedbackPage({ form, submitted, error, shareUrl, shareExpi
   </PublicFrame>;
 }
 
-function QuestionField({ question, de }: { question: LocalizedFeedbackForm["questions"][number]; de: boolean }) {
+function QuestionField({ question, de }: { question: FeedbackForm["questions"][number]; de: boolean }) {
   const titleId = `question-${question.id}`;
   // Plain CSS reveals the explanation box, so it also works before hydration and without JavaScript.
   function clear(event: React.MouseEvent<HTMLButtonElement>) {

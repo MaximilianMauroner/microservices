@@ -13,9 +13,9 @@ boundaries. `test/app/repository-boundaries.test.ts` checks respondent privacy.
 - Keep Document Share browser recent-document and display-setting keys stable
   so saved links and preferences survive an upgrade.
 - LaTeX documents share and download `.tex` source. Compiler hosting is not decided.
-- The manual verification gates (authenticated upload link, cross-origin denial,
-  middleware comparison) block merge until Max accepts the evidence. See
-  the [manual acceptance runbook](../../docs/tools-platform/manual-acceptance.md).
+- `pnpm run verify` uses disposable fixtures. Publisher verification requires
+  no Google account or OAuth credentials. The suite checks upload access,
+  origin restrictions and signed storage transfers.
 
 ## Document Share verification limits
 

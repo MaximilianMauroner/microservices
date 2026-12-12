@@ -85,7 +85,7 @@ export type WebsiteProbe = (
 type TailscaleServeRoute = {
   path: string;
   port: number;
-  proxyUrl: string;
+  targetPort: number;
   publicUrl: string;
 };
 
@@ -388,7 +388,8 @@ function parseTailscaleServeRoutes(value: unknown): TailscaleServeRoute[] {
 
     for (const [path, handler] of Object.entries(handlers)) {
       const proxyUrl = getStringProperty(isRecord(handler) ? handler : undefined, "Proxy");
-      if (!proxyUrl || !isHttpUrl(proxyUrl)) {
+      const targetPort = proxyUrl ? httpPort(proxyUrl) : null;
+      if (targetPort === null) {
         continue;
       }
 
@@ -396,7 +397,7 @@ function parseTailscaleServeRoutes(value: unknown): TailscaleServeRoute[] {
       routes.push({
         path: normalizedPath,
         port,
-        proxyUrl,
+        targetPort,
         publicUrl: new URL(normalizedPath, origin).toString()
       });
     }
@@ -700,14 +701,11 @@ async function discoverWebsites(
           return null;
         }
 
-        const targetPort = getUrlPort(route.proxyUrl);
-        const processes = targetPort === null
-          ? []
-          : uniqueProcesses(
-              ports
-                .filter((listener) => listener.protocol === "tcp" && listener.port === targetPort)
-                .flatMap((listener) => listener.processes)
-            );
+        const processes = uniqueProcesses(
+          ports
+            .filter((listener) => listener.protocol === "tcp" && listener.port === route.targetPort)
+            .flatMap((listener) => listener.processes)
+        );
         const websiteUrl = onOrigin(result.path, route.publicUrl);
         return {
           faviconUrl: result.faviconUrl,
@@ -733,28 +731,16 @@ async function discoverWebsites(
 }
 
 function isDashboardServeRoute(route: TailscaleServeRoute, dashboardPort: number) {
-  return route.path === "/" && getUrlPort(route.proxyUrl) === dashboardPort;
+  return route.path === "/" && route.targetPort === dashboardPort;
 }
 
-function getUrlPort(value: string): number | null {
+function httpPort(value: string): number | null {
   try {
     const url = new URL(value);
-    const port = Number.parseInt(
-      url.port || (url.protocol === "https:" ? "443" : "80"),
-      10
-    );
-    return Number.isSafeInteger(port) ? port : null;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
   } catch {
     return null;
-  }
-}
-
-function isHttpUrl(value: string) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
   }
 }
 

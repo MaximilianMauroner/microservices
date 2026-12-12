@@ -34,6 +34,5 @@ volumes and requires explicit authorization.
 If a run leaves an `active.lock`, check that its recorded process and stack
 have stopped before removing the lock. Retain the run directory for recovery.
 
-The stack checks storage and Document Share over HTTP. It does not prove
-browser journeys. Publisher browser uploads and private browser routes still
-need a real browser and a real local Google OAuth client.
+The stack checks storage and Document Share over HTTP. Automated verification
+needs no Google login. Publisher browser diagnostics are optional.

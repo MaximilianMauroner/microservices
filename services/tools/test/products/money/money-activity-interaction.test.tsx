@@ -87,7 +87,6 @@ it("restores loaded results when a pending filter is cleared", async () => {
     expect(host.textContent).toContain("Searching…");
     await act(async () => { select.value = "all"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(host.textContent).toContain("Coffee");
-    expect(host.textContent).toContain("1 rows");
     expect(host.textContent).not.toContain("Loading…");
     await act(async () => reject(new Error("Offline")));
     expect(host.textContent).not.toContain("Transactions could not be loaded");

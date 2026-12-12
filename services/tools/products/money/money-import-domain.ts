@@ -1,16 +1,13 @@
 import { createHash } from "node:crypto";
 import { parse } from "csv-parse/sync";
 import {
-  MONEY_CATEGORIES,
-  MONEY_TRANSFER_DISPOSITIONS,
   MONEY_BALANCE_SNAPSHOT_FORMAT,
   PORTFOLIO_TRANSACTION_FORMAT,
   REVOLUT_CASH_FORMAT,
   REVOLUT_SAVINGS_FORMAT,
   REVOLUT_TRADING_FORMAT,
   SPARKASSE_CASH_FORMAT,
-  type MoneyCategory,
-  type MoneyTransferDisposition
+  type MoneyCategory
 } from "./money-enums.js";
 import { parseSparkasseStatement, SparkasseStatementError } from "./sparkasse-statement.js";
 import { parseMoneyWorkbook, MoneyWorkbookError } from "./money-xlsx.js";

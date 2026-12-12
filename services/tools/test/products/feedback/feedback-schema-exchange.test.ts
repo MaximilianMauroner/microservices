@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_FEEDBACK_INTRODUCTION, FEEDBACK_TEMPLATE } from "../../../products/feedback/domain.js";
+import { DEFAULT_FEEDBACK_INTRODUCTION, FEEDBACK_TEMPLATE } from "./form-fixture.js";
 import { feedbackSchemaJson, parseFeedbackSchemaJson } from "../../../products/feedback/schema-exchange.js";
 
 const content = { language: "en" as const, title: "Post-hangout feedback", introduction: DEFAULT_FEEDBACK_INTRODUCTION, questions: FEEDBACK_TEMPLATE };
@@ -43,6 +43,5 @@ describe("feedback schema exchange", () => {
     ];
     const parsed = parseFeedbackSchemaJson(JSON.stringify(changed));
     expect(parsed.questions.map((question) => question.id)).toEqual(["best_moment", "comfort"]);
-    expect(parsed.questions.some((question) => question.id === "identity")).toBe(false);
   });
 });

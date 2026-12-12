@@ -7,11 +7,28 @@ import { bodyStore } from "./store";
 
 vi.mock("../auth/session", () => ({ SignedOut: class extends Error {}, Offline: class extends Error {} }));
 vi.mock("../storage/vault", () => ({ vault: { setting: vi.fn(async () => null), saveSetting: vi.fn(async () => undefined) } }));
-vi.mock("../sync/api", () => ({ bodyshopApi: { today: vi.fn(), act: vi.fn() }, NoAccess: class extends Error {}, Refused: class extends Error {} }));
+vi.mock("../sync/api", () => ({ bodyshopApi: { today: vi.fn(), day: vi.fn(), act: vi.fn() }, NoAccess: class extends Error {}, Refused: class extends Error {} }));
 
 const day = (name: string) => ({ day: "2026-11-07", today: "2026-11-07", foods: [{ name }] }) as unknown as BodyshopAppSnapshot;
 
 beforeEach(() => { bodyStore.reset(); vi.clearAllMocks(); });
+
+it("retries a lost reply with the same ID and treats a failed refresh as a stale view, not a failed save", async () => {
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("before"));
+  await bodyStore.refresh();
+  vi.mocked(bodyshopApi.act).mockRejectedValueOnce(new Offline()).mockResolvedValue({ result: { id: "saved" } });
+  vi.mocked(bodyshopApi.day).mockRejectedValue(new Error("unavailable"));
+  const send = bodyStore.actionSender(vi.fn().mockReturnValueOnce("first").mockReturnValueOnce("second"));
+  const action: Parameters<typeof send>[0] = { type: "food.log", day: "2026-11-07", items: [{ food: "Rice", meal: "Lunch" }] };
+  expect(await send(action)).toMatchObject({ ok: false, reason: "offline" });
+  expect(await send(action)).toMatchObject({ ok: true });
+  expect(bodyStore.getState()).toEqual({ snapshot: day("before"), status: "failed", savedAwaitingRefresh: true });
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("saved"));
+  await bodyStore.refresh();
+  expect(bodyStore.getState().savedAwaitingRefresh).toBeFalsy();
+  await send(action);
+  expect(vi.mocked(bodyshopApi.act).mock.calls.map(call => call[2])).toEqual(["first", "first", "second"]);
+});
 
 describe("Bodyshop across a sign-out or an account change", () => {
   it("drops a day that arrives after the reset, so the next account or local mode never sees or stores it", async () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useMemo, useRef, useState } from "react";
-import { Link, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { moneyForm, moneyJson, moneyDelete } from "./money-requests.js";
 import {
   Activity,
@@ -69,6 +69,7 @@ import {
   MoneyTableHead,
   MoneyTableHeader,
   MoneyTableRow,
+  formatAmount,
 } from "./money-ui.js";
 import {
   Alert,
@@ -968,9 +969,9 @@ function PortfolioChartTooltip({
               </strong>
               <p className="text-muted-foreground">
                 {formatDay(trade.date, true)} · {trade.quantity} units ·{" "}
-                {money(trade.amountMinor, trade.currency)}
+                {formatAmount(trade.amountMinor, trade.currency)}
                 {trade.feeMinor
-                  ? ` · ${money(trade.feeMinor, trade.currency)} fee`
+                  ? ` · ${formatAmount(trade.feeMinor, trade.currency)} fee`
                   : ""}
               </p>
             </div>
@@ -1151,10 +1152,10 @@ function InvestmentActivityHistory({
                       {item.name ? <span className="sub">{item.name}</span> : null}
                     </MoneyTableCell>
                     <MoneyTableCell data-label="Quantity" className="num hide-sm">{item.quantity}</MoneyTableCell>
-                    <MoneyTableCell data-label="Bought" className="num">{money(item.boughtMinor, item.currency)}</MoneyTableCell>
-                    <MoneyTableCell data-label="Sold" className="num">{money(item.soldMinor, item.currency)}</MoneyTableCell>
-                    <MoneyTableCell data-label="Income" className="num hide-sm">{money(item.incomeMinor, item.currency)}</MoneyTableCell>
-                    <MoneyTableCell data-label="Costs" className="num hide-sm">{money(item.feesMinor + item.taxesMinor, item.currency)}</MoneyTableCell>
+                    <MoneyTableCell data-label="Bought" className="num">{formatAmount(item.boughtMinor, item.currency)}</MoneyTableCell>
+                    <MoneyTableCell data-label="Sold" className="num">{formatAmount(item.soldMinor, item.currency)}</MoneyTableCell>
+                    <MoneyTableCell data-label="Income" className="num hide-sm">{formatAmount(item.incomeMinor, item.currency)}</MoneyTableCell>
+                    <MoneyTableCell data-label="Costs" className="num hide-sm">{formatAmount(item.feesMinor + item.taxesMinor, item.currency)}</MoneyTableCell>
                   </MoneyTableRow>
                 ))}
               </MoneyTableBody>
@@ -1262,7 +1263,7 @@ function BatchImportPanel({
                         <span className="font-mono text-xs">
                           {account.endingBalanceMinor === undefined
                             ? "—"
-                            : money(
+                            : formatAmount(
                                 account.endingBalanceMinor,
                                 account.currency,
                               )}
@@ -1343,11 +1344,6 @@ function BatchImportPanel({
 }
 function message(error: unknown) {
   return error instanceof Error ? error.message : "The money request failed.";
-}
-function money(minor: number, currency: string) {
-  return new Intl.NumberFormat("de-DE", { style: "currency", currency }).format(
-    minor / 100,
-  );
 }
 function decimalMoney(value: string, currency: string) {
   return new Intl.NumberFormat("de-DE", {

@@ -12,7 +12,7 @@ import {
   type MoneyTransferRuleSign,
 } from "./money-transfer-inference.js";
 import { MoneyCategoryRulesPanel } from "./money-category-rules-panel.js";
-import { formatDay } from "./money-ui.js";
+import { formatAmount, formatDay } from "./money-ui.js";
 import { ruleErrorMessage, ruleRequest } from "./money-rule-request.js";
 import {
   AlertDialog,
@@ -307,8 +307,4 @@ function transferRuleSummary(rule: MoneyTrackerPageData["transferRules"][number]
 
 function formatLabel(value: string) {
   return value.replace(/_v\d$/, "").replaceAll("_", " ");
-}
-
-function formatAmount(valueMinor: number, currency: string) {
-  return new Intl.NumberFormat("de-DE", { style: "currency", currency }).format(valueMinor / 100);
 }

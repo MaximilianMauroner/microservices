@@ -1,3 +1,4 @@
+import { commitTask, type CommitFence } from "../../platform/scheduler/leases.js";
 import crypto from "node:crypto";
 import { type Sql, type TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
@@ -51,6 +52,7 @@ type PendingOperation = {
   payload: UpsertArtifact | string | null;
 };
 
+const EXPIRY_LEASE_MS = 5 * 60 * 1000;
 const OPERATION_LEASE_MS = 6 * 60 * 60 * 1000;
 
 /** Keeps file bodies in S3 while making Postgres authoritative for metadata. */
@@ -228,17 +230,55 @@ export function createMetadataBackedUploadStorage(
       if (!row) return null;
       return bodies.presignTemporaryFile?.(id, expiresInSeconds, delivery, { objectKey: row.object_key }) ?? null;
     },
-    async deleteExpiredTemporaryFiles(expiresAtOrBefore, options) {
-      await this.directUploads?.cleanup(options?.signal);
-      const rows = await sql<{ id: string; owner_subject: string }[]>`
-        select id, owner_subject from artifacts.objects
-        where kind = 'file' and revoked_at is null and expires_at <= ${expiresAtOrBefore}
-      `;
+    async oldestExpiredFile(cutoff) {
+      const [row] = await sql`select least(
+        (select min(expires_at) from artifacts.objects
+          where kind = 'file' and revoked_at is null and expires_at <= ${cutoff}),
+        (select min(created_at) from artifacts.operations where operation_kind = 'delete')
+      ) oldest`;
+      return row?.oldest ?? undefined;
+    },
+    async deleteExpiredTemporaryFiles(cutoff, options) {
+      const fence = options?.fence;
+      const failures: unknown[] = [];
+      await this.directUploads?.cleanup(options?.signal, fence).catch(error => failures.push(error));
       let deleted = 0;
-      for (const { id, owner_subject } of rows) {
-        await deleteArtifact(id, owner_subject, options);
-        deleted += 1;
+      for (let attempt = 0; attempt < 50; attempt++) {
+        options?.signal?.throwIfAborted();
+        const pending = await commitTask(sql, fence, async (tx) => {
+          const ownerId = crypto.randomUUID();
+          const [retry] = await tx`update artifacts.operations set owner_id = ${ownerId},
+            lease_until = now() + ${EXPIRY_LEASE_MS} * interval '1 millisecond'
+            where operation_id = (select operation_id from artifacts.operations
+              where operation_kind = 'delete' and lease_until <= now() order by created_at limit 1 for update skip locked)
+            returning operation_id, artifact_id`;
+          if (retry) {
+            await tx`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${retry.artifact_id}`;
+            return { id: String(retry.artifact_id), operation: { operationId: String(retry.operation_id), ownerId } };
+          }
+          const [row] = await tx<{ id: string; owner_subject: string }[]>`select id, owner_subject from artifacts.objects
+            where kind = 'file' and revoked_at is null and expires_at <= ${cutoff}
+            and not exists (select 1 from artifacts.operations where artifact_id = objects.id)
+            order by expires_at, id limit 1 for update skip locked`;
+          if (!row) return;
+          const operation = await prepare(tx, row.id, "delete", null, row.owner_subject, EXPIRY_LEASE_MS);
+          await tx`update artifacts.objects set revoked_at = now() where id = ${row.id}`;
+          return { id: row.id, operation };
+        });
+        if (!pending) break;
+        try {
+          await deleteArtifactBodies(bodies, sql, pending.id, options);
+        } catch (error) {
+          await commitTask(sql, fence, async tx => tx`update artifacts.operations
+            set lease_until = now() + interval '1 minute'
+            where operation_id = ${pending.operation.operationId} and owner_id = ${pending.operation.ownerId}`);
+          failures.push(error);
+          continue;
+        }
+        await finalizeDelete(sql, pending.operation, pending.id, fence);
+        deleted++;
       }
+      if (failures.length) throw new AggregateError(failures, "Upload cleanup failed");
       return deleted;
     },
     async close() {
@@ -269,11 +309,11 @@ export async function runDurableMutation(options: {
 
 export type OperationOwner = Readonly<{ operationId: string; ownerId: string }>;
 
-async function prepare(sql: Sql, artifactId: string, kind: PendingOperation["operation_kind"], payload: UpsertArtifact | null, ownerSubject: string) {
+async function prepare(sql: Sql | TransactionSql, artifactId: string, kind: PendingOperation["operation_kind"], payload: UpsertArtifact | null, ownerSubject: string, leaseMs = OPERATION_LEASE_MS) {
   const operationId = crypto.randomUUID();
   const ownerId = crypto.randomUUID();
   await sql`insert into artifacts.operations (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind, payload)
-    values (${operationId}, ${artifactId}, ${ownerId}, ${ownerSubject}, now() + ${OPERATION_LEASE_MS} * interval '1 millisecond', ${kind}, ${payload ? sql.json(payload) : null})`;
+    values (${operationId}, ${artifactId}, ${ownerId}, ${ownerSubject}, now() + ${leaseMs} * interval '1 millisecond', ${kind}, ${payload ? sql.json(payload) : null})`;
   return { operationId, ownerId };
 }
 
@@ -328,8 +368,8 @@ async function lockActiveUploadLink(sql: TransactionSql, uploadLinkId: string, o
   return rows.length === 1;
 }
 
-async function finalizeDelete(sql: Sql, operation: OperationOwner, id: string) {
-  await sql.begin(async (tx) => {
+async function finalizeDelete(sql: Sql, operation: OperationOwner, id: string, fence?: CommitFence) {
+  await commitTask(sql, fence, async (tx) => {
     await requireOwnership(tx, operation);
     await tx`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${id}`;
     await tx`delete from artifacts.operations where operation_id = ${operation.operationId} and owner_id = ${operation.ownerId}`;

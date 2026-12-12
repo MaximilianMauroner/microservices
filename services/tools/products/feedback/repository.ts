@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { type Sql } from "postgres";
+import type postgres from "postgres";
+import type { Sql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { createFeedbackEncryption } from "./encryption.js";
 import {
@@ -14,7 +15,10 @@ import {
   type FeedbackShareDays,
   type PersonalFeedbackForm,
   type SharedFeedbackResponse,
+  type SubmissionCursor,
+  type SubmissionPage,
   FeedbackValidationError,
+  FeedbackConflict,
   wantsFeedbackFollowUp
 } from "./domain.js";
 
@@ -28,7 +32,7 @@ export interface FeedbackRepository {
   /** Reads and changes only the forms this person created or that were shared with them, and their responses. */
   person(who: FeedbackPerson): FeedbackPersonRepository;
   getPublicForm(token: string): Promise<FeedbackForm | undefined>;
-  createSubmission(form: FeedbackForm, answers: Readonly<Record<string, string>>, questionSnapshot?: readonly FeedbackQuestion[], shareDays?: FeedbackShareDays): Promise<CreatedFeedbackSubmission>;
+  createSubmission(form: FeedbackForm, answers: Readonly<Record<string, string>>, shareDays?: FeedbackShareDays): Promise<CreatedFeedbackSubmission>;
   getSharedResponse(token: string): Promise<SharedFeedbackResponse | undefined>;
   readiness(): Promise<void>;
   close(): Promise<void>;
@@ -42,8 +46,8 @@ export interface FeedbackPersonRepository {
   getForm(id: string): Promise<PersonalFeedbackForm | undefined>;
   /** Refuses the change when someone saved the form after `expectedUpdatedAt`, so one editor cannot silently overwrite another. */
   updateForm(id: string, input: { language: FeedbackLanguage; title: string; introduction: string; questions: readonly FeedbackQuestion[]; expectedUpdatedAt: string }): Promise<PersonalFeedbackForm | undefined>;
-  setFormStatus(id: string, status: FeedbackFormStatus): Promise<PersonalFeedbackForm | undefined>;
-  rotateToken(id: string): Promise<PersonalFeedbackForm | undefined>;
+  setFormStatus(id: string, status: FeedbackFormStatus, expectedUpdatedAt?: string): Promise<PersonalFeedbackForm | undefined>;
+  rotateToken(id: string, expectedUpdatedAt?: string): Promise<PersonalFeedbackForm | undefined>;
   /** Only the creator can delete a form. */
   deleteForm(id: string): Promise<boolean>;
   /** Lets the creator give another person who can open Forms full access to the form and its responses. */
@@ -54,6 +58,7 @@ export interface FeedbackPersonRepository {
   shareCandidates(): Promise<readonly string[]>;
   listSubmissions(formId: string): Promise<readonly FeedbackSubmission[]>;
   listRecentSubmissions(limit: number): Promise<readonly FeedbackSubmission[]>;
+  submissionPage(formId?: string, cursor?: SubmissionCursor): Promise<SubmissionPage>;
   getSubmission(id: string): Promise<FeedbackSubmission | undefined>;
   updateSubmission(id: string, input: { reviewState: FeedbackReviewState; followUpState: FeedbackFollowUpState }): Promise<FeedbackSubmission | undefined>;
   deleteSubmission(id: string): Promise<boolean>;
@@ -69,18 +74,38 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
   const formSelect = sql`select f.id, f.public_token, f.language, f.title, f.introduction, f.questions, f.status, f.created_at, f.updated_at,
     count(s.id)::int as response_count, count(s.id) filter (where s.review_state = 'unread')::int as unread_count
     from tools.feedback_forms f left join tools.feedback_submissions s on s.form_id = f.id`;
-  const submissionSelect = sql`select s.id, s.form_id, f.title as form_title, s.question_snapshot, s.answers, s.submitted_at, s.review_state, s.follow_up_state
+  const submissionSelect = sql`select s.id, s.form_id, f.title as form_title, s.question_snapshot, s.answers, s.submitted_at, s.submitted_at::text as cursor_time, s.review_state, s.follow_up_state
     from tools.feedback_submissions s join tools.feedback_forms f on f.id = s.form_id`;
   return {
     person(who) {
       const email = who.email.toLowerCase();
       const visible = sql`(f.owner_subject = ${who.subject} or f.id in (select form_id from tools.feedback_form_members where email = ${email}))`;
       const visibleForms = sql`select f.id from tools.feedback_forms f where ${visible}`;
+      const members = sql`coalesce((select array_agg(m.email order by m.email) from tools.feedback_form_members m where m.form_id = f.id), '{}') as shared_with`;
       const personalSelect = sql`select f.id, f.public_token, f.language, f.title, f.introduction, f.questions, f.status, f.created_at, f.updated_at, f.owner_subject,
         count(s.id)::int as response_count, count(s.id) filter (where s.review_state = 'unread')::int as unread_count,
-        coalesce((select array_agg(m.email order by m.email) from tools.feedback_form_members m where m.form_id = f.id), '{}') as shared_with
+        ${members}
         from tools.feedback_forms f left join tools.feedback_submissions s on s.form_id = f.id`;
       const personal = (row: PersonalFormRow): PersonalFeedbackForm => ({ ...formFromRow(row), access: row.owner_subject === who.subject ? "owner" : "shared", sharedWith: row.shared_with.filter((member) => member !== email) });
+      async function changeForm(id: string, changes: postgres.PendingQuery<postgres.Row[]>, expectedUpdatedAt?: string) {
+        const expected = expectedUpdatedAt ?? (await getForm(id))?.updatedAt;
+        if (!expected) return undefined;
+        const [row] = await sql<PersonalFormRow[]>`update tools.feedback_forms f set ${changes},
+          updated_at = greatest(date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', f.updated_at) + interval '1 millisecond')
+          where f.id = ${id} and ${visible}
+          and date_trunc('milliseconds', f.updated_at) = ${new Date(expected)}
+          returning f.*, ${members},
+            (select count(*)::int from tools.feedback_submissions where form_id = f.id) as response_count,
+            (select count(*)::int from tools.feedback_submissions where form_id = f.id and review_state = 'unread') as unread_count`;
+        if (row) return personal(row);
+        const current = await getForm(id);
+        if (current) throw new FeedbackConflict(current);
+        return undefined;
+      }
+      async function getForm(id: string) {
+        const [row] = await sql<PersonalFormRow[]>`${personalSelect} where f.id = ${id} and ${visible} group by f.id`;
+        return row ? personal(row) : undefined;
+      }
       return {
         async listForms() {
           const rows = await sql<PersonalFormRow[]>`${personalSelect} where ${visible} group by f.id order by f.updated_at desc`;
@@ -103,25 +128,15 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
             returning id`;
           return row ? this.getForm(row.id) : undefined;
         },
-        async getForm(id) {
-          const [row] = await sql<PersonalFormRow[]>`${personalSelect} where f.id = ${id} and ${visible} group by f.id`;
-          return row ? personal(row) : undefined;
+        getForm,
+        updateForm(id, input) {
+          return changeForm(id, sql`language = ${input.language}, title = ${input.title}, introduction = ${input.introduction}, questions = ${sql.json([...input.questions])}`, input.expectedUpdatedAt);
         },
-        async updateForm(id, input) {
-          const rows = await sql`update tools.feedback_forms f set language = ${input.language}, title = ${input.title}, introduction = ${input.introduction}, questions = ${sql.json([...input.questions])}, updated_at = ${new Date()}
-            where f.id = ${id} and ${visible} and date_trunc('milliseconds', f.updated_at) = ${new Date(input.expectedUpdatedAt)} returning f.updated_at`;
-          const form = await this.getForm(id);
-          if (form && rows.length === 0) throw new FeedbackValidationError("form_changed", "Someone else saved this form after you opened it. Copy your changes, reload the page, and apply them again.");
-          // Return the version this call committed, even if a co-owner saved again before the reread.
-          return form && { ...form, language: input.language, title: input.title, introduction: input.introduction, questions: input.questions, updatedAt: (rows[0]!.updated_at as Date).toISOString() };
+        setFormStatus(id, status, expectedUpdatedAt) {
+          return changeForm(id, sql`status = ${status}`, expectedUpdatedAt);
         },
-        async setFormStatus(id, status) {
-          await sql`update tools.feedback_forms f set status = ${status}, updated_at = ${new Date()} where f.id = ${id} and ${visible}`;
-          return this.getForm(id);
-        },
-        async rotateToken(id) {
-          await sql`update tools.feedback_forms f set public_token = ${publicToken()}, updated_at = ${new Date()} where f.id = ${id} and ${visible}`;
-          return this.getForm(id);
+        rotateToken(id, expectedUpdatedAt) {
+          return changeForm(id, sql`public_token = ${publicToken()}`, expectedUpdatedAt);
         },
         async deleteForm(id) {
           const rows = await sql<{ id: string }[]>`delete from tools.feedback_forms where id = ${id} and owner_subject = ${who.subject} returning id`;
@@ -150,12 +165,25 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
           return rows.length === 1;
         },
         async listSubmissions(formId) {
-          const rows = await sql<SubmissionRow[]>`${submissionSelect} where s.form_id = ${formId} and f.id in (${visibleForms}) order by s.submitted_at desc`;
+          const rows = await sql<SubmissionRow[]>`${submissionSelect} where s.form_id = ${formId} and f.id in (${visibleForms}) order by s.submitted_at desc, s.id desc`;
           return rows.map((row) => submissionFromRow(row, encryption));
         },
         async listRecentSubmissions(limit) {
-          const rows = await sql<SubmissionRow[]>`${submissionSelect} where f.id in (${visibleForms}) order by s.submitted_at desc limit ${Math.max(1, Math.min(200, limit))}`;
+          const rows = await sql<SubmissionRow[]>`${submissionSelect} where f.id in (${visibleForms}) order by s.submitted_at desc, s.id desc limit ${Math.max(1, Math.min(200, limit))}`;
           return rows.map((row) => submissionFromRow(row, encryption));
+        },
+        async submissionPage(formId, cursor) {
+          const limit = 50;
+          const rows = await sql<(SubmissionRow & { cursor_time: string })[]>`${submissionSelect}
+            where f.id in (${visibleForms})
+            ${formId === undefined ? sql`` : sql`and s.form_id = ${formId}`}
+            ${cursor ? sql`and (s.submitted_at, s.id) < (${cursor.submittedAt}::text::timestamptz, ${cursor.id}::uuid)` : sql``}
+            order by s.submitted_at desc, s.id desc limit ${limit + 1}`;
+          const last = rows[limit - 1];
+          return {
+            submissions: rows.slice(0, limit).map((row) => submissionFromRow(row, encryption)),
+            nextCursor: last && rows.length > limit ? { submittedAt: last.cursor_time, id: last.id } : undefined,
+          };
         },
         async getSubmission(id) {
           const [row] = await sql<SubmissionRow[]>`${submissionSelect} where s.id = ${id} and f.id in (${visibleForms})`;
@@ -175,14 +203,17 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
       const [row] = await sql<FormRow[]>`${formSelect} where f.public_token = ${token} and f.status = 'active' group by f.id`;
       return row ? formFromRow(row) : undefined;
     },
-    async createSubmission(form, answers, questionSnapshot = form.questions, shareDays) {
+    async createSubmission(form, answers, shareDays) {
       const id = randomUUID();
       const shareToken = shareDays ? randomBytes(32).toString("base64url") : undefined;
       const shareExpiresAt = shareDays ? new Date(Date.now() + shareDays * 86_400_000) : undefined;
-      const encryptedSnapshot = encryption.encrypt([...questionSnapshot], id, "question_snapshot");
+      const encryptedSnapshot = encryption.encrypt(form.questions, id, "question_snapshot");
       const encryptedAnswers = encryption.encrypt(answers, id, "answers");
-      await sql`insert into tools.feedback_submissions (id, form_id, question_snapshot, answers, submitted_at, review_state, follow_up_state, share_token_hash, share_expires_at)
-        values (${id}, ${form.id}, ${sql.json(encryptedSnapshot)}, ${sql.json(encryptedAnswers)}, ${new Date()}, 'unread', ${wantsFeedbackFollowUp(questionSnapshot, answers) ? "wanted" : "none"}, ${shareToken ? hashShareToken(shareToken) : null}, ${shareExpiresAt ?? null})`;
+      const inserted = await sql`insert into tools.feedback_submissions (id, form_id, question_snapshot, answers, submitted_at, review_state, follow_up_state, share_token_hash, share_expires_at)
+        select ${id}, ${form.id}, ${sql.json(encryptedSnapshot)}, ${sql.json(encryptedAnswers)}, ${new Date()}, 'unread', ${wantsFeedbackFollowUp(form.questions, answers) ? "wanted" : "none"}, ${shareToken ? hashShareToken(shareToken) : null}, ${shareExpiresAt ?? null}
+        from tools.feedback_forms f where f.id = ${form.id} and f.public_token = ${form.publicToken} and f.status = 'active'
+          and date_trunc('milliseconds', f.updated_at) = ${new Date(form.updatedAt)} for share returning id`;
+      if (!inserted.length) throw new FeedbackValidationError("form_changed", "This form changed. Open the latest link and try again.");
       return { id, ...(shareToken && shareExpiresAt ? { shareToken, shareExpiresAt: shareExpiresAt.toISOString() } : {}) };
     },
     async getSharedResponse(token) {

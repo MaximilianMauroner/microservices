@@ -1,6 +1,6 @@
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requireProductAccess } from "../../platform/auth/middleware.js";
-import { assertFeedbackFollowUpState, assertFeedbackFormStatus, assertFeedbackLanguage, assertFeedbackReviewState, assertFeedbackText, localizeFeedbackForm, validateFeedbackQuestions, type FeedbackFollowUpState, type FeedbackFormStatus, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState } from "./domain.js";
+import { FeedbackConflict, type SubmissionCursor, type PersonalFeedbackForm, assertFeedbackFollowUpState, assertFeedbackFormStatus, assertFeedbackLanguage, assertFeedbackReviewState, assertFeedbackText, validateFeedbackQuestions, type FeedbackFollowUpState, type FeedbackFormStatus, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState } from "./domain.js";
 
 const feedbackSession = requireProductAccess("feedback");
 
@@ -17,8 +17,8 @@ export const getFeedbackForms = createServerFn({ method: "GET" })
 export const getFeedbackInbox = createServerFn({ method: "GET" })
   .middleware([feedbackSession])
   .handler(async ({ context }) => {
-    const [forms, submissions] = await Promise.all([mine(context).listForms(), mine(context).listRecentSubmissions(200)]);
-    return { forms, submissions };
+    const [forms, page] = await Promise.all([mine(context).listForms(), mine(context).submissionPage()]);
+    return { forms, ...page };
   });
 
 export const getFeedbackFormPage = createServerFn({ method: "GET" })
@@ -27,9 +27,14 @@ export const getFeedbackFormPage = createServerFn({ method: "GET" })
   .handler(async ({ data, context }) => {
     const form = await mine(context).getForm(data.formId);
     if (!form) throw new Error("Feedback form not found.");
-    const [submissions, shareCandidates] = await Promise.all([mine(context).listSubmissions(data.formId), form.access === "owner" ? mine(context).shareCandidates() : []]);
-    return { form, submissions, shareCandidates, publicOrigin: getGlobalStartContext()!.runtime.publicOrigin };
+    const [page, shareCandidates] = await Promise.all([mine(context).submissionPage(data.formId), form.access === "owner" ? mine(context).shareCandidates() : []]);
+    return { form, ...page, shareCandidates, publicOrigin: getGlobalStartContext()!.runtime.publicOrigin };
   });
+
+export const getOlderFeedbackResponses = createServerFn({ method: "GET" })
+  .middleware([feedbackSession])
+  .validator((input: { formId?: string; cursor: SubmissionCursor }) => input)
+  .handler(({ data, context }) => mine(context).submissionPage(data.formId, data.cursor));
 
 export const getFeedbackSubmission = createServerFn({ method: "GET" })
   .middleware([feedbackSession])
@@ -44,7 +49,7 @@ export const getPublicFeedbackForm = createServerFn({ method: "GET" })
   .validator((input: { token: string }) => input)
   .handler(async ({ data }) => {
     const form = await feedback().getPublicForm(data.token);
-    return form ? { form: localizeFeedbackForm(form), publicOrigin: getGlobalStartContext()!.runtime.publicOrigin } : undefined;
+    return form ? { form, publicOrigin: getGlobalStartContext()!.runtime.publicOrigin } : undefined;
   });
 
 export const getSharedFeedbackResponse = createServerFn({ method: "GET" })
@@ -65,12 +70,24 @@ export const duplicateFeedbackForm = createServerFn({ method: "POST" })
     return copy;
   });
 
+async function edit(expectedUpdatedAt: string, write: () => Promise<PersonalFeedbackForm | undefined>) {
+  if (typeof expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(expectedUpdatedAt))) throw new Error("Missing form revision.");
+  try {
+    const saved = await write();
+    if (!saved) throw new Error("Feedback form not found.");
+    return saved;
+  } catch (error) {
+    if (error instanceof FeedbackConflict) return { conflict: error.current };
+    throw error;
+  }
+}
+
 export const updateFeedbackForm = createServerFn({ method: "POST" })
   .middleware([feedbackSession])
   .validator((input: { formId: string; language: FeedbackLanguage; title: string; introduction: string; questions: readonly FeedbackQuestion[]; expectedUpdatedAt: string }) => input)
   .handler(({ data, context }) => {
     const questions = validateFeedbackQuestions(data.questions);
-    return mine(context).updateForm(data.formId, { language: assertFeedbackLanguage(data.language), title: assertFeedbackText(data.title, "title"), introduction: assertFeedbackText(data.introduction, "introduction"), questions, expectedUpdatedAt: data.expectedUpdatedAt });
+    return edit(data.expectedUpdatedAt, () => mine(context).updateForm(data.formId, { language: assertFeedbackLanguage(data.language), title: assertFeedbackText(data.title, "title"), introduction: assertFeedbackText(data.introduction, "introduction"), questions, expectedUpdatedAt: data.expectedUpdatedAt }));
   });
 
 export const shareFeedbackForm = createServerFn({ method: "POST" })
@@ -94,7 +111,7 @@ export const unshareFeedbackForm = createServerFn({ method: "POST" })
 
 export const setFeedbackFormStatus = createServerFn({ method: "POST" })
   .middleware([feedbackSession])
-  .validator((input: { formId: string; status: FeedbackFormStatus }) => input)
+  .validator((input: { formId: string; status: FeedbackFormStatus; expectedUpdatedAt: string }) => input)
   .handler(async ({ data, context }) => {
     const status = assertFeedbackFormStatus(data.status);
     if (status === "active") {
@@ -104,13 +121,13 @@ export const setFeedbackFormStatus = createServerFn({ method: "POST" })
       assertFeedbackText(form.introduction, "introduction");
       validateFeedbackQuestions(form.questions);
     }
-    return mine(context).setFormStatus(data.formId, status);
+    return edit(data.expectedUpdatedAt, () => mine(context).setFormStatus(data.formId, status, data.expectedUpdatedAt));
   });
 
 export const rotateFeedbackToken = createServerFn({ method: "POST" })
   .middleware([feedbackSession])
-  .validator((input: { formId: string }) => input)
-  .handler(({ data, context }) => mine(context).rotateToken(data.formId));
+  .validator((input: { formId: string; expectedUpdatedAt: string }) => input)
+  .handler(({ data, context }) => edit(data.expectedUpdatedAt, () => mine(context).rotateToken(data.formId, data.expectedUpdatedAt)));
 
 export const deleteFeedbackForm = createServerFn({ method: "POST" })
   .middleware([feedbackSession])

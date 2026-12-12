@@ -1,6 +1,7 @@
+import { useKeyboard } from "../../../platform/ui/lib/use-keyboard.js";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { AppleIcon, type LucideIcon, SlidersHorizontalIcon, SunIcon, TrendingDownIcon } from "lucide-react";
-import { createContext, type CSSProperties, type ReactNode, type ReactElement, useContext, useEffect, useState } from "react";
+import { createContext, type CSSProperties, type ReactNode, type ReactElement, useContext, useState } from "react";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "../../../platform/ui/components/ui/alert-dialog.js";
@@ -160,28 +161,6 @@ export function Sheet({ open, onOpenChange, title, description, children, footer
       </DialogContent>
     </Dialog>
   );
-}
-
-/** How much of the screen the on-screen keyboard covers, so a sheet can sit on top of it. */
-function useKeyboard(active: boolean): { inset: number; height: number } | undefined {
-  const [state, setState] = useState<{ inset: number; height: number }>();
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!active || !viewport) return;
-    const update = () => {
-      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      setState(inset > 80 ? { inset, height: viewport.height } : undefined);
-    };
-    update();
-    viewport.addEventListener("resize", update);
-    viewport.addEventListener("scroll", update);
-    return () => {
-      viewport.removeEventListener("resize", update);
-      viewport.removeEventListener("scroll", update);
-      setState(undefined);
-    };
-  }, [active]);
-  return state;
 }
 
 export function fmt(value: number | null | undefined, digits = 0): string {

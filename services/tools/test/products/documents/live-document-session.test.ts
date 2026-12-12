@@ -5,7 +5,7 @@ import { classifySyncError } from "../../../products/documents/live-document-ses
 describe("live document session", () => {
   it("uses safe retry guidance for all other errors", () => {
     expect(classifySyncError(new ShareError("DOCUMENT_UNAVAILABLE", "expired")).kind).toBe("document-unavailable");
-    expect(classifySyncError(new ShareError("HISTORY_UNAVAILABLE", "lost")).kind).toBe("document-unavailable");
+    expect(classifySyncError(new ShareError("HISTORY_UNAVAILABLE", "lost")).kind).toBe("history-gap");
     expect(classifySyncError(new ShareError("DOCUMENT_TOO_LARGE", "oversized")).kind).toBe("retryable");
     const failure = classifySyncError(new Error("private server detail"));
     expect(failure.kind).toBe("retryable");

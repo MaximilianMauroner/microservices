@@ -24,6 +24,25 @@ describe.skipIf(!url)("PostgreSQL document aggregate", () => {
     if (tokens.length) await sql!`DELETE FROM tools.markdown_documents WHERE token IN ${sql!(tokens)}`;
     await Promise.all([repository!.close(), second!.close(), sql!.end()]);
   });
+  it("counts all live documents and orders upcoming expiries before limiting examples", async () => {
+    const subject = randomUUID();
+    for (let i = 0; i < 201; i++) {
+      const doc = await repository!.create({ requestId: randomUUID(), filename: `${i}.md`, format: "markdown", markdown: "abc" }, subject);
+      tokens.push(doc.token);
+    }
+    const other = await create();
+    const now = Date.now() + 3_600_000;
+    const [last] = await sql!`select token, filename from tools.markdown_documents where owner_subject = ${subject} order by token desc limit 1`;
+    await sql!`update tools.markdown_documents set expires_at = ${now + 2000}
+      where token in (select token from tools.markdown_documents where owner_subject = ${subject} order by token desc limit 4)`;
+    await sql!`update tools.markdown_documents set expires_at = ${now + 1000} where token = ${last!.token}`;
+    await sql!`update tools.markdown_documents set expires_at = ${now + 500} where token = ${other.doc.token}`;
+    const summary = await repository!.owner(subject).summary(now);
+    expect(summary).toMatchObject({ total: 201, due: 4, earliest: now + 1000 });
+    expect(summary.examples).toHaveLength(3);
+    expect(summary.examples[0]).toEqual({ filename: last!.filename, expiresAt: now + 1000 });
+    expect((await repository!.owner(subject).summary(now + 2000)).total).toBe(197);
+  });
   it("creates idempotently, rejects changed requests, and survives a repository restart", async () => {
     const { doc, input } = await create();
     expect(doc.token).toMatch(/^[0-9a-f]{64}$/);

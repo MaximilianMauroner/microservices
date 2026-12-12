@@ -290,9 +290,10 @@ export function references(state, objects) {
       'A canonical object body is missing or has the wrong digest');
   }
   for (const raw of state['artifacts.upload_sessions']) {
-    const { target_id, receipt } = JSON.parse(raw);
-    if (!receipt || !liveIds.has(target_id)) continue;
-    assert(receipt.format === 1 && receipt.before?.id === target_id && receipt.after?.id === target_id,
+    const { target_id, receipt, state: status, expected_object_key, sha256 } = JSON.parse(raw);
+    if (!liveIds.has(target_id) || (!receipt && status !== 'completed')) continue;
+    assert(receipt?.format === 1 && receipt.before?.id === target_id && receipt.after?.id === target_id
+      && receipt.before.object_key === expected_object_key && receipt.after.sha256 === sha256,
       'Invalid retained replacement receipt');
     for (const snapshot of [receipt.before, receipt.after]) {
       const body = bodies.get(snapshot.object_key);

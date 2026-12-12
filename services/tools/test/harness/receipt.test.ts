@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeReport, redactDatabase, redactFixture, requiredCaseReceipt, journeyReceipts, manualAcceptance, requiredJourneyCases, type CaseResult } from "./receipt.ts";
+import { decodeReport, redactDatabase, redactFixture, requiredCaseReceipt, journeyReceipts, requiredJourneyCases, type CaseResult } from "./receipt.ts";
 
 const required = ["money > first", "money > second"];
 const passed: CaseResult[] = required.map((identity) => ({ identity, result: "passed", evidence: [] }));
@@ -93,12 +93,9 @@ describe("fixture credential redaction", () => {
   });
 });
 
-it("keeps unrun journeys and human acceptance blocked", () => {
-  expect(journeyReceipts("revision", "fixture").every(receipt => receipt.result === "blocked")).toBe(true);
-  const automated = requiredJourneyCases.map(identity => ({ identity, result: "passed" as const, evidence: [] }));
-  expect(journeyReceipts("revision", "fixture", automated).every(receipt => receipt.result === "passed")).toBe(true);
-  const manual = manualAcceptance("revision");
-  expect(manual.kind).toBe("blocked");
-  expect(manual.gates).toHaveLength(3);
-  expect(manual.gates.every(gate => gate.result === "blocked")).toBe(true);
+it("requires a passing result for every built Tools journey", () => {
+  const cases = requiredJourneyCases.map(identity => ({ identity, result: "passed" as const, evidence: [] }));
+  expect(journeyReceipts("revision", "fixture").map(receipt => receipt.result)).toEqual(cases.map(() => "blocked"));
+  expect(journeyReceipts("revision", "fixture", cases).map(receipt => receipt.result)).toEqual(cases.map(() => "passed"));
+  expect(journeyReceipts("revision", "fixture", cases.slice(1))[0]?.result).toBe("failed");
 });

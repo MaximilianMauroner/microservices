@@ -28,3 +28,25 @@ it("retries LISTEN after startup failure while requests keep arriving", async ()
   expect(failed.end).toHaveBeenCalledOnce();
   expect(recovered.end).toHaveBeenCalledOnce();
 });
+
+it("wakes waiting readers on reconnect, not on initial LISTEN", async () => {
+  vi.useFakeTimers();
+  let connected!: () => void;
+  boundary.postgres.mockReturnValue({
+    listen: async (_channel: string, _notify: unknown, onConnect: () => void) => {
+      connected = onConnect;
+    },
+    end: async () => {},
+  });
+  const changes = createDocumentChanges("owned-test-database");
+  const wake = vi.fn();
+  const waiting = changes.subscribe("one");
+  void waiting.promise.then(wake);
+  connected();
+  await waiting.ready;
+  expect(wake).not.toHaveBeenCalled();
+  connected();
+  await Promise.resolve();
+  expect(wake).toHaveBeenCalledOnce();
+  await changes.close();
+});

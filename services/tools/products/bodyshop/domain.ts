@@ -25,8 +25,6 @@ export function nutrientTotal(entries: readonly { nutrients: Nutrients }[], key:
   return total;
 }
 
-export const ENTRY_SOURCES = ["Saved food", "Estimated", "Label"] as const;
-
 /**
  * The nutrition a food entry was logged with: the values for `amount` of `unit`.
  * It never changes when the saved food changes later.

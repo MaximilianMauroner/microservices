@@ -1,5 +1,6 @@
 import { type Meal } from "@tools-platform/service/bodyshop-contract";
 import { fieldNumber, formatNumber, unitName, type IngredientUnit, INGREDIENT_UNITS } from "@tools-platform/service/kitchen-contract";
+import * as Crypto from "expo-crypto";
 import { ScanBarcode } from "lucide-react-native";
 import { type ReactNode, useRef, useState } from "react";
 import { View } from "react-native";
@@ -31,7 +32,8 @@ export function unitLabel(unit: string, language: KitchenLanguage, amount?: numb
 export function useOrigin() {
   const text = useText(TEXT);
   const batch = useText(BATCH_TEXT);
-  return (food: Loggable) => ({ batch: batch.batch, bodyshop: text.fromBodyshop, recipe: text.fromRecipe, ingredient: text.fromIngredient, scan: text.fromScan })[food.origin];
+  const estimate = useText({ en: "Private estimate · No stock change", de: "Private Schätzung · Keine Vorratsänderung" });
+  return (food: Loggable) => ({ estimate, batch: batch.batch, bodyshop: text.fromBodyshop, recipe: text.fromRecipe, ingredient: text.fromIngredient, scan: text.fromScan })[food.origin];
 }
 
 /**
@@ -52,13 +54,13 @@ export function LogSheet({ initial, meal: startMeal, day, onClose, notify }: {
       {!logDay ? <T muted>{text.loading}</T>
         : food?.scan ? <ScanFood scan={food.scan} day={logDay} initialMeal={meal} onDone={(message) => { notify({ message }); onClose(); }} />
         : food ? <Amount key={`${food.origin}:${food.name}`} food={food} meal={meal} day={logDay} onBack={initial ? undefined : () => setFood(undefined)} onClose={onClose} notify={notify} />
-        : <Pick day={logDay} meal={meal} onMeal={setMeal} onFood={setFood} onClose={onClose} notify={notify} />}
+        : <Pick meal={meal} onMeal={setMeal} onFood={setFood} onClose={onClose} notify={notify} />}
     </Sheet>
   );
 }
 
 /** The search over both products. The scanner opens inside the sheet, since iOS shows no second modal beside an open one. */
-function Pick({ day, meal, onMeal, onFood, onClose, notify }: { day: string; meal: Meal; onMeal: (meal: Meal) => void; onFood: (food: Loggable) => void; onClose: () => void; notify: (notice: Notice) => void }) {
+function Pick({ meal, onMeal, onFood, onClose, notify }: { meal: Meal; onMeal: (meal: Meal) => void; onFood: (food: Loggable) => void; onClose: () => void; notify: (notice: Notice) => void }) {
   const text = useText(TEXT);
   const kitchen = useKitchen();
   const body = useBody();
@@ -163,6 +165,25 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const energy = unknownKcal ? typedKcal : values?.kcal;
   const canSave = !initialFood.batch && !food.savedId && initialFood.nutrients.kcal !== null;
 
+  const [act] = useState(() => bodyStore.actionSender(Crypto.randomUUID));
+  const lastSaved = useRef<string | undefined>(undefined);
+  const [duplicate, setDuplicate] = useState<{ key: string; id?: string }>();
+  const [correction, setCorrection] = useState("");
+  const corrected = Number(correction.replace(",", "."));
+  const uncertain = language === "de" ? "Speichern nicht bestätigt. Ohne Änderungen erneut versuchen." : "Save not confirmed. Retry without changing the entry.";
+  const action = logAction(food, { name, amount: value, meal, day, kcal: typedKcal, range: rangeValue(range), notes });
+  const keepBoth = duplicate?.key === JSON.stringify(action);
+
+  async function correctEarlier(id: string) {
+    setBusy(true);
+    setError(undefined);
+    const result = await act({ type: "entry.correct", id, amount: corrected });
+    setBusy(false);
+    if (!result.ok) return setError(result.message ?? uncertain);
+    notify({ message: language === "de" ? "Menge korrigiert" : "Amount corrected" });
+    onClose();
+  }
+
   async function log() {
     if (!ready || busy) return;
     setBusy(true);
@@ -175,20 +196,29 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
       onClose();
       return;
     }
-    const act = bodyStore.actionSender();
-    if (save && canSave) {
-      const saved = await act({ type: "food.save", id: defaults?.id, kitchenFoodKey: food.foodKey, name: name.trim(), amount: food.per, unit: food.unit,
-        nutrients: { ...initialFood.nutrients, kcal: initialFood.nutrients.kcal! }, source: origin(food), range: rangeValue(range), notes });
-      if (!saved.ok) { setBusy(false); setError(saved.message ?? (saved.reason === "offline" ? text.needsConnection : text.failed)); return; }
+    if (save && canSave && !keepBoth) {
+      const libraryEdit = { type: "food.save" as const, id: defaults?.id, kitchenFoodKey: food.foodKey, name: name.trim(), amount: food.per, unit: food.unit,
+        nutrients: { ...initialFood.nutrients, kcal: initialFood.nutrients.kcal! }, source: origin(food), range: rangeValue(range), notes };
+      const key = JSON.stringify(libraryEdit);
+      if (lastSaved.current !== key) {
+        const saved = await act(libraryEdit);
+        if (!saved.ok) { setBusy(false); setError(saved.message ?? uncertain); return; }
+        lastSaved.current = key;
+      }
     }
-    const result = await act(logAction(food, { name, amount: value, meal, day, kcal: typedKcal, range: rangeValue(range), notes }));
+    const result = await act(keepBoth ? { ...action, repeat: true } : action);
     setBusy(false);
     if (result.ok) {
-      notify({ message: result.repeated ? text.alreadyLogged(name.trim()) : text.logged(name.trim()) });
+      if (result.repeated) {
+        setCorrection("");
+        setDuplicate({ key: JSON.stringify(action), id: result.id });
+        return;
+      }
+      notify({ message: text.logged(name.trim()) });
       onClose();
       return;
     }
-    setError(result.reason === "refused" ? result.message : result.reason === "offline" ? text.needsConnection : text.failed);
+    setError(result.message ?? uncertain);
   }
 
   return (
@@ -208,6 +238,9 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
           }} /> : <T muted style={{ alignSelf: "center", minWidth: 32 }}>{unitLabel(food.unit, language, value)}</T>}
         </View>
       </View>
+      {initialFood.batch && item && value > 0 ? <T muted>{ready
+        ? `${language === "de" ? "Danach übrig" : "Remaining after logging"}: ${formatNumber(Math.max(0, item.servings - value / food.per), language)} ${unitLabel("portion", language)}`
+        : `${language === "de" ? "Verfügbar" : "Available"}: ${formatNumber(item.servings, language)} ${unitLabel("portion", language)}`}</T> : null}
       {unknownKcal ? <View style={{ gap: 6 }}>
         <T muted style={{ fontSize: 12 }}>{text.kcalUnknown}</T>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -246,10 +279,20 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
           <T style={{ flex: 1 }}>{text.saveToFoods}</T>
         </Press>
       ) : null}
+      {keepBoth ? <>
+        <T accessibilityRole="alert">{text.alreadyLogged(name.trim())}</T>
+        {duplicate?.id ? <>
+          <Field accessibilityLabel={text.amount} placeholder={`${language === "de" ? "Neue Menge" : "New amount"} (${unitLabel(food.unit, language)})`}
+            value={correction} onChangeText={setCorrection} inputMode="decimal" />
+          <Button tone="outline" label={language === "de" ? "Frühere Menge korrigieren" : "Correct earlier amount"}
+            disabled={busy || !(corrected > 0 && corrected <= 100_000 && corrected !== value)} onPress={() => void correctEarlier(duplicate.id!)} />
+        </> : null}
+        <Button tone="ghost" label={language === "de" ? "Abbrechen" : "Cancel"} disabled={busy} onPress={onClose} />
+      </> : null}
       {error ? <T accessibilityRole="alert" style={{ color: colors.destructive }}>{error}</T> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
         {onBack ? <Button tone="ghost" label={text.back} onPress={onBack} /> : null}
-        <Button wide label={text.log} disabled={!ready || busy} onPress={() => void log()} />
+        <Button wide label={keepBoth ? (language === "de" ? "Beide behalten" : "Keep both") : text.log} disabled={!ready || busy} onPress={() => void log()} />
       </View>
     </>
   );

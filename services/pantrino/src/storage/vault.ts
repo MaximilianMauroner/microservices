@@ -8,6 +8,7 @@ export type Vault = {
   snapshot(): Promise<KitchenSync | null>;
   saveSnapshot(snapshot: KitchenSync): Promise<void>;
   outbox(): Promise<OutboxItem[]>;
+  repair(id: string, replacement: { id: string; action: QueuedAction } | null): Promise<void>;
   enqueue(item: Omit<OutboxItem, "seq">): Promise<void>;
   /**
    * Stores a new snapshot, removes the changes the server answered, and keeps a notice for each change it refused.
@@ -95,6 +96,14 @@ function encryptedVault(file: string, keyName: string, recoverFromServer: boolea
     },
     async enqueue(item) {
       await (await database()).runAsync("insert into outbox (client_action_id, kitchen_id, queued_at, action) values (?, ?, ?, ?)", item.clientActionId, item.kitchenId, item.queuedAt, JSON.stringify(item.action));
+    },
+    async repair(id, replacement) {
+      const db = await database();
+      if (replacement) {
+        await db.runAsync("update outbox set client_action_id = ?, action = ? where client_action_id = ?", replacement.id, JSON.stringify(replacement.action), id);
+      } else {
+        await db.runAsync("delete from outbox where client_action_id = ?", id);
+      }
     },
     async commit(snapshot, answered, refused) {
       const db = await database();

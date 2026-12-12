@@ -1,8 +1,11 @@
+import type { PlatformRuntime } from "../../../app/runtime.js";
 import postgres from "postgres";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { FEEDBACK_TEMPLATE, FeedbackValidationError } from "../../../products/feedback/domain.js";
+import { FEEDBACK_TEMPLATE } from "./form-fixture.js";
+import { FeedbackValidationError } from "../../../products/feedback/domain.js";
+import { exportFeedbackForm } from "../../../products/feedback/private-handler.js";
 import { feedbackRepository } from "../../../products/feedback/repository.js";
 import { requireLoopbackPostgres } from "../../harness/postgres.ts";
 
@@ -63,6 +66,58 @@ describe.skipIf(!sql)("Feedback form duplication", () => {
 });
 
 describe.skipIf(!sql)("Shared feedback forms", () => {
+  it("serializes two editors even ahead of the clock and rejects stale publication and rotated links", async () => {
+    const repository = feedbackRepository(sql!, randomBytes(32));
+    const owner = repository.person(creator);
+    const created = await owner.createForm({ language: "en" });
+    await owner.shareForm(created.id, friend.email);
+    await sql!`update tools.feedback_forms set updated_at = '2099-01-01 10:00:00.123456+00' where id = ${created.id}`;
+    const base = (await owner.getForm(created.id))!;
+    const edits = await Promise.allSettled([owner, repository.person(friend)].map((editor, index) =>
+      editor.updateForm(base.id, { ...base, title: `Title ${index}`, questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: base.updatedAt })));
+    const saved = (await owner.getForm(base.id))!;
+    expect(edits.filter(edit => edit.status === "fulfilled")).toHaveLength(1);
+    expect(edits.find(edit => edit.status === "rejected")?.reason).toMatchObject({ code: "form_changed", current: { title: saved.title } });
+    expect(saved.updatedAt).toBe("2099-01-01T10:00:00.124Z");
+    await expect(owner.setFormStatus(base.id, "active", base.updatedAt)).rejects.toMatchObject({ code: "form_changed" });
+    const active = (await owner.setFormStatus(base.id, "active", saved.updatedAt))!;
+    const rotated = (await owner.rotateToken(base.id, active.updatedAt))!;
+    expect(rotated.updatedAt).toBe("2099-01-01T10:00:00.126Z");
+    expect(await repository.getPublicForm(active.publicToken)).toBeUndefined();
+    await expect(repository.createSubmission(active, { identity: "Old link" })).rejects.toMatchObject({ code: "form_changed" });
+    expect(await repository.getPublicForm(rotated.publicToken)).toMatchObject({ id: base.id });
+  });
+
+  it("pages encrypted ties without gaps after a deletion, rechecks access and exports all historical answers", async () => {
+    const repository = feedbackRepository(sql!, randomBytes(32));
+    const owner = repository.person(creator);
+    const created = await owner.createForm({ language: "en" });
+    const draft = (await owner.updateForm(created.id, { ...created, title: "Survey", introduction: "How was it?", questions: FEEDBACK_TEMPLATE, expectedUpdatedAt: created.updatedAt }))!;
+    const active = (await owner.setFormStatus(created.id, "active", draft.updatedAt))!;
+    await owner.shareForm(created.id, friend.email);
+    for (let i = 0; i < 53; i++) await repository.createSubmission(active, { identity: `Guest ${i}` });
+    await owner.updateForm(active.id, { ...active, questions: [FEEDBACK_TEMPLATE[0]], expectedUpdatedAt: active.updatedAt });
+    await sql!`update tools.feedback_submissions set submitted_at = '2026-01-01 10:00:00.123456+00'`;
+    const reviewer = repository.person(friend);
+    const first = await reviewer.submissionPage();
+    expect(first.submissions).toHaveLength(50);
+    const all = await owner.listSubmissions(active.id);
+    const request = new Request(`https://example.test/api/feedback/forms/${active.id}/export`);
+    const download = await exportFeedbackForm({
+      request, params: { formId: active.id },
+      context: { request, principal: { ...friend, role: "member", products: ["feedback"] }, runtime: { feedback: repository } as PlatformRuntime },
+    });
+    const csv = await download.text();
+    expect(csv.split("\r\n")).toHaveLength(55);
+    for (let i = 0; i < 53; i++) expect(csv).toContain(`"Guest ${i}"`);
+    await owner.deleteSubmission(first.nextCursor!.id);
+    const last = await reviewer.submissionPage(active.id, first.nextCursor);
+    expect([...first.submissions, ...last.submissions]).toEqual(all);
+    expect(last.nextCursor).toBeUndefined();
+    await owner.unshareForm(active.id, friend.email);
+    expect((await reviewer.submissionPage(active.id, first.nextCursor)).submissions).toEqual([]);
+  });
+
   it("lets a co-owner edit the form and manage its responses, but only the creator can delete or reshare it", async () => {
     const repository = feedbackRepository(sql!, randomBytes(32), "admin@example.com");
     const owner = repository.person(creator);

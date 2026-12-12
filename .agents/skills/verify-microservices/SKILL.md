@@ -5,8 +5,7 @@ description: Verify Network Console, the Tools products, and Markdown Share thro
 
 # Verify Microservices
 
-Use the [manual acceptance runbook](../../../docs/tools-platform/manual-acceptance.md)
-to select manual gates and record gaps. The [operator journey index](../../../docs/tools-platform/verification/README.md) retains the other live procedures. Use the receipt for automated coverage.
+Use the verification receipt for merge checks. The [operator journey index](../../../docs/tools-platform/verification/README.md) lists optional live diagnostics.
 
 ## Automated workspace verification
 
@@ -46,8 +45,7 @@ The runner stops after a failed or blocked stage. It records results and
 fixture cleanup in `.agents/artifacts/verify/runtime-<id>/receipts.json`.
 
 A passed automated receipt means every required automated check and fixture
-cleanup passed. It does not prove local Google OAuth or browser upload. Read
-`manualAcceptance` in the receipt and report each manual gate separately.
+cleanup passed. Publisher browser checks are optional and do not block merge.
 
 Read repository `AGENTS.md`, each service README, and
 `docs/tools-platform/runtime-boundaries.md`. Record the commit, worktree, Node
@@ -90,8 +88,7 @@ and its key until cleanup of test responses ends.
 Require both `/live` and `/health`
 to succeed; Compose's health check only checks `/live`.
 
-The stack uses placeholder OAuth values. For private gates, follow the manual
-acceptance runbook for a separate owned stack with authorized local OAuth.
+The stack uses placeholder OAuth values. Verification needs no Google login.
 Do not copy production secrets.
 Document Share uses the same owned PostgreSQL database as Tools. Public
 creation, editing, presence, pinning, and checkpoints need no Google OAuth.

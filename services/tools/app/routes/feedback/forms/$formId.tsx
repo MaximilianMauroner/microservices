@@ -6,5 +6,5 @@ import { requireProductSession } from "../../../../platform/auth/session.js";
 export const Route = createFileRoute("/feedback/forms/$formId")({
   beforeLoad: ({ location }) => requireProductSession(location.href, "feedback"),
   loader: ({ params }) => getFeedbackFormPage({ data: { formId: params.formId } }),
-  component: () => <FeedbackFormPage {...Route.useLoaderData()} />
+  component: () => <FeedbackFormPage key={Route.useParams().formId} {...Route.useLoaderData()} />
 });

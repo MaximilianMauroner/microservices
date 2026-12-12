@@ -63,6 +63,16 @@ describe("offline Kitchen projection", () => {
     expect(result.kitchen.groups).toEqual(["Grains"]);
   });
 
+  it("keeps a cook with zero remaining out of Use first without restoring stock", () => {
+    const result = home(project(planned(), queue([
+      { type: "stock.set", ingredientId: riceId, amount: 10 },
+      { type: "plan.cook", id: planId, leftover: { servings: 0, useBy: "2026-11-07" } },
+    ])));
+    expect(result.plan[0]!.cooked).toBe(true);
+    expect(result.leftovers).toEqual([]);
+    expect(result.stock).toEqual([]);
+  });
+
   it("cooks once, takes only the available stock, and keeps leftover servings", () => {
     const result = home(project(planned(), queue([
       { type: "stock.set", ingredientId: riceId, amount: 100 },

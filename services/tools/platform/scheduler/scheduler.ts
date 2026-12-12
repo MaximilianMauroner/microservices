@@ -1,5 +1,5 @@
 import { retryTransientOperation } from "../response-retry.js";
-import type { ScheduledTaskLeaseRepository, ScheduledTaskResult } from "./leases.js";
+import { commitFence, type CommitFence, type ScheduledTaskLeaseRepository, type ScheduledTaskResult } from "./leases.js";
 
 export interface SchedulerLogger {
   info(event: string, fields?: Readonly<Record<string, string | number>>): void;
@@ -17,7 +17,8 @@ export function startAlignedScheduler(options: {
   }>;
   /** Delays between lease attempts while the database is unavailable, for example during a cold wake. */
   leaseRetryDelaysMs?: readonly number[];
-  run: () => Promise<void>;
+  once?: boolean;
+  run: (fence?: CommitFence) => Promise<void | Date>;
   logger: SchedulerLogger;
   now?: () => number;
   setTimer?: typeof setTimeout;
@@ -27,6 +28,7 @@ export function startAlignedScheduler(options: {
   const schedule = options.setTimer ?? setTimeout;
   const cancel = options.clearTimer ?? clearTimeout;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let current: Promise<void> | undefined;
   const phaseOffsetMs = options.phaseOffsetMs ?? 0;
@@ -47,28 +49,29 @@ export function startAlignedScheduler(options: {
       }
     }
 
-    let result: ScheduledTaskResult = { outcome: "complete" };
+    const claim = options.lease && { taskId: options.lease.taskId, ownerId: options.lease.ownerId, slot };
+    let result: ScheduledTaskResult;
     try {
-      await options.run();
-      options.logger.info("checker.scheduled.complete", { startedAt });
+      const oldestBacklog = await options.run(claim && commitFence(claim));
+      result = { outcome: "complete", ...(oldestBacklog && { oldestBacklog }) };
     } catch (error) {
       result = {
         outcome: "failed",
-        errorType: error instanceof Error ? error.name : "UnknownError"
+        errorType: error instanceof Error ? error.name : "UnknownError",
+        ...(isTransient(error) && { retryable: true })
       };
-      options.logger.error("checker.scheduled.failed", {
-        startedAt,
-        errorType: result.errorType ?? "UnknownError"
-      });
-    } finally {
-      if (options.lease) {
-        await options.lease.repository.complete({
-          taskId: options.lease.taskId,
-          slot,
-          ownerId: options.lease.ownerId,
-          result
-        });
+    }
+    if (claim && options.lease) {
+      const retryAt = await options.lease.repository.complete({ ...claim, result });
+      if (retryAt && !options.once && !stopped) {
+        retryTimer = schedule(run, Math.max(0, retryAt.getTime() - now() + 1));
+        retryTimer.unref?.();
       }
+    }
+    if (result.outcome === "failed") {
+      options.logger.error("checker.scheduled.failed", { startedAt, errorType: result.errorType });
+    } else {
+      options.logger.info("checker.scheduled.complete", { startedAt, due: slot.getTime() });
     }
   };
 
@@ -97,21 +100,33 @@ export function startAlignedScheduler(options: {
   };
 
   run();
-  scheduleNext();
+  if (!options.once) scheduleNext();
+
+  function stop() {
+    stopped = true;
+    if (timer) cancel(timer);
+    if (retryTimer) cancel(retryTimer);
+  }
 
   return {
-    stop() {
-      stopped = true;
-      if (timer) cancel(timer);
-    },
+    stop,
     wait() {
       return current ?? Promise.resolve();
     },
     async close() {
-      stopped = true;
-      if (timer) cancel(timer);
+      stop();
       await (current ?? Promise.resolve());
       await options.lease?.repository.close();
     }
   };
+}
+
+function isTransient(error: unknown): boolean {
+  if (error instanceof AggregateError) return error.errors.some(isTransient);
+  if (!(error instanceof Error)) return false;
+  const code = "code" in error ? String(error.code) : "";
+  return ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "57P03", "40001", "40P01",
+    "CONNECTION_CLOSED", "provider_unavailable", "rate_limited"].includes(code)
+    || error.name === "TimeoutError" || error.message === "fetch failed" || /answered (429|5\d\d)\b/.test(error.message)
+    || ("$retryable" in error && !!error.$retryable);
 }

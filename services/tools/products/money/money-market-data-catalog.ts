@@ -74,13 +74,6 @@ export const MONEY_MARKET_INSTRUMENTS = [
   }
 ] as const satisfies readonly MoneyMarketInstrumentDefinition[];
 
-export function moneyMarketInstrument(provider: MoneyMarketSourceProvider, symbol: string) {
-  const normalized = symbol.trim().toLocaleUpperCase("en-GB");
-  return MONEY_MARKET_INSTRUMENTS.find((instrument) => instrument.aliases.some(
-    (alias) => alias.provider === provider && alias.symbol.toLocaleUpperCase("en-GB") === normalized
-  ));
-}
-
 /** Uses an imported instrument name when available, otherwise resolves an unambiguous catalog alias. */
 export function moneyMarketInstrumentName(symbol: string, importedName?: string | null) {
   const normalizedSymbol = symbol.trim().toLocaleUpperCase("en-GB");

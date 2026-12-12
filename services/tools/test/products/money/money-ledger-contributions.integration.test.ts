@@ -45,7 +45,7 @@ it("keeps a completed charge after its released authorization in every spending 
   ]), "late-charge.tsv");
 
   const activity = await repository.readActivityPage({ query: "Late charge", offset: 0, limit: 10 });
-  expect(activity.total).toBe(1);
+  expect(activity).toMatchObject({ total: 1, hasMore: false });
   expect(activity.items).toEqual([expect.objectContaining({ status: "completed", amountMinor: -500 })]);
   const { spending, revertedCount } = await repository.readLedgerSnapshot("all");
   expect(revertedCount).toBe(1);

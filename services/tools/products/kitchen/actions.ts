@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INGREDIENT_UNITS, KitchenError, addDays, MEALS, weekStart } from "./domain.js";
+import { MAX_ACTION_COUNT, INGREDIENT_UNITS, KitchenError, addDays, MEALS, weekStart } from "./domain.js";
 import type { AppliedOutcome, KitchenScope, KitchenStore } from "./repository.js";
 import { MEALS as DIARY_MEALS } from "../bodyshop/domain.js";
 import type { BodyshopScope } from "../bodyshop/repository.js";
@@ -164,7 +164,7 @@ function apply(kitchen: KitchenScope, action: Exclude<KitchenAction, { type: "re
 
 /** One change the app queued offline. `action` is parsed one by one, so one bad change cannot block the rest. */
 export const appActionBatch = z.object({
-  actions: z.array(z.object({ clientActionId: z.string().uuid(), kitchenId: id, queuedAt: z.string().datetime({ offset: true }), action: z.unknown() })).max(200)
+  actions: z.array(z.object({ clientActionId: z.string().uuid(), kitchenId: id, queuedAt: z.string().datetime({ offset: true }), action: z.unknown() })).max(MAX_ACTION_COUNT)
 });
 
 /**
