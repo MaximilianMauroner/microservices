@@ -11,7 +11,8 @@ export type QueuedAction = Exclude<NativeKitchenAction, { type: "recipe.copy" | 
 export type Notice = Readonly<{ clientActionId: string; message: string }>;
 
 /** What the app shows about a change that did not happen: the server refused it, or the phone could not store it. */
-export type SyncNotice = Notice | Readonly<{ clientActionId: string; unsaved: true }>;
+export type RefusedPortion = Pick<Extract<QueuedAction, { type: "batch.log" }>, "id" | "day" | "meal"> & { kitchenId: string };
+export type SyncNotice = (Notice & { portion?: RefusedPortion }) | Readonly<{ clientActionId: string; unsaved: true }>;
 
 export type SyncStatus =
   | Readonly<{ kind: "local"; persistence: "saved" | "saving" | "failed" }>

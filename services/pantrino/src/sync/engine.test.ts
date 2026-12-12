@@ -121,6 +121,18 @@ describe("sync engine", () => {
     expect(engine.getState()).toMatchObject({ pending: 1, status: { kind: "offline" }, view: { today: "2026-11-05+" } });
   });
 
+  it("offers a private estimate after a rejected portion without persisting meal details", async () => {
+    const { engine, vault } = await started({ push: async items => items.map(({ clientActionId }) => ({ clientActionId, status: "rejected" as const, message: "Gone." })) });
+    await engine.change("home", { type: "batch.log", id: "last", revision: 1, day: empty.today, meal: "Lunch", time: null, notes: "private", unit: "portion", amount: 1 });
+    await engine.sync();
+    const refusal = { clientActionId: "change-1", message: "Gone." };
+    expect(vault.data.notices).toEqual([refusal]);
+    expect(engine.getState().notices).toEqual([{ ...refusal, portion: { kitchenId: "home", id: "last", day: empty.today, meal: "Lunch" } }]);
+    await engine.stop();
+    await engine.load();
+    expect(engine.getState().notices).toEqual([refusal]);
+  });
+
   it("drops a refused change and keeps its message as a notice", async () => {
     const { engine } = await started({ push: async (items) => items.map((one) => ({ clientActionId: one.clientActionId, status: "rejected" as const, message: "Gone." })) });
     await engine.change("home", addMilk);

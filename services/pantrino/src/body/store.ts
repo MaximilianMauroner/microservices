@@ -10,8 +10,8 @@ import { bodyshopApi, NoAccess, Refused } from "../sync/api";
  * Offline, the last day read stays on screen and changes wait for a connection.
  */
 export type BodyStatus = "unknown" | "ready" | "loading" | "offline" | "no-access" | "failed";
-export type BodyState = Readonly<{ snapshot: BodyshopAppSnapshot | null; status: BodyStatus }>;
-export type BodyResult = { ok: true; repeated: boolean } | { ok: false; reason: "offline" | "refused" | "failed" | "cancelled"; message?: string };
+export type BodyState = Readonly<{ snapshot: BodyshopAppSnapshot | null; status: BodyStatus; savedAwaitingRefresh?: boolean }>;
+export type BodyResult = { ok: true; repeated: boolean; id?: string } | { ok: false; reason: "offline" | "refused" | "failed" | "cancelled"; message?: string };
 
 const CACHE = "bodyshop";
 const DENIED = "no-access";
@@ -23,6 +23,7 @@ const listeners = new Set<() => void>();
 
 function set(next: Partial<BodyState>) {
   state = { ...state, ...next };
+  if (next.status === "ready" || next.snapshot === null) state = { snapshot: state.snapshot, status: state.status };
   if (next.snapshot) void vault.saveSetting(CACHE, JSON.stringify(next.snapshot));
   listeners.forEach((listener) => listener());
 }
@@ -90,10 +91,11 @@ export const bodyStore = {
         readVersion += 1;
         set({ snapshot, status: "ready" });
       } else {
+        set({ savedAwaitingRefresh: true });
         void bodyStore.refresh(state.snapshot?.day, "after-save");
       }
       void healthSync.sync();
-      return { ok: true, repeated: Boolean(result.repeated) };
+      return { ok: true, repeated: Boolean(result.repeated), id: result.id };
     } catch (error) {
       if (mine !== epoch) return { ok: false, reason: "cancelled" };
       if (error instanceof Refused) return { ok: false, reason: "refused", message: error.message };
@@ -108,7 +110,7 @@ export const bodyStore = {
     // Only the open form holds retry identity. Never persist unsent diary data.
     const pending = new Map<string, string>();
     return async (action: BodyshopAction | FoodLibraryAction) => {
-      if (!newId || action.type !== "food.log") return bodyStore.act(action, mine);
+      if (!newId || !["food.log", "food.save", "entry.correct"].includes(action.type)) return bodyStore.act(action, mine);
       const key = JSON.stringify(action);
       const id = pending.get(key) ?? newId();
       pending.set(key, id);

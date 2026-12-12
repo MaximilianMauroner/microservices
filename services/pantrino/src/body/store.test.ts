@@ -22,7 +22,10 @@ it("retries a lost reply with the same ID and treats a failed refresh as a stale
   const action: Parameters<typeof send>[0] = { type: "food.log", day: "2026-11-07", items: [{ food: "Rice", meal: "Lunch" }] };
   expect(await send(action)).toMatchObject({ ok: false, reason: "offline" });
   expect(await send(action)).toMatchObject({ ok: true });
-  expect(bodyStore.getState()).toEqual({ snapshot: day("before"), status: "failed" });
+  expect(bodyStore.getState()).toEqual({ snapshot: day("before"), status: "failed", savedAwaitingRefresh: true });
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("saved"));
+  await bodyStore.refresh();
+  expect(bodyStore.getState().savedAwaitingRefresh).toBeFalsy();
   await send(action);
   expect(vi.mocked(bodyshopApi.act).mock.calls.map(call => call[2])).toEqual(["first", "first", "second"]);
 });

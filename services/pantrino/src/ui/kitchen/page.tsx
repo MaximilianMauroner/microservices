@@ -3,7 +3,10 @@ import { Activity, ChevronRight, Info, LogIn, LogOut, MessageSquareWarning, type
 import { type ReactNode, useContext, useState } from "react";
 import { ActivityIndicator, Alert, Platform, StyleSheet, View } from "react-native";
 import { useApp, useBodyshop, useKitchen, useSync } from "../../state";
-import type { SyncStatus } from "../../sync/model";
+import { privateEstimate } from "../../body/model";
+import { LogSheet } from "../body/log-sheet";
+import { formatNumber } from "@tools-platform/service/kitchen-contract";
+import type { RefusedPortion, SyncStatus } from "../../sync/model";
 import { Button, Field, useKitText, HueBadge, Press, Screen, Sheet, T, usePageColor } from "../kit";
 import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LanguageContext, LOCALES, useText } from "../language";
 import { haptic, useHaptics, VIBRATION } from "../haptics";
@@ -19,7 +22,8 @@ import { HealthSettings } from "../body/health-settings";
 export function KitchenHub() {
   const open = useKitchen();
   const { signOut, openKitchen, openLocal, showSignIn, session, hasLocal } = useApp();
-  const { status, pending, notices, sync, dismiss } = useSync();
+  const [estimate, setEstimate] = useState<{ portion: RefusedPortion; clientActionId: string }>();
+  const { status, pending, notices, sync, dismiss, view } = useSync();
   const { language, setLanguage } = useContext(LanguageContext);
   const { vibration, setVibration } = useHaptics();
   const bodyshop = useBodyshop();
@@ -64,13 +68,24 @@ export function KitchenHub() {
           <T muted style={[styles.small, { flex: 1 }]}>{`${kitchen.kitchen.members.map((member) => member.email).join(", ") || text.noMembers}. ${text.membersHint}`}</T>
         </View> : null}
       </> : null}
-      {notices.map((notice) => (
+      {estimate && bodyshop.snapshot ? <LogSheet initial={privateEstimate} day={estimate.portion.day} meal={estimate.portion.meal}
+        onClose={() => setEstimate(undefined)} notify={({ message }) => { void dismiss(estimate.clientActionId); Alert.alert(message); }} /> : null}
+      {notices.map((notice) => {
+        const portion = "portion" in notice ? notice.portion : undefined;
+        const source = portion && view?.kitchens.find(one => one.kitchen.id === portion.kitchenId);
+        const available = source?.leftovers.find(one => one.id === portion?.id)?.servings ?? 0;
+        return (
         <View key={notice.clientActionId} style={{ padding: 12, borderRadius: 12, backgroundColor: tint(colors.destructive, 12, colors.card), gap: 8 }}>
           <T weight="semibold" style={{ color: colors.destructive }}>{text.refused}</T>
           <T>{"unsaved" in notice ? text.unsaved : notice.message}</T>
+          {portion && bodyshop.snapshot ? <>
+            {source ? <T>{language === "de" ? "Verbleibende Portionen" : "Remaining portions"}: {formatNumber(available, language)}</T> : null}
+            <Button tone="outline" label={language === "de" ? "Privat schätzen (ohne Vorratsänderung)" : "Log a private estimate (no stock change)"}
+              onPress={() => setEstimate({ portion, clientActionId: notice.clientActionId })} />
+          </> : null}
           <View style={{ flexDirection: "row" }}><Button tone="outline" compact label={text.dismiss} onPress={() => void dismiss(notice.clientActionId)} /></View>
         </View>
-      ))}
+      ); })}
       {(Platform.OS === "android" || Platform.OS === "ios") && session === "signed-in" && bodyshop.access !== "none" ? (
         <View style={styles.section}>
           <SectionTitle label={sections.services} />

@@ -1,7 +1,20 @@
 import type { Workout } from "@tools-platform/service/bodyshop-contract";
-import type { Draft, Journal } from "./model";
+import type { Vault } from "../../storage/vault";
+import { readJournal, type Draft, type Journal } from "./model";
 
 type SendResult = { ok: true } | { ok: false; reason: string; message?: string };
+
+export async function readTraining(local: boolean, devices: Record<"local" | "account", Pick<Vault, "setting" | "saveSetting">>) {
+  const storage = local ? devices.local : devices.account;
+  const owner = local ? "local" : await storage.setting("account");
+  if (!owner) throw new Error("Missing training owner.");
+  const key = `training-v1:${owner}`;
+  return {
+    saved: readJournal(await storage.setting(key)),
+    save: (journal: Journal) => storage.saveSetting(key, JSON.stringify(journal)),
+    canUpload: !local,
+  };
+}
 
 export function openJournal(initial: Journal, save: (journal: Journal) => Promise<void>, changed: (journal: Journal) => void) {
   let state = initial;

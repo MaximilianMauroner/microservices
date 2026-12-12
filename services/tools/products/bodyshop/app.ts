@@ -94,7 +94,7 @@ export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenR
 
 /**
  * `POST /api/bodyshop/app/actions` with `{ action, day? }`: runs one change and answers with the day after it.
- * A food log with clientActionId returns only its durable receipt, including on replay.
+ * A food log, saved food or correction with clientActionId returns only its durable receipt, including on replay.
  */
 export function handleBodyshopActions(request: Request, resolveAppToken: AppTokenResolver, store: BodyshopStore, kitchen?: KitchenStore): Promise<Response> {
   return asAppProduct(request, resolveAppToken, "bodyshop", async (who) => {
@@ -111,7 +111,7 @@ export function handleBodyshopActions(request: Request, resolveAppToken: AppToke
       const day = typeof record.day === "string" ? parseDay(record.day) : undefined;
       if (record.clientActionId !== undefined) {
         const id = z.string().uuid().safeParse(record.clientActionId);
-        if (!id.success || !action.success || action.data.type !== "food.log") {
+        if (!id.success || !action.success || !["food.log", "food.save", "entry.correct"].includes(action.data.type)) {
           return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
         }
         const result = await store.applyOnce(who.subject, id.data.toLowerCase(), action.data, (scope) => applyAction(scope, action.data));

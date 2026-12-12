@@ -379,6 +379,16 @@ describe.skipIf(!store)("Bodyshop app API", () => {
     const panel = await handleBodyshopToday(new Request(`https://tools.example.test/api/bodyshop/app/today?day=${day}&view=day`), async () => person, store!);
     const view = await panel.json();
     expect(view.entries).toHaveLength(4);
+    for (const edit of [
+      { type: "entry.correct", id: first.result.id, amount: 2 },
+      { type: "food.save", name: "Cooked rice", amount: 1, unit: "portion", nutrients: { kcal: 200 } },
+    ]) {
+      const command = { action: edit, clientActionId: randomUUID() };
+      const receipt = await (await act(command)).json();
+      expect(receipt).toEqual({ result: { id: expect.any(String) } });
+      expect(await (await act(command)).json()).toEqual(receipt);
+      expect((await act({ ...command, action: { ...edit, amount: 3 } })).status).toBe(409);
+    }
     expect(view).not.toHaveProperty("history");
   });
 

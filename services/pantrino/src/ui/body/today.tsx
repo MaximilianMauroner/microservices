@@ -29,10 +29,10 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
   const energy = nutrientTotal(entries, "kcal");
   const kcal = energy === null ? null : Math.round(energy);
   const title = day === today ? text.today : day === addDays(today, -1) ? text.yesterday : `${dayParts(day, language).weekdayLong} ${dayParts(day, language).dayMonth}`;
-  const { status } = useBody();
+  const { status, savedAwaitingRefresh } = useBody();
   const stale = useText({
-    en: { message: "This view may be out of date. Refresh before logging again.", retry: "Refresh" },
-    de: { message: "Die Ansicht ist möglicherweise veraltet. Vor dem nächsten Eintrag aktualisieren.", retry: "Aktualisieren" },
+    en: { saved: "Saved. Refresh to see the latest diary.", message: "This view may be out of date. Refresh before logging again.", retry: "Refresh" },
+    de: { saved: "Gespeichert. Aktualisiere das Tagebuch für den neuesten Stand.", message: "Die Ansicht ist möglicherweise veraltet. Vor dem nächsten Eintrag aktualisieren.", retry: "Aktualisieren" },
   });
   const go = (step: -1 | 1) => void bodyStore.refresh(addDays(day, step), "day");
 
@@ -45,7 +45,7 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
         <StepNav labels={[text.previousDay, text.nextDay]} canGoForward={day < today} onStep={go} />
       </>}>
       {status === "failed" || status === "offline" ? <View accessibilityLiveRegion="polite">
-        <T accessibilityRole="alert" style={{ color: colors.destructive }}>{stale.message}</T><Button label={stale.retry} tone="outline" onPress={() => void bodyStore.refresh(day)} />
+        <T accessibilityRole="alert" style={{ color: colors.destructive }}>{savedAwaitingRefresh ? stale.saved : stale.message}</T><Button label={stale.retry} tone="outline" onPress={() => void bodyStore.refresh(day)} />
       </View> : null}
       <View style={{ flexDirection: wide ? "row" : "column", gap: wide ? 32 : 16, alignItems: "flex-start" }}>
         <View style={[styles.column, wide ? { flex: 1 } : { width: "100%" }]}>

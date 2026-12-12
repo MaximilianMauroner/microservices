@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Workout } from "@tools-platform/service/bodyshop-contract";
-import { openJournal, visibleWorkouts } from "./journal";
+import { openJournal, readTraining, visibleWorkouts } from "./journal";
 import { readJournal, type Draft, type Journal } from "./model";
 
 const workout: Workout = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z",
@@ -33,6 +33,30 @@ it("keeps a pending workout after a failed acknowledgement write", async () => {
   fail = false;
   await journal.sync(async () => ({ ok: true }));
   expect(stored.history).toEqual([]);
+});
+
+it("keeps local workouts and two account queues separate across restart", async () => {
+  function device() {
+    const data = new Map<string, string>();
+    return { setting: async (key: string) => data.get(key) ?? null,
+      saveSetting: async (key: string, value: string) => { data.set(key, value); } };
+  }
+  const devices = { local: device(), account: device() };
+  const local = await readTraining(true, devices);
+  const journal = openJournal(local.saved, local.save, () => {});
+  await journal.draft(draft);
+  await journal.finish(workout);
+  journal.close();
+  expect(await readTraining(true, devices)).toMatchObject({ canUpload: false, saved: { history: [workout] } });
+  await devices.account.saveSetting("account", "A");
+  const a = await readTraining(false, devices);
+  expect(a.saved.history).toEqual([]);
+  await a.save({ draft: null, history: [{ ...workout, day: "2026-12-02" }] });
+  await devices.account.saveSetting("account", "B");
+  expect((await readTraining(false, devices)).saved.history).toEqual([]);
+  expect((await readTraining(true, devices)).saved.history).toEqual([workout]);
+  await devices.account.saveSetting("account", "A");
+  expect((await readTraining(false, devices)).saved.history[0]?.day).toBe("2026-12-02");
 });
 
 it("reopens a local workout after restart and ignores a late acknowledgement after switching journals", async () => {

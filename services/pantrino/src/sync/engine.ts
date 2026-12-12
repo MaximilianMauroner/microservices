@@ -1,7 +1,7 @@
 import type { AppActionResult } from "@tools-platform/service/kitchen-contract";
 import { BlockedChange, pushChanges } from "./batch";
 import type { KitchenApi } from "./api";
-import type { KitchenSync, OutboxItem, QueuedAction, SyncNotice, SyncStatus } from "./model";
+import type { KitchenSync, OutboxItem, QueuedAction, RefusedPortion, SyncNotice, SyncStatus } from "./model";
 import type { Vault } from "../storage/vault";
 
 /** What the screens read: the server snapshot with the unconfirmed changes applied on top. */
@@ -48,6 +48,8 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
   let state: SyncState = INITIAL;
   let snapshot: KitchenSync | null = null;
   let outbox: OutboxItem[] = [];
+  // Keep the retry shortcut only for this account session. Never copy notes into a notice.
+  const portions = new Map<string, RefusedPortion>();
   const storing = new Set<string>();
   let writes: Promise<unknown> = Promise.resolve();
   let syncedAt: string | null = null;
@@ -76,7 +78,11 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
     const last = stored.at(-1)?.seq ?? 0;
     const local = outbox.filter(({ clientActionId: id }) => !known.has(id) && !answered.has(id) && (inFlight.has(id) || !before.has(id)));
     outbox = [...stored, ...local.map((item, index) => ({ ...item, seq: last + index + 1 }))];
-    publish({ ...patch, view: snapshot && project(snapshot, outbox), pending: outbox.length, notices: [...notices, ...state.notices.filter((one) => "unsaved" in one)] });
+    const refusals = notices.map(notice => {
+      const portion = portions.get(notice.clientActionId);
+      return portion ? { ...notice, portion } : notice;
+    });
+    publish({ ...patch, view: snapshot && project(snapshot, outbox), pending: outbox.length, notices: [...refusals, ...state.notices.filter((one) => "unsaved" in one)] });
   }
 
   function cancelSettle() {
@@ -108,6 +114,12 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
       writes = committed;
       await committed;
       if (mine !== epoch) return;
+      const rejected = new Set(results.filter(isRejected).map(result => result.clientActionId));
+      for (const { clientActionId, action, kitchenId } of sending) {
+        if (action.type === "batch.log" && rejected.has(clientActionId)) {
+          portions.set(clientActionId, { kitchenId, id: action.id, day: action.day, meal: action.meal });
+        }
+      }
       const applied = new Set(results.filter((result) => result.status === "applied").map((result) => result.clientActionId));
       if (sending.some((item) => applied.has(item.clientActionId) && (item.action.type === "batch.log" || item.action.type === "batch.correctDiary"))) diaryChanged?.();
       snapshot = fresh;
@@ -184,6 +196,7 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
       snapshot = null;
       outbox = [];
       storing.clear();
+      portions.clear();
       syncedAt = null;
       await writes.catch(() => undefined);
       state = INITIAL;
@@ -222,6 +235,7 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
       const mine = epoch;
       if (!state.notices.some((one) => one.clientActionId === clientActionId && "unsaved" in one)) await vault.dismiss(clientActionId);
       if (mine !== epoch) return;
+      portions.delete(clientActionId);
       publish({ notices: state.notices.filter((one) => one.clientActionId !== clientActionId) });
     }
   };
