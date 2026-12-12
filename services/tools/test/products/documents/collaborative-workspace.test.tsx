@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
 import { receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { AllSelection } from "@tiptap/pm/state";
@@ -9,6 +10,8 @@ import { applySteps } from "../../../products/documents/protocol.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.unmock("@tanstack/react-router");
 
 const TOKEN = "abcdefghijklmnopqrst";
 const publicDocument = {
@@ -25,7 +28,13 @@ let reportSyncError: ((error: Error) => void) | undefined;
 
 vi.mock("../../../platform/ui/components/theme-provider.js", () => ({ useTheme: () => ({ theme: "system", setTheme: vi.fn() }) }));
 
-vi.mock("../../../products/documents/transport.js", () => ({ documentRequest: async () => null }));
+vi.mock("../../../products/documents/transport.js", () => ({
+  documentRequest: async (token: string, path: string) => {
+    if (path) return null;
+    if (token !== TOKEN) return new Promise(() => {});
+    return { document: publicDocument, content: initialContent, version: 0 };
+  },
+}));
 vi.mock("../../../products/documents/sync-extension.js", async () => {
   const { Extension } = await import("@tiptap/core");
   const { collab } = await import("prosemirror-collab");
@@ -39,21 +48,28 @@ vi.mock("../../../products/documents/sync-extension.js", async () => {
 });
 const initialContent = { type: "doc", content: [{ type: "codeBlock", content: [{ type: "text", text: "initial" }] }] };
 
-import { CollaborativeWorkspace } from "../../../products/documents/collaborative-workspace.js";
+import { App } from "../../../products/documents/App.js";
+const documentUrl = `/share/d/sync-errors.md--${TOKEN}`;
 
 describe("collaborative workspace", () => {
   let container: HTMLDivElement;
   let root: Root;
+  let history: ReturnType<typeof createMemoryHistory>;
 
   beforeEach(async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("scrollTo", vi.fn());
     reportSyncError = undefined;
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
-    await act(async () => {
-      root.render(<CollaborativeWorkspace snapshot={{ document: publicDocument, content: initialContent, version: 0 }} />);
-    });
+    history = createMemoryHistory({ initialEntries: [documentUrl] });
+    const parent = createRootRoute();
+    const route = createRoute({ getParentRoute: () => parent, path: "/share/d/$slug", component: App });
+    const home = createRoute({ getParentRoute: () => parent, path: "/share", component: () => null });
+    const router = createRouter({ routeTree: parent.addChildren([route, home]), history });
+    await router.load();
+    await act(async () => { root.render(<RouterProvider router={router} />); });
   });
 
   it("offers the document URL when clipboard access fails", async () => {
@@ -71,6 +87,47 @@ describe("collaborative workspace", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["HISTORY_UNAVAILABLE", "DOCUMENT_UNAVAILABLE"] as const)(
+    "keeps the editor mounted when navigation is canceled after %s", async code => {
+      const confirm = vi.fn().mockReturnValue(false);
+      vi.stubGlobal("confirm", confirm);
+      const storage = [JSON.stringify(localStorage), JSON.stringify(sessionStorage)];
+      await act(async () => {
+        liveEditor.view.dispatch(liveEditor.state.tr.insertText("private draft\n", 1));
+        reportSyncError?.(new ShareError(code, "unavailable"));
+      });
+      const links = container.querySelectorAll<HTMLAnchorElement>(".topbar-identity a");
+      expect(links).toHaveLength(2);
+      for (const link of links) {
+        expect(link.target).toBe("_blank");
+        expect(link.rel).toContain("noopener");
+      }
+      const latest = container.querySelector<HTMLAnchorElement>("[role=alert] a");
+      if (code === "HISTORY_UNAVAILABLE") expect(latest?.target).toBe("_blank");
+      else expect(latest).toBeNull();
+      await act(async () => { history.push(`${documentUrl}#section`); });
+      expect(confirm).not.toHaveBeenCalled();
+      await act(async () => { history.push("/share"); });
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(history.location.pathname).toBe(documentUrl);
+      const source = container.querySelector<HTMLTextAreaElement>('[aria-label="Your unsaved source"]')!;
+      expect(source.value).toBe("private draft\ninitial");
+      expect(source.readOnly).toBe(true);
+      expect([JSON.stringify(localStorage), JSON.stringify(sessionStorage)]).toEqual(storage);
+      confirm.mockReturnValue(true);
+      await act(async () => { history.replace("/share"); });
+      expect(history.location.pathname).toBe("/share");
+      expect(container.querySelector(".tiptap")).toBeNull();
+    },
+  );
+
+  it("does not mount the previous snapshot while a different document loads", async () => {
+    await act(async () => { history.push("/share/d/other.md--zyxwvutsrqponmlkjihg"); });
+    expect(container.textContent).toContain("Opening shared document");
+    expect(container.querySelector(".tiptap")).toBeNull();
+    expect(container.textContent).not.toContain("initial");
+  });
+
   it("clears a save error only after pending edits are acknowledged", async () => {
     await act(async () => {
       liveEditor.view.dispatch(liveEditor.state.tr.insertText("pending edit", 1));
@@ -85,6 +142,12 @@ describe("collaborative workspace", () => {
     });
     expect(container.querySelector("[role=alert]")).toBeNull();
     expect(container.querySelector(".save-status")?.textContent).toContain("Saved");
+    expect(container.querySelector(".wordmark")?.hasAttribute("target")).toBe(false);
+    const confirm = vi.fn();
+    vi.stubGlobal("confirm", confirm);
+    await act(async () => { history.push("/share"); });
+    expect(history.location.pathname).toBe("/share");
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("rejects oversized edits without losing saved source and accepts a smaller paste", async () => {

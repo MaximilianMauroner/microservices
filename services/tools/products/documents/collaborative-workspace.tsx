@@ -1,3 +1,5 @@
+import { useBlocker } from "@tanstack/react-router";
+import { sendableSteps } from "prosemirror-collab";
 import { EditorContent } from "@tiptap/react";
 import type { Content, AnyExtension } from "@tiptap/core";
 import { documentRequest } from "./transport.js";
@@ -7,6 +9,7 @@ import { documentSyncExtension } from "./sync-extension.js";
 import type { PublicDocument, DocumentSnapshot, PresenceEntry, SyncUpdate, CheckpointSummary } from "./types.js";
 import {
   Fragment,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -146,6 +149,15 @@ function EditorWorkspace({
     syncFailure,
     onSyncRecovered,
   });
+  const { editor, hasPendingSteps } = session;
+  useBlocker({
+    enableBeforeUnload: false,
+    shouldBlockFn: useCallback(({ current, next }) => {
+      if (current.pathname === next.pathname || !editor || !sendableSteps(editor.state)) return false;
+      return !window.confirm("Leave and discard unsaved changes? Cancel to stay and copy your text.");
+    }, [editor]),
+  });
+  const navigation = hasPendingSteps ? { target: "_blank", rel: "noopener noreferrer" } : {};
   const viewport = useWorkspaceViewport();
   const history = useDocumentHistory({
     token: document.token,
@@ -260,8 +272,8 @@ function EditorWorkspace({
     >
       <header className="topbar">
         <div className="topbar-identity">
-          <a className="tools-return tools-return-compact" href="/" aria-label="Back to Tools dashboard"><span aria-hidden="true">←</span><span className="tools-return-label">Tools</span></a>
-          <a className="wordmark" href="/share" aria-label="Document Share home">
+          <a className="tools-return tools-return-compact" href="/" {...navigation} aria-label={hasPendingSteps ? "Tools dashboard (new tab)" : "Back to Tools dashboard"}><span aria-hidden="true">←</span><span className="tools-return-label">Tools</span></a>
+          <a className="wordmark" href="/share" {...navigation} aria-label={hasPendingSteps ? "Document Share home (new tab)" : "Document Share home"}>
             <img className="wordmark-icon" src={favicons.markdownShare} alt="" />
             <span className="wordmark-name">Document Share</span>
           </a>
@@ -456,8 +468,10 @@ function EditorWorkspace({
           {syncFailure.message}
           {syncFailure.kind === "history-gap" ? <>
             {" "}<a href={window.location.href} target="_blank" rel="noopener noreferrer">Open latest version</a>
-            <textarea aria-label="Your unsaved source" readOnly value={session.markdown} onFocus={event => event.currentTarget.select()} />
           </> : null}
+          {hasPendingSteps && syncFailure.kind !== "retryable" ? (
+            <textarea aria-label="Your unsaved source" readOnly value={session.markdown} onFocus={event => event.currentTarget.select()} />
+          ) : null}
         </div>
       ) : null}
 

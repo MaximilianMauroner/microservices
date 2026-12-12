@@ -1,3 +1,4 @@
+import { useLocation } from "@tanstack/react-router";
 import { shareRequest, documentRequest } from "./transport.js";
 import type { PublicDocument, DocumentSnapshot } from "./types.js";
 import { useEffect, useState } from "react";
@@ -22,9 +23,10 @@ import {
 } from "./recent-documents";
 
 export function App() {
-  const route = parseDocumentRoute(window.location.pathname);
+  const pathname = useLocation({ select: location => location.pathname });
+  const route = parseDocumentRoute(pathname);
   return route ? (
-    <DocumentPage routeToken={route.token} />
+    <DocumentPage key={route.token} routeToken={route.token} />
   ) : (
     <LandingPage />
   );
@@ -194,7 +196,7 @@ function DocumentPage({ routeToken }: { routeToken: string }) {
     }
     const canonicalPath = documentPath(document.filename, document.token, "/share");
     if (window.location.pathname !== canonicalPath) {
-      window.history.replaceState(null, "", canonicalPath);
+      window.history.replaceState(window.history.state, "", canonicalPath);
     }
     window.document.title = `${document.filename} · Document Share`;
     rememberRecentDocument({
@@ -218,7 +220,7 @@ function DocumentPage({ routeToken }: { routeToken: string }) {
     );
   }
 
-  return <CollaborativeWorkspace key={routeToken} snapshot={snapshot!} />;
+  return <CollaborativeWorkspace snapshot={snapshot!} />;
 }
 
 function CenteredStatus({

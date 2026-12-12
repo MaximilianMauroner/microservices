@@ -32,7 +32,7 @@ function structuredErrorCode(error: Error): string | null {
 
 export function classifySyncError(error: Error): SyncFailure {
   if (structuredErrorCode(error) === "HISTORY_UNAVAILABLE") {
-    return { kind: "history-gap", message: "This tab fell behind. Your text is preserved here. Open the latest version in a new tab to compare and reapply your edits." };
+    return { kind: "history-gap", message: "This tab fell behind. Copy your text before reloading or leaving this tab. Open the latest version in a new tab to compare and reapply your edits." };
   }
   if (structuredErrorCode(error) === "DOCUMENT_UNAVAILABLE") {
     return {
@@ -110,7 +110,8 @@ export function useLiveDocumentEditor({
   );
   const [inputError, setInputError] = useState<string | null>(null);
   const acknowledgedVersion = useRef<number | null>(null);
-  const [saveStatus, setSaveStatus] = useState<EditorSaveStatus>("saved");
+  const [hasPendingSteps, setHasPendingSteps] = useState(false);
+  const saveStatus = editorSaveStatus(hasPendingSteps, syncFailure);
   const documentUnavailable = syncFailure?.kind === "document-unavailable" || syncFailure?.kind === "history-gap";
   const editor = useEditor({
     extensions: [
@@ -169,16 +170,14 @@ export function useLiveDocumentEditor({
         onSyncRecovered();
       }
       acknowledgedVersion.current = version;
-      setSaveStatus(
-        editorSaveStatus(hasPendingSteps, syncFailure),
-      );
+      setHasPendingSteps(hasPendingSteps);
     };
     editor.on("transaction", updateSession);
     updateSession();
     return () => {
       editor.off("transaction", updateSession);
     };
-  }, [editor, syncFailure, onSyncRecovered]);
+  }, [editor, onSyncRecovered]);
 
   useEffect(() => {
     editor?.setEditable(!documentUnavailable);
@@ -188,6 +187,7 @@ export function useLiveDocumentEditor({
     editor,
     inputError,
     markdown,
+    hasPendingSteps,
     saveStatus,
     saveLabel: editorSaveLabel(saveStatus),
     canCreateCheckpoint: !documentUnavailable,
