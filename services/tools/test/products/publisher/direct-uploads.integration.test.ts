@@ -1095,7 +1095,11 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     await put(created, 1, Buffer.from("test"));
     const { id } = await (await request(created.path + "/complete")).json() as { id: string };
     await sql`update artifacts.objects set expires_at = now() - interval '1 second' where id = ${id}`;
-    const remove = vi.spyOn(bodies, "deleteUpload").mockRejectedValueOnce(new Error("unavailable"));
+    const deleteUpload = bodies.deleteUpload.bind(bodies);
+    const remove = vi.spyOn(bodies, "deleteUpload").mockImplementation(async (artifactId, options) => {
+      if (artifactId === id) throw new Error("unavailable");
+      await deleteUpload(artifactId, options);
+    });
     const options = { fence: async () => {} };
     try {
       await expect(storage.deleteExpiredTemporaryFiles(new Date(), options)).rejects.toThrow("Upload cleanup failed");
