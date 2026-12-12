@@ -146,7 +146,7 @@ function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: D
     case "status":
       return <span>{strong(`${input.operational} of ${input.total}`)} operational</span>;
     case "markdown-share":
-      return facts.documents === undefined ? <span>Share rendered Markdown</span> : <><span>{strong(`${facts.documents}${facts.documentsTruncated ? "+" : ""}`)} {facts.documents === 1 ? "document" : "documents"}</span>{facts.nextDocumentExpiry ? <span>next expiry {strong(timeLeft(facts.nextDocumentExpiry - input.now))}</span> : null}</>;
+      return facts.documents === undefined ? <span>Share rendered Markdown</span> : <><span>{strong(String(facts.documents))} {facts.documents === 1 ? "document" : "documents"}</span>{facts.nextDocumentExpiry ? <span>next expiry {strong(timeLeft(facts.nextDocumentExpiry - input.now))}</span> : null}</>;
     case "network-console": {
       const status = input.monitorId ? input.statuses[input.monitorId] : undefined;
       return <><span>Tailnet only</span><span className={status?.status === "up" ? "text-positive" : status?.status === "down" ? "text-negative" : ""}>{infrastructureStatus(status)}</span></>;

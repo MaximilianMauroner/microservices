@@ -80,7 +80,7 @@ export const bodyshopApi = {
   async today(day?: string): Promise<BodyshopAppSnapshot> {
     return (await call(`/api/bodyshop/app/today${day ? `?${new URLSearchParams({ day })}` : ""}`, {}, "no-access")).json();
   },
-  async day(day: string): Promise<Pick<BodyshopAppSnapshot, "day" | "today" | "entries" | "summary" | "targets" | "weights" | "checkIn">> {
+  async day(day: string): Promise<Pick<BodyshopAppSnapshot, "day" | "today" | "entries" | "summary" | "targets" | "weights" | "checkIn" | "foods" | "templates">> {
     const response = await call(`/api/bodyshop/app/today?${new URLSearchParams({ day, view: "day" })}`, {}, "no-access");
     return response.json();
   },

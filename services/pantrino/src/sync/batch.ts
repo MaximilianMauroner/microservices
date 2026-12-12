@@ -42,6 +42,7 @@ export async function pushChanges(items: readonly OutboxItem[], push: (batch: re
       batch = [];
       bytes = encodeActions([]).length;
     }
+    if (size + encodeActions([]).length > MAX_ACTION_BYTES) throw new BlockedChange(item);
     bytes += size + (batch.length ? 1 : 0);
     batch.push(item);
   }

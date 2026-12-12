@@ -27,3 +27,27 @@ it("splits a rejected envelope in order without replacing IDs", async () => {
   }, () => true);
   expect(results).toEqual(applied(items));
 });
+
+it("accepts an exact byte limit, then starts another batch", async () => {
+  const items = queue("", 3);
+  const first = items[0]!;
+  if (first.action.type !== "recipe.save") throw new Error("Expected a recipe");
+  const padding = MAX_ACTION_BYTES - encodeActions(items.slice(0, 2)).length;
+  items[0] = { ...first, action: { ...first.action, instructions: "a".repeat(padding) } };
+  const sizes: number[] = [];
+  await pushChanges(items, async batch => { sizes.push(batch.length); return applied(batch); }, () => true);
+  expect(sizes).toEqual([2, 1]);
+});
+
+it("stops a split retry after the account changes", async () => {
+  let active = true;
+  const items = queue("", 201);
+  const sizes: number[] = [];
+  await pushChanges(items, async batch => {
+    sizes.push(batch.length);
+    if (batch.length > 100) throw new RequestTooLarge();
+    active = false;
+    return applied(batch);
+  }, () => active);
+  expect(sizes).toEqual([200, 100]);
+});

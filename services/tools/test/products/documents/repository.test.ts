@@ -30,13 +30,18 @@ describe.skipIf(!url)("PostgreSQL document aggregate", () => {
       const doc = await repository!.create({ requestId: randomUUID(), filename: `${i}.md`, format: "markdown", markdown: "abc" }, subject);
       tokens.push(doc.token);
     }
+    const other = await create();
     const now = Date.now();
-    await sql!`update tools.markdown_documents set expires_at = ${now + 1000}
+    const [last] = await sql!`select token, filename from tools.markdown_documents where owner_subject = ${subject} order by token desc limit 1`;
+    await sql!`update tools.markdown_documents set expires_at = ${now + 2000}
       where token in (select token from tools.markdown_documents where owner_subject = ${subject} order by token desc limit 4)`;
+    await sql!`update tools.markdown_documents set expires_at = ${now + 1000} where token = ${last!.token}`;
+    await sql!`update tools.markdown_documents set expires_at = ${now + 500} where token = ${other.doc.token}`;
     const summary = await repository!.owner(subject).summary(now);
     expect(summary).toMatchObject({ total: 201, due: 4, earliest: now + 1000 });
     expect(summary.examples).toHaveLength(3);
-    expect((await repository!.owner(subject).summary(now + 1000)).total).toBe(197);
+    expect(summary.examples[0]).toEqual({ filename: last!.filename, expiresAt: now + 1000 });
+    expect((await repository!.owner(subject).summary(now + 2000)).total).toBe(197);
   });
   it("creates idempotently, rejects changed requests, and survives a repository restart", async () => {
     const { doc, input } = await create();

@@ -4,7 +4,7 @@ import { type ReactNode, useContext, useState } from "react";
 import { ActivityIndicator, Alert, Platform, StyleSheet, View } from "react-native";
 import { useApp, useBodyshop, useKitchen, useSync } from "../../state";
 import type { SyncStatus } from "../../sync/model";
-import { Button, useKitText, HueBadge, Press, Screen, Sheet, T, usePageColor } from "../kit";
+import { Button, Field, useKitText, HueBadge, Press, Screen, Sheet, T, usePageColor } from "../kit";
 import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LanguageContext, LOCALES, useText } from "../language";
 import { haptic, useHaptics, VIBRATION } from "../haptics";
 import { tint, useColors } from "../theme";
@@ -56,6 +56,7 @@ export function KitchenHub() {
         </Press>
       </View>
       <LocalModeNotice />
+      {status.kind === "failed" && status.blocked ? <BlockedEdit key={status.blocked.item.clientActionId} {...status.blocked} /> : null}
       {open && open.kitchens.length > 1 ? <Button tone="outline" label={text.switchKitchen} onPress={() => setSwitching(true)} /> : null}
       {kitchen ? <>
         {session === "signed-in" ? <View style={styles.note}>
@@ -118,6 +119,29 @@ export function KitchenHub() {
   );
 }
 
+function BlockedEdit({ item, repair }: NonNullable<Extract<SyncStatus, { kind: "failed" }>["blocked"]>) {
+  const text = useText({
+    en: { title: "This change is too large. Later changes are waiting.", instructions: "Shorten the instructions", retry: "Save and retry", discard: "Discard this change", confirm: "Later changes will sync without this edit." },
+    de: { title: "Diese Änderung ist zu groß. Spätere Änderungen warten.", instructions: "Anleitung kürzen", retry: "Speichern und erneut versuchen", discard: "Änderung verwerfen", confirm: "Spätere Änderungen werden ohne diese Änderung synchronisiert." },
+  });
+  const colors = useColors();
+  const { cancel } = useText(TEXT);
+  const recipe = item.action.type === "recipe.save" ? item.action : null;
+  const [instructions, setInstructions] = useState(recipe?.instructions ?? "");
+  return <View style={styles.section}>
+    <T accessibilityRole="alert" weight="semibold" style={{ color: colors.destructive }}>{text.title}</T>
+    <T>{recipe?.name ?? item.action.type} · {new Date(item.queuedAt).toLocaleString()}</T>
+    {recipe ? <>
+      <T>{text.instructions}</T>
+      <Field multiline accessibilityLabel={text.instructions} value={instructions} onChangeText={setInstructions} />
+      <Button label={text.retry} disabled={instructions === recipe.instructions} onPress={() => void repair(instructions)} />
+    </> : null}
+    <Button tone="destructive" label={text.discard} onPress={() => Alert.alert(text.discard, text.confirm, [
+      { text: cancel, style: "cancel" }, { text: text.discard, style: "destructive", onPress: () => void repair(null) },
+    ])} />
+  </View>;
+}
+
 function SectionTitle({ label }: { label: string }) {
   return <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{label}</T>;
 }
@@ -150,7 +174,7 @@ function syncLine(status: Exclude<SyncStatus, { kind: "local" }>, language: Kitc
   const text = TEXT[language];
   if (status.kind === "syncing") return text.syncing;
   if (status.kind === "offline") return text.offline;
-  if (status.kind === "failed") return `${text.failed}: ${status.message}`;
+  if (status.kind === "failed") return status.blocked ? text.failed : `${text.failed}: ${status.message}`;
   if (!status.syncedAt) return text.syncing;
   return text.synced(new Date(status.syncedAt).toLocaleTimeString(LOCALES[language], { hour: "2-digit", minute: "2-digit" }));
 }

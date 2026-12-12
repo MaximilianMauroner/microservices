@@ -9,7 +9,7 @@ import { weeklyCheckIn } from "./coaching.js";
 import { bodyshopAction } from "./actions.js";
 import { addDays, BodyshopError, MEALS, parseDay, type FoodEntry } from "./domain.js";
 import type { BodyshopStore } from "./repository.js";
-import { applyAction, dayPanel, dayView, history as readHistory } from "./service.js";
+import { applyAction, appDay, history as readHistory } from "./service.js";
 import { dayStatus } from "./model/day.js";
 import { runModel } from "./model/engine.js";
 import type { BodyshopAppSnapshot } from "./snapshot.js";
@@ -33,7 +33,7 @@ export function mealFrequency(entries: readonly FoodEntry[], today: string) {
 
 async function snapshot(store: BodyshopStore, subject: string, day: string | undefined): Promise<BodyshopAppSnapshot> {
   const scope = store.owner(subject);
-  const [panel, foods, modelData] = await Promise.all([dayPanel(scope, day), scope.list("food"), readHistory(scope)]);
+  const [panel, modelData] = await Promise.all([appDay(scope, day), readHistory(scope)]);
   const { days, weights, checkIns, settings } = modelData;
   const { today } = panel;
   const historyFrom = addDays(today, 1 - HISTORY_DAYS);
@@ -63,7 +63,6 @@ async function snapshot(store: BodyshopStore, subject: string, day: string | und
   return {
     ...panel,
     dayStartHour: settings.dayStartHour,
-    foods: foods.sort((a, b) => a.name.localeCompare(b.name)),
     history, trends, workouts,
     coaching: weeklyCheckIn(modelData.coachingPlan, summary, settings),
     mealFrequency: mealFrequency(modelData.entries, today),
@@ -85,7 +84,7 @@ export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenR
     try {
       const params = new URL(request.url).searchParams;
       const day = params.has("day") ? parseDay(params.get("day")!) : undefined;
-      const view = params.get("view") === "day" ? await dayView(store.owner(who.subject), day) : await snapshot(store, who.subject, day);
+      const view = params.get("view") === "day" ? await appDay(store.owner(who.subject), day) : await snapshot(store, who.subject, day);
       return Response.json(view, { headers: NO_STORE });
     } catch (error) {
       return failure(error);

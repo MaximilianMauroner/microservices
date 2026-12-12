@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Workout } from "@tools-platform/service/bodyshop-contract";
 import { openJournal, visibleWorkouts } from "./journal";
-import type { Draft, Journal } from "./model";
+import { readJournal, type Draft, type Journal } from "./model";
 
 const workout: Workout = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z",
   program: null, sets: [{ exercise: "squat", kg: 55, count: 8, rir: null }] };
@@ -33,4 +33,22 @@ it("keeps a pending workout after a failed acknowledgement write", async () => {
   fail = false;
   await journal.sync(async () => ({ ok: true }));
   expect(stored.history).toEqual([]);
+});
+
+it("reopens a local workout after restart and ignores a late acknowledgement after switching journals", async () => {
+  let disk = JSON.stringify({ draft, history: [] });
+  const save = async (value: Journal) => { disk = JSON.stringify(value); };
+  const local = openJournal(readJournal(disk), save, () => {});
+  await local.finish(workout);
+  local.close();
+  expect(readJournal(disk)).toEqual({ draft: null, history: [workout] });
+  const reopened = openJournal(readJournal(disk), save, () => {});
+  const { promise, resolve } = Promise.withResolvers<{ ok: true }>();
+  const uploading = reopened.sync(() => promise);
+  reopened.close();
+  const other = openJournal(readJournal(null), async () => { throw new Error("unexpected write"); }, () => {});
+  await other.sync(async () => { throw new Error("unexpected upload"); });
+  resolve({ ok: true });
+  await uploading;
+  expect(readJournal(disk).history).toEqual([workout]);
 });

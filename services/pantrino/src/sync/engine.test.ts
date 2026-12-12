@@ -79,6 +79,20 @@ describe("sync engine", () => {
     expect(vault.data.outbox).toEqual([]);
   });
 
+  it.each([false, true])("discards only the blocked change unless the account switched (%s)", async switched => {
+    const { engine, vault, sent } = await started();
+    await engine.change("home", { type: "recipe.save", name: "Soup", instructions: "雪".repeat(400_000), lines: [], minutes: null, servings: 2 });
+    await engine.change("home", addMilk);
+    await engine.sync();
+    const { status } = engine.getState();
+    if (status.kind !== "failed" || !status.blocked) throw Error("Missing repair");
+    expect(sent).toEqual([]);
+    if (switched) await engine.stop();
+    await status.blocked.repair(null);
+    expect(sent).toEqual(switched ? [] : [["change-3"]]);
+    expect(vault.data.outbox).toHaveLength(switched ? 2 : 0);
+  });
+
   it("shows a change at once and clears it after the server confirms it", async () => {
     const { engine, vault, sent } = await started();
     vault.data.snapshot = empty;

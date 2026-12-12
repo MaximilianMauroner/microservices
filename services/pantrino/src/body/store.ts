@@ -57,15 +57,17 @@ export const bodyStore = {
   },
 
   /** Reads `day`, or the shown day, or today. A signed-out error is left to the Kitchen sync, which owns the session. */
-  async refresh(day = state.snapshot?.day, dayFirst = false) {
+  async refresh(day = state.snapshot?.day, mode: "full" | "day" | "after-save" = "full") {
     const mine = epoch;
     const version = ++readVersion;
     if (state.status !== "no-access") set({ status: "loading" });
     try {
-      if (dayFirst && day && state.snapshot) {
+      if (mode !== "full" && day && state.snapshot) {
         const panel = await bodyshopApi.day(day);
         if (mine !== epoch || version !== readVersion) return;
-        set({ snapshot: { ...state.snapshot, ...panel } });
+        const snapshot = { ...state.snapshot, ...panel };
+        if (mode === "day") return set({ snapshot, status: "ready" });
+        set({ snapshot });
       }
       const snapshot = await bodyshopApi.today(day);
       if (mine === epoch && version === readVersion) set({ snapshot, status: "ready" });
@@ -88,7 +90,7 @@ export const bodyStore = {
         readVersion += 1;
         set({ snapshot, status: "ready" });
       } else {
-        void bodyStore.refresh(state.snapshot?.day, true);
+        void bodyStore.refresh(state.snapshot?.day, "after-save");
       }
       void healthSync.sync();
       return { ok: true, repeated: Boolean(result.repeated) };

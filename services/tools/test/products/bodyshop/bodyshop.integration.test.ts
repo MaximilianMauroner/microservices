@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import postgres from "postgres";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformPrincipal } from "#security";
 import { handleMcpRequest } from "../../../platform/access/mcp.js";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
@@ -363,6 +363,13 @@ describe.skipIf(!store)("Bodyshop app API", () => {
     const [first, second] = await Promise.all([send(), send()]);
     expect(first).toEqual({ result: { id: expect.any(String), repeated: 0 } });
     expect(second).toEqual(first);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      expect(await send()).toEqual(first);
+    } finally {
+      vi.useRealTimers();
+    }
     expect((await act({ clientActionId, action: { ...action, repeat: false } })).status).toBe(409);
     await act({ clientActionId: randomUUID(), action });
     for (const change of [{ unit: "bowl" }, { nutrients: { kcal: 400 } }]) {

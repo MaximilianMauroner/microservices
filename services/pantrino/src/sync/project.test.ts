@@ -70,7 +70,7 @@ describe("offline Kitchen projection", () => {
     ])));
     expect(result.plan[0]!.cooked).toBe(true);
     expect(result.leftovers).toEqual([]);
-    expect(result.stock[0]!.amount).toBe(0);
+    expect(result.stock).toEqual([]);
   });
 
   it("cooks once, takes only the available stock, and keeps leftover servings", () => {

@@ -418,7 +418,7 @@ describe("local network dashboard", () => {
         return { stdout: "{}", stderr: "" };
       }
       if (key === "ss -H -lntup") {
-        return { stdout: "", stderr: "" };
+        return { stdout: SS_OUTPUT, stderr: "" };
       }
 
       throw new Error(`Unexpected command: ${key}`);
@@ -426,6 +426,8 @@ describe("local network dashboard", () => {
 
     const snapshot = await collectNetworkSnapshot({ runner, websiteProbe: WEBSITE_PROBE });
 
+    expect(snapshot.tailscale.ipv4).toEqual([TEST_TAILSCALE_IPV4]);
+    expect(snapshot.websites).toContainEqual(expect.objectContaining({ port: 3000 }));
     expect(snapshot.tailscale.warnings).toContain("tailscale status returned malformed JSON");
   });
 

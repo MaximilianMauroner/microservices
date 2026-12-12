@@ -21,7 +21,7 @@ export type DashboardData = Readonly<{
   publicOrigin: string;
   snapshot: PrivateSnapshotDocument;
   attention: AttentionSummary;
-  facts: Readonly<{ artifacts?: number; activeForms?: number; documents?: number; documentsTruncated?: boolean; nextDocumentExpiry?: number }>;
+  facts: Readonly<{ artifacts?: number; activeForms?: number; documents?: number; nextDocumentExpiry?: number }>;
 }>;
 
 type PlatformContext = ReturnType<typeof internalPlatformRequest>["context"];

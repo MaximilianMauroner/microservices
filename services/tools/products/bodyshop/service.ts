@@ -412,8 +412,8 @@ export async function dayView(scope: BodyshopScope, day?: string, now = new Date
     scope.list("checkin", { from: wanted, to: wanted }), scope.list("allocation", { from: wanted, to: wanted }), scope.list("weight", { from: wanted, to: wanted })
   ]);
   // A day split from a pooled log needs the food of the day it was split from.
-  const sources = [wanted, ...allocations.map((one) => one.sourceDay)].sort();
-  const entries = (await scope.list("entry", { from: sources[0], to: sources.at(-1) })).filter((entry) => sources.includes(entry.day));
+  const sources = [...new Set([wanted, ...allocations.map((one) => one.sourceDay)])].sort();
+  const entries = (await Promise.all(sources.map(day => scope.list("entry", { from: day, to: day })))).flat();
   const summary = daySummaries(entries, checkIns, allocations).find((one) => one.day === wanted) ?? null;
   const own = entries.filter((entry) => entry.day === wanted).map((entry) => {
     const nutrients = entryNutrients(entry);
@@ -647,16 +647,20 @@ export async function applyAction(scope: BodyshopScope, data: BodyshopAction): P
 }
 
 /** One day with every saved food and the recurring meals that apply on it, as the Today page shows it. */
-export async function dayPanel(scope: BodyshopScope, day?: string) {
+export async function appDay(scope: BodyshopScope, day?: string) {
   const [view, foods, templates] = await Promise.all([dayView(scope, day), scope.list("food"), scope.list("template")]);
   const names = [...new Set(templates.map((one) => one.template))];
-  const meals = await Promise.all(names.map(async (name) => {
+  const meals = names.map((name) => {
     const parts = templateOn(templates, name, view.day).map((part) => ({ ...part, saved: findFood(foods, part.food) }));
     return { name, meal: parts[0]?.meal ?? "Other", parts: parts.map((part) => ({ part: part.food, amount: part.amount, unit: part.unit, saved: Boolean(part.saved), variable: part.quantity === "Variable" })) };
-  }));
+  });
+  return { ...view, foods: foods.sort((a, b) => a.name.localeCompare(b.name)), templates: meals.filter((meal) => meal.parts.length && findTemplate(templates, meal.name)) };
+}
+
+export async function dayPanel(scope: BodyshopScope, day?: string) {
+  const { foods, ...view } = await appDay(scope, day);
   return {
     ...view,
-    foods: foods.map((food) => ({ id: food.id, name: food.name, brand: food.brand, amount: food.amount, unit: food.unit, kcal: food.nutrients.kcal, protein: food.nutrients.protein, container: food.container, fullSize: food.fullSize })).sort((a, b) => a.name.localeCompare(b.name)),
-    templates: meals.filter((meal) => meal.parts.length && findTemplate(templates, meal.name))
+    foods: foods.map((food) => ({ id: food.id, name: food.name, brand: food.brand, amount: food.amount, unit: food.unit, kcal: food.nutrients.kcal, protein: food.nutrients.protein, container: food.container, fullSize: food.fullSize }))
   };
 }

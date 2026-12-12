@@ -8,6 +8,7 @@ import { addDays, formatAmount, type Ingredient, type Leftover, type Meal, MEALS
 import type { RecipeSummary } from "../server-functions.js";
 import { dayParts, type Frame, groupColor, KitchenPage, KitchenSheet, mainGroup, Pill, PlateRing, SearchField, SheetAction, Stepper, tint, useByLabel, useKitchenAction, weekLabel, weekRange } from "./kit.js";
 import { type KitchenLanguage, useLanguage, useText } from "./language.js";
+import { cookAction } from "./cook-action.js";
 import { type DraftLine, draftLines, LineEditor, useResolveLines } from "./lines.js";
 
 const en = {
@@ -59,6 +60,7 @@ const en = {
   cookedTaken: "Cooked. No servings left.",
   cookedSuffix: ". Cooked.",
   day: "Day",
+  weight: "Total cooked weight in grams (optional)",
   leftoverLabel: "Servings left over",
   leftoverNote: "Kept in At home for 3 days when you mark it cooked",
   leftoverAria: "Leftover servings",
@@ -128,6 +130,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     cookedTaken: "Gekocht. Keine Portionen übrig.",
     cookedSuffix: ". Gekocht.",
     day: "Tag",
+    weight: "Gesamtgewicht nach dem Kochen in Gramm (optional)",
     leftoverLabel: "Portionen übrig",
     leftoverNote: "Bleiben 3 Tage im Vorrat, wenn du die Mahlzeit als gekocht markierst",
     leftoverAria: "Restportionen",
@@ -397,13 +400,16 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
   const [day, setDay] = useState("");
   const [meal, setMeal] = useState<Meal>("dinner");
   const [leftover, setLeftover] = useState(0);
+  const [weight, setWeight] = useState("");
+  const cookedGrams = weight.trim() ? Number(weight.replace(",", ".")) : undefined;
+  const validWeight = cookedGrams === undefined || (Number.isFinite(cookedGrams) && cookedGrams > 0);
   const [draft, setDraft] = useState<DraftLine[] | undefined>();
   const [error, setError] = useState<string | undefined>();
   const resolveLines = useResolveLines(data.kitchen.id, data.ingredients);
   const [lastId, setLastId] = useState<string | undefined>();
   if (entry?.id !== lastId) {
     setLastId(entry?.id);
-    if (entry) { setServings(entry.servings); setDay(entry.day); setMeal(entry.meal); setLeftover(entry.servings); setDraft(undefined); setError(undefined); }
+    if (entry) { setServings(entry.servings); setDay(entry.day); setMeal(entry.meal); setWeight(""); setLeftover(entry.servings); setDraft(undefined); setError(undefined); }
   }
   if (!entry) return <KitchenSheet open={false} onOpenChange={() => {}} title="">{null}</KitchenSheet>;
   const changed = servings !== entry.servings || day !== entry.day || meal !== entry.meal;
@@ -443,9 +449,8 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
           <div className="flex gap-2">
             {changed ? <Button variant="outline" disabled={pending} onClick={async () => { if (await run({ type: "plan.update", id: entry.id, day, meal, servings }, { title: text.planChanged })) onClose(); }}>{text.saveChanges}</Button> : null}
             {!entry.cooked ? (
-              <Button size="lg" className="px-4" disabled={pending || changed} onClick={async () => {
-                const useBy = addDays(data.today, 3);
-                if (await run({ type: "plan.cook", id: entry.id, leftover: { servings: leftover, useBy } }, { title: leftover ? text.cookedLeftover(leftover) : text.cookedTaken })) onClose();
+              <Button size="lg" className="px-4" disabled={pending || changed || !validWeight} onClick={async () => {
+                if (await run(cookAction(entry.id, data.today, leftover, cookedGrams), { title: leftover ? text.cookedLeftover(leftover) : text.cookedTaken })) onClose();
               }}><ChefHatIcon aria-hidden /> {text.markCooked}</Button>
             ) : null}
           </div>
@@ -464,7 +469,7 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Label>{text.servingsLabel}</Label>
-              <Stepper label={text.servingsLabel} value={servings} onValue={setServings} />
+              <Stepper label={text.servingsLabel} value={servings} onValue={next => { setServings(next); setLeftover(leftover === servings ? next : Math.min(next, leftover)); }} />
             </div>
             <div className="grid gap-2">
               <Label>{text.day}</Label>
@@ -492,6 +497,9 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
               </span>
               <Stepper label={text.leftoverAria} value={leftover} onValue={setLeftover} min={0} max={servings} />
             </div>
+            <label className="grid gap-1 text-sm">{text.weight}
+              <input className="rounded-lg border p-2" inputMode="decimal" value={weight} aria-invalid={!validWeight} onChange={(event) => setWeight(event.target.value)} />
+            </label>
           </>
         ) : <p className="text-sm text-muted-foreground">{text.cookedMeal}</p>}
         <section className="grid gap-2" aria-label={text.ingredientsLabel}>

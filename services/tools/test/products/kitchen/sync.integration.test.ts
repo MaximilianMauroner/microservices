@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { PlatformPrincipal } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { applyAppActions } from "../../../products/kitchen/actions.js";
+import { cookAction } from "../../../products/kitchen/ui/cook-action.js";
+import { applyAppActions, applyKitchenAction, kitchenAction } from "../../../products/kitchen/actions.js";
 import { createSealer } from "../../../platform/security/sealed.js";
 import { bodyshopStore } from "../../../products/bodyshop/repository.js";
 import { daySummaries, entryCheck, entryNutrients } from "../../../products/bodyshop/model/day.js";
@@ -148,6 +149,18 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     expect(home!.extras, "a change older than the answer the server keeps, or from a phone clock far ahead, is not applied").toEqual([]);
   });
 
+  it("accepts a four-week-old change and replays its receipt beyond the cutoff", async () => {
+    const { store, kitchen } = await homeWithFriend();
+    const change = { clientActionId: randomUUID(), kitchenId: kitchen.kitchen.id, queuedAt: "2026-10-07T12:00:00Z", action: { type: "extra.add", name: "Milk" } };
+    const first = await applyAppActions(store, friend, { actions: [change] }, wednesday);
+    expect(first[0]?.status).toBe("applied");
+    const later = new Date(wednesday.getTime() + 1);
+    const results = await applyAppActions(store, friend, { actions: [change, { ...change, clientActionId: randomUUID() }] }, later);
+    expect(results[0]).toEqual(first[0]);
+    expect(results[1]?.status).toBe("rejected");
+    expect(await kitchen.storedExtras()).toHaveLength(1);
+  });
+
   it("applies two parallel eats of the last servings, and removes the leftover once", async () => {
     const { store, kitchen } = await homeWithFriend();
     const soup = await kitchen.addLeftover({ name: "Soup", servings: 2, useBy: "2026-11-07" });
@@ -175,12 +188,17 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
   });
 
   it.each([0, 1, 4])("keeps exactly %i servings after cooking and debits stock once", async (servings) => {
-    const { kitchen } = await homeWithFriend();
+    const { store, kitchen } = await homeWithFriend();
     const rice = await kitchen.saveIngredient(undefined, { name: "Rice", unit: "g", section: "", notes: "", nutrition: noNutrition });
     const recipe = await kitchen.saveRecipe(undefined, { name: "Lunch", servings: 4, minutes: null, instructions: "", lines: [{ ingredientId: rice.id, amount: 100, note: "" }] });
     const meal = await kitchen.plan({ day: "2026-11-03", meal: "lunch", recipeId: recipe.id, servings: 4 });
     await kitchen.setStock(rice.id, 300);
-    await kitchen.cook(meal.id, { servings, useBy: "2026-11-06" });
+    const entries = () => sql!`select id from tools.bodyshop_records where kind = 'entry' and owner_subject = ${friend.subject} order by id`;
+    const before = await entries();
+    const action = kitchenAction.parse(cookAction(meal.id, "2026-11-03", servings));
+    await applyKitchenAction(store, friend, kitchen.kitchen.id, action);
+    expect(await entries()).toEqual(before);
+    expect(await sql!`select servings from tools.kitchen_leftovers where kitchen_id = ${kitchen.kitchen.id}`).toEqual([{ servings }]);
     await expect(kitchen.cook(meal.id, undefined)).rejects.toMatchObject({ code: "not_found" });
     expect((await kitchen.stock())[0]!.amount).toBe(200);
     expect((await kitchen.leftovers()).map(item => item.servings)).toEqual(servings ? [servings] : []);
@@ -209,11 +227,11 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     const friendWithDiary: PlatformPrincipal = { ...friend, role: "member", products: ["kitchen", "bodyshop"] };
     const kitchenId = kitchen.kitchen.id;
     const day = new Date().toISOString().slice(0, 10);
-    const post = async (person: PlatformPrincipal, action: unknown, clientActionId = randomUUID()) => {
+    const post = async (person: PlatformPrincipal, action: unknown, clientActionId = randomUUID(), journal = diary) => {
       const request = new Request("https://tools.example.test/api/kitchen/actions", { method: "POST", body: JSON.stringify({
         actions: [{ kitchenId, action, clientActionId, queuedAt: new Date().toISOString() }],
       }) });
-      const response = await handleKitchenActions(request, async () => person, store, diary);
+      const response = await handleKitchenActions(request, async () => person, store, journal);
       return (await response.json()).results[0];
     };
     const rice = await kitchen.saveIngredient(undefined, { name: "Rice", unit: "g", section: "", notes: "", nutrition: { ...noNutrition, kcal: 300 } });
@@ -228,6 +246,12 @@ describe.skipIf(!sql)("Kitchen app sync", () => {
     const retry = randomUUID();
     const privateEstimate = { notes: "Weighed on my scale", range: 0.1 };
     const myLog = { ...log, ...privateEstimate };
+    await expect(post(friendWithDiary, myLog, retry, {
+      ...diary,
+      owner: (subject, tx) => ({ ...diary.owner(subject, tx), async save() { throw new Error("Diary unavailable"); } }),
+    })).rejects.toThrow("Diary unavailable");
+    expect(await kitchen.leftovers()).toEqual([item]);
+    expect(await diary.owner(friend.subject).list("entry")).toEqual([]);
     expect(await Promise.all([post(friendWithDiary, myLog, retry), post(friendWithDiary, myLog, retry)])).toEqual([{ status: "applied", clientActionId: retry }, { status: "applied", clientActionId: retry }]);
     expect(await post(admin, log)).toMatchObject({ status: "applied" });
     const mine = diary.owner(friend.subject);
