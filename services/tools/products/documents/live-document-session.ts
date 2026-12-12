@@ -32,7 +32,7 @@ function structuredErrorCode(error: Error): string | null {
 
 export function classifySyncError(error: Error): SyncFailure {
   if (structuredErrorCode(error) === "HISTORY_UNAVAILABLE") {
-    return { kind: "history-gap", message: "This tab fell behind. Copy your text before reloading or leaving this tab. Open the latest version in a new tab to compare and reapply your edits." };
+    return { kind: "history-gap", message: "This tab fell behind. Copy your text before reloading or leaving this tab. Compare and reapply edits in a new tab." };
   }
   if (structuredErrorCode(error) === "DOCUMENT_UNAVAILABLE") {
     return {
