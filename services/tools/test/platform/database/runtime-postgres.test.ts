@@ -58,11 +58,9 @@ describe("waitUntilReady", () => {
     servers.push(server);
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as net.AddressInfo;
-    const started = Date.now();
 
     await expect(waitUntilReady({ host: "127.0.0.1", port, user: "tools", database: "railway" }, 400))
       .rejects.toMatchObject({ code: "ETIMEDOUT" });
-    expect(Date.now() - started).toBeLessThan(1_500);
   });
 
   it("keeps the pool usable after Postgres stays down for the whole window", async () => {

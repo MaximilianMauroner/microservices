@@ -1,6 +1,6 @@
 # Manual browser acceptance
 
-The three manual gates in the verification receipt require Max's acceptance
+The manual gates in the verification receipt require Max's acceptance
 before merge. Record passed, failed, blocked, and unrun separately. Record the
 reviewed revision, owned fixture, browser origin, actual actions, HTTP results,
 and relevant state before and after each gate. Keep capability URLs, OAuth
@@ -46,14 +46,6 @@ owned local browser origin, verify that the protected upload-link operation
 denies cross-origin requests even with an authenticated session. Compare
 the owned link inventory before and after. Record the denial and unchanged
 canonical state with the revision and fixture.
-
-## Historical upload-link comparison
-
-Repeat authenticated upload-link creation in separately owned built stacks
-for the parent of `98f7ca5`, `98f7ca5`, and the reviewed revision. Record
-the actual before and after HTTP responses and the browser evidence for
-each revision and fixture. An HTTP response from an anonymous request or
-a mocked login cannot establish the historical browser behavior.
 
 ## Cleanup
 

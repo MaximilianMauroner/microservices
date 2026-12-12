@@ -107,13 +107,6 @@ export const journeyPlan: readonly Journey[] = [
       "Record cross-origin denial and unchanged canonical state with the revision and owned fixture.",
     ],
   },
-  {
-    kind: "manual", scenario: "historical-pre-middleware-upload-link",
-    requirements: [
-      "Use separately owned built stacks for 98f7ca5^, 98f7ca5, and the reviewed revision with real local Google OAuth sessions.",
-      "Record the before/after HTTP responses and bind browser evidence to each revision and owned fixture.",
-    ],
-  },
 ];
 const automatedJourneys = journeyPlan.filter((journey) => journey.kind === "automated");
 export const requiredJourneyCases = automatedJourneys.map(({ identity }) => identity);

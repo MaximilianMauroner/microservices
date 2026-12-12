@@ -99,6 +99,9 @@ it("keeps unrun journeys and human acceptance blocked", () => {
   expect(journeyReceipts("revision", "fixture", automated).every(receipt => receipt.result === "passed")).toBe(true);
   const manual = manualAcceptance("revision");
   expect(manual.kind).toBe("blocked");
-  expect(manual.gates).toHaveLength(3);
+  expect(manual.gates.map(gate => gate.scenario)).toEqual([
+    "private-google-oauth-upload-link",
+    "authenticated-cross-origin-denial",
+  ]);
   expect(manual.gates.every(gate => gate.result === "blocked")).toBe(true);
 });
