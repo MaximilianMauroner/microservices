@@ -9,7 +9,7 @@ import { withOwnedCommands, type CommandExecutor, type CommandOutcome, type Comm
 import { resolveMinioImage, type MinioImage } from "./minio-image.ts";
 import { createOwnedPostgres, rejectInheritedDataEndpoints } from "./postgres.ts";
 import { withVerificationStack, type VerificationStackManifest } from "./local-stack.ts";
-import { decodeReport, redactDatabase, redactFixture, manualAcceptance, requiredCaseReceipt, VerificationBlocked, type ChildReport, journeyReceipts, requiredJourneyCases, type CheckReceipt } from "./receipt.ts";
+import { decodeReport, redactDatabase, redactFixture, requiredCaseReceipt, VerificationBlocked, type ChildReport, journeyReceipts, requiredJourneyCases, type CheckReceipt } from "./receipt.ts";
 import type { StopSignal } from "./command-types.ts";
 
 export type VerificationMode = "workspace" | "money-postgres";
@@ -35,7 +35,6 @@ type RunRecord = Readonly<{
   journeys: readonly CheckReceipt[];
   interruption: Interruption;
   automatedDecision: Decision;
-  manualAcceptance: ReturnType<typeof manualAcceptance>;
 }>;
 type Completion = Readonly<{ kind: "published"; path: string }> | Readonly<{ kind: "unpublished"; stage: string }>;
 const toolsRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -117,9 +116,9 @@ export async function runVerification(mode: VerificationMode, paths?: Readonly<{
     process.on("SIGTERM", () => stop("SIGTERM"));
   });
   if (completion.kind === "unpublished") {
-    try { writeSync(2, `${JSON.stringify({ completion, interruption: record.interruption, automatedDecision: record.automatedDecision, manualAcceptance: record.manualAcceptance })}\n`); } catch {}
+    try { writeSync(2, `${JSON.stringify({ completion, interruption: record.interruption, automatedDecision: record.automatedDecision })}\n`); } catch {}
   }
-  try { writeSync(1, `${JSON.stringify({ completion, automatedDecision: record.automatedDecision, manualAcceptance: record.manualAcceptance, interruption: record.interruption, exit })}\n`); } catch {}
+  try { writeSync(1, `${JSON.stringify({ completion, automatedDecision: record.automatedDecision, interruption: record.interruption, exit })}\n`); } catch {}
   process.exit(exit);
 }
 
@@ -380,7 +379,7 @@ export async function verify(mode: VerificationMode, artifactParent: string, lis
     cells: cells.map((cell) => ({ requirement: cell.requirement, result: cell.result, durationMs: cell.durationMs })),
     required, contracts, identity: { required: identityRequired, contracts: identityContracts, fixture: identityFixture }, minio: minioImage,
     journeys: journeys ?? (mode === "workspace" ? journeyReceipts(revision, "unavailable") : []),
-    interruption, automatedDecision: decide(cells, interruption), manualAcceptance: manualAcceptance(revision),
+    interruption, automatedDecision: decide(cells, interruption),
   });
   const path = join(directory, "receipts.json");
   const temporary = `${path}.tmp`;
