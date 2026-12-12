@@ -31,7 +31,7 @@ describe.skipIf(!url)("PostgreSQL document aggregate", () => {
       tokens.push(doc.token);
     }
     const other = await create();
-    const now = Date.now();
+    const now = Date.now() + 3_600_000;
     const [last] = await sql!`select token, filename from tools.markdown_documents where owner_subject = ${subject} order by token desc limit 1`;
     await sql!`update tools.markdown_documents set expires_at = ${now + 2000}
       where token in (select token from tools.markdown_documents where owner_subject = ${subject} order by token desc limit 4)`;
