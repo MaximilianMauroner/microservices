@@ -12,7 +12,8 @@ import { favicons } from "../../platform/ui/favicons.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
 import { toggleVisibleAll, toggleVisibleRange } from "../../platform/ui/lib/range-selection.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { feedbackChoiceDetailsKey, type FeedbackFollowUpState, type FeedbackForm, type FeedbackLanguage, type FeedbackReviewState, type FeedbackSubmission, type PersonalFeedbackForm } from "./domain.js";
+import { useResponsePages } from "./response-pages.js";
+import { feedbackChoiceDetailsKey, type SubmissionPage, type FeedbackFollowUpState, type FeedbackForm, type FeedbackLanguage, type FeedbackReviewState, type FeedbackSubmission, type PersonalFeedbackForm } from "./domain.js";
 import { createFeedbackForm, deleteFeedbackForm, deleteFeedbackSubmission, duplicateFeedbackForm, updateFeedbackSubmission } from "./server-functions.js";
 import { ConfirmAction, StatusBadge, displayAnswer, editableTarget, message, responderName, responseSnippet, untitled } from "./ui-parts.js";
 
@@ -42,12 +43,13 @@ function SelectionBar({ count, children, onClear }: { count: number; children: R
 
 type InboxFilter = "unread" | "follow-up" | "all" | "archived";
 
-export function FeedbackInbox({ forms, submissions }: { forms: readonly FeedbackForm[]; submissions: readonly FeedbackSubmission[] }) {
-  const router = useRouter();
-  const [responses, setResponses] = useState(submissions);
+export function FeedbackInbox({ forms: initialForms, ...page }: { forms: readonly FeedbackForm[] } & SubmissionPage) {
+  const [forms, setForms] = useState(initialForms);
+  useEffect(() => setForms(initialForms), [initialForms]);
+  const { responses, setPage, loadMore } = useResponsePages(page);
   const [filter, setFilter] = useState<InboxFilter>("unread");
   const [formId, setFormId] = useState("");
-  const [activeId, setActiveId] = useState<string | undefined>(submissions.find((submission) => submission.reviewState === "unread")?.id ?? submissions[0]?.id);
+  const [activeId, setActiveId] = useState<string | undefined>(responses.find((submission) => submission.reviewState === "unread")?.id ?? responses[0]?.id);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [anchor, setAnchor] = useState<string>();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -60,19 +62,22 @@ export function FeedbackInbox({ forms, submissions }: { forms: readonly Feedback
   const visible = responses.filter((submission) => (!formId || submission.formId === formId) && (filter === "all" ? submission.reviewState !== "archived" : filter === "unread" ? submission.reviewState === "unread" : filter === "follow-up" ? submission.followUpState === "wanted" && submission.reviewState !== "archived" : submission.reviewState === "archived"));
   const selectedVisible = visible.filter((submission) => selectedIds.has(submission.id));
   const active = visible.find((submission) => submission.id === activeId) ?? visible[0];
-  useEffect(() => setResponses(submissions), [submissions]);
   useEffect(() => { setSelectedIds(new Set()); setAnchor(undefined); }, [filter, formId]);
   useDeleteShortcut(selectedVisible.length > 0 && !busy && !confirmOpen, () => setConfirmOpen(true));
   function toggle(id: string, shiftKey: boolean) {
     setSelectedIds((current) => toggleVisibleRange(current, visible.map((submission) => submission.id), anchor, id, shiftKey));
     if (!shiftKey) setAnchor(id);
   }
+  function removeUnread(submission: FeedbackSubmission) {
+    if (submission.reviewState !== "unread") return;
+    setForms(current => current.map(form => form.id === submission.formId ? { ...form, unreadCount: form.unreadCount - 1 } : form));
+  }
   async function update(submission: FeedbackSubmission, reviewState: FeedbackReviewState, followUpState: FeedbackFollowUpState) {
     setBusy(true); setError(undefined);
     try {
       await updateFeedbackSubmission({ data: { submissionId: submission.id, reviewState, followUpState } });
-      setResponses((current) => current.map((item) => item.id === submission.id ? { ...item, reviewState, followUpState } : item));
-      void router.invalidate();
+      setPage(current => ({ ...current, submissions: current.submissions.map(item => item.id === submission.id ? { ...item, reviewState, followUpState } : item) }));
+      if (reviewState !== "unread") removeUnread(submission);
     } catch (caught) { setError(message(caught)); }
     finally { setBusy(false); }
   }
@@ -82,12 +87,15 @@ export function FeedbackInbox({ forms, submissions }: { forms: readonly Feedback
     setBusy(true); setError(undefined);
     const deleted: string[] = [];
     try {
-      for (const submission of ids) { await deleteFeedbackSubmission({ data: { submissionId: submission.id } }); deleted.push(submission.id); }
-      void router.invalidate();
+      for (const submission of ids) {
+        await deleteFeedbackSubmission({ data: { submissionId: submission.id } });
+        deleted.push(submission.id);
+        removeUnread(submission);
+      }
     } catch (caught) { setError(`${deleted.length} deleted. ${message(caught)}`); }
-    finally { setResponses((current) => current.filter((item) => !deleted.includes(item.id))); setSelectedIds(new Set()); setBusy(false); }
+    finally { setPage(current => ({ ...current, submissions: current.submissions.filter(item => !deleted.includes(item.id)) })); setSelectedIds(new Set()); setBusy(false); }
   }
-  const filters: readonly (readonly [InboxFilter, string, number?])[] = [["unread", "Unread", unread], ["follow-up", "Follow-up", followUp], ["all", "All"], ["archived", "Archived"]];
+  const filters: readonly (readonly [InboxFilter, string, number?])[] = [["unread", "Unread", unread], ["follow-up", "Follow-up", loadMore ? undefined : followUp], ["all", "All"], ["archived", "Archived"]];
   const allSelected = visible.length > 0 && visible.every((submission) => selectedIds.has(submission.id));
 
   return <>
@@ -124,7 +132,8 @@ export function FeedbackInbox({ forms, submissions }: { forms: readonly Feedback
                 </button>
               </li>;
             })}</ul>
-          </> : <p className="p-8 text-center text-sm text-muted-foreground">{filter === "unread" ? "No unread responses. Switch to All to see earlier ones." : "No responses in this view."}</p>}
+          </> : <p className="p-8 text-center text-sm text-muted-foreground">{loadMore ? "No matching responses loaded yet." : filter === "unread" ? "No unread responses. Switch to All to see earlier ones." : "No responses in this view."}</p>}
+          {loadMore}
         </div>
         <div className={cn("min-w-0 p-4 sm:p-5", reading ? "block" : "hidden lg:block")}>
           {reading ? <Button variant="ghost" className="-ml-2 mb-3 h-11 lg:hidden" onClick={() => setReading(false)}><ChevronLeft />All responses</Button> : null}

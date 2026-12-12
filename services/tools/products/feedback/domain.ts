@@ -52,6 +52,9 @@ export type FeedbackSubmission = Readonly<{
   followUpState: FeedbackFollowUpState;
 }>;
 
+export type SubmissionCursor = Readonly<{ submittedAt: string; id: string }>;
+export type SubmissionPage = Readonly<{ submissions: readonly FeedbackSubmission[]; nextCursor?: SubmissionCursor }>;
+
 export type SharedFeedbackResponse = Readonly<{
   formTitle: string;
   language: FeedbackLanguage;
@@ -164,4 +167,8 @@ export function assertFeedbackReviewState(value: string): FeedbackReviewState {
 export function assertFeedbackFollowUpState(value: string): FeedbackFollowUpState {
   if (value !== "none" && value !== "wanted" && value !== "done") throw new FeedbackValidationError("invalid_follow_up_state", "The follow-up state is invalid.");
   return value;
+}
+
+export class FeedbackConflict extends FeedbackValidationError {
+  constructor(readonly current: PersonalFeedbackForm) { super("form_changed", "Someone else changed this form."); }
 }

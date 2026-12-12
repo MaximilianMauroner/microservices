@@ -42,7 +42,10 @@ export function ResponseRow({ submission }: { submission: FeedbackSubmission }) 
 }
 
 export function message(error: unknown) { return error instanceof Error ? error.message : "The feedback action failed."; }
-export function sameContent(a: Pick<FeedbackForm, "language" | "title" | "introduction" | "questions">, b: Pick<FeedbackForm, "language" | "title" | "introduction" | "questions">) { return a.language === b.language && a.title === b.title && a.introduction === b.introduction && JSON.stringify(a.questions) === JSON.stringify(b.questions); }
+export function sameQuestion(a: FeedbackQuestion, b: FeedbackQuestion | undefined) {
+  return a.id === b?.id && a.kind === b.kind && a.prompt === b.prompt && JSON.stringify(a.options) === JSON.stringify(b.options) && JSON.stringify(a.optionLabels) === JSON.stringify(b.optionLabels);
+}
+export function sameContent(a: Pick<FeedbackForm, "language" | "title" | "introduction" | "questions">, b: Pick<FeedbackForm, "language" | "title" | "introduction" | "questions">) { return a.language === b.language && a.title === b.title && a.introduction === b.introduction && a.questions.length === b.questions.length && a.questions.every((question, index) => sameQuestion(question, b.questions[index])); }
 export function identityQuestion(language: FeedbackLanguage): FeedbackQuestion { return { id: "identity", kind: "short_text", prompt: language === "de" ? "Dein Name oder deine Kontaktdaten" : "Your name or contact details" }; }
 export function displayAnswer(question: FeedbackQuestion, answer: string | undefined) { if (!answer || question.kind !== "choice") return answer; const index = question.options?.indexOf(answer) ?? -1; return index >= 0 ? question.optionLabels?.[index] ?? answer : answer; }
 export function editableTarget(target: EventTarget | null) { return (target instanceof HTMLInputElement && target.type !== "checkbox" && target.type !== "radio") || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable); }

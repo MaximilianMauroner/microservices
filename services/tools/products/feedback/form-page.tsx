@@ -16,18 +16,23 @@ import { Textarea } from "../../platform/ui/components/ui/textarea.js";
 import { favicons } from "../../platform/ui/favicons.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { copyFeedbackText } from "./clipboard.js";
-import { localizeFeedbackForm, type FeedbackLanguage, type FeedbackQuestion, type FeedbackSubmission, type PersonalFeedbackForm } from "./domain.js";
+import { localizeFeedbackForm, type FeedbackLanguage, type FeedbackQuestion, type SubmissionPage, type PersonalFeedbackForm } from "./domain.js";
+import { useResponsePages } from "./response-pages.js";
 import { PublicFeedbackPage } from "./public-page.js";
 import { FeedbackQuestionEditor } from "./question-editor.js";
-import { feedbackSchemaJson, feedbackSchemaPrompt, parseFeedbackSchemaJson } from "./schema-exchange.js";
+import { type FeedbackEditableContent, feedbackSchemaJson, feedbackSchemaPrompt, parseFeedbackSchemaJson } from "./schema-exchange.js";
 import { deleteFeedbackForm, duplicateFeedbackForm, leaveFeedbackForm, rotateFeedbackToken, setFeedbackFormStatus, shareFeedbackForm, unshareFeedbackForm, updateFeedbackForm } from "./server-functions.js";
-import { ConfirmAction, ResponseRow, StatusBadge, identityQuestion, message, sameContent } from "./ui-parts.js";
+import { ConfirmAction, ResponseRow, StatusBadge, identityQuestion, message, sameContent, sameQuestion } from "./ui-parts.js";
 
 type Confirm = "delete" | "rotate" | "leave";
 
-export function FeedbackFormPage({ form, submissions, shareCandidates = [], publicOrigin }: { form: PersonalFeedbackForm; submissions: readonly FeedbackSubmission[]; shareCandidates?: readonly string[]; publicOrigin: string }) {
+export function FeedbackFormPage({ form, shareCandidates = [], publicOrigin, ...page }: SubmissionPage & { form: PersonalFeedbackForm; shareCandidates?: readonly string[]; publicOrigin: string }) {
   const router = useRouter();
   const navigate = useNavigate();
+  const { responses: submissions, loadMore } = useResponsePages(page, form.id);
+  const [conflict, setConflict] = useState<PersonalFeedbackForm>();
+  const comparison = useRef<HTMLElement>(null);
+  useEffect(() => { if (conflict) comparison.current?.focus(); }, [conflict]);
   const [language, setLanguage] = useState<FeedbackLanguage>(form.language);
   const [title, setTitle] = useState(form.title);
   const [introduction, setIntroduction] = useState(form.introduction);
@@ -48,13 +53,25 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
     setBusy(true); setError(undefined);
     try { await action(); await router.invalidate(); } catch (caught) { setError(message(caught)); } finally { setBusy(false); }
   }
-  async function saveContent() {
-    const saved = await updateFeedbackForm({ data: { formId: form.id, ...content, expectedUpdatedAt: baseline.updatedAt } });
-    if (saved) setBaseline(saved);
+  function accept(result: PersonalFeedbackForm | { conflict: PersonalFeedbackForm }) {
+    if ("conflict" in result) {
+      setConflict(result.conflict);
+      return;
+    }
+    setBaseline(result);
+    return result;
   }
-  async function save(event: FormEvent) { event.preventDefault(); await run(saveContent); }
-  async function publish() { await run(async () => { if (unsaved) await saveContent(); await setFeedbackFormStatus({ data: { formId: form.id, status: "active" } }); }); }
-  async function close() { await run(() => setFeedbackFormStatus({ data: { formId: form.id, status: "closed" } })); }
+  async function saveContent() {
+    return accept(await updateFeedbackForm({ data: { formId: form.id, ...content, expectedUpdatedAt: baseline.updatedAt } }));
+  }
+  async function save(event: FormEvent) { event.preventDefault(); if (!conflict) await run(saveContent); }
+  async function publish() {
+    await run(async () => {
+      const revision = unsaved ? await saveContent() : baseline;
+      if (revision) accept(await setFeedbackFormStatus({ data: { formId: form.id, status: "active", expectedUpdatedAt: revision.updatedAt } }));
+    });
+  }
+  async function close() { await run(async () => accept(await setFeedbackFormStatus({ data: { formId: form.id, status: "closed", expectedUpdatedAt: baseline.updatedAt } }))); }
   async function duplicate() { await run(async () => { const copy = await duplicateFeedbackForm({ data: { formId: form.id } }); await navigate({ to: "/feedback/forms/$formId", params: { formId: copy.id } }); }); }
   async function remove() {
     await run(async () => {
@@ -74,14 +91,14 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
   }
 
   const confirm = {
-    rotate: { title: "Make a new public link?", description: "The current link stops working at once. Send the new link to the people who should answer.", action: "Make new link", run: () => void run(() => rotateFeedbackToken({ data: { formId: form.id } })) },
+    rotate: { title: "Make a new public link?", description: "The current link stops working at once. Send the new link to the people who should answer.", action: "Make new link", run: () => void run(async () => accept(await rotateFeedbackToken({ data: { formId: form.id, expectedUpdatedAt: baseline.updatedAt } }))) },
     leave: { title: `Leave ${form.title || "this form"}?`, description: "You will no longer see this form or its responses. The creator can share it with you again.", action: "Leave form", run: () => void remove() },
     delete: { title: `Delete ${form.title || "this form"}?`, description: `This permanently deletes the form and all ${form.responseCount} responses${form.sharedWith.length ? ", also for the people it is shared with" : ""}. This cannot be undone.`, action: "Delete form", run: () => void remove() },
   } satisfies Record<Confirm, { title: string; description: string; action: string; run: () => void }>;
   const [lastConfirm, setLastConfirm] = useState<Confirm>("delete");
   useEffect(() => { if (confirmAction) setLastConfirm(confirmAction); }, [confirmAction]);
   const pending = confirm[confirmAction ?? lastConfirm];
-  const unread = submissions.filter((submission) => submission.reviewState === "unread").length;
+  const unread = form.unreadCount;
 
   return <>
     <AppShell product="Forms" icon={favicons.feedback} accent="rose" />
@@ -93,14 +110,14 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
         actions={<>
           <Button variant="outline" onClick={() => setPreviewOpen(true)}><Eye data-icon="inline-start" />Preview</Button>
           {form.status === "active"
-            ? <Button variant="outline" disabled={busy} onClick={() => void close()}>Close form</Button>
-            : <Button disabled={busy} onClick={() => void publish()}>{form.status === "closed" ? "Reopen" : "Publish"}</Button>}
+            ? <Button variant="outline" disabled={busy || !!conflict} onClick={() => void close()}>Close form</Button>
+            : <Button disabled={busy || !!conflict} onClick={() => void publish()}>{form.status === "closed" ? "Reopen" : "Publish"}</Button>}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More form actions" />}><MoreHorizontal /></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-56">
               <DropdownMenuItem className="min-h-10" disabled={busy || unsaved} onClick={() => void duplicate()}><Copy />{unsaved ? "Duplicate (save first)" : "Duplicate"}</DropdownMenuItem>
               <DropdownMenuItem className="min-h-10" render={<a href={`/api/feedback/forms/${form.id}/export`} />}><Download />Export responses as CSV</DropdownMenuItem>
-              <DropdownMenuItem className="min-h-10" disabled={busy} onClick={() => setConfirmAction("rotate")}><RefreshCw />Make new public link…</DropdownMenuItem>
+              <DropdownMenuItem className="min-h-10" disabled={busy || !!conflict} onClick={() => setConfirmAction("rotate")}><RefreshCw />Make new public link…</DropdownMenuItem>
               <DropdownMenuSeparator />
               {owner
                 ? <DropdownMenuItem className="min-h-10" variant="destructive" disabled={busy} onClick={() => setConfirmAction("delete")}><Trash2 />Delete form…</DropdownMenuItem>
@@ -120,13 +137,26 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
 
       {error ? <p className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{error}</p> : null}
 
+      {conflict ? <section tabIndex={-1} ref={comparison} className="mt-4 grid gap-3 rounded-xl border border-warning p-4" aria-label="Compare changes">
+        <p role="alert">Someone else changed this form. Your edits are still here. Compare the versions before saving.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Version title="Your draft" content={content} other={conflict} />
+          <Version title="Saved version" content={conflict} other={content} />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy} onClick={() => { setBaseline(conflict); setConflict(undefined); }}>Keep editing my draft</Button>
+          <Button variant="outline" disabled={busy} onClick={() => { applySchema(conflict); setBaseline(conflict); setConflict(undefined); }}>Discard draft and use saved version</Button>
+        </div>
+        <p className="text-sm">Keeping your draft does not save it. Your next save will replace the version shown here.</p>
+      </section> : null}
       <Tabs defaultValue="edit" className="mt-5">
         <TabsList variant="line" aria-label="Form sections" className="h-auto w-full justify-start gap-1 border-b p-0">
           <TabsTrigger value="edit" className="-mb-px h-11 flex-none rounded-none border-0 border-b-2 border-transparent px-3 after:hidden data-active:border-primary!">Edit{unsaved ? <><span className="size-1.5 rounded-full bg-warning" aria-hidden="true" /><span className="sr-only">, unsaved changes</span></> : null}</TabsTrigger>
-          <TabsTrigger value="responses" className="-mb-px h-11 flex-none rounded-none border-0 border-b-2 border-transparent px-3 after:hidden data-active:border-primary!">Responses <span className="tabular-nums text-muted-foreground">{submissions.length}</span>{unread ? <span className="rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground">{unread} new</span> : null}</TabsTrigger>
+          <TabsTrigger value="responses" className="-mb-px h-11 flex-none rounded-none border-0 border-b-2 border-transparent px-3 after:hidden data-active:border-primary!">Responses <span className="tabular-nums text-muted-foreground">{form.responseCount}</span>{unread ? <span className="rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground">{unread} new</span> : null}</TabsTrigger>
         </TabsList>
         <TabsContent value="responses" keepMounted className="mt-4 grid gap-2 data-hidden:hidden">
             {submissions.length ? submissions.map((submission) => <ResponseRow key={submission.id} submission={submission} />) : <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{form.status === "active" ? "No responses yet. Send the public link to the people who should answer." : "No responses yet. Publish the form, then send its link."}</p>}
+            {loadMore}
         </TabsContent>
         <TabsContent value="edit" keepMounted className="mt-4 grid grid-cols-1 gap-4 data-hidden:hidden lg:grid-cols-[minmax(0,1fr)_22rem]">
             <form id="feedback-form-editor" className="grid min-w-0 grid-cols-1 gap-4 self-start" onSubmit={save}>
@@ -145,7 +175,7 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
               <FeedbackQuestionEditor questions={questions} language={language} onChange={setQuestions} />
               <div className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.45)]" role="status">
                 <p className={cn("min-w-0 flex-1 text-sm", unsaved ? "text-foreground" : "text-muted-foreground")}>{unsaved ? "You have unsaved changes" : "All changes saved"}</p>
-                <Button type="submit" disabled={busy || !unsaved}>{busy ? "Saving…" : "Save"}</Button>
+                <Button type="submit" disabled={busy || !!conflict || !unsaved}>{busy ? "Saving…" : "Save"}</Button>
               </div>
             </form>
             <aside className="grid content-start gap-4">
@@ -162,10 +192,20 @@ export function FeedbackFormPage({ form, submissions, shareCandidates = [], publ
   </>;
 }
 
+function Version({ title, content, other }: { title: string; content: FeedbackEditableContent; other: FeedbackEditableContent }) {
+  return <div className="min-w-0 whitespace-pre-wrap wrap-anywhere rounded-lg bg-muted p-3 text-sm">
+    <h3 className="font-semibold">{title}</h3>
+    <p>{content.title} ({content.language})</p><p>{content.introduction}</p>
+    <ol className="list-decimal pl-5">{content.questions.map((question, index) => <li key={question.id} className={sameQuestion(question, other.questions[index]) ? "text-muted-foreground" : "font-semibold"}>
+      {question.prompt} · {question.kind === "short_text" ? "Short answer" : question.kind === "long_text" ? "Long answer" : "Choice"}{question.options ? `: ${question.options.join(" / ")}` : ""}
+    </li>)}</ol>
+  </div>;
+}
+
 /** Tracks the saved version the edits started from, adopting a reloaded version only when its content matches. */
 function useEditBaseline(loaded: PersonalFeedbackForm) {
   const [baseline, setBaseline] = useState(loaded);
-  useEffect(() => setBaseline((current) => sameContent(current, loaded) ? loaded : current), [loaded]);
+  useEffect(() => setBaseline((current) => loaded.updatedAt > current.updatedAt && sameContent(current, loaded) ? loaded : current), [loaded]);
   return [baseline, setBaseline] as const;
 }
 
