@@ -259,6 +259,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
           or (s.target_id is not null and (o.id is null or o.revoked_at is not null))
           or (s.upload_link_id is not null and (l.revoked_at is not null or l.expires_at <= now())))
         order by s.cleaned_at is not null, s.expires_at limit 20`;
+      const failures: unknown[] = [];
       for (const candidate of sessions) {
         try {
           await locked(candidate.session_id, async () => {
@@ -273,7 +274,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
         } catch (error) {
           if (error instanceof DirectUploadError && error.code === "upload_busy") continue;
           signal.throwIfAborted();
-          if (fence) throw error;
+          if (fence) failures.push(error);
           // Keep the reservation for the next sweep and continue other cleanup,
           // including the existing published-file retention work.
           console.error(JSON.stringify({ event: "publisher.upload_cleanup_failed",
@@ -283,6 +284,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
       await commitTask(sql, fence, async (tx) => tx`delete from artifacts.upload_sessions where session_id in (
         select session_id from artifacts.upload_sessions where (cleaned_at is not null or state = 'completed')
         and target_id is null and expires_at < now() - interval '1 day' order by expires_at limit 500)`);
+      if (failures.length) throw new AggregateError(failures, "Upload session cleanup failed");
     },
     async close() { bucket.close(); await locks.end(); }
   };

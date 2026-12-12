@@ -1090,13 +1090,30 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     expect((await client.send(new ListMultipartUploadsCommand({ Bucket: config.bucket, Prefix: prefix }))).Uploads ?? []).toHaveLength(0);
   });
 
+  it("makes a failed expiry deletion eligible for the next retry", async () => {
+    const created = await initialize(4);
+    await put(created, 1, Buffer.from("test"));
+    const { id } = await (await request(created.path + "/complete")).json() as { id: string };
+    await sql`update artifacts.objects set expires_at = now() - interval '1 second' where id = ${id}`;
+    const remove = vi.spyOn(bodies, "deleteUpload").mockRejectedValueOnce(new Error("unavailable"));
+    const options = { fence: async () => {} };
+    try {
+      await expect(storage.deleteExpiredTemporaryFiles(new Date(), options)).rejects.toThrow("Upload cleanup failed");
+    } finally { remove.mockRestore(); }
+    expect(await sql`select operation_id from artifacts.operations where artifact_id = ${id}
+      and lease_until <= now() + interval '1 minute'`).toHaveLength(1);
+    await sql`update artifacts.operations set lease_until = now() where artifact_id = ${id}`;
+    await storage.deleteExpiredTemporaryFiles(new Date(), options);
+    expect(await sql`select operation_id from artifacts.operations where artifact_id = ${id}`).toHaveLength(0);
+  });
+
   it("continues cleanup after one storage failure and retains its retry record", async () => {
     const first = await initialize(4);
     const second = await initialize(4);
     await sql`update artifacts.upload_sessions set expires_at = now() - interval '1 second'
       where session_id in (${first.sessionId}::uuid, ${second.sessionId}::uuid)`;
     const remove = vi.spyOn(bucket, "remove").mockRejectedValueOnce(new Error("Isolated storage outage"));
-    await storage.directUploads!.cleanup();
+    await expect(storage.directUploads!.cleanup(undefined, async () => {})).rejects.toThrow("Upload session cleanup failed");
     const rows = await sql<{ cleaned: boolean }[]>`select cleaned_at is not null cleaned from artifacts.upload_sessions
       where session_id in (${first.sessionId}::uuid, ${second.sessionId}::uuid)`;
     expect(rows.filter(row => row.cleaned)).toHaveLength(1);

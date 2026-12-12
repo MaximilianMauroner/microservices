@@ -136,7 +136,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
         handle: artifact,
         readiness: async () => {
           await Promise.all([
-            artifactStorage.owner(config.auth.allowedGoogleSubject).listUploads(new Date(), { limit: 1 }),
+            artifactStorage.oldestExpiredFile?.(new Date()),
             uploadLinks.readiness?.()
           ]);
         },

@@ -52,6 +52,7 @@ type PendingOperation = {
   payload: UpsertArtifact | string | null;
 };
 
+const EXPIRY_LEASE_MS = 5 * 60 * 1000;
 const OPERATION_LEASE_MS = 6 * 60 * 60 * 1000;
 
 /** Keeps file bodies in S3 while making Postgres authoritative for metadata. */
@@ -242,12 +243,12 @@ export function createMetadataBackedUploadStorage(
       const failures: unknown[] = [];
       await this.directUploads?.cleanup(options?.signal, fence).catch(error => failures.push(error));
       let deleted = 0;
-      for (; deleted < 50; deleted++) {
+      for (let attempt = 0; attempt < 50; attempt++) {
         options?.signal?.throwIfAborted();
         const pending = await commitTask(sql, fence, async (tx) => {
           const ownerId = crypto.randomUUID();
           const [retry] = await tx`update artifacts.operations set owner_id = ${ownerId},
-            lease_until = now() + ${OPERATION_LEASE_MS} * interval '1 millisecond'
+            lease_until = now() + ${EXPIRY_LEASE_MS} * interval '1 millisecond'
             where operation_id = (select operation_id from artifacts.operations
               where operation_kind = 'delete' and lease_until <= now() order by created_at limit 1 for update skip locked)
             returning operation_id, artifact_id`;
@@ -260,13 +261,22 @@ export function createMetadataBackedUploadStorage(
             and not exists (select 1 from artifacts.operations where artifact_id = objects.id)
             order by expires_at, id limit 1 for update skip locked`;
           if (!row) return;
-          const operation = await prepare(tx, row.id, "delete", null, row.owner_subject);
+          const operation = await prepare(tx, row.id, "delete", null, row.owner_subject, EXPIRY_LEASE_MS);
           await tx`update artifacts.objects set revoked_at = now() where id = ${row.id}`;
           return { id: row.id, operation };
         });
         if (!pending) break;
-        await deleteArtifactBodies(bodies, sql, pending.id, options);
+        try {
+          await deleteArtifactBodies(bodies, sql, pending.id, options);
+        } catch (error) {
+          await commitTask(sql, fence, async tx => tx`update artifacts.operations
+            set lease_until = now() + interval '1 minute'
+            where operation_id = ${pending.operation.operationId} and owner_id = ${pending.operation.ownerId}`);
+          failures.push(error);
+          continue;
+        }
         await finalizeDelete(sql, pending.operation, pending.id, fence);
+        deleted++;
       }
       if (failures.length) throw new AggregateError(failures, "Upload cleanup failed");
       return deleted;
@@ -299,11 +309,11 @@ export async function runDurableMutation(options: {
 
 export type OperationOwner = Readonly<{ operationId: string; ownerId: string }>;
 
-async function prepare(sql: Sql | TransactionSql, artifactId: string, kind: PendingOperation["operation_kind"], payload: UpsertArtifact | null, ownerSubject: string) {
+async function prepare(sql: Sql | TransactionSql, artifactId: string, kind: PendingOperation["operation_kind"], payload: UpsertArtifact | null, ownerSubject: string, leaseMs = OPERATION_LEASE_MS) {
   const operationId = crypto.randomUUID();
   const ownerId = crypto.randomUUID();
   await sql`insert into artifacts.operations (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind, payload)
-    values (${operationId}, ${artifactId}, ${ownerId}, ${ownerSubject}, now() + ${OPERATION_LEASE_MS} * interval '1 millisecond', ${kind}, ${payload ? sql.json(payload) : null})`;
+    values (${operationId}, ${artifactId}, ${ownerId}, ${ownerSubject}, now() + ${leaseMs} * interval '1 millisecond', ${kind}, ${payload ? sql.json(payload) : null})`;
   return { operationId, ownerId };
 }
 
