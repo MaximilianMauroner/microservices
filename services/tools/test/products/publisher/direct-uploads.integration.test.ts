@@ -2,7 +2,7 @@ import { DEFAULT_UPLOAD_LIST_CRITERIA } from "../../../products/publisher/upload
 import crypto from "node:crypto";
 import postgres, { type Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { CreateBucketCommand, GetObjectCommand, HeadObjectCommand, ListMultipartUploadsCommand, PutObjectCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3";
+import { CreateBucketCommand, GetObjectCommand, ListMultipartUploadsCommand, PutObjectCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3";
 import { attachPlatformPrincipal } from "#security";
 import { createFetchApp } from "../../../products/publisher/fetch-app.js";
 import { createDirectUploads, DIRECT_PART_BYTES, DROP_LINK_MAX_BYTES, DROP_LINK_MAX_FILES } from "../../../products/publisher/direct-uploads.js";
@@ -799,7 +799,8 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     const first = await request(session.path + "/complete");
     expect(first.status).toBe(201);
     const completed = await first.json() as { id: string; bytes: number; sha256: string; url: string; updatedAt: string };
-    const [committed] = await sql`select created_at, updated_at from artifacts.objects where id = ${completed.id}`;
+    const [committed] = await sql`select object_key, created_at, updated_at from artifacts.objects where id = ${completed.id}`;
+    expect(committed!.object_key).toMatch(/^transfers\//);
     expect(completed.updatedAt).toBe(committed!.updated_at.toISOString());
     expect(committed!.created_at).toEqual(committed!.updated_at);
     expect(completed.bytes).toBe(total);
@@ -1197,10 +1198,6 @@ describe.skipIf(!enabled)("isolated Postgres and S3 direct transfers", () => {
     expect(noToken.status).toBe(401);
     const crossOrigin = await app(new Request(origin + "/api/external-uploads/sessions", { method: "POST", headers: { Origin: "https://untrusted.example" } }));
     expect(crossOrigin.status).toBe(403);
-    // The completed body prefix is excluded from the legacy pages/files scan.
-    const [row] = await sql<{ object_key: string }[]>`select object_key from artifacts.objects where revoked_at is null and object_key like 'transfers/%' limit 1`;
-    expect(row?.object_key).toMatch(/^transfers\//);
-    expect(await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: row!.object_key }))).toHaveProperty("ContentLength");
   });
 });
 

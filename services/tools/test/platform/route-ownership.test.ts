@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { readOnly } from "../../platform/route-handlers.js";
+import { Route } from "../../app/routes/api/ops/$.js";
+import { readOnly, tools } from "../../platform/route-handlers.js";
 
 describe("primary page ownership", () => {
   it("keeps catalog operations read-only while Manage uses publisher lifecycle routes", () => {
     const page = readFileSync(new URL("../../products/publisher/ui/manage-page.tsx", import.meta.url), "utf8");
-    const route = readFileSync(new URL("../../app/routes/api/ops/$.ts", import.meta.url), "utf8");
 
     expect(page).toContain("/api/external-uploads/${selected.id}");
     expect(page).not.toContain("/api/ops/catalog");
-    expect(route).toContain("handlers: { GET: tools, HEAD: tools, POST: readOnly, PUT: readOnly, PATCH: readOnly, DELETE: readOnly }");
-    expect(route).not.toMatch(/\b(POST|PUT|PATCH|DELETE): tools/);
+    expect(Route.options.server?.handlers).toMatchObject({
+      GET: tools, HEAD: tools, POST: readOnly, PUT: readOnly, PATCH: readOnly, DELETE: readOnly,
+    });
   });
 
   it("protects private money data with the Money grant middleware", () => {

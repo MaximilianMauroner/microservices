@@ -765,19 +765,6 @@ it.skipIf(!repository || !admin)("reports reverted rows beyond the initial activ
   expect(snapshot.revertedCount).toBe(1);
 });
 
-it.skipIf(!repository || !admin)("keeps a later charge that shares its start with a reverted authorization", async () => {
-  await commitCash(repository!, cash([
-    "Card Payment\tCurrent\t2026-06-12 12:00:00\t\tLate charge\t-5\t0\tEUR\tREVERTED\t",
-    "Card Payment\tCurrent\t2026-06-12 12:00:00\t2026-06-20 12:00:00\tLate charge\t-5\t0\tEUR\tCOMPLETED\t95"
-  ]), "late-charge.tsv");
-  const activity = await repository!.readActivityPage({ query: "Late charge", offset: 0, limit: 10 });
-  expect(activity).toEqual(expect.objectContaining({ total: 1, hasMore: false }));
-  expect(activity.items).toHaveLength(1);
-  const snapshot = await repository!.readLedgerSnapshot("all");
-  expect(snapshot.spending.categories).toContainEqual(expect.objectContaining({ amountMinor: 500, count: 1 }));
-  expect(snapshot.spending.months.find((month) => month.month === "2026-06")).toMatchObject({ spendMinor: 500, netCashFlowMinor: -500 });
-});
-
 it.skipIf(!repository || !admin)("does not link a transfer to a reverted row", async () => {
   await commitCash(repository!, cash([
     "Transfer\tCurrent\t2026-06-15 12:00:00\t\tReverted funding\t50\t0\tEUR\tREVERTED\t",

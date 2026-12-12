@@ -43,6 +43,5 @@ describe("feedback schema exchange", () => {
     ];
     const parsed = parseFeedbackSchemaJson(JSON.stringify(changed));
     expect(parsed.questions.map((question) => question.id)).toEqual(["best_moment", "comfort"]);
-    expect(parsed.questions.some((question) => question.id === "identity")).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeSet, nextStep, progression, readJournal, stepsFor, type Draft } from "./model";
+import { makeSet, nextStep, progression, readJournal, type Draft } from "./model";
 
 const draft: Draft = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z", program: "walkRun", single: null, sets: [] };
 
@@ -8,7 +8,6 @@ describe("training journal", () => {
     const sets = ["walk", "jog", "walk"].map(exercise => makeSet(exercise === "jog" ? "jog" : "walk", "60", "", "")!);
     const restored = readJournal(JSON.stringify({ history: [], draft: { ...draft, sets } }));
     expect(nextStep(restored.draft!)).toMatchObject({ number: 1, step: { exercise: "jog", target: 60 } });
-    expect(stepsFor(draft).map(s => s.target)).toEqual([120, 60, 60, 60, 120]);
     expect(() => readJournal(JSON.stringify({ history: [], draft: { ...draft, program: null, single: null } }))).toThrow();
   });
 

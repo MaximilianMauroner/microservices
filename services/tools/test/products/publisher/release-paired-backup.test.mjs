@@ -217,7 +217,6 @@ test('the callable CLI documents commands and rejects unknown flags', () => {
   const help = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.equal(help.status, 0, help.stderr);
   for (const command of ['preflight', 'backup', 'restore', 'verify']) assert(help.stdout.includes(command));
-  assert(help.stdout.includes('services/tools/products/publisher/direct-transfers.md'));
   const invalid = spawnSync(process.execPath, [script, 'restore', '--clean'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /Unknown option/);

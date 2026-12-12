@@ -45,7 +45,7 @@ describe("search across Kitchen and Bodyshop", () => {
   });
 
   it("still searches the other product when one is not on the phone", () => {
-    expect(search(searchIndex(null, body), "oat").every((hit) => hit.product === "bodyshop")).toBe(true);
+    expect(search(searchIndex(null, body), "oat").map((hit) => hit.label)).toEqual(["Oat breakfast", "Oat drink"]);
     expect(search(searchIndex(kitchen, null), "oat")).toHaveLength(2);
   });
 

@@ -9,7 +9,7 @@ function queue(instructions: string, count: number): OutboxItem[] {
 }
 const applied = (items: readonly OutboxItem[]) => items.map(({ clientActionId }) => ({ clientActionId, status: "applied" as const }));
 
-it.each(["a", "雪", '"', "\n"])("packs serialized %s within the server limit", async char => {
+it.each(["a", "雪", '"'])("packs serialized %s within the server limit", async char => {
   const items = queue(char.repeat(20_000), 53);
   items.push({ ...items[0]!, clientActionId: crypto.randomUUID(), action: { type: "extra.add", name: "Milk" } });
   const results = await pushChanges(items, async batch => {

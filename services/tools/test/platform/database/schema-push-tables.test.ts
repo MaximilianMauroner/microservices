@@ -1,12 +1,20 @@
-import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { is } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { expect, it, vi } from "vitest";
+import config from "../../../platform/database/drizzle.tools.config.js";
+import * as schema from "../../../platform/database/postgres-schema.js";
 
-const read = (file: string) => readFileSync(new URL(`../../../platform/database/${file}`, import.meta.url), "utf8");
+vi.mock("../../../platform/database/postgres-push-guard.js", () => ({
+  consumePushHandoff: () => "postgres://localhost/schema_test",
+}));
 
 it("pushes every table declared in the tools schema", () => {
-  const declared = [...read("postgres-schema.ts").matchAll(/toolsSchema\.table\("([a-z_]+)"/g)].map((match) => match[1]);
-  const filter = read("drizzle.tools.config.ts").match(/tablesFilter:\s*\[([^\]]*)\]/)?.[1] ?? "";
-  const pushed = new Set([...filter.matchAll(/"([a-z_]+)"/g)].map((match) => match[1]));
-  const missing = declared.filter((table) => !pushed.has(table));
-  expect(missing, "Add these tables to tablesFilter in platform/database/drizzle.tools.config.ts, or the schema push skips them.").toEqual([]);
+  const tables = Object.values(schema)
+    .filter(value => is(value, PgTable))
+    .map(table => getTableConfig(table))
+    .filter(table => table.schema === "tools")
+    .map(table => table.name);
+  expect(tables).toContain("money_accounts");
+  expect(config.schemaFilter).toContain("tools");
+  expect(config.tablesFilter).toEqual(expect.arrayContaining(tables));
 });
