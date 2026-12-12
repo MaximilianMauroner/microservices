@@ -142,7 +142,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
       });
     },
 
-    async sign(id: string, owner: DirectUploadOwner, number: number, sha256: string, signal: AbortSignal) {
+    async sign(id: string, owner: DirectUploadOwner, number: number, sha256: string) {
       return locked(id, async () => {
         const session = await load(id, owner);
         await active(session);

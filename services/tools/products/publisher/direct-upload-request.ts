@@ -55,7 +55,7 @@ export async function handleDirectUpload(request: Request, remainder: string, up
   if (request.method === "POST" && action === "parts") {
     const input = await readJson(request, controlSignal);
     if (typeof input.number !== "number" || typeof input.sha256 !== "string") throw invalid("A part number and SHA-256 are required.");
-    return json(await uploads.sign(id, owner, input.number, input.sha256, controlSignal));
+    return json(await uploads.sign(id, owner, input.number, input.sha256));
   }
   if (request.method === "POST" && action === "complete") {
     const input = await readJson(request, controlSignal, true);
