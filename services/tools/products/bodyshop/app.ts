@@ -6,10 +6,10 @@ import { applyFoodLibraryAction } from "./food-library-service.js";
 import { asAppProduct, type AppTokenResolver } from "../../platform/app-api.js";
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
 import { weeklyCheckIn } from "./coaching.js";
-import { bodyshopAction } from "./actions.js";
+import { bodyshopAction, supportsCommandReceipt } from "./actions.js";
 import { addDays, BodyshopError, MEALS, parseDay, type FoodEntry } from "./domain.js";
 import type { BodyshopStore } from "./repository.js";
-import { applyAction, appDay, history as readHistory } from "./service.js";
+import { applyAction, appDay, appHistory } from "./service.js";
 import { dayStatus } from "./model/day.js";
 import { runModel } from "./model/engine.js";
 import type { BodyshopAppSnapshot } from "./snapshot.js";
@@ -33,7 +33,7 @@ export function mealFrequency(entries: readonly FoodEntry[], today: string) {
 
 async function snapshot(store: BodyshopStore, subject: string, day: string | undefined): Promise<BodyshopAppSnapshot> {
   const scope = store.owner(subject);
-  const [panel, modelData] = await Promise.all([appDay(scope, day), readHistory(scope)]);
+  const { panel, data: modelData } = await appHistory(scope, day);
   const { days, weights, checkIns, settings } = modelData;
   const { today } = panel;
   const historyFrom = addDays(today, 1 - HISTORY_DAYS);
@@ -111,7 +111,7 @@ export function handleBodyshopActions(request: Request, resolveAppToken: AppToke
       const day = typeof record.day === "string" ? parseDay(record.day) : undefined;
       if (record.clientActionId !== undefined) {
         const id = z.string().uuid().safeParse(record.clientActionId);
-        if (!id.success || !action.success || !["food.log", "food.save", "entry.correct"].includes(action.data.type)) {
+        if (!id.success || !action.success || !supportsCommandReceipt(action.data.type)) {
           return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
         }
         const result = await store.applyOnce(who.subject, id.data.toLowerCase(), action.data, (scope) => applyAction(scope, action.data));

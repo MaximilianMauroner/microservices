@@ -48,3 +48,7 @@ export const bodyshopAction = z.discriminatedUnion("type", [
 ]);
 
 export type BodyshopAction = z.infer<typeof bodyshopAction>;
+
+export function supportsCommandReceipt(type: string) {
+  return type === "food.log" || type === "food.save" || type === "entry.correct";
+}

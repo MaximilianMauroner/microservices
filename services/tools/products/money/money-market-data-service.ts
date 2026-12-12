@@ -3,7 +3,7 @@ import { fifoInvestmentLots } from "./money-investment-domain.js";
 import { MONEY_MARKET_INSTRUMENTS } from "./money-market-data-catalog.js";
 import { marketValueMinor } from "./money-market-data-domain.js";
 import { EcbFxClient, EcbInflationClient, MoneyMarketProviderError, YahooChartClient } from "./money-market-data-provider.js";
-import type { MoneyMarketDataRepository } from "./money-market-data-repository.js";
+import type { MoneyMarketDataRepository, MoneyMarketValuationEvent } from "./money-market-data-repository.js";
 
 export type MoneyMarketPosition = Readonly<{
   canonicalKey: string;
@@ -81,10 +81,11 @@ export class MoneyMarketDataService {
 
   async snapshot(subject: string, options: Readonly<{ since?: string; history?: "daily" | "monthly" | "none" }> = {}): Promise<MoneyMarketSnapshot> {
     const now = this.now();
-    const [inputs, historyInputs] = await Promise.all([
+    const [inputs, historyPrices] = await Promise.all([
       this.repository.readValuationInputs(subject),
-      options.history === "none" && !options.since ? undefined : this.repository.readHistoryInputs(subject)
+      options.history === "none" && !options.since ? undefined : this.repository.readHistoryInputs()
     ]);
+    const historyInputs = historyPrices && { ...historyPrices, events: inputs.events };
     const analytics = fifoInvestmentLots(inputs.events.map(lotEvent));
     const prices = new Map(inputs.prices.map((price) => [price.canonicalKey, price]));
     const definitions = new Map(MONEY_MARKET_INSTRUMENTS.map((definition) => [definition.canonicalKey, definition]));
@@ -209,7 +210,7 @@ export class MoneyMarketDataService {
   }
 }
 
-function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["readHistoryInputs"]>>) {
+function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["readHistoryInputs"]>> & { events: readonly MoneyMarketValuationEvent[] }) {
   if (!inputs.events.length || !inputs.prices.length) return [];
   const firstEventDate = inputs.events.map((event) => event.localDate).sort()[0]!;
   const dates = [...new Set(inputs.prices.map((price) => price.date).filter((date) => date >= firstEventDate))].sort();

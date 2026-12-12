@@ -1,4 +1,4 @@
-import type { BodyshopAction, FoodLibraryAction, BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
+import { supportsCommandReceipt, type BodyshopAction, type FoodLibraryAction, type BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { useSyncExternalStore } from "react";
 import { Offline, SignedOut } from "../auth/session";
 import { healthSync } from "../health/sync";
@@ -110,7 +110,7 @@ export const bodyStore = {
     // Only the open form holds retry identity. Never persist unsent diary data.
     const pending = new Map<string, string>();
     return async (action: BodyshopAction | FoodLibraryAction) => {
-      if (!newId || !["food.log", "food.save", "entry.correct"].includes(action.type)) return bodyStore.act(action, mine);
+      if (!newId || !supportsCommandReceipt(action.type)) return bodyStore.act(action, mine);
       const key = JSON.stringify(action);
       const id = pending.get(key) ?? newId();
       pending.set(key, id);

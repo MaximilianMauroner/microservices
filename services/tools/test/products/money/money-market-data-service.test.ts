@@ -10,7 +10,6 @@ describe("money market-data service", () => {
     const events = [investmentEvent("2026-01-01", "buy", "2", -20_000)];
     repository.readValuationInputs = vi.fn().mockResolvedValue({ events, prices: [{ canonicalKey: "listing:XNAS:AAPL", providerKey: "AAPL", close: "130", priceDate: "2026-02-28", currency: "EUR" }] });
     repository.readHistoryInputs = vi.fn().mockResolvedValue({
-      events,
       prices: ["2026-01-01", "2026-01-15", "2026-01-31", "2026-02-01", "2026-02-28"].map((date, index) => ({ canonicalKey: "listing:XNAS:AAPL", date, close: String(100 + index * 10), currency: "EUR" })),
       usdRates: [], inflationIndices: [],
     });
@@ -45,10 +44,6 @@ describe("money market-data service", () => {
       }]
     });
     repository.readHistoryInputs = vi.fn().mockResolvedValue({
-      events: [
-        investmentEvent("2026-01-01", "buy", "2", -20_000),
-        investmentEvent("2026-02-01", "sell", "0.5", 8_000)
-      ],
       prices: [
         { canonicalKey: "listing:XNAS:AAPL", date: "2026-01-01", close: "100", currency: "USD" },
         { canonicalKey: "listing:XNAS:AAPL", date: "2026-02-01", close: "200", currency: "USD" }
@@ -91,7 +86,6 @@ describe("money market-data service", () => {
       prices: [{ canonicalKey: "listing:XNAS:AAPL", providerKey: "AAPL", close: "250", priceDate: "2026-08-07", currency: "USD", quotePerEuro: "1.25" }]
     });
     repository.readHistoryInputs = vi.fn().mockResolvedValue({
-      events,
       prices: [{ canonicalKey: "listing:XNAS:AAPL", date: "2026-01-01", close: "100", currency: "USD" }],
       usdRates: [{ date: "2026-01-01", quoteCurrency: "USD", quotePerEuro: "1.25" }],
       inflationIndices: []
@@ -153,7 +147,7 @@ function fakeRepository(): MoneyMarketDataRepository {
     saveUsdRates: vi.fn().mockResolvedValue(undefined),
     saveInflationIndices: vi.fn().mockResolvedValue(undefined),
     readValuationInputs: vi.fn().mockResolvedValue({ events: [], prices: [] }),
-    readHistoryInputs: vi.fn().mockResolvedValue({ events: [], prices: [], usdRates: [], inflationIndices: [] }),
+    readHistoryInputs: vi.fn().mockResolvedValue({ prices: [], usdRates: [], inflationIndices: [] }),
     readiness: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined)
   };

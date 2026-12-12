@@ -238,6 +238,13 @@ describe.skipIf(!store)("Bodyshop logging", () => {
     const view = await dayView(scope, "2026-10-20", at("10:00"));
     expect(view.entries).toEqual([]);
     expect(view.summary?.kcal).toBeCloseTo(358);
+    const person = { role: "admin" as const, subject: "owner-subject", email: "owner@example.test" };
+    const url = "https://tools.example.test/api/bodyshop/app/today?day=2026-10-20";
+    const full = await handleBodyshopToday(new Request(url), async () => person, store!);
+    const panel = await handleBodyshopToday(new Request(url + "&view=day"), async () => person, store!);
+    expect(full.status).toBe(200);
+    expect(panel.status).toBe(200);
+    expect(await full.json()).toMatchObject(await panel.json());
   });
 
   it("puts food eaten before 04:00 on the day before", async () => {

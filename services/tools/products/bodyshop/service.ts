@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import {
   addDays, BodyshopError, type CheckIn, type DayStatus, type FoodEntry, findTemplate, loggingDay, type Meal, type Nutrients, NUTRIENTS,
-  parseDay, type Reference, sameName, type SavedFood, type Setting, templateOn, type WeightReading
+  parseDay, type Reference, sameName, type SavedFood, type Setting, templateOn, type TemplateComponent, type WeightReading
 } from "./domain.js";
 import { IMPORT_SHEETS, type Note, planImport, reconcile, type Reconciliation, type SheetCount } from "./import/plan.js";
 import { readWorkbook } from "./import/workbook.js";
@@ -414,7 +414,13 @@ export async function dayView(scope: BodyshopScope, day?: string, now = new Date
   // A day split from a pooled log needs the food of the day it was split from.
   const sources = [...new Set([wanted, ...allocations.map((one) => one.sourceDay)])].sort();
   const entries = (await Promise.all(sources.map(day => scope.list("entry", { from: day, to: day })))).flat();
-  const summary = daySummaries(entries, checkIns, allocations).find((one) => one.day === wanted) ?? null;
+  return projectDay(wanted, { today, entries, settings, weights, checkIns, days: daySummaries(entries, checkIns, allocations) });
+}
+
+type DayData = Pick<Awaited<ReturnType<typeof history>>, "today" | "entries" | "settings" | "weights" | "checkIns" | "days">;
+
+function projectDay(wanted: string, { today, entries, settings, weights, checkIns, days }: DayData): DayView {
+  const summary = days.find((one) => one.day === wanted) ?? null;
   const own = entries.filter((entry) => entry.day === wanted).map((entry) => {
     const nutrients = entryNutrients(entry);
     return { ...entry, nutrients, check: entryCheck(entry, nutrients) };
@@ -422,7 +428,7 @@ export async function dayView(scope: BodyshopScope, day?: string, now = new Date
   return {
     day: wanted, today, entries: own, summary,
     targets: dailyTargets(settings),
-    weights, checkIn: checkIns[0] ?? null
+    weights: weights.filter(row => row.day === wanted), checkIn: checkIns.find(row => row.day === wanted) ?? null
   };
 }
 
@@ -649,6 +655,15 @@ export async function applyAction(scope: BodyshopScope, data: BodyshopAction): P
 /** One day with every saved food and the recurring meals that apply on it, as the Today page shows it. */
 export async function appDay(scope: BodyshopScope, day?: string) {
   const [view, foods, templates] = await Promise.all([dayView(scope, day), scope.list("food"), scope.list("template")]);
+  return withLibrary(view, foods, templates);
+}
+
+export async function appHistory(scope: BodyshopScope, day?: string) {
+  const [data, foods, templates] = await Promise.all([history(scope), scope.list("food"), scope.list("template")]);
+  return { data, panel: withLibrary(projectDay(day ?? data.today, data), foods, templates) };
+}
+
+function withLibrary(view: DayView, foods: SavedFood[], templates: TemplateComponent[]) {
   const names = [...new Set(templates.map((one) => one.template))];
   const meals = names.map((name) => {
     const parts = templateOn(templates, name, view.day).map((part) => ({ ...part, saved: findFood(foods, part.food) }));
