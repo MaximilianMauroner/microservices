@@ -1,7 +1,7 @@
 import { lotEvent, positionMovesSince, type MoneyCheckInPositions } from "./money-checkin-domain.js";
 import { fifoInvestmentLots } from "./money-investment-domain.js";
 import { MONEY_MARKET_INSTRUMENTS } from "./money-market-data-catalog.js";
-import { marketValueMinor } from "./money-market-data-domain.js";
+import { addDays, marketValueMinor } from "./money-market-data-domain.js";
 import { EcbFxClient, EcbInflationClient, MoneyMarketProviderError, YahooChartClient } from "./money-market-data-provider.js";
 import type { MoneyMarketDataRepository, MoneyMarketValuationEvent } from "./money-market-data-repository.js";
 
@@ -311,12 +311,6 @@ function decimalString(value: bigint) {
   const whole = absolute / QUANTITY_SCALE;
   const fraction = String(absolute % QUANTITY_SCALE).padStart(12, "0").replace(/0+$/, "");
   return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
-}
-
-function addDays(date: string, days: number) {
-  const value = new Date(`${date}T00:00:00Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
 }
 
 function maxDate(left: string, right: string) {

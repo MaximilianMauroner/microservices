@@ -1,3 +1,4 @@
+import { useKeyboard } from "../../../platform/ui/lib/use-keyboard.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { Link, useHydrated, useRouter, useRouterState } from "@tanstack/react-router";
 import { BookOpenIcon, CalendarDaysIcon, CheckIcon, ChevronDownIcon, LanguagesIcon, LayoutGridIcon, LeafIcon, PlusIcon, RefrigeratorIcon, SearchIcon, ShoppingBasketIcon, XIcon } from "lucide-react";
@@ -379,10 +380,10 @@ export function KitchenSheet({ open, onOpenChange, title, description, children,
   if (mobile) {
     // With the keyboard open, the sheet sits on top of it and fits the visible area, like a native sheet.
     // While a search has the focus, the footer steps aside so the results get the room.
-    const searching = keyboard.open && typeof document !== "undefined" && document.activeElement?.closest("[data-kitchen-search]") !== null;
+    const searching = keyboard && typeof document !== "undefined" && document.activeElement?.closest("[data-kitchen-search]") !== null;
     return (
       <Drawer open={open} onOpenChange={onOpenChange} showSwipeHandle>
-        <DrawerContent style={keyboard.open ? { ...hue, marginBottom: keyboard.inset, maxHeight: keyboard.height - 8 } : hue} className="kitchen-hue max-h-[92dvh]">
+        <DrawerContent style={keyboard ? { ...hue, marginBottom: keyboard.inset, maxHeight: keyboard.height - 8 } : hue} className="kitchen-hue max-h-[92dvh]">
           <DrawerHeader className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 border-b border-[color:var(--surface-border)] pb-3 text-left group-data-[swipe-axis=y]/drawer-popup:text-left">
             <DrawerTitle className="min-w-0 font-kitchen font-semibold tracking-tight text-xl wrap-anywhere">{title}</DrawerTitle>
             <DrawerClose render={<Button variant="ghost" size="icon" className="-mt-1.5 -mr-2 size-11 text-muted-foreground" aria-label={text.close} />}><XIcon className="size-5" aria-hidden /></DrawerClose>
@@ -434,28 +435,6 @@ export function KitchenConfirm({ trigger, message, confirm, onConfirm }: { trigg
       </AlertDialogContent>
     </AlertDialog>
   );
-}
-
-/** How much of the screen the on-screen keyboard covers, from the visual viewport. */
-function useKeyboard(active: boolean): { open: boolean; inset: number; height: number } {
-  const [state, setState] = useState({ open: false, inset: 0, height: 0 });
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!active || !viewport) return;
-    const update = () => {
-      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      setState({ open: inset > 80, inset, height: viewport.height });
-    };
-    update();
-    viewport.addEventListener("resize", update);
-    viewport.addEventListener("scroll", update);
-    return () => {
-      viewport.removeEventListener("resize", update);
-      viewport.removeEventListener("scroll", update);
-      setState({ open: false, inset: 0, height: 0 });
-    };
-  }, [active]);
-  return state;
 }
 
 /**
