@@ -32,7 +32,7 @@ export interface FeedbackRepository {
   /** Reads and changes only the forms this person created or that were shared with them, and their responses. */
   person(who: FeedbackPerson): FeedbackPersonRepository;
   getPublicForm(token: string): Promise<FeedbackForm | undefined>;
-  createSubmission(form: FeedbackForm, answers: Readonly<Record<string, string>>, questionSnapshot?: readonly FeedbackQuestion[], shareDays?: FeedbackShareDays): Promise<CreatedFeedbackSubmission>;
+  createSubmission(form: FeedbackForm, answers: Readonly<Record<string, string>>, shareDays?: FeedbackShareDays): Promise<CreatedFeedbackSubmission>;
   getSharedResponse(token: string): Promise<SharedFeedbackResponse | undefined>;
   readiness(): Promise<void>;
   close(): Promise<void>;
@@ -203,14 +203,14 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
       const [row] = await sql<FormRow[]>`${formSelect} where f.public_token = ${token} and f.status = 'active' group by f.id`;
       return row ? formFromRow(row) : undefined;
     },
-    async createSubmission(form, answers, questionSnapshot = form.questions, shareDays) {
+    async createSubmission(form, answers, shareDays) {
       const id = randomUUID();
       const shareToken = shareDays ? randomBytes(32).toString("base64url") : undefined;
       const shareExpiresAt = shareDays ? new Date(Date.now() + shareDays * 86_400_000) : undefined;
-      const encryptedSnapshot = encryption.encrypt([...questionSnapshot], id, "question_snapshot");
+      const encryptedSnapshot = encryption.encrypt(form.questions, id, "question_snapshot");
       const encryptedAnswers = encryption.encrypt(answers, id, "answers");
       const inserted = await sql`insert into tools.feedback_submissions (id, form_id, question_snapshot, answers, submitted_at, review_state, follow_up_state, share_token_hash, share_expires_at)
-        select ${id}, ${form.id}, ${sql.json(encryptedSnapshot)}, ${sql.json(encryptedAnswers)}, ${new Date()}, 'unread', ${wantsFeedbackFollowUp(questionSnapshot, answers) ? "wanted" : "none"}, ${shareToken ? hashShareToken(shareToken) : null}, ${shareExpiresAt ?? null}
+        select ${id}, ${form.id}, ${sql.json(encryptedSnapshot)}, ${sql.json(encryptedAnswers)}, ${new Date()}, 'unread', ${wantsFeedbackFollowUp(form.questions, answers) ? "wanted" : "none"}, ${shareToken ? hashShareToken(shareToken) : null}, ${shareExpiresAt ?? null}
         from tools.feedback_forms f where f.id = ${form.id} and f.public_token = ${form.publicToken} and f.status = 'active'
           and date_trunc('milliseconds', f.updated_at) = ${new Date(form.updatedAt)} for share returning id`;
       if (!inserted.length) throw new FeedbackValidationError("form_changed", "This form changed. Open the latest link and try again.");

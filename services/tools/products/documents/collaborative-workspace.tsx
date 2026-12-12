@@ -36,7 +36,7 @@ import {
   getPresenceIdentity,
   markdownSourceLines,
 } from "./lib";
-import { useTheme } from "../../platform/ui/components/theme-provider.js";
+import { ThemeControl } from "./theme-control.js";
 import {
   useLiveDocumentEditor,
   useSyncFailure,
@@ -139,7 +139,6 @@ function EditorWorkspace({
   const [actionError, setActionError] = useState<string | null>(null);
   const [topbarMenuOpen, setTopbarMenuOpen] = useState(false);
 
-  const { theme: themeChoice, setTheme: setThemeChoice } = useTheme();
   const [displaySettings, setDisplaySettings] =
     useState<DisplaySettings>(loadDisplaySettings);
   const topbarMenuRef = useRef<HTMLDivElement>(null);
@@ -386,21 +385,7 @@ function EditorWorkspace({
                     ? "Unpin (back to 7-day expiry)"
                     : "Pin for 30 days"}
                 </button>
-                <div className="theme-control">
-                  <p>Theme</p>
-                  <div className="theme-options" role="group" aria-label="Color theme">
-                    {(["light", "dark", "system"] as const).map((choice) => (
-                      <button
-                        key={choice}
-                        type="button"
-                        aria-pressed={themeChoice === choice}
-                        onClick={() => setThemeChoice(choice)}
-                      >
-                        {choice.slice(0, 1).toUpperCase() + choice.slice(1)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <ThemeControl />
                 <div className="display-settings">
                   <p>Display settings</p>
                   <label>

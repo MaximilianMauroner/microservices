@@ -33,5 +33,5 @@ export const Route = createFileRoute("/")({
 
 function ToolsDirectoryRoute() {
   const data = Route.useLoaderData();
-  return <ToolsDirectory snapshot={data.snapshot} publicOrigin={data.publicOrigin} attention={data.attention} facts={data.facts} />;
+  return <ToolsDirectory snapshot={data.snapshot} attention={data.attention} facts={data.facts} />;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FEEDBACK_TEMPLATE, FeedbackValidationError, feedbackChoiceDetailsKey, localizeFeedbackForm, parseFeedbackShareDays, validateFeedbackAnswers, validateFeedbackQuestions, wantsFeedbackFollowUp, type FeedbackForm } from "../../../products/feedback/domain.js";
+import { FEEDBACK_TEMPLATE, FeedbackValidationError, feedbackChoiceDetailsKey, parseFeedbackShareDays, validateFeedbackAnswers, validateFeedbackQuestions, wantsFeedbackFollowUp } from "../../../products/feedback/domain.js";
 import { addFeedbackFollowUpQuestions } from "../../../products/feedback/question-editor.js";
 
 describe("feedback answer validation", () => {
@@ -44,12 +44,5 @@ describe("feedback answer validation", () => {
     expect(answers.follow_up_contact).toBe("alex@example.test");
     expect(wantsFeedbackFollowUp(questions, answers)).toBe(true);
     expect(wantsFeedbackFollowUp(questions, { follow_up: "No, thanks" })).toBe(false);
-  });
-
-  it("uses the form's one selected language", () => {
-    const form = { id: "form", publicToken: "token", language: "de", title: "Feedback", introduction: "Intro", questions: FEEDBACK_TEMPLATE, status: "active", createdAt: "2026-08-24T12:00:00.000Z", updatedAt: "2026-08-24T12:00:00.000Z", responseCount: 0, unreadCount: 0 } satisfies FeedbackForm;
-    const localized = localizeFeedbackForm(form);
-    expect(localized.locale).toBe("de");
-    expect(localized.title).toBe("Feedback");
   });
 });

@@ -458,3 +458,32 @@ const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year
 export function today(now = new Date()): string {
   return TODAY.format(now);
 }
+
+/** Items in the kitchen's group order, keyed by group. */
+export function byGroup<T>(groups: readonly string[], items: readonly T[], groupOf: (item: T) => string): [string, T[]][] {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const group = groupOf(item);
+    const bucket = map.get(group);
+    if (bucket) bucket.push(item);
+    else map.set(group, [item]);
+  }
+  const order = byGroupOrder(groups);
+  return [...map].sort(([a], [b]) => order(a, b));
+}
+
+/** The group that most of a dish's ingredients belong to, which tints its tile. */
+export function mainGroup(groups: readonly string[], sections: readonly string[]): string | undefined {
+  return byGroup(groups, sections, (section) => section).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
+}
+
+export function defaultMeal(entries: readonly Pick<PlanEntry, "meal">[]): Meal {
+  const taken = new Set(entries.map((entry) => entry.meal));
+  return (["dinner", "lunch", "breakfast", "snack"] as const).find((meal) => !taken.has(meal)) ?? "dinner";
+}
+
+export function useByStatus(useBy: string, today: string): "past" | "today" | "tomorrow" | "later" {
+  if (useBy < today) return "past";
+  if (useBy === today) return "today";
+  return useBy === addDays(today, 1) ? "tomorrow" : "later";
+}

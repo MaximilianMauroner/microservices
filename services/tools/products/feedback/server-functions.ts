@@ -1,6 +1,6 @@
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requireProductAccess } from "../../platform/auth/middleware.js";
-import { FeedbackConflict, type SubmissionCursor, type PersonalFeedbackForm, assertFeedbackFollowUpState, assertFeedbackFormStatus, assertFeedbackLanguage, assertFeedbackReviewState, assertFeedbackText, localizeFeedbackForm, validateFeedbackQuestions, type FeedbackFollowUpState, type FeedbackFormStatus, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState } from "./domain.js";
+import { FeedbackConflict, type SubmissionCursor, type PersonalFeedbackForm, assertFeedbackFollowUpState, assertFeedbackFormStatus, assertFeedbackLanguage, assertFeedbackReviewState, assertFeedbackText, validateFeedbackQuestions, type FeedbackFollowUpState, type FeedbackFormStatus, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState } from "./domain.js";
 
 const feedbackSession = requireProductAccess("feedback");
 
@@ -49,7 +49,7 @@ export const getPublicFeedbackForm = createServerFn({ method: "GET" })
   .validator((input: { token: string }) => input)
   .handler(async ({ data }) => {
     const form = await feedback().getPublicForm(data.token);
-    return form ? { form: localizeFeedbackForm(form), publicOrigin: getGlobalStartContext()!.runtime.publicOrigin } : undefined;
+    return form ? { form, publicOrigin: getGlobalStartContext()!.runtime.publicOrigin } : undefined;
   });
 
 export const getSharedFeedbackResponse = createServerFn({ method: "GET" })

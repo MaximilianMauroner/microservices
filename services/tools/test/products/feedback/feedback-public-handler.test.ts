@@ -10,7 +10,7 @@ describe("public feedback submission", () => {
     const response = await submitPublicFeedback(input(new Request("https://tools.example.test/feedback/f/token", { method: "POST", headers: { origin: "https://tools.example.test", "content-type": "application/x-www-form-urlencoded" }, body: "comfort=Mixed&details%3Acomfort=I+needed+more+quiet&disliked=Please+listen" }), { getPublicForm: vi.fn().mockResolvedValue(form), createSubmission }));
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/feedback/confirmation?locale=en");
-    expect(createSubmission).toHaveBeenCalledWith(form, { comfort: "Mixed", [feedbackChoiceDetailsKey("comfort")]: "I needed more quiet", disliked: "Please listen" }, expect.any(Array), undefined);
+    expect(createSubmission).toHaveBeenCalledWith(form, { comfort: "Mixed", [feedbackChoiceDetailsKey("comfort")]: "I needed more quiet", disliked: "Please listen" }, undefined);
   });
 
   it("creates a time-limited response link only when the respondent selects one", async () => {
@@ -20,7 +20,7 @@ describe("public feedback submission", () => {
     const response = await submitPublicFeedback(input(new Request("https://tools.example.test/feedback/f/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "comfort=Mixed&__share_days=7" }), { getPublicForm: vi.fn().mockResolvedValue(form), createSubmission }));
     expect(response.headers.get("location")).toBe(`/feedback/confirmation?locale=en&share=${shareToken}&expires=${encodeURIComponent(expiresAt)}`);
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(createSubmission).toHaveBeenCalledWith(form, { comfort: "Mixed" }, expect.any(Array), 7);
+    expect(createSubmission).toHaveBeenCalledWith(form, { comfort: "Mixed" }, 7);
   });
 
   it("returns an inline error for fetch submissions without losing form state", async () => {
@@ -41,7 +41,7 @@ describe("public feedback submission", () => {
     const createSubmission = vi.fn().mockResolvedValue({ id: "submission-id" });
     const customForm = { ...form, questions: [...form.questions, { id: "share_days", kind: "short_text" as const, prompt: "How long?" }] };
     await submitPublicFeedback(input(new Request("https://tools.example.test/feedback/f/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "share_days=A+week&__share_days=7" }), { getPublicForm: vi.fn().mockResolvedValue(customForm), createSubmission }));
-    expect(createSubmission).toHaveBeenCalledWith(customForm, { share_days: "A week" }, expect.any(Array), 7);
+    expect(createSubmission).toHaveBeenCalledWith(customForm, { share_days: "A week" }, 7);
   });
 
   it("rejects unsupported sharing periods before storing the response", async () => {
@@ -71,7 +71,7 @@ describe("public feedback submission", () => {
   it("snapshots the form's canonical question text", async () => {
     const createSubmission = vi.fn().mockResolvedValue({ id: "submission-id" });
     await submitPublicFeedback(input(new Request("https://tools.example.test/feedback/f/token", { method: "POST", headers: { origin: "https://tools.example.test", "content-type": "application/x-www-form-urlencoded" }, body: "comfort=Mixed" }), { getPublicForm: vi.fn().mockResolvedValue(form), createSubmission }));
-    expect(createSubmission.mock.calls[0]?.[2][0].prompt).toBe("How did you feel during our hangout?");
+    expect(createSubmission.mock.calls[0]?.[0].questions[0].prompt).toBe("How did you feel during our hangout?");
     expect(createSubmission.mock.calls[0]?.[1]).toEqual({ comfort: "Mixed" });
   });
 

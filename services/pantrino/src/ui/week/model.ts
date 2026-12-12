@@ -1,5 +1,5 @@
 import {
-  addDays, ingredientGroups, type KitchenSnapshot, type Meal, MEALS,
+  addDays, ingredientGroups, type KitchenSnapshot, MEALS,
   nutritionPerServing, type PlanEntry, UNSORTED_SECTION, weekDays, weekStart,
 } from "@tools-platform/service/kitchen-contract";
 
@@ -30,10 +30,7 @@ export function buildWeek(snapshot: KitchenSnapshot, requested: string, planFrom
 
 export type WeekView = ReturnType<typeof buildWeek>;
 
-export function defaultMeal(entries: readonly PlanEntry[]): Meal {
-  const taken = new Set(entries.map((entry) => entry.meal));
-  return (["dinner", "lunch", "breakfast", "snack"] as const).find((meal) => !taken.has(meal)) ?? "dinner";
-}
+export { defaultMeal } from "@tools-platform/service/kitchen-contract";
 
 /** How many days a day strip offers. Seven show at once and the rest scroll in, so a meal can go weeks ahead. */
 export const STRIP_DAYS = 28;

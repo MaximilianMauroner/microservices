@@ -84,14 +84,6 @@ export function assertFeedbackLanguage(value: string): FeedbackLanguage {
   return value;
 }
 
-export function localizeFeedbackForm(form: FeedbackForm) {
-  return {
-    ...form,
-    locale: form.language,
-  };
-}
-export type LocalizedFeedbackForm = ReturnType<typeof localizeFeedbackForm>;
-
 export function validateFeedbackAnswers(questions: readonly FeedbackQuestion[], input: Record<string, FormDataEntryValue>): Record<string, string> {
   const allowed = new Map(questions.map((question) => [question.id, question]));
   const choiceDetails = new Map(questions.filter((question) => question.kind === "choice").map((question) => [feedbackChoiceDetailsKey(question.id), question]));

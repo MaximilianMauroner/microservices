@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { localizeFeedbackForm, type FeedbackForm, type FeedbackSubmission } from "../../../products/feedback/domain.js";
+import { type FeedbackForm, type FeedbackSubmission } from "../../../products/feedback/domain.js";
 
 const update = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: vi.fn() }), useNavigate: () => vi.fn(), useBlocker: vi.fn() }));
@@ -19,9 +19,15 @@ describe("feedback recovery and actions", () => {
   let root: ReturnType<typeof createRoot>;
   beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); container = document.createElement("div"); document.body.append(container); root = createRoot(container); update.mockClear(); });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+  it("uses the form language for controls and keeps the author’s title", async () => {
+    await act(async () => root.render(<PublicFeedbackPage form={{ ...form, language: "de" }} submitted={false} />));
+    expect(container.querySelector("main[lang=de] h1")?.textContent).toBe(form.title);
+    expect(container.querySelector("button[type=submit]")?.textContent).toBe("Rückmeldung senden");
+  });
+
   it("keeps an answer and offers a retry when submission fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    await act(async () => root.render(<PublicFeedbackPage form={localizeFeedbackForm(form)} submitted={false} />));
+    await act(async () => root.render(<PublicFeedbackPage form={form} submitted={false} />));
     const input = container.querySelector<HTMLInputElement>('[name="answer"]')!;
     input.value = "My answer";
     await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
@@ -30,7 +36,7 @@ describe("feedback recovery and actions", () => {
   });
   it("lets a respondent clear a choice together with its explanation", async () => {
     const choiceForm = { ...form, questions: [{ id: "mood", kind: "choice" as const, prompt: "Mood", options: ["Good", "Bad"] }] };
-    await act(async () => root.render(<PublicFeedbackPage form={localizeFeedbackForm(choiceForm)} submitted={false} />));
+    await act(async () => root.render(<PublicFeedbackPage form={choiceForm} submitted={false} />));
     const details = container.querySelector("textarea")!;
     await act(async () => container.querySelector<HTMLInputElement>('input[value="Good"]')!.click());
     details.value = "Because";

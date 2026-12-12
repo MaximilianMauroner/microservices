@@ -54,13 +54,13 @@ export function LogSheet({ initial, meal: startMeal, day, onClose, notify }: {
       {!logDay ? <T muted>{text.loading}</T>
         : food?.scan ? <ScanFood scan={food.scan} day={logDay} initialMeal={meal} onDone={(message) => { notify({ message }); onClose(); }} />
         : food ? <Amount key={`${food.origin}:${food.name}`} food={food} meal={meal} day={logDay} onBack={initial ? undefined : () => setFood(undefined)} onClose={onClose} notify={notify} />
-        : <Pick day={logDay} meal={meal} onMeal={setMeal} onFood={setFood} onClose={onClose} notify={notify} />}
+        : <Pick meal={meal} onMeal={setMeal} onFood={setFood} onClose={onClose} notify={notify} />}
     </Sheet>
   );
 }
 
 /** The search over both products. The scanner opens inside the sheet, since iOS shows no second modal beside an open one. */
-function Pick({ day, meal, onMeal, onFood, onClose, notify }: { day: string; meal: Meal; onMeal: (meal: Meal) => void; onFood: (food: Loggable) => void; onClose: () => void; notify: (notice: Notice) => void }) {
+function Pick({ meal, onMeal, onFood, onClose, notify }: { meal: Meal; onMeal: (meal: Meal) => void; onFood: (food: Loggable) => void; onClose: () => void; notify: (notice: Notice) => void }) {
   const text = useText(TEXT);
   const kitchen = useKitchen();
   const body = useBody();

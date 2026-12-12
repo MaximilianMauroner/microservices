@@ -1,3 +1,5 @@
+import type { DocumentFormat } from "./types.js";
+
 /** Public document routes accept the combined prefix and existing Markdown links. */
 export const TOKEN_PATTERN =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[a-z0-9]{20,64})$/;
@@ -6,8 +8,6 @@ export type DocumentRoute = {
   filename: string;
   token: string;
 };
-
-export type DocumentFormat = "markdown" | "latex";
 
 export function normalizeFilename(input: string, format: DocumentFormat = "markdown"): string {
   const withoutExtension = input.trim().replace(/\.(md|tex)$/i, "");

@@ -24,7 +24,7 @@ export async function submitPublicFeedback({ request, context, params }: Platfor
     const shareDays = parseFeedbackShareDays(fields.get("__share_days"));
     for (const [key, value] of fields) if (key !== "__share_days") entries[key] = value;
     const answers = validateFeedbackAnswers(form.questions, entries);
-    const created = await context.runtime.feedback.createSubmission(form, answers, form.questions, shareDays);
+    const created = await context.runtime.feedback.createSubmission(form, answers, shareDays);
     return submissionResult(params.token, true, undefined, created.shareToken, created.shareExpiresAt, wantsJson, form.language);
   } catch (error) {
     if (error instanceof FeedbackValidationError) return submissionResult(params.token, false, error.code, undefined, undefined, wantsJson);

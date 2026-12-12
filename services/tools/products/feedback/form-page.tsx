@@ -16,7 +16,7 @@ import { Textarea } from "../../platform/ui/components/ui/textarea.js";
 import { favicons } from "../../platform/ui/favicons.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { copyFeedbackText } from "./clipboard.js";
-import { localizeFeedbackForm, type FeedbackLanguage, type FeedbackQuestion, type SubmissionPage, type PersonalFeedbackForm } from "./domain.js";
+import { type FeedbackLanguage, type FeedbackQuestion, type SubmissionPage, type PersonalFeedbackForm } from "./domain.js";
 import { useResponsePages } from "./response-pages.js";
 import { PublicFeedbackPage } from "./public-page.js";
 import { FeedbackQuestionEditor } from "./question-editor.js";
@@ -187,7 +187,7 @@ export function FeedbackFormPage({ form, shareCandidates = [], publicOrigin, ...
       </Tabs>
 
       <ConfirmAction open={confirmAction !== undefined} onOpenChange={(open) => { if (!open) setConfirmAction(undefined); }} title={pending.title} description={pending.description} action={pending.action} onConfirm={pending.run} />
-      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="max-h-[90vh] w-[min(760px,calc(100vw_-_2rem))] overflow-y-auto"><DialogHeader><DialogTitle>Preview</DialogTitle><DialogDescription>Shows your current edits, saved or not. Answers in the preview are never sent.</DialogDescription></DialogHeader><PublicFeedbackPage form={localizeFeedbackForm({ ...form, ...content })} submitted={false} preview /></DialogContent></Dialog>
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="max-h-[90vh] w-[min(760px,calc(100vw_-_2rem))] overflow-y-auto"><DialogHeader><DialogTitle>Preview</DialogTitle><DialogDescription>Shows your current edits, saved or not. Answers in the preview are never sent.</DialogDescription></DialogHeader><PublicFeedbackPage form={{ ...form, ...content }} submitted={false} preview /></DialogContent></Dialog>
     </main>
   </>;
 }

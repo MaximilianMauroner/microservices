@@ -1,4 +1,4 @@
-import { byGroupOrder, addDays, UNSORTED_SECTION } from "@tools-platform/service/kitchen-contract";
+import { byGroup } from "@tools-platform/service/kitchen-contract";
 import { Dumbbell, Apple, Share as ShareIos, Share2, ChartNoAxesCombined, CalendarDays, ChevronLeft, ChevronRight, CookingPot, type LucideIcon, Search, ShoppingBasket, Sun, UserRound, Utensils, Weight, X } from "lucide-react-native";
 import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { Children, createContext, isValidElement, type ReactNode, type RefObject, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
@@ -13,9 +13,8 @@ import { useSync } from "../state";
 import { useLocalText } from "./local-mode";
 import { type Feel, haptic } from "./haptics";
 import type { QueuedAction } from "../sync/model";
-import { type KitchenLanguage, LOCALES, useText } from "./language";
+import { type KitchenLanguage, useText } from "./language";
 import { type Colors, FONT, groupColor, ink, type PageKey, RADIUS, tint, useColors } from "./theme";
-import { useByStatus } from "./use-by";
 import { useSyncAlert } from "./kitchen/sync-alert";
 import { useContentLayout, useWindowLayout } from "./responsive";
 
@@ -42,16 +41,8 @@ const en = {
   close: "Close",
   fewer: (label: string) => `Fewer ${label.toLowerCase()}`,
   more: (label: string) => `More ${label.toLowerCase()}`,
-  thisWeek: "This week",
   nextWeek: "Next week",
   previousWeek: "Previous week",
-  lastWeek: "Last week",
-  range: (from: string, to: string) => `${from} to ${to}`,
-  pastUseBy: (day: string) => `Past use-by (${day})`,
-  useToday: "Use today",
-  useTomorrow: "Use by tomorrow",
-  useBy: (day: string) => `Use by ${day}`,
-  other: "Other",
   share: "Share",
   clearSearch: "Clear search",
   actionsFor: (name: string) => `Actions for ${name}`,
@@ -69,16 +60,8 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     close: "Schließen",
     fewer: (label: string) => `Weniger ${label}`,
     more: (label: string) => `Mehr ${label}`,
-    thisWeek: "Diese Woche",
     nextWeek: "Nächste Woche",
     previousWeek: "Vorherige Woche",
-    lastWeek: "Letzte Woche",
-    range: (from: string, to: string) => `${from} bis ${to}`,
-    pastUseBy: (day: string) => `Abgelaufen (${day})`,
-    useToday: "Heute verbrauchen",
-    useTomorrow: "Bis morgen verbrauchen",
-    useBy: (day: string) => `Verbrauchen bis ${day}`,
-    other: "Sonstiges",
     share: "Teilen",
     clearSearch: "Suche löschen",
     actionsFor: (name: string) => `Aktionen für ${name}`,
@@ -703,58 +686,7 @@ export function SearchField({ value, onValue, label }: { value: string; onValue:
   );
 }
 
-const DATE_FORMATS = Object.fromEntries((["en", "de"] as const).map((language) => [language, {
-  weekday: new Intl.DateTimeFormat(LOCALES[language], { weekday: "short", timeZone: "UTC" }),
-  weekdayLong: new Intl.DateTimeFormat(LOCALES[language], { weekday: "long", timeZone: "UTC" }),
-  dayMonth: new Intl.DateTimeFormat(LOCALES[language], { day: "numeric", month: "short", timeZone: "UTC" })
-}])) as Record<KitchenLanguage, Record<"weekday" | "weekdayLong" | "dayMonth", Intl.DateTimeFormat>>;
-
-export function dayParts(day: string, language: KitchenLanguage) {
-  const date = new Date(`${day}T00:00:00Z`);
-  const format = DATE_FORMATS[language];
-  return { weekday: format.weekday.format(date), weekdayLong: format.weekdayLong.format(date), number: date.getUTCDate(), dayMonth: format.dayMonth.format(date) };
-}
-
-export function weekRange(start: string, language: KitchenLanguage): string {
-  return TEXT[language].range(dayParts(start, language).dayMonth, dayParts(addDays(start, 6), language).dayMonth);
-}
-
-export function weekLabel(start: string, today: string, language: KitchenLanguage): string {
-  const text = TEXT[language];
-  const thisWeek = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
-  if (start === thisWeek) return text.thisWeek;
-  if (start === addDays(thisWeek, 7)) return text.nextWeek;
-  if (start === addDays(thisWeek, -7)) return text.lastWeek;
-  return weekRange(start, language);
-}
-
-export function useByLabel(useBy: string, today: string, language: KitchenLanguage): { text: string; urgent: boolean } {
-  const text = TEXT[language];
-  const parts = dayParts(useBy, language);
-  const status = useByStatus(useBy, today);
-  if (status === "past") return { text: text.pastUseBy(parts.dayMonth), urgent: true };
-  if (status === "today") return { text: text.useToday, urgent: true };
-  if (status === "tomorrow") return { text: text.useTomorrow, urgent: true };
-  return { text: text.useBy(`${parts.weekday} ${parts.dayMonth}`), urgent: false };
-}
-
-/** The name to show for a group. Kitchens name their own groups, so only the fallback group is translated. */
-export function groupLabel(group: string, language: KitchenLanguage): string {
-  return group === UNSORTED_SECTION ? TEXT[language].other : group;
-}
-
-/** Items in the kitchen's group order, keyed by group. */
-export function byGroup<T>(groups: readonly string[], items: readonly T[], groupOf: (item: T) => string): [string, T[]][] {
-  const map = new Map<string, T[]>();
-  for (const item of items) map.set(groupOf(item), [...(map.get(groupOf(item)) ?? []), item]);
-  const order = byGroupOrder(groups);
-  return [...map].sort(([a], [b]) => order(a, b));
-}
-
-/** The group that most of a dish's ingredients belong to, which tints its tile. */
-export function mainGroup(groups: readonly string[], sections: readonly string[]): string | undefined {
-  return byGroup(groups, sections, (section) => section).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
-}
+export { byGroup, dayParts, groupLabel, mainGroup, useByLabel, weekLabel, weekRange } from "@tools-platform/service/kitchen-contract";
 
 const styles = StyleSheet.create({
   page: { paddingTop: 8, gap: 16 },

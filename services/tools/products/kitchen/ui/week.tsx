@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
-import { addDays, formatAmount, type Ingredient, type Leftover, type Meal, MEALS, type PlanEntry, weekDays } from "../domain.js";
+import { addDays, defaultMeal, formatAmount, type Ingredient, type Leftover, type Meal, MEALS, type PlanEntry, weekDays } from "../domain.js";
 import type { RecipeSummary } from "../server-functions.js";
 import { dayParts, type Frame, groupColor, KitchenPage, KitchenSheet, mainGroup, Pill, PlateRing, SearchField, SheetAction, Stepper, tint, useByLabel, useKitchenAction, weekLabel, weekRange } from "./kit.js";
 import { type KitchenLanguage, useLanguage, useText } from "./language.js";
@@ -286,11 +286,6 @@ function groupBy(entries: readonly PlanEntry[]) {
   for (const entry of entries) map.set(entry.day, [...(map.get(entry.day) ?? []), entry]);
   for (const day of map.values()) day.sort((a, b) => MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal));
   return map;
-}
-
-function defaultMeal(entries: readonly PlanEntry[] | undefined): Meal {
-  const taken = new Set(entries?.map((entry) => entry.meal));
-  return (["dinner", "lunch", "breakfast", "snack"] as const).find((meal) => !taken.has(meal)) ?? "dinner";
 }
 
 function PlanSheet({ day, onClose, data }: { day: string | undefined; onClose: () => void; data: WeekData }) {

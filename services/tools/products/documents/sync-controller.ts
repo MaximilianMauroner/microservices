@@ -1,3 +1,4 @@
+import { classifySyncError } from "./sync-failure.js";
 import type { EditorView } from "@tiptap/pm/view";
 import { Step } from "@tiptap/pm/transform";
 import { getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
@@ -38,20 +39,19 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
   let metadataVersion = getVersion(view.state);
   let pollGeneration = 0;
 
+  const stop = () => {
+    stopped = true;
+    abort.abort();
+    pollAbort?.abort();
+    clearTimeout(saveTimer);
+    clearTimeout(pollTimer);
+  };
   const fail = (caught: unknown) => {
     if (stopped) return;
     const error = caught instanceof Error ? caught : new Error("Synchronization failed.");
     if (error.name === "AbortError") return;
     callbacks.error(error);
-    const code = "data" in error ? (error.data as { code?: string }).code : undefined;
-    if (code === "DOCUMENT_UNAVAILABLE" || code === "HISTORY_UNAVAILABLE") {
-      stopped = true;
-      abort.abort();
-      pollAbort?.abort();
-      clearTimeout(saveTimer);
-      clearTimeout(pollTimer);
-      return;
-    }
+    if (classifySyncError(error).kind !== "retryable") return stop();
     failures += 1;
     retryAt = Date.now() + Math.min(30_000, 500 * 2 ** Math.min(failures - 1, 6));
   };
@@ -114,12 +114,6 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
       void poll();
       scheduleSave();
     },
-    destroy() {
-      stopped = true;
-      abort.abort();
-      pollAbort?.abort();
-      clearTimeout(saveTimer);
-      clearTimeout(pollTimer);
-    },
+    destroy: stop,
   };
 }

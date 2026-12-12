@@ -13,9 +13,10 @@ import { useIsMobile } from "../../../platform/ui/components/ui/use-mobile.js";
 import { toast } from "../../../platform/ui/components/ui/toast.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import type { KitchenAction } from "../actions.js";
-import { addDays, byGroupOrder, type Kitchen, UNSORTED_SECTION } from "../domain.js";
+import { groupLabel } from "../display.js";
+import { byGroup, type Kitchen, UNSORTED_SECTION } from "../domain.js";
 import { runKitchenAction } from "../server-functions.js";
-import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LOCALES, useLanguage, useSetLanguage, useText } from "./language.js";
+import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, useLanguage, useSetLanguage, useText } from "./language.js";
 import { kitchenToast } from "./action-toast.js";
 
 export type Frame = Readonly<{ kitchen: Kitchen; kitchens: readonly Kitchen[]; isAdmin: boolean; today: string }>;
@@ -76,15 +77,6 @@ const en = {
   cancel: "Cancel",
   fewer: (label: string) => `Fewer ${label.toLowerCase()}`,
   more: (label: string) => `More ${label.toLowerCase()}`,
-  thisWeek: "This week",
-  nextWeek: "Next week",
-  lastWeek: "Last week",
-  range: (from: string, to: string) => `${from} to ${to}`,
-  pastUseBy: (day: string) => `Past use-by (${day})`,
-  useToday: "Use today",
-  useTomorrow: "Use by tomorrow",
-  useBy: (day: string) => `Use by ${day}`,
-  other: "Other",
   foodGroups: "Food groups",
   clearSearch: "Clear search"
 };
@@ -107,15 +99,6 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     cancel: "Abbrechen",
     fewer: (label: string) => `Weniger ${label}`,
     more: (label: string) => `Mehr ${label}`,
-    thisWeek: "Diese Woche",
-    nextWeek: "Nächste Woche",
-    lastWeek: "Letzte Woche",
-    range: (from: string, to: string) => `${from} bis ${to}`,
-    pastUseBy: (day: string) => `Abgelaufen (${day})`,
-    useToday: "Heute verbrauchen",
-    useTomorrow: "Bis morgen verbrauchen",
-    useBy: (day: string) => `Verbrauchen bis ${day}`,
-    other: "Sonstiges",
     foodGroups: "Lebensmittelgruppen",
     clearSearch: "Suche löschen"
   }
@@ -542,45 +525,8 @@ export function Stepper({ value, onValue, min = 1, max = 100, label, unit }: { v
   );
 }
 
-const DATE_FORMATS = Object.fromEntries(KITCHEN_LANGUAGES.map((language) => [language, {
-  weekday: new Intl.DateTimeFormat(LOCALES[language], { weekday: "short", timeZone: "UTC" }),
-  weekdayLong: new Intl.DateTimeFormat(LOCALES[language], { weekday: "long", timeZone: "UTC" }),
-  dayMonth: new Intl.DateTimeFormat(LOCALES[language], { day: "numeric", month: "short", timeZone: "UTC" })
-}])) as Record<KitchenLanguage, Record<"weekday" | "weekdayLong" | "dayMonth", Intl.DateTimeFormat>>;
-
-export function dayParts(day: string, language: KitchenLanguage) {
-  const date = new Date(`${day}T00:00:00Z`);
-  const format = DATE_FORMATS[language];
-  return { weekday: format.weekday.format(date), weekdayLong: format.weekdayLong.format(date), number: date.getUTCDate(), dayMonth: format.dayMonth.format(date) };
-}
-
-export function weekRange(start: string, language: KitchenLanguage): string {
-  return TEXT[language].range(dayParts(start, language).dayMonth, dayParts(addDays(start, 6), language).dayMonth);
-}
-
-export function weekLabel(start: string, today: string, language: KitchenLanguage): string {
-  const text = TEXT[language];
-  const thisWeek = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
-  if (start === thisWeek) return text.thisWeek;
-  if (start === addDays(thisWeek, 7)) return text.nextWeek;
-  if (start === addDays(thisWeek, -7)) return text.lastWeek;
-  return weekRange(start, language);
-}
-
-export function useByLabel(useBy: string, today: string, language: KitchenLanguage): { text: string; urgent: boolean } {
-  const text = TEXT[language];
-  const parts = dayParts(useBy, language);
-  const days = Math.round((Date.parse(`${useBy}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
-  if (days < 0) return { text: text.pastUseBy(parts.dayMonth), urgent: true };
-  if (days === 0) return { text: text.useToday, urgent: true };
-  if (days === 1) return { text: text.useTomorrow, urgent: true };
-  return { text: text.useBy(`${parts.weekday} ${parts.dayMonth}`), urgent: false };
-}
-
-/** The name to show for a group. Kitchens name their own groups, so only the fallback group is translated. */
-export function groupLabel(group: string, language: KitchenLanguage): string {
-  return group === UNSORTED_SECTION ? TEXT[language].other : group;
-}
+export { dayParts, groupLabel, useByLabel, weekLabel, weekRange } from "../display.js";
+export { byGroup, mainGroup } from "../domain.js";
 
 export function Pill({ children, tone = "muted", className }: { children: ReactNode; tone?: "muted" | "accent" | "warn"; className?: string }) {
   return (
@@ -613,21 +559,8 @@ export function GroupLabel({ color, children, count }: { color: string; children
   );
 }
 
-/** The group that most of a dish's ingredients belong to, which tints its tile. */
-export function mainGroup(groups: readonly string[], sections: readonly string[]): string | undefined {
-  return byGroup(groups, sections, (section) => section).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
-}
-
 export function GroupDot({ groups, group, className }: { groups: readonly string[]; group: string; className?: string }) {
   return <span aria-hidden className={cn("inline-block size-2.5 shrink-0 rounded-full", className)} style={{ background: groupColor(groups, group) }} />;
-}
-
-/** Items in the kitchen's group order, keyed by group. */
-export function byGroup<T>(groups: readonly string[], items: readonly T[], groupOf: (item: T) => string): [string, T[]][] {
-  const map = new Map<string, T[]>();
-  for (const item of items) map.set(groupOf(item), [...(map.get(groupOf(item)) ?? []), item]);
-  const order = byGroupOrder(groups);
-  return [...map].sort(([a], [b]) => order(a, b));
 }
 
 /**

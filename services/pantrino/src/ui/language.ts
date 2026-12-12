@@ -1,11 +1,8 @@
 import { createContext, useContext } from "react";
 import { getLocales } from "expo-localization";
 
-export const KITCHEN_LANGUAGES = ["en", "de"] as const;
-export type KitchenLanguage = (typeof KITCHEN_LANGUAGES)[number];
-export const LANGUAGE_NAMES: Record<KitchenLanguage, string> = { en: "English", de: "Deutsch" };
-/** Kitchen is used in Austria, so German dates use Austrian month names. */
-export const LOCALES: Record<KitchenLanguage, string> = { en: "en-GB", de: "de-AT" };
+import type { KitchenLanguage } from "@tools-platform/service/kitchen-contract";
+export { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LOCALES } from "@tools-platform/service/kitchen-contract";
 
 /** The saved choice wins. Without one, the first supported language of the phone. */
 export function pickLanguage(saved: string | null): KitchenLanguage {
