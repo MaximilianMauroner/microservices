@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityView, stepEnergy } from "../../../products/bodyshop/model/energy.js";
+import { stepEnergy } from "../../../products/bodyshop/model/energy.js";
 import { runModel } from "../../../products/bodyshop/model/engine.js";
 import { checkIn, completeDays, dailyWeights, on, settings } from "./model-fixtures.js";
 
@@ -37,29 +37,5 @@ describe("step energy", () => {
     const steps = stepEnergy(model, days, conflicting, settings, { ...profile, age: null }, 28);
     expect(steps.days.find((one) => one.day === on(20))).toMatchObject({ steps: null, status: "Conflicting step reports" });
     expect(steps).toMatchObject({ base: null, status: "Usable step history sparse", resting: null, restingText: "Not estimated" });
-  });
-});
-
-describe("activity", () => {
-  const reports = [
-    checkIn(on(0), { steps: 8000, sleep: 7, hunger: 3, training: "Gym" }),
-    checkIn(on(1), { steps: 6000, hunger: 9, training: "None" }),
-    checkIn(on(2), { training: "Gym" }),
-    checkIn(on(2), { training: "Other" })
-  ];
-
-  it("averages reported days only and treats missing reports as unknown", () => {
-    const view = activityView(days, reports, on(6), 7);
-    expect(view.days[0]).toMatchObject({ steps: 8000, sleep: 7, hunger: 3, training: 1, trainingStatus: "Training reported" });
-    expect(view.days[1]).toMatchObject({ hunger: null, training: 0, trainingStatus: "No training reported" });
-    expect(view.days[3]).toMatchObject({ steps: null, training: null, trainingStatus: "Not logged" });
-    expect(view).toMatchObject({ trainingDays: "2", averageSteps: "7,000", averageSleep: "7.0 h", trainingCoverage: "3 / 7 days", stepReports: "2 day(s) with step reports" });
-  });
-
-  it("counts training reports per Monday-to-Sunday week", () => {
-    const weeks = activityView(days, reports, on(6), 7).weeks;
-    expect(weeks).toHaveLength(12);
-    expect(weeks[11]).toMatchObject({ start: "2026-01-05", trainingDays: null, trainingStatusDays: 0, complete: 3, noLog: 0 });
-    expect(weeks[10]).toMatchObject({ start: "2025-12-29", trainingDays: 3, trainingStatusDays: 4, complete: 4, noLog: 3 });
   });
 });

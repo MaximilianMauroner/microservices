@@ -2,7 +2,7 @@ import { commitTask, type CommitFence } from "../../platform/scheduler/leases.js
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Sql, type TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
-import type { CatalogProduct, CatalogSource, Nutrition } from "./domain.js";
+import type { CatalogProduct, CatalogSource } from "./domain.js";
 
 const SEARCH_LIMIT = 8;
 const USER_AGENT = "MauronerTools-Kitchen/1.0 (https://tools.mauroner.net)";

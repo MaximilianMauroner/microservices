@@ -37,7 +37,7 @@ function headers(sheet: Sheet): Map<string, string> {
 
 class Rows {
   readonly columns: Map<string, string>;
-  constructor(readonly sheet: Sheet, required: readonly string[], private readonly errors: Note[]) {
+  constructor(readonly sheet: Sheet, required: readonly string[], errors: Note[]) {
     this.columns = headers(sheet);
     for (const name of required) if (!this.columns.has(name)) errors.push({ source: `${sheet.name}!1`, message: `The column "${name}" is missing.` });
   }
