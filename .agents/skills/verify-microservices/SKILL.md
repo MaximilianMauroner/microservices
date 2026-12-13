@@ -1,6 +1,6 @@
 ---
 name: verify-microservices
-description: Verify Network Console, the Tools products, and Markdown Share through isolated public paths.
+description: Verify the Tools products and Markdown Share through isolated public paths.
 ---
 
 # Verify Microservices
@@ -61,15 +61,6 @@ installing or building. Use Node >=22.12 and pnpm 11.16.0. The verification
 CLI uses the Tools package's `tsx` runner for TypeScript files.
 Run `pnpm install --frozen-lockfile`. Keep captures under ignored
 `.agents/artifacts/<run-id>/`; keep credentials out of evidence.
-
-For Network Console, select an unused port and run:
-
-```sh
-BIND_HOST=127.0.0.1 PORT=43127 pnpm --dir services/network-console start
-```
-
-Record the terminal session handle. Require `GET /health` to return
-`{"ok":true}` before the Network Console journey. Do not start or change the installed system service.
 
 For Tools, run the owned local stack from the root of the worktree:
 
