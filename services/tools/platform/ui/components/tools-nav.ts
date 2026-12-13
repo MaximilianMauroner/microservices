@@ -51,5 +51,5 @@ export function currentProduct(pathname: string) {
 }
 
 export const EXTERNAL_TOOLS = [
-  { id: "network-console", label: "Network Console", to: "https://coding.tailbc92d.ts.net", icon: favicons.networkConsole }
+  { id: "network-console", label: "Fleet Hub", to: "https://coding.tailbc92d.ts.net", icon: favicons.networkConsole }
 ] as const;

@@ -6,7 +6,6 @@ Each direct child of `services/` is one deployment.
 | --- | --- | --- | --- |
 | Tools | `services/tools` | Railway, Node.js | Authenticated product monolith: Dashboard, Status, Publisher, Money, Forms, Document Share, Kitchen, and Bodyshop. |
 | Pantrino | `services/pantrino` | iOS and Android, Expo EAS | App for Kitchen and Bodyshop. It syncs with Tools through its own bearer-token API. |
-| Network Console | `services/network-console` | Local VM, Node.js | Private network and listening-port dashboard. |
 
 ## Commands
 

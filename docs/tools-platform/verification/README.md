@@ -5,7 +5,6 @@ execution status for each journey in the private audit evidence.
 
 | Feature | Journeys | Coverage |
 | --- | --- | --- |
-| [Network Console](network-console.md) | N1 | Partial: live evidence required |
 | [Authentication](authentication.md) | A1 | Partial: live evidence required |
 | [Dashboard](dashboard.md) | D1 | Partial: live evidence required |
 | [Status](status.md) | S1 | Partial: live evidence required |

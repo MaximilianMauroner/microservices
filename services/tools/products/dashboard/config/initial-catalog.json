@@ -116,8 +116,8 @@
     {
       "id": "network-console",
       "groupId": "operations",
-      "name": "Network Console",
-      "description": "Restricted Tailscale network and port-service console.",
+      "name": "Fleet Hub",
+      "description": "Restricted Tailscale fleet dashboard: machines, services, network, and collectors.",
       "order": 1,
       "visibility": "public",
       "lifecycle": "active",
