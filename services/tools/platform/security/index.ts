@@ -91,7 +91,7 @@ export function classifyRoute(pathname: string, method: string): RouteAccess {
   }
 
   if ((pathname === "/api/watch/rooms" && normalizedMethod === "POST") ||
-    (/^\/api\/watch\/rooms\/[^/]+(?:\/updates)?$/.test(pathname) && normalizedMethod === "GET") ||
+    (/^\/api\/watch\/rooms\/[^/]+(?:\/(?:updates|comments))?$/.test(pathname) && normalizedMethod === "GET") ||
     (/^\/api\/watch\/rooms\/[^/]+\/(?:actions|messages|presence|leave|signal|inbox)$/.test(pathname) && normalizedMethod === "POST")) return { kind: "public" };
 
   if (isWatchPath(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {

@@ -242,6 +242,18 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
   }
 }
 
+/**
+ * The YouTube video a queue item comes from: its own id, or for a file downloaded from YouTube the
+ * `[id]` that download tools put at the end of the file name, as in `Episode 14 [U9okKOlpFQY].mp4`.
+ */
+export function youtubeIdOf(item: QueueItem): string | null {
+  if (item.source.kind === "youtube") return item.source.videoId;
+  let name = item.title;
+  try { name = `${decodeURIComponent(new URL(item.source.url).pathname)} ${item.title}`; } catch { /* keep the title */ }
+  const match = name.match(/\[([A-Za-z0-9_-]{11})\](?:\.[a-z0-9]+)?(?:\s|$)/i);
+  return match ? match[1]! : null;
+}
+
 /** Reads an untrusted action body. */
 export function readAction(body: Record<string, unknown>): RoomAction {
   const id = () => {

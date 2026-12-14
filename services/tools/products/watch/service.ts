@@ -1,4 +1,5 @@
 import { createDocumentChanges } from "../documents/changes.js";
+import { createYouTubeComments } from "./comments.js";
 import { createWatchHandler, type TitleLookup } from "./http.js";
 import { createWatchRepository, WATCH_CHANNEL } from "./repository.js";
 
@@ -15,7 +16,7 @@ export function createWatchTogether(databaseUrl: string, publicOrigin: string) {
   const repository = createWatchRepository(databaseUrl);
   const changes = createDocumentChanges(databaseUrl, WATCH_CHANNEL);
   return {
-    handle: createWatchHandler(repository, changes, publicOrigin, youtubeTitle),
+    handle: createWatchHandler(repository, changes, publicOrigin, youtubeTitle, createYouTubeComments()),
     readiness: repository.readiness,
     async close() {
       await changes.close();

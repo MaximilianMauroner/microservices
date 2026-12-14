@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, cleanName, emptyRoom, MAX_HISTORY, MAX_QUEUE, originalLink, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, type RoomState } from "../../../products/watch/domain.js";
+import { applyAction, cleanName, emptyRoom, MAX_HISTORY, MAX_QUEUE, originalLink, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, youtubeIdOf, type RoomState } from "../../../products/watch/domain.js";
 
 const ids = () => { let next = 0; return () => `item-${++next}`; };
 function room(...urls: string[]): RoomState {
@@ -289,5 +289,16 @@ describe("stale actions", () => {
 
   it("strips control characters from names", () => {
     expect(cleanName("Max\u0000\u0007")).toBe("Max");
+  });
+});
+
+describe("youtubeIdOf", () => {
+  it("reads the id of YouTube items and of files named after a YouTube video", () => {
+    const [youtube] = [parseVideoLink(YT)];
+    expect(youtubeIdOf({ id: "a", url: youtube.url, title: youtube.title, source: youtube.source, addedAt: 0 })).toBe("dQw4w9WgXcQ");
+    const file = parseVideoLink("https://tools.example.test/files/x/Folge%2014%20%EF%BD%9C%20MANHUNT%20%5BU9okKOlpFQY%5D.mp4");
+    expect(youtubeIdOf({ id: "b", url: file.url, title: file.title, source: file.source, addedAt: 0 })).toBe("U9okKOlpFQY");
+    const plain = parseVideoLink("https://tools.example.test/files/x/holiday.mp4");
+    expect(youtubeIdOf({ id: "c", url: plain.url, title: plain.title, source: plain.source, addedAt: 0 })).toBeNull();
   });
 });

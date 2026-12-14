@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type * as React from "react";
-import { Activity as ActivityIcon, ArrowUp, ExternalLink, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Video, VideoOff, MicOff, PhoneOff, Volume2, VolumeX } from "lucide-react";
+import { Activity as ActivityIcon, ArrowUp, ExternalLink, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Video, VideoOff, MessageSquareText, MicOff, PhoneOff, Volume2, VolumeX } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
-import { formatTime, originalLink, positionAt, splitLinks, type PlayedItem, type QueueItem, type RoomEvent } from "./domain.js";
+import { formatTime, originalLink, positionAt, splitLinks, youtubeIdOf, type PlayedItem, type QueueItem, type RoomEvent } from "./domain.js";
 import { roomRequest, useLocalVolume, usePresence, useRoom, useViewerName, type ChatMessage, type Viewer } from "./client.js";
 import { Player, type PlayerHandle, type PlayerProblem } from "./players.js";
 import { useCall } from "./call.js";
 import { CallDock } from "./CallDock.js";
+import { CommentsPanel, useEndComments } from "./CommentsPanel.js";
 
 const SYNC_INTERVAL_MS = 500;
 /** Beyond this drift a viewer jumps back into sync. Below it, a small speed change closes the gap. */
@@ -30,6 +31,8 @@ const REACTIONS = ["👍", "😂", "😮", "❤️", "🔥", "👏"] as const;
 const isReaction = (text: string) => (REACTIONS as readonly string[]).includes(text);
 /** Over the video, each chat line stays this long after it arrives on this device, like a stream chat. */
 const CHAT_OVERLAY_MS = 8000;
+/** In the last this many seconds of a video, its YouTube comments open by themselves (when enabled). */
+const END_COMMENTS_SECONDS = 45;
 const CHAT_OVERLAY_LINES = 4;
 /** Messages older than this when they arrive (a backlog after reconnecting) stay in the chat list only. */
 const CHAT_BACKLOG_MS = 60_000;
@@ -84,6 +87,10 @@ export function RoomPage({ token }: { token: string }) {
   const [reloadKey, setReloadKey] = useState(0);
   const lastPointer = useRef({ x: -1, y: -1 });
   const [details, setDetails] = useState(false);
+  /** The YouTube comments on show, and which queue item they belong to. */
+  const [comments, setComments] = useState<{ itemId: string; videoId: string; title: string } | null>(null);
+  const [endComments, setEndComments] = useEndComments();
+  const commentsOpenedFor = useRef<string | null>(null);
   /** What happened to this viewer's playback and why, newest last, for the playback details panel. */
   const debugLog = useRef<{ at: number; text: string }[]>([]);
   const counts = useRef({ jumps: 0, waits: 0, stalls: 0 });
@@ -104,6 +111,10 @@ export function RoomPage({ token }: { token: string }) {
   const [realFullscreen, setRealFullscreen] = useState(false);
   /** Fills the browser window when the browser refuses real fullscreen. */
   const [windowFill, setWindowFill] = useState(false);
+  /** The one-line message bar inside the player, for writing without leaving full screen. */
+  const [composing, setComposing] = useState(false);
+  /** When this viewer last typed into a field inside the player. */
+  const typedAt = useRef(0);
   const isFullscreen = realFullscreen || windowFill;
   const [chrome, setChrome] = useState(true);
   const [flash, setFlash] = useState<{ text: string; side: "left" | "right" | "center"; key: number } | null>(null);
@@ -319,7 +330,13 @@ export function RoomPage({ token }: { token: string }) {
   useEffect(() => {
     const change = () => {
       const element = document.fullscreenElement ?? (document as Document & { webkitFullscreenElement?: Element | null }).webkitFullscreenElement ?? null;
-      setRealFullscreen(element === stage.current && stage.current !== null);
+      const inside = element === stage.current && stage.current !== null;
+      setRealFullscreen(previous => {
+        // A browser may drop full screen while someone types (Esc in a field, or a keyboard guard on
+        // iPad). The player then keeps filling the window, so writing doesn't throw them out.
+        if (previous && !inside && (isTypingIn(stage.current) || Date.now() - typedAt.current < 1500)) setWindowFill(true);
+        return inside;
+      });
     };
     document.addEventListener("fullscreenchange", change);
     document.addEventListener("webkitfullscreenchange", change);
@@ -329,7 +346,8 @@ export function RoomPage({ token }: { token: string }) {
   // Escape leaves the window-filling mode, as it leaves real fullscreen. The page behind it does not scroll.
   useEffect(() => {
     if (!windowFill) return;
-    const leave = (event: KeyboardEvent) => { if (event.key === "Escape") setWindowFill(false); };
+    // A field or panel that used Escape for itself (closing, leaving the field) has marked it handled.
+    const leave = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) setWindowFill(false); };
     const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     window.addEventListener("keydown", leave);
@@ -427,6 +445,25 @@ export function RoomPage({ token }: { token: string }) {
     return () => { for (const [action] of handlers) { try { session.setActionHandler(action, null); } catch { /* unsupported action */ } } };
   }, [current, joined, playback?.playing, togglePlay, skip, seekBy]);
 
+  const currentVideoId = current ? youtubeIdOf(current) : null;
+  const closeComments = useCallback(() => setComments(null), []);
+  const openComments = useCallback(() => {
+    if (!current || !currentVideoId) return;
+    commentsOpenedFor.current = current.id;
+    setComments(open => (open?.itemId === current.id ? null : { itemId: current.id, videoId: currentVideoId, title: current.title }));
+  }, [current, currentVideoId]);
+  // Near the end of a video its comments open once, like the end screen of a YouTube video. They stay
+  // open after the last video ends; the next video closes them.
+  const nearEnd = clock.duration > 0 && clock.duration - clock.time <= END_COMMENTS_SECONDS && clock.time > 0;
+  useEffect(() => {
+    if (!endComments || !joined || !nearEnd || !current || !currentVideoId || commentsOpenedFor.current === current.id) return;
+    commentsOpenedFor.current = current.id;
+    setComments({ itemId: current.id, videoId: currentVideoId, title: current.title });
+  }, [endComments, joined, nearEnd, current, currentVideoId]);
+  useEffect(() => {
+    if (current) setComments(open => (open && open.itemId !== current.id ? null : open));
+  }, [current]);
+
   useShortcuts({
     " ": togglePlay, k: togglePlay,
     ArrowLeft: () => seekBy(-SEEK_STEP_SECONDS), j: () => seekBy(-SEEK_STEP_SECONDS),
@@ -434,6 +471,7 @@ export function RoomPage({ token }: { token: string }) {
     n: skip, f: fullscreen, m: () => setMuted(value => !value), t: () => setTheater(!theater),
     c: () => setFullscreenChat(value => !value),
     d: () => setDetails(value => !value),
+    Enter: () => { if (joined) setComposing(true); },
   });
 
   if (gone) {
@@ -515,6 +553,11 @@ export function RoomPage({ token }: { token: string }) {
               <MessageSquare />
             </Button>
           ) : null}
+          {currentVideoId ? (
+            <Button variant="ghost" size="icon" className={touchButton} aria-label={comments ? "Hide YouTube comments" : "Show YouTube comments"} aria-pressed={Boolean(comments)} onClick={openComments}>
+              <MessageSquareText />
+            </Button>
+          ) : null}
           {!call.joined ? (
             <Button variant="ghost" size="icon" className={`${touchButton} relative`} disabled={call.joining}
               aria-label={call.others.length ? `Join the video call (${call.others.length} in it)` : "Start a video call"} onClick={() => void call.join()}>
@@ -533,7 +576,8 @@ export function RoomPage({ token }: { token: string }) {
     <section aria-label="Player" className="min-w-0">
       <div
         ref={stage}
-        className={`${windowFill ? "fixed inset-0 z-50 h-dvh" : "relative mx-auto"} w-full overflow-hidden bg-black ${isFullscreen && !controlsShown ? "cursor-none [&_*]:cursor-none" : ""} ${isFullscreen ? (windowFill ? "" : "h-full") : `aspect-video sm:rounded-lg ${theater ? "max-w-[calc((100dvh-12rem)*16/9)]" : ""}`}`}
+        tabIndex={-1}
+        className={`outline-none ${windowFill ? "fixed inset-0 z-50 h-dvh" : "relative mx-auto"} w-full overflow-hidden bg-black ${isFullscreen && !controlsShown ? "cursor-none [&_*]:cursor-none" : ""} ${isFullscreen ? (windowFill ? "" : "h-full") : `aspect-video sm:rounded-lg ${theater ? "max-w-[calc((100dvh-12rem)*16/9)]" : ""}`}`}
         onPointerMove={event => {
           if (event.pointerType !== "mouse") return;
           // Some browsers send moves when the page changes under a resting mouse; only real movement counts.
@@ -557,6 +601,7 @@ export function RoomPage({ token }: { token: string }) {
             {/* Blocks the embed's own controls, so nobody leaves sync by using them. */}
             <button
               type="button"
+              data-stage-cover
               aria-label={joined ? playLabel : "Join playback"}
               className={`absolute inset-0 cursor-pointer touch-manipulation select-none [-webkit-touch-callout:none] ${embedTap && joined ? "pointer-events-none" : ""}`}
               onClick={stageClick}
@@ -577,7 +622,7 @@ export function RoomPage({ token }: { token: string }) {
                 Tap the video once to start it. This browser only lets YouTube start from a tap inside the player.
               </div>
             ) : null}
-            {isFullscreen && fullscreenChat ? (
+            {isFullscreen && fullscreenChat && !comments ? (
               <div className="absolute top-3 right-3 bottom-28 z-10 flex w-80 max-w-[45%]">
                 <Chat messages={room.messages} name={name} offset={clockOffset.current} onSay={say} overlay />
               </div>
@@ -651,6 +696,15 @@ export function RoomPage({ token }: { token: string }) {
             <p className="text-xs">Add a YouTube or video file link to start.</p>
           </div>
         )}
+        {comments ? (
+          <CommentsPanel token={token} videoId={comments.videoId} title={comments.title} fill={!current}
+            autoOpen={endComments} onAutoOpen={setEndComments} onClose={closeComments}
+            onWrite={joined && !composing ? () => setComposing(true) : undefined} />
+        ) : null}
+        {composing ? (
+          <QuickSay name={name} onSay={say} onTyped={() => { typedAt.current = Date.now(); }}
+            onDone={() => { setComposing(false); stage.current?.focus({ preventScroll: true }); }} />
+        ) : null}
         <CallDock call={call} name={name} raised={controlsShown && joined && Boolean(current)} />
       </div>
 
@@ -730,7 +784,7 @@ export function RoomPage({ token }: { token: string }) {
         </div>
       </div>
       <p className="mt-6 hidden text-center text-xs text-muted-foreground [@media(pointer:fine)]:block">
-        Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · C chat in full screen · D playback details · Double-click the sides to jump · Hold for 2×
+        Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · Enter write a message, even in full screen · C chat in full screen · D playback details · Double-click the sides to jump · Hold for 2×
       </p>
     </Shell>
   );
@@ -1049,6 +1103,64 @@ function useTheater() {
   return [theater, set] as const;
 }
 
+/** Whether focus is in a text field inside `container`. */
+export function isTypingIn(container: Element | null) {
+  const active = document.activeElement;
+  return Boolean(container && active && container.contains(active) && active.matches("input:not([type=range]):not([type=checkbox]), textarea, [contenteditable='true']"));
+}
+
+/**
+ * A one-line message bar inside the player. Enter sends and returns to the video, Escape returns
+ * without sending. It lives inside the full-screen element, so writing with a keyboard (an iPad with
+ * a keyboard attached, a laptop) never leaves full screen.
+ */
+function QuickSay({ name, onSay, onTyped, onDone }: { name: string; onSay(text: string): Promise<boolean>; onTyped(): void; onDone(): void }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const message = text.trim();
+    if (!message) { onDone(); return; }
+    if (sending) return;
+    setSending(true);
+    const sent = await onSay(message);
+    setSending(false);
+    if (sent) onDone();
+  };
+  const stop = (event: React.SyntheticEvent) => event.stopPropagation();
+  return (
+    <form
+      aria-label="Write a message"
+      className="absolute bottom-24 left-3 z-40 flex w-[min(28rem,calc(100%-1.5rem))] items-center gap-2 rounded-full bg-black/75 py-1.5 pr-1.5 pl-4 text-white shadow-2xl ring-1 ring-white/20 backdrop-blur-md sm:bottom-28"
+      onSubmit={submit} onClick={stop} onPointerDown={stop} onDoubleClick={stop}
+    >
+      <input
+        ref={field}
+        aria-label="Message"
+        value={text}
+        maxLength={500}
+        placeholder={`Message as ${name} · Enter sends · Esc back`}
+        autoComplete="off"
+        enterKeyHint="send"
+        className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-white/50"
+        onChange={event => { setText(event.target.value); onTyped(); }}
+        onKeyDown={event => {
+          onTyped();
+          // Escape only closes the bar; full screen and open panels stay as they are.
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onDone(); }
+        }}
+        onBlur={() => { if (!text.trim() && !sending) onDone(); }}
+      />
+      <button type="submit" aria-label="Send message" disabled={sending || !text.trim()}
+        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition disabled:opacity-40">
+        <Send className="size-4" />
+      </button>
+    </form>
+  );
+}
+
 /** Keyboard shortcuts that stay out of the way while typing. */
 function useShortcuts(bindings: Record<string, () => void>) {
   const latest = useRef(bindings);
@@ -1058,7 +1170,12 @@ function useShortcuts(bindings: Record<string, () => void>) {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (event.key === " " && target?.closest("button, a")) return;
+      // Panels that scroll keep the scrolling keys for themselves.
+      if (target?.closest("[data-own-keys]") && ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) return;
+      // Space and Enter on a focused button or link press it, as usual.
+      // The invisible button over the video is the exception for Enter: it opens the message bar.
+      if (event.key === " " && target?.closest("button, a, [role='button']")) return;
+      if (event.key === "Enter" && target?.closest("button, a, [role='button']") && !target.closest("[data-stage-cover]")) return;
       const action = latest.current[event.key.length === 1 ? event.key.toLowerCase() : event.key];
       if (!action) return;
       event.preventDefault();

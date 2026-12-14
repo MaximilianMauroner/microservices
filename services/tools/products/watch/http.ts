@@ -1,6 +1,7 @@
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
 import { clientAddress, createRateLimit } from "../../platform/security/rate-limit.js";
 import { cleanName, MAX_NAME_LENGTH, parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
+import { MAX_PAGE_TOKEN_LENGTH, type CommentLookup } from "./comments.js";
 import { MAX_MESSAGE_LENGTH, MAX_SIGNAL_LENGTH, signalKey, viewerId, type CallState, type RoomSnapshot, type WatchRepository } from "./repository.js";
 
 export const WATCH_API = "/api/watch/rooms";
@@ -28,6 +29,9 @@ function viewerName(value: unknown): string {
   return name;
 }
 const ROOMS_PER_HOUR = 30;
+const COMMENT_PAGES_PER_MINUTE = 30;
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const PAGE_TOKEN = /^[A-Za-z0-9_%=-]+$/;
 const ACTIONS_PER_MINUTE = 240;
 
 export type RoomChanges = {
@@ -38,7 +42,8 @@ export type RoomChanges = {
 export type TitleLookup = (url: string) => Promise<string | undefined>;
 
 /** Every room operation needs only the capability link. Changes must come from this site. */
-export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined) {
+export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null) {
+  const allowComments = createRateLimit({ limit: COMMENT_PAGES_PER_MINUTE, windowMs: 60 * 1000 });
   const allowCreate = createRateLimit({ limit: ROOMS_PER_HOUR, windowMs: 60 * 60 * 1000 });
   const allowAction = createRateLimit({ limit: ACTIONS_PER_MINUTE, windowMs: 60 * 1000 });
   const allowSignal = createRateLimit({ limit: SIGNALS_PER_MINUTE, windowMs: 60 * 1000 });
@@ -67,6 +72,18 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
       if (request.method === "GET" && action === undefined) {
         const found = await repository.open(token);
         return found ? room(found) : unavailable();
+      }
+      // YouTube comments for a video in this room, a page at a time. Only rooms can ask, so this is
+      // not an open proxy, and pages are cached so a full room asks YouTube once.
+      if (request.method === "GET" && action === "comments") {
+        if (!allowComments(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
+        const video = url.searchParams.get("video") ?? "";
+        const page = url.searchParams.get("page");
+        if (!YOUTUBE_VIDEO_ID.test(video)) throw new WatchError("INVALID_ACTION", "Invalid video.");
+        if (page !== null && (page.length > MAX_PAGE_TOKEN_LENGTH || !PAGE_TOKEN.test(page))) throw new WatchError("INVALID_ACTION", "Invalid comments page.");
+        if (!await repository.open(token)) return unavailable();
+        const found = await lookupComments(video, page);
+        return json(found ?? { comments: [], next: null, total: null, unavailable: true });
       }
       if (request.method === "GET" && action === "updates") {
         const version = Number(url.searchParams.get("version"));

@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { applyAction, emptyRoom, WatchError, type RoomAction } from "../../../products/watch/domain.js";
 import { createWatchHandler, type RoomChanges } from "../../../products/watch/http.js";
 import { signalKey, viewerId, type CallSignal, type CallState, type ChatMessage, type RoomSnapshot, type WatchRepository } from "../../../products/watch/repository.js";
+import type { CommentLookup } from "../../../products/watch/comments.js";
 
 const ORIGIN = "https://tools.example.test";
 const TOKEN = "a".repeat(48);
 
-function setup(lookup?: (url: string) => Promise<string | undefined>) {
+function setup(lookup?: (url: string) => Promise<string | undefined>, comments?: CommentLookup) {
   const rooms = new Map<string, RoomSnapshot>();
   const presence = new Map<string, string>();
   const calls = new Map<string, CallState | null>();
@@ -72,7 +73,7 @@ function setup(lookup?: (url: string) => Promise<string | undefined>) {
       return { ready: Promise.resolve(), promise, cancel: () => { set.delete(finish); finish(); } };
     },
   };
-  const handle = createWatchHandler(repository, changes, ORIGIN, lookup);
+  const handle = createWatchHandler(repository, changes, ORIGIN, lookup, comments);
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, {
     method: "POST", body: JSON.stringify(body), headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
   }));
@@ -216,5 +217,28 @@ describe("watch room handler", () => {
     expect((await post(`/${TOKEN}/signal`, { sessionId: alice, to: "not-an-id", body: "x" })).status).toBe(400);
     expect((await post(`/${TOKEN}/signal`, { sessionId: alice, to: viewerId(alice), body: "x".repeat(20_000) })).status).toBe(400);
     expect((await post(`/${TOKEN}/inbox`, { sessionId: alice, ack: [-1] })).status).toBe(400);
+  });
+
+  it("serves YouTube comments for a room's video, a page at a time", async () => {
+    const asked: [string, string | null][] = [];
+    const { get, post } = setup(undefined, async (video, page) => {
+      asked.push([video, page]);
+      return { comments: [{ id: "c1", author: "@fan", text: "great", likes: "3", published: "1 day ago", replies: 0 }], next: page ? null : "TOKEN2", total: "1 Comments" };
+    });
+    expect((await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ`)).status).toBe(404);
+    await post("", {});
+    const first = await (await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ`)).json();
+    expect(first.next).toBe("TOKEN2");
+    expect(first.comments[0].author).toBe("@fan");
+    await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ&page=TOKEN2`);
+    expect(asked).toEqual([["dQw4w9WgXcQ", null], ["dQw4w9WgXcQ", "TOKEN2"]]);
+    expect((await get(`/${TOKEN}/comments?video=bad`)).status).toBe(400);
+    expect((await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ&page=${encodeURIComponent("<script>")}`)).status).toBe(400);
+  });
+
+  it("answers with no comments when YouTube cannot be read", async () => {
+    const { get, post } = setup(undefined, async () => null);
+    await post("", {});
+    expect(await (await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ`)).json()).toEqual({ comments: [], next: null, total: null, unavailable: true });
   });
 });
