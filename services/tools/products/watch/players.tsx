@@ -24,8 +24,6 @@ export type PlayerHandle = {
   prime(): void;
   /** True while the player waits for data. The room does not correct drift then. */
   buffering(): boolean;
-  /** Native fullscreen for browsers without element fullscreen, such as iPhone Safari. Returns false when unavailable. */
-  nativeFullscreen(): boolean;
   time(): number | undefined;
   duration(): number | undefined;
   /** What the player is doing right now, for the playback details panel. */
@@ -163,12 +161,6 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
       void element.play().then(() => element.pause()).catch(() => {});
     },
     buffering: () => Boolean(video.current && !video.current.paused && video.current.readyState < HTMLMediaElement.HAVE_FUTURE_DATA),
-    nativeFullscreen: () => {
-      const element = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-      if (!element?.webkitEnterFullscreen) return false;
-      element.webkitEnterFullscreen();
-      return true;
-    },
     time: () => video.current?.currentTime,
     duration: () => (video.current && Number.isFinite(video.current.duration) ? video.current.duration : undefined),
     stats: () => {
@@ -345,7 +337,6 @@ function YouTubePlayer({ videoId, volume, captions, onEnded, onProblem, onEvent,
     isPlaying: () => state.current.playerState === 1 || state.current.playerState === 3 || (loadingJump() && state.current.lastPlayAt > 0),
     buffering: () => state.current.playerState === 3 || loadingJump(),
     prime: () => {},
-    nativeFullscreen: () => false,
     time: () => {
       const current = state.current;
       if (!current.ready || !current.timeAt) return undefined;

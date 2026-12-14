@@ -269,8 +269,8 @@ export function RoomPage({ token }: { token: string }) {
       element.webkitRequestFullscreen();
       return;
     }
-    // iPhone plays files in its own fullscreen player, which keeps playing in sync.
-    if (player.current?.nativeFullscreen()) return;
+    // iPhone has no element fullscreen. Its own video player would hide the chat and reactions,
+    // so the room fills the window instead.
     fallback();
   }, [windowFill]);
   const skip = useCallback(() => { if (current) void send({ type: "next", itemId: current.id }); }, [current, send]);
@@ -827,7 +827,8 @@ function ChatOverlay({ messages, offset, showText, raised }: { messages: ChatMes
     const at = arrived.get(message.id);
     return at !== undefined && now - at < CHAT_OVERLAY_MS;
   });
-  const lines = fresh.filter(message => !isReaction(message.text)).slice(-4);
+  // Only the newest message, briefly; the chat list keeps the rest.
+  const lines = fresh.filter(message => !isReaction(message.text)).slice(-1);
   const reactions = fresh.filter(message => isReaction(message.text)).slice(-12);
   return (
     <>
