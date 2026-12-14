@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type * as React from "react";
-import { ArrowUp, Check, Columns2, Link2, ListPlus, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { Activity as ActivityIcon, ArrowUp, ExternalLink, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
-import { formatTime, positionAt, splitLinks, type QueueItem, type RoomEvent } from "./domain.js";
+import { formatTime, originalLink, positionAt, splitLinks, type QueueItem, type RoomEvent } from "./domain.js";
 import { roomRequest, useLocalVolume, usePresence, useRoom, useViewerName, type ChatMessage, type Viewer } from "./client.js";
 import { Player, type PlayerHandle, type PlayerProblem } from "./players.js";
 
@@ -15,8 +15,18 @@ const IN_SYNC_SECONDS = 0.35;
 const YOUTUBE_DRIFT_SECONDS = 2.5;
 /** After a correction the player gets this long to settle before the next one. */
 const SEEK_GRACE_MS = 4000;
+/** How long a playing video may make no progress before the viewer is told and offered fixes. */
+const STALL_MS = 8000;
+/** Speeding up to catch up drains the download faster, so it only happens with this much video in hand. */
+const CATCH_UP_BUFFER_SECONDS = 10;
+const DEBUG_LOG_LIMIT = 200;
 const SEEK_STEP_SECONDS = 10;
 const LAYOUT_KEY = "watch-together:layout";
+const CAPTIONS_KEY = "watch-together:captions";
+/** A chat message that is exactly one of these floats over the video instead of joining the chat. */
+const REACTIONS = ["👍", "😂", "😮", "❤️", "🔥", "👏"] as const;
+const isReaction = (text: string) => (REACTIONS as readonly string[]).includes(text);
+const CHAT_OVERLAY_MS = 7000;
 
 /** Opening /watch makes a new room and moves into it. */
 export function NewRoomPage() {
@@ -55,14 +65,35 @@ export function RoomPage({ token }: { token: string }) {
   const [volume, setVolume] = useLocalVolume();
   const [muted, setMuted] = useState(false);
   const [theater, setTheater] = useTheater();
-  const [clock, setClock] = useState({ time: 0, duration: 0 });
+  const [clock, setClock] = useState({ time: 0, duration: 0, behind: 0 });
+  /** Set while this viewer's player has made no progress for STALL_MS although the room plays. */
+  const [stall, setStall] = useState<{ seconds: number; at: number; roomAt: number } | null>(null);
+  const progress = useRef({ time: -1, at: 0 });
+  /** Bumped to rebuild the player from scratch, which unsticks a wedged embed or download. */
+  const [reloadKey, setReloadKey] = useState(0);
+  const lastPointer = useRef({ x: -1, y: -1 });
+  const [details, setDetails] = useState(false);
+  /** What happened to this viewer's playback and why, newest last, for the playback details panel. */
+  const debugLog = useRef<{ at: number; text: string }[]>([]);
+  const counts = useRef({ jumps: 0, waits: 0, stalls: 0 });
+  const lastPlayNote = useRef(0);
+  const stallNoted = useRef(false);
+  const note = useCallback((text: string) => {
+    if (text.startsWith("waiting for data") || text === "YouTube buffering" || text.startsWith("YouTube buffering")) counts.current.waits++;
+    debugLog.current.push({ at: Date.now(), text });
+    if (debugLog.current.length > DEBUG_LOG_LIMIT) debugLog.current.splice(0, debugLog.current.length - DEBUG_LOG_LIMIT);
+  }, []);
   const [scrub, setScrub] = useState<number | null>(null);
   const [startsIn, setStartsIn] = useState(0);
   const [problem, setProblem] = useState<{ itemId: string; kind: PlayerProblem } | null>(null);
   /** The embed needs a tap inside itself, so the layer that normally covers it steps aside. */
   const [embedTap, setEmbedTap] = useState(false);
-  const [fullscreenChat, setFullscreenChat] = useState(true);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenChat, setFullscreenChat] = useState(false);
+  const [captions, setCaptions] = useCaptions();
+  const [realFullscreen, setRealFullscreen] = useState(false);
+  /** Fills the browser window when the browser refuses real fullscreen. */
+  const [windowFill, setWindowFill] = useState(false);
+  const isFullscreen = realFullscreen || windowFill;
   const [chrome, setChrome] = useState(true);
   const [flash, setFlash] = useState<{ text: string; side: "left" | "right" | "center"; key: number } | null>(null);
   const chromeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -86,10 +117,12 @@ export function RoomPage({ token }: { token: string }) {
   useEffect(() => {
     if (!current || !playback) return;
     let startTimer: ReturnType<typeof setTimeout> | undefined;
+    progress.current = { time: -1, at: 0 };
     const sync = () => {
       const handle = player.current;
       if (!handle) return;
       const expected = roomTime();
+      if (!joined) setStall(null);
       const duration = handle.duration() ?? 0;
       const serverNow = Date.now() + clockOffset.current;
       // During the lead-in every player waits at the start position and fills its buffer.
@@ -97,31 +130,64 @@ export function RoomPage({ token }: { token: string }) {
       if (joined) {
         const actual = handle.time();
         if (leadIn || !playback.playing) {
+          progress.current = { time: -1, at: 0 };
+          setStall(null);
           if (handle.isPlaying()) handle.pause();
           handle.setRate(1);
           if (actual !== undefined && !handle.buffering() && Math.abs(actual - expected) > IN_SYNC_SECONDS && Date.now() - lastSeek.current > 1000) {
             lastSeek.current = Date.now();
+            note(`sync: moved to ${expected.toFixed(1)} s to match the paused room (was at ${actual.toFixed(1)} s)`);
             handle.seek(expected);
           }
         } else {
-          if (!handle.isPlaying()) handle.play();
-          else if (embedTap) setEmbedTap(false);
+          if (!handle.isPlaying()) {
+            // Start at the room's position, so the player loads once instead of starting early and jumping.
+            if (actual !== undefined && Math.abs(expected - actual) > IN_SYNC_SECONDS && Date.now() - lastSeek.current > SEEK_GRACE_MS) {
+              lastSeek.current = Date.now();
+              counts.current.jumps++;
+              note(`sync: player was stopped at ${actual.toFixed(1)} s; starting it at the room's ${expected.toFixed(1)} s`);
+              handle.seek(duration ? Math.min(expected, duration) : expected);
+            }
+            if (Date.now() - lastPlayNote.current > 5000) { lastPlayNote.current = Date.now(); note("sync: room is playing but this player is not, so it was told to play"); }
+            handle.play();
+          } else if (embedTap) setEmbedTap(false);
           const drift = actual === undefined ? 0 : expected - actual;
           const settled = Date.now() - lastSeek.current > SEEK_GRACE_MS && !handle.buffering();
           const base = playback.rate ?? 1;
           // YouTube re-buffers on speed changes, so it seeks sooner and never nudges.
           const limit = handle.smoothRate ? DRIFT_SECONDS : YOUTUBE_DRIFT_SECONDS;
+          const ahead = handle.stats().bufferedAhead;
           if (settled && Math.abs(drift) > limit) {
             lastSeek.current = Date.now();
+            counts.current.jumps++;
+            note(`sync: ${Math.abs(drift).toFixed(1)} s ${drift > 0 ? "behind" : "ahead of"} the room, jumped to ${expected.toFixed(1)} s${ahead !== undefined ? ` (had ${ahead.toFixed(1)} s downloaded ahead)` : ""}`);
             handle.setRate(base);
             handle.seek(duration ? Math.min(expected, duration) : expected);
           } else if (handle.buffering() || !handle.smoothRate) {
             handle.setRate(base);
           } else {
             // Catch up or ease back gently, so the buffer is never thrown away by a jump.
-            const nudge = Math.abs(drift) <= IN_SYNC_SECONDS ? 1 : drift > 0 ? 1.25 : 0.75;
+            // Never speed up on a thin buffer: it would run dry and wait again, over and over.
+            const thin = drift > 0 && ahead !== undefined && ahead < CATCH_UP_BUFFER_SECONDS;
+            const nudge = Math.abs(drift) <= IN_SYNC_SECONDS || thin ? 1 : drift > 0 ? 1.25 : 0.75;
             handle.setRate(Math.min(2, Math.max(0.25, base * nudge)));
           }
+          // Reports a player that stopped moving, so the viewer can act instead of waiting forever.
+          const now = Date.now();
+          // Only steady forward playback counts; the jumps this loop makes while catching up do not.
+          const step = actual === undefined ? 0 : actual - progress.current.time;
+          if (!progress.current.at) progress.current = { time: actual ?? -1, at: now };
+          else if (actual !== undefined && step > 0.1 && step < 3) progress.current = { time: actual, at: now };
+          else if (actual !== undefined) progress.current = { ...progress.current, time: actual };
+          const stuckFor = now - progress.current.at;
+          const nextStall = stuckFor > STALL_MS ? { seconds: Math.floor(stuckFor / 1000), at: actual ?? 0, roomAt: expected } : null;
+          if (!nextStall) stallNoted.current = false;
+          else if (!stallNoted.current) {
+            stallNoted.current = true;
+            counts.current.stalls++;
+            note(`stuck: no progress for ${Math.round(stuckFor / 1000)} s at ${(actual ?? 0).toFixed(1)} s (${ahead !== undefined ? `${ahead.toFixed(1)} s downloaded ahead` : "download unknown"})`);
+          }
+          setStall(previous => (previous?.seconds === nextStall?.seconds ? previous : nextStall));
           // A viewer whose tab slept past the end still moves the room on.
           if (duration > 0 && expected > duration + 3) finish();
         }
@@ -131,25 +197,49 @@ export function RoomPage({ token }: { token: string }) {
         startTimer = setTimeout(sync, Math.max(0, playback.updatedAt - serverNow) + 10);
       }
       const actual = joined ? handle.time() : undefined;
-      setClock({ time: Math.min(actual ?? expected, duration || Infinity), duration });
+      const behind = joined && playback.playing && !leadIn && actual !== undefined ? Math.round(expected - actual) : 0;
+      setClock({ time: Math.min(actual ?? expected, duration || Infinity), duration, behind });
       setStartsIn(leadIn ? Math.ceil((playback.updatedAt - serverNow) / 1000) : 0);
     };
     sync();
     const timer = setInterval(sync, SYNC_INTERVAL_MS);
     return () => { clearInterval(timer); clearTimeout(startTimer); };
-  }, [joined, current, playback, roomTime, finish, clockOffset, embedTap]);
+  }, [joined, current, playback, roomTime, finish, clockOffset, embedTap, note]);
 
   // Seeks and play changes from others apply at once, not after the grace period.
   useEffect(() => { lastSeek.current = 0; }, [playback?.updatedAt, playback?.playing, playback?.position]);
+  const playingNow = playback?.playing;
+  const positionNow = playback?.position;
+  const rateNow = playback?.rate;
+  useEffect(() => {
+    if (positionNow === undefined) return;
+    note(`room: ${playingNow ? "playing" : "paused"} from ${positionNow.toFixed(1)} s${rateNow && rateNow !== 1 ? ` at ${rateNow}×` : ""}`);
+  }, [playingNow, positionNow, rateNow, playback?.updatedAt, note]);
+  const titleNow = current?.title;
+  useEffect(() => { if (titleNow) note(`room: now showing ${titleNow}`); }, [current?.id, titleNow, note]);
 
   useEffect(() => {
     document.title = current ? `${playback?.playing ? "▶" : "❚❚"} ${current.title} · Watch Together` : "Watch Together";
   }, [current, playback?.playing]);
 
+  /** Shows the player controls and hides them again after a quiet moment. */
+  const chromeVisible = useRef(true);
+  const showChrome = useCallback(() => {
+    chromeVisible.current = true;
+    setChrome(true);
+    clearTimeout(chromeTimer.current);
+    chromeTimer.current = setTimeout(() => { chromeVisible.current = false; setChrome(false); }, 3500);
+  }, []);
+  const hideChrome = useCallback(() => {
+    clearTimeout(chromeTimer.current);
+    chromeVisible.current = false;
+    setChrome(false);
+  }, []);
   const join = useCallback(() => {
     player.current?.prime();
     setJoined(true);
-  }, []);
+    showChrome();
+  }, [showChrome]);
   const togglePlay = useCallback(() => {
     if (!playback || !current) return;
     if (!joined) join();
@@ -160,27 +250,72 @@ export function RoomPage({ token }: { token: string }) {
     const duration = clock.duration || Infinity;
     void send({ type: "seek", position: Math.max(0, Math.min(roomTime() + delta, duration - 1)) });
   }, [current, clock.duration, roomTime, send]);
+  /**
+   * Real fullscreen where the browser allows it. Where it refuses (an embedded browser, iPhone with a
+   * YouTube video), the player fills the window instead and switches to the same fullscreen layout.
+   */
   const fullscreen = useCallback(() => {
+    if (windowFill) { setWindowFill(false); return; }
     if (document.fullscreenElement) { void document.exitFullscreen(); return; }
-    if (stage.current?.requestFullscreen) { void stage.current.requestFullscreen().catch(() => player.current?.nativeFullscreen()); return; }
-    player.current?.nativeFullscreen();
-  }, []);
+    const element = stage.current as (HTMLDivElement & { webkitRequestFullscreen?: () => void }) | null;
+    const fallback = () => { setWindowFill(true); };
+    if (element && document.fullscreenEnabled && element.requestFullscreen) {
+      void element.requestFullscreen().catch(fallback);
+      // Some embedded browsers neither enter fullscreen nor report an error.
+      setTimeout(() => { if (!document.fullscreenElement) fallback(); }, 1000);
+      return;
+    }
+    if (element?.webkitRequestFullscreen) {
+      element.webkitRequestFullscreen();
+      return;
+    }
+    // iPhone plays files in its own fullscreen player, which keeps playing in sync.
+    if (player.current?.nativeFullscreen()) return;
+    fallback();
+  }, [windowFill]);
   const skip = useCallback(() => { if (current) void send({ type: "next", itemId: current.id }); }, [current, send]);
+  /** Throws this viewer's player away and loads the video again at the room's position. */
+  const reloadVideo = () => {
+    setStall(null);
+    setProblem(null);
+    setEmbedTap(false);
+    lastSeek.current = 0;
+    progress.current = { time: -1, at: 0 };
+    setReloadKey(value => value + 1);
+  };
+  /** Jumps this viewer's player to where the room is, which often frees a stalled buffer. */
+  const catchUp = () => {
+    const handle = player.current;
+    if (!handle) return;
+    progress.current = { time: -1, at: 0 };
+    setStall(null);
+    lastSeek.current = Date.now();
+    handle.seek(roomTime());
+    handle.play();
+  };
 
   useEffect(() => { player.current?.setVolume(muted ? 0 : volume); }, [volume, muted, current]);
 
   useEffect(() => {
-    const change = () => setIsFullscreen(document.fullscreenElement === stage.current && stage.current !== null);
+    const change = () => {
+      const element = document.fullscreenElement ?? (document as Document & { webkitFullscreenElement?: Element | null }).webkitFullscreenElement ?? null;
+      setRealFullscreen(element === stage.current && stage.current !== null);
+    };
     document.addEventListener("fullscreenchange", change);
-    return () => document.removeEventListener("fullscreenchange", change);
+    document.addEventListener("webkitfullscreenchange", change);
+    return () => { document.removeEventListener("fullscreenchange", change); document.removeEventListener("webkitfullscreenchange", change); };
   }, []);
 
-  /** Shows the fullscreen controls and hides them again after a quiet moment. */
-  const showChrome = useCallback(() => {
-    setChrome(true);
-    clearTimeout(chromeTimer.current);
-    chromeTimer.current = setTimeout(() => setChrome(false), 3000);
-  }, []);
+  // Escape leaves the window-filling mode, as it leaves real fullscreen. The page behind it does not scroll.
+  useEffect(() => {
+    if (!windowFill) return;
+    const leave = (event: KeyboardEvent) => { if (event.key === "Escape") setWindowFill(false); };
+    const overflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    window.addEventListener("keydown", leave);
+    return () => { window.removeEventListener("keydown", leave); document.documentElement.style.overflow = overflow; };
+  }, [windowFill]);
+
 
   const showFlash = useCallback((text: string, side: "left" | "right" | "center") => {
     setFlash({ text, side, key: Date.now() });
@@ -210,9 +345,9 @@ export function RoomPage({ token }: { token: string }) {
   }, [setRoomRate]);
 
   /**
-   * One tap or click joins. After that, a double tap on the left or right third jumps 10 s, a
-   * double tap in the middle toggles fullscreen, and a single mouse click toggles play. A single
-   * touch only shows the controls, so scrolling on a phone never pauses everyone.
+   * One tap or click joins. After that, a single click or tap shows the controls (a tap on shown
+   * controls hides them), a double tap on the left or right third jumps 10 s, and a double tap in
+   * the middle toggles fullscreen. Nothing pauses everyone by accident.
    */
   const stageClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     if (hold.current.suppressClick) { hold.current.suppressClick = false; return; }
@@ -237,11 +372,29 @@ export function RoomPage({ token }: { token: string }) {
       // Wait to see whether a second tap follows, so a double click never pauses everyone first.
       timer: setTimeout(() => {
         tap.current = null;
-        if (pointer === "mouse") togglePlay();
+        if (pointer !== "mouse" && chromeVisible.current) hideChrome();
         else showChrome();
       }, 320),
     };
-  }, [joined, join, togglePlay, fullscreen, seekBy, showFlash, showChrome]);
+  }, [joined, join, togglePlay, fullscreen, seekBy, showFlash, showChrome, hideChrome]);
+
+  // Lock screen, headphone and media key controls on phones and desktops.
+  useEffect(() => {
+    if (!("mediaSession" in navigator) || !current) return;
+    const session = navigator.mediaSession;
+    const artwork = current.source.kind === "youtube" ? [{ src: `https://i.ytimg.com/vi/${current.source.videoId}/hqdefault.jpg`, sizes: "480x360", type: "image/jpeg" }] : [];
+    try { session.metadata = new MediaMetadata({ title: current.title, artist: "Watch Together", artwork }); } catch { /* unsupported */ }
+    session.playbackState = playback?.playing ? "playing" : "paused";
+    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+      ["play", () => { if (!playback?.playing) togglePlay(); }],
+      ["pause", () => { if (playback?.playing) togglePlay(); }],
+      ["nexttrack", skip],
+      ["seekbackward", () => seekBy(-SEEK_STEP_SECONDS)],
+      ["seekforward", () => seekBy(SEEK_STEP_SECONDS)],
+    ];
+    for (const [action, handler] of handlers) { try { session.setActionHandler(action, handler); } catch { /* unsupported action */ } }
+    return () => { for (const [action] of handlers) { try { session.setActionHandler(action, null); } catch { /* unsupported action */ } } };
+  }, [current, playback?.playing, togglePlay, skip, seekBy]);
 
   useShortcuts({
     " ": togglePlay, k: togglePlay,
@@ -249,6 +402,7 @@ export function RoomPage({ token }: { token: string }) {
     ArrowRight: () => seekBy(SEEK_STEP_SECONDS), l: () => seekBy(SEEK_STEP_SECONDS),
     n: skip, f: fullscreen, m: () => setMuted(value => !value), t: () => setTheater(!theater),
     c: () => setFullscreenChat(value => !value),
+    d: () => setDetails(value => !value),
   });
 
   if (gone) {
@@ -271,14 +425,17 @@ export function RoomPage({ token }: { token: string }) {
     setScrub(null);
   };
   const playLabel = playback.playing ? "Pause for everyone" : "Play for everyone";
-  const touchButton = "size-11 sm:size-9";
+  const touchButton = "size-11 text-white hover:bg-white/15 hover:text-white sm:size-9";
+  // Paused video keeps its controls, as on YouTube.
+  const controlsShown = chrome || !playback.playing || scrub !== null;
+  const isYouTube = current?.source.kind === "youtube";
 
   const controlsBar = (
     <>
       <input
           type="range"
           aria-label="Position"
-          className="mt-3 h-6 w-full accent-primary disabled:opacity-40"
+          className="h-6 w-full accent-white disabled:opacity-40"
           min={0}
           max={Math.max(clock.duration, 1)}
           step={1}
@@ -290,22 +447,38 @@ export function RoomPage({ token }: { token: string }) {
           onBlur={commitScrub}
         />
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <Button variant="outline" size="icon" className={touchButton} aria-label={playLabel} disabled={!current} onClick={togglePlay}>
+          <Button variant="ghost" size="icon" className={touchButton} aria-label={playLabel} disabled={!current} onClick={togglePlay}>
             {playback.playing ? <Pause /> : <Play />}
           </Button>
-          <Button variant="outline" size="icon" className={touchButton} aria-label="Skip to the next video" disabled={!current} onClick={skip}>
+          <Button variant="ghost" size="icon" className={touchButton} aria-label="Skip to the next video" disabled={!current} onClick={skip}>
             <SkipForward />
           </Button>
-          <span className="text-xs tabular-nums text-muted-foreground">{formatTime(shownTime)} / {clock.duration ? formatTime(clock.duration) : "--:--"}</span>
+          <span className="text-xs tabular-nums text-white/80">{formatTime(shownTime)} / {clock.duration ? formatTime(clock.duration) : "--:--"}</span>
+          {Math.abs(clock.behind) >= 3 && scrub === null ? (
+            <span className="hidden rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white/90 sm:inline" title="How far your player is from everyone else. It catches up on its own.">
+              {clock.behind > 0 ? `${clock.behind} s behind` : `${-clock.behind} s ahead`}
+            </span>
+          ) : null}
           <span className="flex-1" />
           <Button variant="ghost" size="icon" className={touchButton} aria-label={muted ? "Unmute on this device" : "Mute on this device"} onClick={() => setMuted(value => !value)}>
             {muted || volume === 0 ? <VolumeX /> : <Volume2 />}
           </Button>
           {/* Phones and tablets set volume with their buttons; iOS ignores a page volume. */}
-          <input type="range" aria-label="Volume on this device" className="hidden w-24 accent-primary [@media(pointer:fine)]:block" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={event => { setMuted(false); setVolume(Number(event.target.value)); }} />
+          <input type="range" aria-label="Volume on this device" className="hidden w-24 accent-white [@media(pointer:fine)]:block" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={event => { setMuted(false); setVolume(Number(event.target.value)); }} />
           <Button variant="ghost" size="icon" className={`${touchButton} hidden md:inline-flex`} aria-label={theater ? "Show the queue beside the video" : "Theater mode"} aria-pressed={theater} onClick={() => setTheater(!theater)}>
             {theater ? <Columns2 /> : <RectangleHorizontal />}
           </Button>
+          {current && !isYouTube ? (
+            <Button variant="ghost" size="icon" className={`${touchButton} hidden sm:inline-flex`} aria-label="Picture in picture" onClick={() => player.current?.pictureInPicture()}>
+              <PictureInPicture2 />
+            </Button>
+          ) : null}
+          {isFullscreen ? <Reactions onReact={say} compact /> : null}
+          {isYouTube ? (
+            <Button variant="ghost" size="icon" className={`${touchButton} ${captions ? "" : "opacity-60"}`} aria-label={captions ? "Turn subtitles off on this device" : "Turn subtitles on on this device"} aria-pressed={captions} onClick={() => setCaptions(!captions)}>
+              <Captions />
+            </Button>
+          ) : null}
           {isFullscreen ? (
             <Button variant="ghost" size="icon" className={touchButton} aria-label={fullscreenChat ? "Hide chat" : "Show chat"} aria-pressed={fullscreenChat} onClick={() => setFullscreenChat(value => !value)}>
               <MessageSquare />
@@ -322,18 +495,28 @@ export function RoomPage({ token }: { token: string }) {
     <section aria-label="Player" className="min-w-0">
       <div
         ref={stage}
-        className={`relative mx-auto w-full overflow-hidden bg-black ${isFullscreen ? "h-full" : `aspect-video sm:rounded-lg ${theater ? "max-w-[calc((100dvh-12rem)*16/9)]" : ""}`}`}
-        onPointerMove={showChrome}
+        className={`${windowFill ? "fixed inset-0 z-50 h-dvh" : "relative mx-auto"} w-full overflow-hidden bg-black ${isFullscreen && !controlsShown ? "cursor-none [&_*]:cursor-none" : ""} ${isFullscreen ? (windowFill ? "" : "h-full") : `aspect-video sm:rounded-lg ${theater ? "max-w-[calc((100dvh-12rem)*16/9)]" : ""}`}`}
+        onPointerMove={event => {
+          if (event.pointerType !== "mouse") return;
+          // Some browsers send moves when the page changes under a resting mouse; only real movement counts.
+          const last = lastPointer.current;
+          if (Math.abs(event.clientX - last.x) + Math.abs(event.clientY - last.y) < 3) return;
+          lastPointer.current = { x: event.clientX, y: event.clientY };
+          showChrome();
+        }}
       >
         {current ? (
           <>
-            <Player key={current.id} ref={player} item={current} volume={muted ? 0 : volume} onEnded={finish}
+            <Player key={`${current.id}:${reloadKey}`} ref={player} item={current} volume={muted ? 0 : volume} captions={captions} onEnded={finish}
+              onEvent={note}
               onProblem={kind => {
-                if (kind === "blocked") setJoined(false);
+                if (kind) note(`problem reported: ${kind}`);
+                if (kind === null) setProblem(null);
+                else if (kind === "blocked") setJoined(false);
                 else if (kind === "needs-tap") setEmbedTap(true);
                 else setProblem({ itemId: current.id, kind });
               }} />
-            {/* Blocks the embed's own controls, so nobody leaves sync by using them. A mouse click toggles play; a tap does not, so scrolling on a phone never pauses everyone. */}
+            {/* Blocks the embed's own controls, so nobody leaves sync by using them. */}
             <button
               type="button"
               aria-label={joined ? playLabel : "Join playback"}
@@ -345,6 +528,7 @@ export function RoomPage({ token }: { token: string }) {
               onPointerLeave={endHold}
               onContextMenu={event => event.preventDefault()}
             />
+            <ChatOverlay messages={room.messages} showText={!(isFullscreen && fullscreenChat)} raised={controlsShown && joined} />
             {flash ? (
               <div key={flash.key} className={`pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-4 py-2 text-sm font-semibold text-white ${flash.side === "left" ? "left-[12%]" : flash.side === "right" ? "right-[12%]" : "left-1/2 -translate-x-1/2 top-6 translate-y-0"}`}>
                 {flash.text}
@@ -360,18 +544,61 @@ export function RoomPage({ token }: { token: string }) {
                 <Chat messages={room.messages} name={name} offset={clockOffset.current} onSay={say} overlay />
               </div>
             ) : null}
-            {isFullscreen ? (
-              <div className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-4 pt-10 pb-4 text-white transition-opacity duration-300 ${chrome ? "opacity-100" : "pointer-events-none opacity-0"}`}>
-                {controlsBar}
+            {joined && !embedTap ? (
+              <div
+                className={`transition-opacity duration-300 ${controlsShown ? "opacity-100" : "pointer-events-none opacity-0"}`}
+                onFocusCapture={showChrome}
+                onPointerDown={() => showChrome()}
+              >
+                <button
+                  type="button"
+                  aria-label={playLabel}
+                  className="absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/70 sm:size-20 [&_svg]:size-8 sm:[&_svg]:size-10"
+                  onClick={() => { togglePlay(); showChrome(); }}
+                >
+                  {playback.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" className="translate-x-0.5" />}
+                </button>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-2 pt-10 pb-1.5 text-white sm:px-4 sm:pb-3">
+                  {controlsBar}
+                </div>
               </div>
             ) : null}
             {problem?.itemId === current.id ? (
-              <div className="pointer-events-none absolute inset-x-3 top-3 rounded-md bg-black/80 px-3 py-2 text-center text-xs text-white">
-                This device cannot show this video's picture. It is probably encoded as AV1 or VP9; an H.264 .mp4 plays everywhere.
-              </div>
+              <PlayerNotice
+                title="This device can't play this video"
+                detail="The file is probably encoded as AV1 or VP9, or its server refused the download. An H.264 .mp4 plays everywhere. Everyone else keeps watching."
+              >
+                <NoticeButton onClick={reloadVideo}><RefreshCw /> Try again</NoticeButton>
+                <NoticeLink href={originalLink(current, clock.time)}><ExternalLink /> Open the file</NoticeLink>
+                <NoticeButton onClick={skip}><SkipForward /> Skip for everyone</NoticeButton>
+              </PlayerNotice>
+            ) : stall && joined && !embedTap && !details ? (
+              <PlayerNotice
+                title={`Stuck loading for ${stall.seconds} s`}
+                detail={`Your player is at ${formatTime(stall.at)}; everyone else is at ${formatTime(stall.roomAt)}. ${isYouTube ? "YouTube sometimes stalls after a jump or on a slow connection." : "The video's server may be slow or have stopped sending data."} Only you are affected.`}
+              >
+                <NoticeButton onClick={reloadVideo}><RefreshCw /> Reload video</NoticeButton>
+                <NoticeButton onClick={catchUp}><SkipForward /> Jump to everyone</NoticeButton>
+                <NoticeLink href={originalLink(current, stall.roomAt)}><ExternalLink /> {isYouTube ? "Open on YouTube" : "Open the file"}</NoticeLink>
+                <NoticeButton onClick={() => setDetails(true)}><ActivityIcon /> Details</NoticeButton>
+              </PlayerNotice>
+            ) : null}
+            {details ? (
+              <PlaybackDetails
+                player={player}
+                item={current}
+                roomTime={roomTime}
+                offset={clockOffset.current}
+                log={debugLog}
+                counts={counts}
+                viewers={room.viewers.length}
+                roomPlaying={playback.playing}
+                stuckFor={stall?.seconds ?? 0}
+                onClose={() => setDetails(false)}
+              />
             ) : null}
             {joined && startsIn > 0 ? (
-              <div className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-black/70 px-2.5 py-1 text-xs text-white">Buffering · starts in {startsIn}</div>
+              <div className="pointer-events-none absolute top-3 right-3 rounded-md bg-black/70 px-2.5 py-1 text-xs text-white">Buffering · starts in {startsIn}</div>
             ) : null}
             {!joined ? (
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 p-4 text-center">
@@ -389,9 +616,8 @@ export function RoomPage({ token }: { token: string }) {
       </div>
 
       <div className={`mx-auto px-3 sm:px-0 ${theater ? "max-w-[calc((100dvh-12rem)*16/9)]" : ""}`}>
-        {isFullscreen ? null : controlsBar}
         {current ? (
-          <div className="mt-2 min-w-0">
+          <div className="mt-3 min-w-0">
             <p className="truncate text-base font-semibold" title={current.title}>{current.title}</p>
             <p className="truncate text-xs text-muted-foreground">
               {current.addedBy ? `Added by ${current.addedBy}` : null}
@@ -408,7 +634,14 @@ export function RoomPage({ token }: { token: string }) {
     <aside aria-label="Queue" className="min-w-0 self-start rounded-lg border p-3">
       <AddVideo onAdd={send} hasQueue={Boolean(current)} />
       {notice ? <p role="alert" className="mt-2 text-sm text-destructive">{notice}</p> : null}
-      <h2 className="mt-4 text-sm font-semibold">Up next <span className="font-normal text-muted-foreground">· {state.queue.length}</span></h2>
+      <div className="mt-4 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Up next <span className="font-normal text-muted-foreground">· {state.queue.length}</span></h2>
+        {state.queue.length > 1 ? (
+          <Button variant="ghost" size="xs" onClick={() => { if (window.confirm(`Remove all ${state.queue.length} videos from Up next?`)) void send({ type: "clear" }); }}>
+            <X /> Clear
+          </Button>
+        ) : null}
+      </div>
       {state.queue.length ? (
         <ol className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-1.5">
           {state.queue.map((item, index) => (
@@ -448,7 +681,7 @@ export function RoomPage({ token }: { token: string }) {
         </div>
       </div>
       <p className="mt-6 hidden text-center text-xs text-muted-foreground [@media(pointer:fine)]:block">
-        Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · C chat in full screen · Double-click the sides to jump · Hold for 2×
+        Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · C chat in full screen · D playback details · Double-click the sides to jump · Hold for 2×
       </p>
     </Shell>
   );
@@ -461,6 +694,7 @@ function Chat({ messages, name, offset, onSay, overlay = false }: { messages: Ch
   const list = useRef<HTMLOListElement>(null);
   const pinned = useRef(true);
   const lastId = messages.at(-1)?.id;
+  const visible = messages.filter(message => !isReaction(message.text));
   useEffect(() => {
     const element = list.current;
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
@@ -486,7 +720,7 @@ function Chat({ messages, name, offset, onSay, overlay = false }: { messages: Ch
         className={`mt-2 grid content-start gap-1.5 overflow-y-auto text-sm ${overlay ? "min-h-0 flex-1" : "max-h-80 min-h-24"}`}
         onScroll={event => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; }}
       >
-        {messages.length ? messages.map(message => (
+        {visible.length ? visible.map(message => (
           <li key={message.id} className="min-w-0 break-words">
             <span className={`font-semibold ${message.name === name && !overlay ? "text-primary" : ""}`}>{message.name}</span>{" "}
             <span className={`text-xs ${overlay ? "text-white/60" : "text-muted-foreground"}`} title={new Date(message.at).toLocaleString()}>{shortAgo(now - message.at)}</span>
@@ -498,7 +732,77 @@ function Chat({ messages, name, offset, onSay, overlay = false }: { messages: Ch
         <Input aria-label="Message" value={text} maxLength={500} onChange={event => setText(event.target.value)} placeholder={`Message as ${name}`} autoComplete="off" enterKeyHint="send" className="h-10 sm:h-9" />
         <Button type="submit" size="icon" className="size-10 shrink-0 sm:size-9" aria-label="Send message" disabled={sending || !text.trim()}><Send /></Button>
       </form>
+      <Reactions onReact={onSay} />
     </section>
+  );
+}
+
+/** One-tap reactions. Each floats over everyone's video. */
+function Reactions({ onReact, compact = false }: { onReact(text: string): Promise<boolean>; compact?: boolean }) {
+  return (
+    <div className={compact ? "hidden items-center lg:flex" : "mt-2 flex flex-wrap gap-1"} role="group" aria-label="React">
+      {REACTIONS.map(emoji => (
+        <button key={emoji} type="button" aria-label={`React with ${emoji}`}
+          className={`rounded-md leading-none transition hover:scale-110 hover:bg-white/10 active:scale-95 ${compact ? "px-1 py-1 text-lg" : "px-2 py-1.5 text-xl"}`}
+          onClick={() => void onReact(emoji)}>
+          {emoji}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * New chat lines fade in over the video and disappear after a few seconds, as on Twitch.
+ * Reactions float up the right side. Only messages that arrive while the page is open show.
+ */
+function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; showText: boolean; raised: boolean }) {
+  const [seenUpTo] = useState(() => messages.at(-1)?.id ?? 0);
+  const [now, setNow] = useState(() => Date.now());
+  /** When each message reached this page, so a late joiner never sees old ones flash by. */
+  const [arrived, setArrived] = useState<ReadonlyMap<number, number>>(() => new Map());
+  const lastId = messages.at(-1)?.id;
+  useEffect(() => {
+    const at = Date.now();
+    setNow(at);
+    setArrived(previous => {
+      const fresh = messages.filter(message => message.id > seenUpTo && !previous.has(message.id));
+      if (!fresh.length) return previous;
+      const next = new Map([...previous].filter(([, time]) => at - time < CHAT_OVERLAY_MS));
+      for (const message of fresh) next.set(message.id, at);
+      return next;
+    });
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+    // Messages change identity on every poll; the newest id says when there is something new.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastId, seenUpTo]);
+  const fresh = messages.filter(message => {
+    const at = arrived.get(message.id);
+    return at !== undefined && now - at < CHAT_OVERLAY_MS;
+  });
+  const lines = fresh.filter(message => !isReaction(message.text)).slice(-4);
+  const reactions = fresh.filter(message => isReaction(message.text)).slice(-12);
+  return (
+    <>
+      {showText && lines.length ? (
+        <ol aria-hidden="true" className={`pointer-events-none absolute left-3 grid max-w-[min(26rem,70%)] gap-1 transition-[bottom] duration-300 ${raised ? "bottom-24 sm:bottom-28" : "bottom-3"}`}>
+          {lines.map(message => (
+            <li key={message.id} className="w-fit max-w-full animate-[watch-chat-fade_7s_ease-out_forwards] rounded-md bg-black/60 px-2.5 py-1 text-sm text-white shadow backdrop-blur-sm">
+              <span className="font-semibold">{message.name}</span> <span className="break-words">{message.text}</span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {reactions.map(message => (
+        <span key={message.id} aria-hidden="true"
+          className="watch-reaction pointer-events-none absolute animate-[watch-reaction-float_2.8s_ease-out_forwards] text-4xl drop-shadow"
+          style={{ right: `${8 + (message.id * 37) % 18}%`, bottom: raised ? "6rem" : "1.5rem" }}>
+          {message.text}
+          <span className="block text-center text-[0.625rem] font-semibold text-white">{message.name}</span>
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -613,6 +917,18 @@ function ShareLink() {
   return <Button variant="outline" onClick={copy}>{copied ? <Check /> : <Link2 />} {copied ? "Link copied" : "Copy room link"}</Button>;
 }
 
+/** Subtitles start off and the choice stays on this device. YouTube otherwise decides on its own. */
+function useCaptions() {
+  const [captions, setState] = useState(() => {
+    try { return window.localStorage.getItem(CAPTIONS_KEY) === "on"; } catch { return false; }
+  });
+  const set = useCallback((value: boolean) => {
+    try { window.localStorage.setItem(CAPTIONS_KEY, value ? "on" : "off"); } catch { /* private mode */ }
+    setState(value);
+  }, []);
+  return [captions, set] as const;
+}
+
 function useTheater() {
   const [theater, setState] = useState(() => {
     try { return window.localStorage.getItem(LAYOUT_KEY) !== "side"; } catch { return true; }
@@ -646,4 +962,144 @@ function useShortcuts(bindings: Record<string, () => void>) {
 
 function Shell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return <main className={`mx-auto min-h-dvh w-full bg-background pt-3 pb-8 text-foreground sm:p-6 ${wide ? "max-w-[1800px]" : "max-w-7xl"}`}>{children}</main>;
+}
+
+/** An explanation over the player with fixes the viewer can try themselves. */
+function PlayerNotice(props: { title: string; detail: string; children: ReactNode }) {
+  return (
+    <div role="status" className="absolute inset-x-3 top-3 z-20 mx-auto max-w-md rounded-lg bg-black/85 p-3 text-white shadow-lg backdrop-blur-sm">
+      <p className="text-sm font-medium">{props.title}</p>
+      <p className="mt-0.5 text-xs text-white/75">{props.detail}</p>
+      <div className="mt-2.5 flex flex-wrap gap-1.5">{props.children}</div>
+    </div>
+  );
+}
+
+const noticeAction = "inline-flex h-8 items-center gap-1.5 rounded-md bg-white/15 px-2.5 text-xs font-medium text-white transition hover:bg-white/25 [&_svg]:size-3.5";
+
+function NoticeButton(props: { onClick(): void; children: ReactNode }) {
+  return <button type="button" className={noticeAction} onClick={props.onClick}>{props.children}</button>;
+}
+
+function NoticeLink(props: { href: string; children: ReactNode }) {
+  return <a className={noticeAction} href={props.href} target="_blank" rel="noreferrer">{props.children}</a>;
+}
+
+type DetailsProps = {
+  player: React.RefObject<PlayerHandle | null>;
+  item: QueueItem;
+  roomTime(): number;
+  offset: number;
+  log: React.RefObject<{ at: number; text: string }[]>;
+  counts: React.RefObject<{ jumps: number; waits: number; stalls: number }>;
+  viewers: number;
+  roomPlaying: boolean;
+  stuckFor: number;
+  onClose(): void;
+};
+
+type Connection = { effectiveType?: string; downlink?: number; rtt?: number; saveData?: boolean };
+
+/**
+ * Live numbers about this viewer's playback and a log of what happened, so a viewer can see why it
+ * buffers (a slow download, the room jumping, a stalled server) and copy a report to share.
+ */
+function PlaybackDetails(props: DetailsProps) {
+  const [, setTick] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const download = useRef<{ end: number; at: number; pace?: number }>({ end: -1, at: 0 });
+  useEffect(() => {
+    const timer = setInterval(() => setTick(value => value + 1), 500);
+    return () => clearInterval(timer);
+  }, []);
+
+  const handle = props.player.current;
+  const stats = handle?.stats();
+  const time = handle?.time();
+  const roomAt = props.roomTime();
+  const gap = time === undefined ? undefined : roomAt - time;
+  // Download pace: how many seconds of video arrive per second. Below 1× the video cannot keep up.
+  const now = Date.now();
+  const end = stats?.bufferedEnd;
+  if (end !== undefined && now - download.current.at >= 2000) {
+    const previous = download.current;
+    const pace = previous.at && end >= previous.end ? (end - previous.end) / ((now - previous.at) / 1000) : undefined;
+    download.current = { end, at: now, ...(pace !== undefined ? { pace } : {}) };
+  }
+  const pace = download.current.pace;
+  const connection = (navigator as Navigator & { connection?: Connection }).connection;
+  const host = props.item.source.kind === "youtube" ? `YouTube ${props.item.source.videoId}` : safeHost(props.item.source.url);
+  const ahead = stats?.bufferedAhead;
+  const verdict =
+    stats === undefined ? "No player yet."
+      : props.stuckFor > 0 && ahead !== undefined && ahead >= 3 ? `Stuck for ${props.stuckFor} s although ${ahead.toFixed(0)} s is downloaded, so the player itself hangs. Reload video usually fixes it.`
+      : props.stuckFor > 0 ? `Stuck for ${props.stuckFor} s waiting for the download. The connection or the video's server is too slow right now.`
+      : props.roomPlaying && stats.state.startsWith("paused") ? "The room is playing but this player is stopped; it is being restarted."
+      : ahead !== undefined && ahead < 3 && pace !== undefined && pace < 1 ? "The download is slower than the video. Expect pauses until it catches up; a lower-quality file helps."
+      : ahead !== undefined && ahead < 3 ? "Very little video downloaded ahead. Short pauses are likely."
+      : gap !== undefined && Math.abs(gap) > 3 ? `You are ${Math.abs(gap).toFixed(1)} s ${gap > 0 ? "behind" : "ahead of"} the room; it catches up on its own.`
+      : "Playback looks healthy.";
+
+  const rows: [string, string][] = [
+    ["Video", host],
+    ["Player", stats?.state ?? "—"],
+    ["Position", time === undefined ? "—" : `you ${formatTime(time)} · room ${formatTime(roomAt)} · gap ${gap === undefined ? "—" : `${gap >= 0 ? "+" : ""}${gap.toFixed(1)} s`}`],
+    ["Downloaded ahead", ahead === undefined ? "unknown" : `${ahead.toFixed(1)} s`],
+    ["Download pace", pace === undefined ? "measuring…" : `${pace.toFixed(1)}× real time${pace === 0 && ahead !== undefined && ahead > 20 ? " (buffer full, browser resting)" : ""}`],
+    ["Picture", `${stats?.resolution ?? "—"}${stats?.droppedFrames ? ` · dropped ${stats.droppedFrames}` : ""}`],
+    ["Speed", `${stats?.rate ?? 1}×`],
+    ["Network", connection ? `${connection.effectiveType ?? "?"}${connection.downlink !== undefined ? ` · ~${connection.downlink} Mbit/s` : ""}${connection.rtt !== undefined ? ` · ${connection.rtt} ms` : ""}${connection.saveData ? " · data saver" : ""}` : "not reported by this browser"],
+    ["Since opening", `${props.counts.current.waits} waits · ${props.counts.current.jumps} sync jumps · ${props.counts.current.stalls} stuck`],
+    ["Clock offset", `${Math.round(props.offset)} ms · ${props.viewers} watching`],
+  ];
+  const entries = props.log.current.slice(-40).reverse();
+
+  const copy = () => {
+    const report = {
+      at: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      video: host,
+      verdict,
+      ...Object.fromEntries(rows),
+      log: props.log.current.map(entry => `${new Date(entry.at).toISOString().slice(11, 23)} ${entry.text}`),
+    };
+    void navigator.clipboard?.writeText(JSON.stringify(report, null, 2)).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  return (
+    <div className="absolute top-3 left-3 z-30 flex max-h-[calc(100%-1.5rem)] w-[min(26rem,calc(100%-1.5rem))] flex-col rounded-lg bg-black/85 text-white shadow-lg backdrop-blur-sm" role="dialog" aria-label="Playback details">
+      <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
+        <p className="flex-1 text-sm font-medium">Playback details</p>
+        <button type="button" className={noticeAction} onClick={copy}>{copied ? <Check /> : null}{copied ? "Copied" : "Copy report"}</button>
+        <button type="button" aria-label="Close playback details" className="rounded p-1 text-white/70 hover:bg-white/15 hover:text-white [&_svg]:size-4" onClick={props.onClose}><X /></button>
+      </div>
+      <div className="min-h-0 overflow-y-auto px-3 py-2 font-mono text-[11px] leading-relaxed">
+        <p className="mb-1.5 font-sans text-xs text-white/90">{verdict}</p>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3">
+          {rows.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-white/55">{label}</dt>
+              <dd className="break-all">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-2 mb-1 font-sans text-xs text-white/55">What happened (newest first)</p>
+        <ol className="space-y-0.5">
+          {entries.length ? entries.map(entry => (
+            <li key={`${entry.at}-${entry.text}`} className="flex gap-2">
+              <span className="shrink-0 text-white/45 tabular-nums">{Math.max(0, Math.round((now - entry.at) / 1000))} s</span>
+              <span className="text-white/85">{entry.text}</span>
+            </li>
+          )) : <li className="text-white/55">Nothing yet.</li>}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function safeHost(url: string): string {
+  try { return new URL(url).host; } catch { return "file"; }
 }

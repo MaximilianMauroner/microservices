@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, cleanName, emptyRoom, MAX_QUEUE, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, type RoomState } from "../../../products/watch/domain.js";
+import { applyAction, cleanName, emptyRoom, MAX_QUEUE, originalLink, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, type RoomState } from "../../../products/watch/domain.js";
 
 const ids = () => { let next = 0; return () => `item-${++next}`; };
 function room(...urls: string[]): RoomState {
@@ -182,5 +182,30 @@ describe("readAction", () => {
     [{ type: "play", position: "3" }],
   ])("rejects %j", (body) => {
     expect(() => readAction(body as Record<string, unknown>)).toThrow();
+  });
+});
+
+describe("clear", () => {
+  it("empties the queue but keeps the current video", () => {
+    const newId = (() => { let n = 0; return () => `c-${++n}`; })();
+    let state = applyAction(emptyRoom(0), { type: "add", url: "https://youtu.be/dQw4w9WgXcQ" }, 1, newId)!;
+    state = applyAction(state, { type: "add", url: "https://youtu.be/aaaaaaaaaaa" }, 2, newId)!;
+    state = applyAction(state, { type: "add", url: "https://youtu.be/bbbbbbbbbbb" }, 3, newId)!;
+    const cleared = applyAction(state, readAction({ type: "clear" }), 4, newId, "Max")!;
+    expect(cleared.queue).toEqual([]);
+    expect(cleared.nowPlaying?.id).toBe("c-1");
+    expect(cleared.lastEvent?.text).toBe("cleared 2 videos from the queue");
+    expect(applyAction(cleared, { type: "clear" }, 5, newId)).toBeNull();
+  });
+});
+
+describe("originalLink", () => {
+  const item = (url: string) => ({ id: "a", addedAt: 0, ...parseVideoLink(url) });
+  it("opens YouTube at the given second", () => {
+    expect(originalLink(item("https://youtu.be/dQw4w9WgXcQ"), 125.7)).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=125s");
+    expect(originalLink(item("https://youtu.be/dQw4w9WgXcQ"), 0)).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  });
+  it("opens a file link as it was added", () => {
+    expect(originalLink(item("https://example.com/movie.mp4"), 90)).toBe("https://example.com/movie.mp4");
   });
 });
