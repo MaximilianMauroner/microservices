@@ -9,6 +9,11 @@ export type PlayerHandle = {
   setVolume(volume: number): void;
   /** Speeds up or slows down slightly to drift back into sync without a jump. */
   setRate(rate: number): void;
+  /**
+   * Whether small speed changes are cheap enough to close drift. A video element changes speed
+   * seamlessly; YouTube may re-buffer, so it only follows the room's speed and seeks instead.
+   */
+  readonly smoothRate: boolean;
   isPlaying(): boolean;
   /**
    * Call inside a tap or click. iPhone and iPad load no video data and allow no sound until a
@@ -24,7 +29,8 @@ export type PlayerHandle = {
 };
 
 /** `blocked`: the browser refused to start without a tap. `unsupported`: this device cannot show the video. */
-export type PlayerProblem = "blocked" | "unsupported";
+/** `needs-tap`: an embed that only starts from a tap inside it, such as YouTube on iPhone and iPad. */
+export type PlayerProblem = "blocked" | "unsupported" | "needs-tap";
 type PlayerProps = { item: QueueItem; volume: number; onEnded(): void; onProblem(problem: PlayerProblem): void; ref: Ref<PlayerHandle> };
 
 export function Player(props: PlayerProps) {
@@ -55,6 +61,7 @@ function FilePlayer({ url, volume, onEnded, onProblem, ref }: Omit<PlayerProps, 
     seek: (seconds) => { if (video.current) video.current.currentTime = seconds; },
     setVolume: (value) => { if (video.current) video.current.volume = value; },
     setRate: (rate) => { if (video.current && video.current.playbackRate !== rate) video.current.playbackRate = rate; },
+    smoothRate: true,
     isPlaying: () => Boolean(video.current && !video.current.paused && !video.current.ended),
     prime: () => {
       const element = video.current;
@@ -82,12 +89,29 @@ const YOUTUBE_ORIGIN = "https://www.youtube-nocookie.com";
 type YouTubeInfo = { currentTime?: number; duration?: number; playerState?: number };
 
 /** Controls the embed through the IFrame API message protocol, so the page loads no third-party script. */
-function YouTubePlayer({ videoId, volume, onEnded, ref }: Omit<PlayerProps, "item"> & { videoId: string }) {
+/** YouTube player states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued. */
+const NOT_STARTED = new Set([-1, 5]);
+
+function YouTubePlayer({ videoId, volume, onEnded, onProblem, ref }: Omit<PlayerProps, "item"> & { videoId: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const state = useRef({ time: 0, timeAt: 0, duration: 0, playerState: -1, ready: false, rate: 1 });
+  const state = useRef({ time: 0, timeAt: 0, duration: 0, playerState: -1, ready: false, rate: 1, pendingSeek: 0, playRequestedAt: 0, reported: false });
   const ended = useRef(onEnded);
+  const problem = useRef(onProblem);
   const volumeRef = useRef(volume);
-  useEffect(() => { ended.current = onEnded; volumeRef.current = volume; });
+  useEffect(() => { ended.current = onEnded; problem.current = onProblem; volumeRef.current = volume; });
+
+  // iPhone and iPad refuse a scripted start. If the video stays unstarted, ask for a tap inside it.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const current = state.current;
+      if (current.reported || !current.ready || !current.playRequestedAt) return;
+      if (NOT_STARTED.has(current.playerState) && Date.now() - current.playRequestedAt > 3000) {
+        current.reported = true;
+        problem.current("needs-tap");
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [videoId]);
 
   const command = (func: string, args: unknown[] = []) => {
     frame.current?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args, id: 1, channel: "widget" }), YOUTUBE_ORIGIN);
@@ -126,12 +150,21 @@ function YouTubePlayer({ videoId, volume, onEnded, ref }: Omit<PlayerProps, "ite
   useEffect(() => { if (state.current.ready) command("setVolume", [Math.round(volume * 100)]); }, [volume]);
 
   useImperativeHandle(ref, () => ({
-    play: () => command("playVideo"),
+    play: () => {
+      const current = state.current;
+      if (!current.playRequestedAt) current.playRequestedAt = Date.now();
+      command("playVideo");
+      if (current.pendingSeek > 0.5 && NOT_STARTED.has(current.playerState)) command("seekTo", [current.pendingSeek, true]);
+      current.pendingSeek = 0;
+    },
     pause: () => command("pauseVideo"),
     seek: (seconds) => {
+      const current = state.current;
+      current.time = seconds;
+      current.timeAt = Date.now();
+      // seekTo starts an unstarted or cued video, so the seek waits for the next play instead.
+      if (NOT_STARTED.has(current.playerState)) { current.pendingSeek = seconds; return; }
       command("seekTo", [seconds, true]);
-      state.current.time = seconds;
-      state.current.timeAt = Date.now();
     },
     setVolume: (value) => command("setVolume", [Math.round(value * 100)]),
     setRate: (rate) => {
@@ -139,6 +172,7 @@ function YouTubePlayer({ videoId, volume, onEnded, ref }: Omit<PlayerProps, "ite
       state.current.rate = rate;
       command("setPlaybackRate", [rate]);
     },
+    smoothRate: false,
     // Buffering counts as playing, so the room does not send play again while the video loads.
     isPlaying: () => state.current.playerState === 1 || state.current.playerState === 3,
     buffering: () => state.current.playerState === 3,

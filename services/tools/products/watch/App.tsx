@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type * as React from "react";
-import { ArrowUp, Check, Columns2, Link2, ListPlus, Maximize, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowUp, Check, Columns2, Link2, ListPlus, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
 import { formatTime, positionAt, splitLinks, type QueueItem, type RoomEvent } from "./domain.js";
@@ -12,6 +12,7 @@ const SYNC_INTERVAL_MS = 500;
 const DRIFT_SECONDS = 6;
 /** Drift that is not worth correcting. */
 const IN_SYNC_SECONDS = 0.35;
+const YOUTUBE_DRIFT_SECONDS = 2.5;
 /** After a correction the player gets this long to settle before the next one. */
 const SEEK_GRACE_MS = 4000;
 const SEEK_STEP_SECONDS = 10;
@@ -58,6 +59,9 @@ export function RoomPage({ token }: { token: string }) {
   const [scrub, setScrub] = useState<number | null>(null);
   const [startsIn, setStartsIn] = useState(0);
   const [problem, setProblem] = useState<{ itemId: string; kind: PlayerProblem } | null>(null);
+  /** The embed needs a tap inside itself, so the layer that normally covers it steps aside. */
+  const [embedTap, setEmbedTap] = useState(false);
+  const [fullscreenChat, setFullscreenChat] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [flash, setFlash] = useState<{ text: string; side: "left" | "right" | "center"; key: number } | null>(null);
@@ -95,20 +99,23 @@ export function RoomPage({ token }: { token: string }) {
         if (leadIn || !playback.playing) {
           if (handle.isPlaying()) handle.pause();
           handle.setRate(1);
-          if (actual !== undefined && Math.abs(actual - expected) > IN_SYNC_SECONDS && Date.now() - lastSeek.current > 1000) {
+          if (actual !== undefined && !handle.buffering() && Math.abs(actual - expected) > IN_SYNC_SECONDS && Date.now() - lastSeek.current > 1000) {
             lastSeek.current = Date.now();
             handle.seek(expected);
           }
         } else {
           if (!handle.isPlaying()) handle.play();
+          else if (embedTap) setEmbedTap(false);
           const drift = actual === undefined ? 0 : expected - actual;
           const settled = Date.now() - lastSeek.current > SEEK_GRACE_MS && !handle.buffering();
           const base = playback.rate ?? 1;
-          if (settled && Math.abs(drift) > DRIFT_SECONDS) {
+          // YouTube re-buffers on speed changes, so it seeks sooner and never nudges.
+          const limit = handle.smoothRate ? DRIFT_SECONDS : YOUTUBE_DRIFT_SECONDS;
+          if (settled && Math.abs(drift) > limit) {
             lastSeek.current = Date.now();
             handle.setRate(base);
             handle.seek(duration ? Math.min(expected, duration) : expected);
-          } else if (handle.buffering()) {
+          } else if (handle.buffering() || !handle.smoothRate) {
             handle.setRate(base);
           } else {
             // Catch up or ease back gently, so the buffer is never thrown away by a jump.
@@ -130,7 +137,7 @@ export function RoomPage({ token }: { token: string }) {
     sync();
     const timer = setInterval(sync, SYNC_INTERVAL_MS);
     return () => { clearInterval(timer); clearTimeout(startTimer); };
-  }, [joined, current, playback, roomTime, finish, clockOffset]);
+  }, [joined, current, playback, roomTime, finish, clockOffset, embedTap]);
 
   // Seeks and play changes from others apply at once, not after the grace period.
   useEffect(() => { lastSeek.current = 0; }, [playback?.updatedAt, playback?.playing, playback?.position]);
@@ -241,6 +248,7 @@ export function RoomPage({ token }: { token: string }) {
     ArrowLeft: () => seekBy(-SEEK_STEP_SECONDS), j: () => seekBy(-SEEK_STEP_SECONDS),
     ArrowRight: () => seekBy(SEEK_STEP_SECONDS), l: () => seekBy(SEEK_STEP_SECONDS),
     n: skip, f: fullscreen, m: () => setMuted(value => !value), t: () => setTheater(!theater),
+    c: () => setFullscreenChat(value => !value),
   });
 
   if (gone) {
@@ -298,6 +306,11 @@ export function RoomPage({ token }: { token: string }) {
           <Button variant="ghost" size="icon" className={`${touchButton} hidden md:inline-flex`} aria-label={theater ? "Show the queue beside the video" : "Theater mode"} aria-pressed={theater} onClick={() => setTheater(!theater)}>
             {theater ? <Columns2 /> : <RectangleHorizontal />}
           </Button>
+          {isFullscreen ? (
+            <Button variant="ghost" size="icon" className={touchButton} aria-label={fullscreenChat ? "Hide chat" : "Show chat"} aria-pressed={fullscreenChat} onClick={() => setFullscreenChat(value => !value)}>
+              <MessageSquare />
+            </Button>
+          ) : null}
           <Button variant="ghost" size="icon" className={touchButton} aria-label={isFullscreen ? "Exit full screen" : "Full screen"} disabled={!current} onClick={fullscreen}>
             {isFullscreen ? <Minimize /> : <Maximize />}
           </Button>
@@ -317,13 +330,14 @@ export function RoomPage({ token }: { token: string }) {
             <Player key={current.id} ref={player} item={current} volume={muted ? 0 : volume} onEnded={finish}
               onProblem={kind => {
                 if (kind === "blocked") setJoined(false);
+                else if (kind === "needs-tap") setEmbedTap(true);
                 else setProblem({ itemId: current.id, kind });
               }} />
             {/* Blocks the embed's own controls, so nobody leaves sync by using them. A mouse click toggles play; a tap does not, so scrolling on a phone never pauses everyone. */}
             <button
               type="button"
               aria-label={joined ? playLabel : "Join playback"}
-              className="absolute inset-0 cursor-pointer touch-manipulation select-none [-webkit-touch-callout:none]"
+              className={`absolute inset-0 cursor-pointer touch-manipulation select-none [-webkit-touch-callout:none] ${embedTap && joined ? "pointer-events-none" : ""}`}
               onClick={stageClick}
               onPointerDown={startHold}
               onPointerUp={endHold}
@@ -334,6 +348,16 @@ export function RoomPage({ token }: { token: string }) {
             {flash ? (
               <div key={flash.key} className={`pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-4 py-2 text-sm font-semibold text-white ${flash.side === "left" ? "left-[12%]" : flash.side === "right" ? "right-[12%]" : "left-1/2 -translate-x-1/2 top-6 translate-y-0"}`}>
                 {flash.text}
+              </div>
+            ) : null}
+            {embedTap && joined ? (
+              <div className="pointer-events-none absolute inset-x-3 top-3 rounded-md bg-black/80 px-3 py-2 text-center text-xs text-white">
+                Tap the video once to start it. This browser only lets YouTube start from a tap inside the player.
+              </div>
+            ) : null}
+            {isFullscreen && fullscreenChat ? (
+              <div className="absolute top-3 right-3 bottom-28 z-10 flex w-80 max-w-[45%]">
+                <Chat messages={room.messages} name={name} offset={clockOffset.current} onSay={say} overlay />
               </div>
             ) : null}
             {isFullscreen ? (
@@ -420,17 +444,18 @@ export function RoomPage({ token }: { token: string }) {
         {playerSection}
         <div className={theater ? "mx-auto grid w-full max-w-6xl gap-4 px-3 sm:px-0 md:grid-cols-2" : "grid content-start gap-4 px-3 sm:px-0 lg:px-0"}>
           {queueSection}
-          <Chat messages={room.messages} name={name} offset={clockOffset.current} onSay={say} tall={theater} />
+          <Chat messages={room.messages} name={name} offset={clockOffset.current} onSay={say} />
         </div>
       </div>
       <p className="mt-6 hidden text-center text-xs text-muted-foreground [@media(pointer:fine)]:block">
-        Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · Double-click the sides to jump · Hold for 2×
+        Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · C chat in full screen · Double-click the sides to jump · Hold for 2×
       </p>
     </Shell>
   );
 }
 
-function Chat({ messages, name, offset, onSay, tall }: { messages: ChatMessage[]; name: string; offset: number; onSay(text: string): Promise<boolean>; tall: boolean }) {
+/** The chat panel. `overlay` draws it see-through over the fullscreen video. */
+function Chat({ messages, name, offset, onSay, overlay = false }: { messages: ChatMessage[]; name: string; offset: number; onSay(text: string): Promise<boolean>; overlay?: boolean }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const list = useRef<HTMLOListElement>(null);
@@ -451,21 +476,23 @@ function Chat({ messages, name, offset, onSay, tall }: { messages: ChatMessage[]
   };
   const now = Date.now() + offset;
   return (
-    <section aria-label="Chat" className="flex min-w-0 flex-col self-start rounded-lg border p-3">
+    <section aria-label="Chat" className={overlay
+      ? "flex min-h-0 w-full flex-col rounded-lg border border-white/10 bg-black/55 p-3 text-white backdrop-blur-sm"
+      : "flex min-w-0 flex-col self-start rounded-lg border p-3"}>
       <h2 className="text-sm font-semibold">Chat</h2>
       <ol
         ref={list}
         aria-live="polite"
-        className={`mt-2 grid min-h-24 content-start gap-1.5 overflow-y-auto text-sm ${tall ? "max-h-80" : "max-h-72"}`}
+        className={`mt-2 grid content-start gap-1.5 overflow-y-auto text-sm ${overlay ? "min-h-0 flex-1" : "max-h-80 min-h-24"}`}
         onScroll={event => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; }}
       >
         {messages.length ? messages.map(message => (
           <li key={message.id} className="min-w-0 break-words">
-            <span className={`font-semibold ${message.name === name ? "text-primary" : ""}`}>{message.name}</span>{" "}
-            <span className="text-xs text-muted-foreground" title={new Date(message.at).toLocaleString()}>{shortAgo(now - message.at)}</span>
+            <span className={`font-semibold ${message.name === name && !overlay ? "text-primary" : ""}`}>{message.name}</span>{" "}
+            <span className={`text-xs ${overlay ? "text-white/60" : "text-muted-foreground"}`} title={new Date(message.at).toLocaleString()}>{shortAgo(now - message.at)}</span>
             <p className="whitespace-pre-wrap">{message.text}</p>
           </li>
-        )) : <li className="text-muted-foreground">No messages yet. Say hi.</li>}
+        )) : <li className={overlay ? "text-white/60" : "text-muted-foreground"}>No messages yet. Say hi.</li>}
       </ol>
       <form className="mt-2 flex gap-2" onSubmit={submit}>
         <Input aria-label="Message" value={text} maxLength={500} onChange={event => setText(event.target.value)} placeholder={`Message as ${name}`} autoComplete="off" enterKeyHint="send" className="h-10 sm:h-9" />
