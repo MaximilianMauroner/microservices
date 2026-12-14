@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { IceLookup } from "../../../products/watch/relay.js";
 import { applyAction, emptyRoom, WatchError, type RoomAction } from "../../../products/watch/domain.js";
 import { createWatchHandler, type RoomChanges } from "../../../products/watch/http.js";
 import { signalKey, viewerId, type CallSignal, type CallState, type ChatMessage, type RoomSnapshot, type WatchRepository } from "../../../products/watch/repository.js";
@@ -7,7 +8,7 @@ import type { CommentLookup } from "../../../products/watch/comments.js";
 const ORIGIN = "https://tools.example.test";
 const TOKEN = "a".repeat(48);
 
-function setup(lookup?: (url: string) => Promise<string | undefined>, comments?: CommentLookup) {
+function setup(lookup?: (url: string) => Promise<string | undefined>, comments?: CommentLookup, ice?: IceLookup) {
   const rooms = new Map<string, RoomSnapshot>();
   const presence = new Map<string, string>();
   const calls = new Map<string, CallState | null>();
@@ -73,7 +74,7 @@ function setup(lookup?: (url: string) => Promise<string | undefined>, comments?:
       return { ready: Promise.resolve(), promise, cancel: () => { set.delete(finish); finish(); } };
     },
   };
-  const handle = createWatchHandler(repository, changes, ORIGIN, lookup, comments);
+  const handle = createWatchHandler(repository, changes, ORIGIN, lookup, comments, ice);
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, {
     method: "POST", body: JSON.stringify(body), headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
   }));
@@ -234,6 +235,16 @@ describe("watch room handler", () => {
     expect(asked).toEqual([["dQw4w9WgXcQ", null], ["dQw4w9WgXcQ", "TOKEN2"]]);
     expect((await get(`/${TOKEN}/comments?video=bad`)).status).toBe(400);
     expect((await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ&page=${encodeURIComponent("<script>")}`)).status).toBe(400);
+  });
+
+  it("hands callers the room's ICE servers, only for existing rooms", async () => {
+    const servers = [{ urls: ["stun:stun.example.test:3478"] }, { urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
+    const { get, post } = setup(undefined, undefined, async () => servers);
+    expect((await get(`/${TOKEN}/ice`)).status).toBe(404);
+    await post("", {});
+    const response = await get(`/${TOKEN}/ice`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ iceServers: servers });
   });
 
   it("answers with no comments when YouTube cannot be read", async () => {

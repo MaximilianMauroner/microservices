@@ -4,10 +4,12 @@ import { request, type CallState, type Viewer } from "./client.js";
 /**
  * A small video call between the room's viewers. Video and audio flow directly between browsers
  * (WebRTC); the room's server only passes the setup messages. Every pair of callers holds one
- * connection, which suits a handful of friends. A public STUN server lets browsers find their own
- * address; networks that block direct connections would need a relay, which this does not use.
+ * connection, which suits a handful of friends. Public STUN lets browsers find their own address.
+ * When the server has a TURN relay configured, its logins come with the room's ICE servers; the
+ * browser still prefers a direct path and only relays when the networks allow nothing else.
  */
-const ICE_SERVERS: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
+const FALLBACK_ICE_SERVERS: RTCIceServer[] = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+const ICE_TIMEOUT_MS = 5000;
 const SPEAKING_LEVEL = 0.045;
 const SPEAKING_HOLD_MS = 450;
 /**
@@ -74,6 +76,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const [qualities, setQualities] = useState<ReadonlyMap<string, CallQuality>>(new Map());
   const links = useRef(new Map<string, Link>());
   const localRef = useRef<MediaStream | null>(null);
+  const iceServers = useRef<RTCIceServer[]>(FALLBACK_ICE_SERVERS);
   const path = `/${encodeURIComponent(token)}`;
 
   useEffect(() => { void publicId(sessionId).then(setMyId); }, [sessionId]);
@@ -107,7 +110,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const connect = useCallback((id: string): Link => {
     const existing = links.current.get(id);
     if (existing) return existing;
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers: iceServers.current });
     // Either side may offer first. When both do, the polite one gives way.
     const link: Link = { pc, polite: (myId ?? "") > id, makingOffer: false, ignoreOffer: false, pendingCandidates: [], restarts: 0, outbox: Promise.resolve() };
     links.current.set(id, link);
@@ -322,6 +325,10 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") { setProblem("unsupported"); return; }
     setJoining(true);
     setProblem(null);
+    // Relay logins are fetched alongside the camera prompt, so joining is no slower.
+    const servers = request<{ iceServers: RTCIceServer[] }>(`${path}/ice`, { signal: AbortSignal.timeout(ICE_TIMEOUT_MS) })
+      .then(found => { if (Array.isArray(found.iceServers) && found.iceServers.length) iceServers.current = found.iceServers; })
+      .catch(() => { /* STUN alone still connects most networks */ });
     const voice = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
     let stream: MediaStream | null = null;
     try {
@@ -332,6 +339,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
       stream = await navigator.mediaDevices.getUserMedia({ audio: voice }).catch(() => null);
       if (!stream) setProblem(name === "NotAllowedError" || name === "SecurityError" ? "blocked" : name === "NotFoundError" ? "no-device" : "failed");
     }
+    await servers;
     setJoining(false);
     if (!stream) return;
     localRef.current = stream;
@@ -340,7 +348,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     setVideo(stream.getVideoTracks().length > 0);
     setHasCamera(stream.getVideoTracks().length > 0);
     setJoined(true);
-  }, [joined, joining]);
+  }, [joined, joining, path]);
 
   const leave = useCallback(() => {
     for (const id of [...links.current.keys()]) { send(id, { bye: true }); drop(id); }

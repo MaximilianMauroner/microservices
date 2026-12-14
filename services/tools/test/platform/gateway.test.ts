@@ -210,7 +210,7 @@ describe("platform fetch gateway", () => {
       ["GET", `/api/share/documents/${capability}/checkpoints/compare`], ["POST", `/api/share/documents/${capability}/presence`],
       ["POST", `/api/share/documents/${capability}/leave`],
       ["GET", "/watch"], ["GET", `/watch/r/${capability}`], ["POST", "/api/watch/rooms"],
-      ["GET", `/api/watch/rooms/${capability}`], ["GET", `/api/watch/rooms/${capability}/updates`], ["GET", `/api/watch/rooms/${capability}/comments`],
+      ["GET", `/api/watch/rooms/${capability}`], ["GET", `/api/watch/rooms/${capability}/updates`], ["GET", `/api/watch/rooms/${capability}/comments`], ["GET", `/api/watch/rooms/${capability}/ice`],
       ["POST", `/api/watch/rooms/${capability}/actions`], ["POST", `/api/watch/rooms/${capability}/messages`],
       ["POST", `/api/watch/rooms/${capability}/presence`], ["POST", `/api/watch/rooms/${capability}/leave`],
       ["POST", `/api/watch/rooms/${capability}/signal`], ["POST", `/api/watch/rooms/${capability}/inbox`]
