@@ -91,12 +91,20 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
   };
   // Sound with no picture means the device cannot decode the video, often AV1 on older iPads.
   // A picture that turns up later clears the warning, so a slow first frame is not a lasting alarm.
+  // The size is only known once the file's header has loaded; before that it reads 0 even for a fine
+  // video, for example right after joining mid-video. So only sound playing on for three seconds with
+  // a loaded header and still no picture counts.
   useEffect(() => {
+    let noPicture = 0;
+    let last = -1;
     const timer = setInterval(() => {
       const element = video.current;
-      if (!element || element.paused || element.currentTime <= 2) return;
-      if (element.videoWidth === 0) report(true);
-      else if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) report(false);
+      if (!element) return;
+      if (element.videoWidth > 0) { noPicture = 0; report(false); return; }
+      const advancing = !element.paused && element.currentTime > last + 0.5;
+      last = element.currentTime;
+      if (!advancing || element.readyState < HTMLMediaElement.HAVE_METADATA) { noPicture = 0; return; }
+      if (++noPicture >= 3) report(true);
     }, 1000);
     return () => clearInterval(timer);
   }, [url]);

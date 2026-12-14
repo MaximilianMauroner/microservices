@@ -26,7 +26,7 @@ const CAPTIONS_KEY = "watch-together:captions";
 /** A chat message that is exactly one of these floats over the video instead of joining the chat. */
 const REACTIONS = ["👍", "😂", "😮", "❤️", "🔥", "👏"] as const;
 const isReaction = (text: string) => (REACTIONS as readonly string[]).includes(text);
-const CHAT_OVERLAY_MS = 7000;
+const CHAT_OVERLAY_MS = 5000;
 
 /** Opening /watch makes a new room and moves into it. */
 export function NewRoomPage() {
@@ -370,13 +370,23 @@ export function RoomPage({ token }: { token: string }) {
     tap.current = {
       at: now, zone, seeking: false,
       // Wait to see whether a second tap follows, so a double click never pauses everyone first.
+      // A click or tap on the picture toggles the controls, so clicking anything but a control hides them.
       timer: setTimeout(() => {
         tap.current = null;
-        if (pointer !== "mouse" && chromeVisible.current) hideChrome();
+        if (chromeVisible.current) hideChrome();
         else showChrome();
       }, 320),
     };
   }, [joined, join, togglePlay, fullscreen, seekBy, showFlash, showChrome, hideChrome]);
+
+  // A click anywhere outside the player hides its controls too.
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (chromeVisible.current && stage.current && !stage.current.contains(event.target as Node)) hideChrome();
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [hideChrome]);
 
   // Lock screen, headphone and media key controls on phones and desktops.
   useEffect(() => {
@@ -426,8 +436,8 @@ export function RoomPage({ token }: { token: string }) {
   };
   const playLabel = playback.playing ? "Pause for everyone" : "Play for everyone";
   const touchButton = "size-11 text-white hover:bg-white/15 hover:text-white sm:size-9";
-  // Paused video keeps its controls, as on YouTube.
-  const controlsShown = chrome || !playback.playing || scrub !== null;
+  // Controls always fade after a quiet moment, paused or not; a tap or mouse move brings them back.
+  const controlsShown = chrome || scrub !== null;
   const isYouTube = current?.source.kind === "youtube";
 
   const controlsBar = (
@@ -528,7 +538,7 @@ export function RoomPage({ token }: { token: string }) {
               onPointerLeave={endHold}
               onContextMenu={event => event.preventDefault()}
             />
-            <ChatOverlay messages={room.messages} showText={!(isFullscreen && fullscreenChat)} raised={controlsShown && joined} />
+            <ChatOverlay messages={room.messages} offset={clockOffset.current} showText={!(isFullscreen && fullscreenChat)} raised={controlsShown && joined} />
             {flash ? (
               <div key={flash.key} className={`pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-4 py-2 text-sm font-semibold text-white ${flash.side === "left" ? "left-[12%]" : flash.side === "right" ? "right-[12%]" : "left-1/2 -translate-x-1/2 top-6 translate-y-0"}`}>
                 {flash.text}
@@ -756,7 +766,7 @@ function Reactions({ onReact, compact = false }: { onReact(text: string): Promis
  * New chat lines fade in over the video and disappear after a few seconds, as on Twitch.
  * Reactions float up the right side. Only messages that arrive while the page is open show.
  */
-function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; showText: boolean; raised: boolean }) {
+function ChatOverlay({ messages, offset, showText, raised }: { messages: ChatMessage[]; offset: number; showText: boolean; raised: boolean }) {
   const [seenUpTo] = useState(() => messages.at(-1)?.id ?? 0);
   const [now, setNow] = useState(() => Date.now());
   /** When each message reached this page, so a late joiner never sees old ones flash by. */
@@ -766,7 +776,8 @@ function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; 
     const at = Date.now();
     setNow(at);
     setArrived(previous => {
-      const fresh = messages.filter(message => message.id > seenUpTo && !previous.has(message.id));
+      // Only messages sent just now; a backlog that arrives late, say after a reconnect, stays in the chat list.
+      const fresh = messages.filter(message => message.id > seenUpTo && !previous.has(message.id) && at + offset - message.at < CHAT_OVERLAY_MS);
       if (!fresh.length) return previous;
       const next = new Map([...previous].filter(([, time]) => at - time < CHAT_OVERLAY_MS));
       for (const message of fresh) next.set(message.id, at);
@@ -788,7 +799,7 @@ function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; 
       {showText && lines.length ? (
         <ol aria-hidden="true" className={`pointer-events-none absolute left-3 grid max-w-[min(26rem,70%)] gap-1 transition-[bottom] duration-300 ${raised ? "bottom-24 sm:bottom-28" : "bottom-3"}`}>
           {lines.map(message => (
-            <li key={message.id} className="w-fit max-w-full animate-[watch-chat-fade_7s_ease-out_forwards] rounded-md bg-black/60 px-2.5 py-1 text-sm text-white shadow backdrop-blur-sm">
+            <li key={message.id} className="w-fit max-w-full animate-[watch-chat-fade_5s_ease-out_forwards] rounded-md bg-black/60 px-2.5 py-1 text-sm text-white shadow backdrop-blur-sm">
               <span className="font-semibold">{message.name}</span> <span className="break-words">{message.text}</span>
             </li>
           ))}
