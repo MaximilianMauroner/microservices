@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Loader2, Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, VideoOff, WifiOff } from "lucide-react";
+import { Loader2, Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, VideoOff } from "lucide-react";
 import type { Call, CallPeer } from "./call.js";
 
 type Corner = "tl" | "tr" | "bl" | "br";
@@ -156,7 +156,7 @@ export function CallDock({ call, name, raised }: { call: Call; name: string; rai
         <div className={`watch-call-pop relative overflow-hidden rounded-2xl bg-black/70 p-1.5 ring-1 ring-white/15 backdrop-blur-md transition-shadow ${drag ? "shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)]" : "shadow-[0_12px_36px_-12px_rgba(0,0,0,0.7)]"}`}>
           {peers.length ? (
             <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-              {peers.map(peer => <PeerTile key={peer.id} peer={peer} speaking={call.speaking.has(peer.id)} />)}
+              {peers.map(peer => <PeerTile key={peer.id} peer={peer} speaking={call.speaking.has(peer.id)} selfOn={right ? "right" : "left"} onRetry={() => call.retry(peer.id)} />)}
             </div>
           ) : (
             <SelfTile call={call} name={name} large />
@@ -264,16 +264,32 @@ function Avatar({ name, speaking, small }: { name: string; speaking: boolean; sm
   );
 }
 
-function PeerTile({ peer, speaking }: { peer: CallPeer; speaking: boolean }) {
+/** What went wrong, and the one thing most likely to fix it. */
+function failureText(peer: CallPeer) {
+  if (peer.failure === "blocked-here") return "Your network blocks direct calls. Turn off a VPN or try mobile data.";
+  if (peer.failure === "blocked-there") return `${peer.name}'s network can't be reached. A VPN on their side often causes this.`;
+  if (peer.failure === "strict") return "Both networks block incoming calls. One of you on mobile data usually works.";
+  return "Couldn't connect. A network between you may block direct calls.";
+}
+
+function PeerTile({ peer, speaking, selfOn, onRetry }: { peer: CallPeer; speaking: boolean; selfOn: "left" | "right"; onRetry(): void }) {
   const showsVideo = peer.state.video && peer.stream?.getVideoTracks().length;
   return (
     <div className={`watch-call-pop relative aspect-[4/3] overflow-hidden rounded-xl bg-zinc-900 ring-2 transition-[box-shadow,--tw-ring-color] duration-150 ${speaking ? "ring-emerald-400 shadow-[0_0_0_4px_rgba(52,211,153,0.25)]" : "ring-transparent"}`}>
       {peer.stream && showsVideo ? <StreamVideo stream={peer.stream} /> : null}
       {!showsVideo ? <div className="absolute inset-0"><Avatar name={peer.name} speaking={speaking} /></div> : null}
       {peer.status !== "connected" ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 px-2 text-center text-[11px] text-white/85">
-          {peer.status === "failed" ? <WifiOff className="size-4" /> : <Loader2 className="size-4 animate-spin" />}
-          {peer.status === "failed" ? "Couldn't connect. A network between you may block direct calls." : "Connecting…"}
+        // A failure explains itself beside the caller's own preview and above the call toolbar,
+        // which touch screens always show.
+        <div className={`absolute inset-0 flex flex-col items-center gap-1 bg-black/55 px-2 text-center text-[11px] text-white/85 ${peer.status === "failed" ? `justify-end pb-14 ${selfOn === "right" ? "pr-[34%]" : "pl-[34%]"}` : "justify-center"}`}>
+          {peer.status === "failed" ? null : <Loader2 className="size-4 animate-spin" />}
+          {peer.status === "failed" ? failureText(peer) : "Connecting…"}
+          {peer.status === "failed" ? (
+            <button type="button" className="mt-1 rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-medium hover:bg-white/30"
+              onClick={event => { event.stopPropagation(); onRetry(); }} onPointerDown={event => event.stopPropagation()}>
+              Try again
+            </button>
+          ) : null}
         </div>
       ) : null}
       {peer.status === "connected" && peer.quality && peer.quality !== "good" ? (

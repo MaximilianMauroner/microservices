@@ -21,6 +21,11 @@ const VIDEO_BITRATE_BY_CALLERS = [900_000, 900_000, 600_000, 420_000, 320_000];
 const QUALITY_CHECK_MS = 3000;
 const CAMERA: MediaTrackConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" };
 const MAX_ICE_RESTARTS = 3;
+/**
+ * When a side offers no routes at all (often a VPN), the browser never reports a failure and would
+ * show "Connecting…" forever. After this long without a route the call explains why and keeps trying.
+ */
+const CONNECT_TIMEOUT_MS = 20_000;
 const DISCONNECTED_RESTART_MS = 5000;
 /** A caller missing from presence keeps a working connection this long, in case their tab was only asleep. */
 const ABSENT_GRACE_MS = 20_000;
@@ -34,7 +39,36 @@ export type CallPeer = {
   state: CallState;
   /** How well the connection carries the call, judged from loss and delay; null until measured. */
   quality: CallQuality | null;
+  /** Why no route was found, when `status` is `failed`. */
+  failure: CallFailure | null;
 };
+
+/**
+ * Why two browsers found no direct route, judged from the network routes (ICE candidates) each side
+ * offered. `blocked-here`: this network let no route out (often a VPN or a firewall that blocks UDP).
+ * `blocked-there`: the other side sent no routes at all. `strict`: both reached the internet, but
+ * both routers only accept connections they started themselves, so a direct call cannot meet.
+ */
+export type CallFailure = "blocked-here" | "blocked-there" | "strict";
+
+/** Reads the route type and address from one ICE candidate line. */
+function candidateKind(line: string): { type: string; publicIpv6: boolean } | null {
+  const match = / ([^ ]+) \d+ typ ([a-z]+)/.exec(line);
+  if (!match) return null;
+  const address = match[1] ?? "";
+  // A global IPv6 address is reachable without NAT, which often connects where IPv4 cannot.
+  const publicIpv6 = address.includes(":") && !/^(fe80|fc|fd|::1)/i.test(address);
+  return { type: match[2] ?? "", publicIpv6 };
+}
+
+/** Explains a failed connection from the candidate lines each side offered. */
+export function diagnoseFailure(local: readonly string[], remote: readonly string[]): CallFailure {
+  const kinds = (lines: readonly string[]) => lines.map(candidateKind).filter((kind): kind is NonNullable<typeof kind> => kind !== null);
+  const reachable = (lines: readonly string[]) => kinds(lines).some(kind => kind.type === "srflx" || kind.type === "relay" || kind.publicIpv6);
+  if (!kinds(remote).length) return "blocked-there";
+  if (!reachable(local)) return "blocked-here";
+  return "strict";
+}
 
 export type CallQuality = "good" | "fair" | "poor";
 
@@ -47,7 +81,13 @@ type Link = {
   ignoreOffer: boolean;
   pendingCandidates: RTCIceCandidateInit[];
   restarts: number;
+  /** The route lines each side offered in the current attempt, to explain a failure. */
+  localCandidates: string[];
+  remoteCandidates: string[];
   disconnectTimer?: ReturnType<typeof setTimeout>;
+  connectTimer?: ReturnType<typeof setTimeout>;
+  /** Starts the wait for a route again, after a restart. */
+  arm?: () => void;
   /** Messages to one peer go out one after another, so an answer never overtakes its offer. */
   outbox: Promise<unknown>;
 };
@@ -74,6 +114,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const [statuses, setStatuses] = useState<ReadonlyMap<string, CallPeer["status"]>>(new Map());
   const [speaking, setSpeaking] = useState<ReadonlySet<string>>(new Set());
   const [qualities, setQualities] = useState<ReadonlyMap<string, CallQuality>>(new Map());
+  const [failures, setFailures] = useState<ReadonlyMap<string, CallFailure>>(new Map());
   const links = useRef(new Map<string, Link>());
   const localRef = useRef<MediaStream | null>(null);
   const iceServers = useRef<RTCIceServer[]>(FALLBACK_ICE_SERVERS);
@@ -100,10 +141,12 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     if (!link) return;
     links.current.delete(id);
     clearTimeout(link.disconnectTimer);
+    clearTimeout(link.connectTimer);
     link.pc.close();
     setStreams(previous => { const next = new Map(previous); next.delete(id); return next; });
     setStatuses(previous => { const next = new Map(previous); next.delete(id); return next; });
     setQualities(previous => { const next = new Map(previous); next.delete(id); return next; });
+    setFailures(previous => { const next = new Map(previous); next.delete(id); return next; });
   }, []);
 
   /** Opens the connection to one other caller, using the "perfect negotiation" pattern from the WebRTC spec. */
@@ -112,7 +155,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     if (existing) return existing;
     const pc = new RTCPeerConnection({ iceServers: iceServers.current });
     // Either side may offer first. When both do, the polite one gives way.
-    const link: Link = { pc, polite: (myId ?? "") > id, makingOffer: false, ignoreOffer: false, pendingCandidates: [], restarts: 0, outbox: Promise.resolve() };
+    const link: Link = { pc, polite: (myId ?? "") > id, makingOffer: false, ignoreOffer: false, pendingCandidates: [], restarts: 0, localCandidates: [], remoteCandidates: [], outbox: Promise.resolve() };
     links.current.set(id, link);
     setStatuses(previous => new Map(previous).set(id, "connecting"));
     const stream = localRef.current;
@@ -126,7 +169,11 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
         link.makingOffer = false;
       }
     };
-    pc.onicecandidate = ({ candidate }) => { if (candidate) send(id, { candidate: candidate.toJSON() }); };
+    pc.onicecandidate = ({ candidate }) => {
+      if (!candidate) return;
+      if (candidate.candidate) link.localCandidates.push(candidate.candidate);
+      send(id, { candidate: candidate.toJSON() });
+    };
     pc.ontrack = ({ track, streams: [remote] }) => {
       setStreams(previous => {
         const current = previous.get(id);
@@ -139,22 +186,42 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     };
     // A restart finds a new route after a network change. Only one side starts it, so the two do
     // not collide, and it gives up after a few tries: without a relay some networks never connect.
+    const fail = () => {
+      if (links.current.get(id) !== link) return;
+      setStatuses(previous => new Map(previous).set(id, "failed"));
+      setFailures(previous => new Map(previous).set(id, diagnoseFailure(link.localCandidates, link.remoteCandidates)));
+    };
     const restart = () => {
       if (link.polite || link.restarts >= MAX_ICE_RESTARTS || links.current.get(id) !== link) return;
       link.restarts++;
+      link.localCandidates = [];
+      link.remoteCandidates = [];
       pc.restartIce();
+      arm();
     };
+    function arm() {
+      clearTimeout(link.connectTimer);
+      link.connectTimer = setTimeout(() => {
+        if (pc.connectionState === "connected") return;
+        fail();
+        restart();
+      }, CONNECT_TIMEOUT_MS);
+    }
+    link.arm = arm;
+    arm();
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
       clearTimeout(link.disconnectTimer);
       if (state === "connected") {
+        clearTimeout(link.connectTimer);
         link.restarts = 0;
         setStatuses(previous => new Map(previous).set(id, "connected"));
+        setFailures(previous => { if (!previous.has(id)) return previous; const next = new Map(previous); next.delete(id); return next; });
       }
       // A brief "disconnected" often heals by itself; one that lasts means the route is gone.
       if (state === "disconnected") link.disconnectTimer = setTimeout(restart, DISCONNECTED_RESTART_MS);
       if (state === "failed") {
-        setStatuses(previous => new Map(previous).set(id, "failed"));
+        fail();
         restart();
       }
     };
@@ -176,6 +243,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
         if (pc.localDescription) send(from, { description: pc.localDescription.toJSON() });
       }
     } else if (message.candidate && !link.ignoreOffer) {
+      if (message.candidate.candidate) link.remoteCandidates.push(message.candidate.candidate);
       if (!pc.remoteDescription) { link.pendingCandidates.push(message.candidate); return; }
       await pc.addIceCandidate(message.candidate).catch(() => { /* ignored offers bring stale candidates */ });
     }
@@ -403,6 +471,19 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     setVideo(true);
   }, [hasCamera]);
 
+  /** Looks for a route to one caller again, for after someone turned off a VPN or changed network. */
+  const retry = useCallback((id: string) => {
+    const link = links.current.get(id);
+    if (!link) return;
+    link.restarts = 0;
+    link.localCandidates = [];
+    link.remoteCandidates = [];
+    setStatuses(previous => new Map(previous).set(id, "connecting"));
+    setFailures(previous => { const next = new Map(previous); next.delete(id); return next; });
+    link.pc.restartIce();
+    link.arm?.();
+  }, []);
+
   const peers: CallPeer[] = joined ? callers.map(viewer => ({
     id: viewer.id,
     name: viewer.name,
@@ -410,6 +491,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     status: statuses.get(viewer.id) ?? "connecting",
     state: viewer.call!,
     quality: qualities.get(viewer.id) ?? null,
+    failure: failures.get(viewer.id) ?? null,
   })) : [];
 
   const hasMicrophone = Boolean(local?.getAudioTracks().length);
@@ -421,7 +503,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     audio: audio && hasMicrophone, video: video && hasCamera, hasCamera, hasMicrophone,
     /** Callers other than this viewer, whether or not this viewer has joined. */
     others: callers,
-    join, leave, toggleAudio, toggleVideo, dismissProblem,
+    join, leave, toggleAudio, toggleVideo, dismissProblem, retry,
   };
 }
 
