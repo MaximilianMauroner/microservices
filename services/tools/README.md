@@ -13,6 +13,12 @@ boundaries. `test/app/repository-boundaries.test.ts` checks respondent privacy.
 - Keep Document Share browser recent-document and display-setting keys stable
   so saved links and preferences survive an upgrade.
 - LaTeX documents share and download `.tex` source. Compiler hosting is not decided.
+- Watch Together calls connect browsers directly and fall back to a TURN relay only
+  when their networks allow nothing else. Without relay settings, calls use public
+  STUN only. For a self-hosted coturn with `use-auth-secret`, set `WATCH_TURN_URLS`
+  (comma-separated `turn:`/`turns:` URLs) and `WATCH_TURN_SECRET` (its
+  `static-auth-secret`). For Cloudflare Realtime TURN, set `CLOUDFLARE_TURN_KEY_ID`
+  and `CLOUDFLARE_TURN_API_TOKEN`. Both may be set; rooms get logins for every relay.
 
 ## Document Share verification limits
 

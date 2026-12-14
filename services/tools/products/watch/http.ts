@@ -2,6 +2,7 @@ import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/reques
 import { clientAddress, createRateLimit } from "../../platform/security/rate-limit.js";
 import { cleanName, MAX_NAME_LENGTH, parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
 import { MAX_PAGE_TOKEN_LENGTH, type CommentLookup } from "./comments.js";
+import type { IceLookup } from "./relay.js";
 import { MAX_MESSAGE_LENGTH, MAX_SIGNAL_LENGTH, signalKey, viewerId, type CallState, type RoomSnapshot, type WatchRepository } from "./repository.js";
 
 export const WATCH_API = "/api/watch/rooms";
@@ -30,6 +31,7 @@ function viewerName(value: unknown): string {
 }
 const ROOMS_PER_HOUR = 30;
 const COMMENT_PAGES_PER_MINUTE = 30;
+const ICE_REQUESTS_PER_MINUTE = 30;
 const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const PAGE_TOKEN = /^[A-Za-z0-9_%=-]+$/;
 const ACTIONS_PER_MINUTE = 240;
@@ -42,8 +44,9 @@ export type RoomChanges = {
 export type TitleLookup = (url: string) => Promise<string | undefined>;
 
 /** Every room operation needs only the capability link. Changes must come from this site. */
-export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null) {
+export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null, lookupIce: IceLookup = async () => []) {
   const allowComments = createRateLimit({ limit: COMMENT_PAGES_PER_MINUTE, windowMs: 60 * 1000 });
+  const allowIce = createRateLimit({ limit: ICE_REQUESTS_PER_MINUTE, windowMs: 60 * 1000 });
   const allowCreate = createRateLimit({ limit: ROOMS_PER_HOUR, windowMs: 60 * 60 * 1000 });
   const allowAction = createRateLimit({ limit: ACTIONS_PER_MINUTE, windowMs: 60 * 1000 });
   const allowSignal = createRateLimit({ limit: SIGNALS_PER_MINUTE, windowMs: 60 * 1000 });
@@ -84,6 +87,13 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
         if (!await repository.open(token)) return unavailable();
         const found = await lookupComments(video, page);
         return json(found ?? { comments: [], next: null, total: null, unavailable: true });
+      }
+      // Where this room's callers can meet: STUN, plus relay logins when a relay is configured. Only
+      // rooms can ask, so the relay is not open to the internet.
+      if (request.method === "GET" && action === "ice") {
+        if (!allowIce(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
+        if (!await repository.open(token)) return unavailable();
+        return json({ iceServers: await lookupIce() });
       }
       if (request.method === "GET" && action === "updates") {
         const version = Number(url.searchParams.get("version"));
