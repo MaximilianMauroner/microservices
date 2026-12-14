@@ -29,7 +29,12 @@ export const SEEK_LEAD_MS = 1500;
 /** The last change, shown to everyone as "Anna paused". */
 export type RoomEvent = { by: string | null; text: string; at: number };
 
-export type RoomState = { nowPlaying: QueueItem | null; queue: QueueItem[]; playback: Playback; lastEvent?: RoomEvent };
+/** A video that was on screen earlier: when it left the screen and why. */
+export type PlayedItem = { item: QueueItem; at: number; how: "finished" | "skipped" | "removed" | "replaced" };
+export const MAX_HISTORY = 50;
+
+/** `history` lists what was played, newest first. Rooms saved before it existed have none. */
+export type RoomState = { nowPlaying: QueueItem | null; queue: QueueItem[]; playback: Playback; lastEvent?: RoomEvent; history?: PlayedItem[] };
 
 export type RoomAction =
   /** `title` comes from the server's lookup, never from the browser. `playNext` puts the video first in the queue. */
@@ -129,8 +134,13 @@ function cleanPosition(position: unknown): number {
   return position;
 }
 
-function start(state: RoomState, item: QueueItem | null, now: number): RoomState {
-  return { ...state, nowPlaying: item, playback: { itemId: item?.id ?? null, playing: item !== null, position: 0, updatedAt: item ? now + START_LEAD_MS : now } };
+/** Puts `item` on screen. The video it replaces moves to the history, marked with `how` it left. */
+function start(state: RoomState, item: QueueItem | null, now: number, how: PlayedItem["how"] = "replaced"): RoomState {
+  const previous = state.nowPlaying;
+  const history = previous && previous.id !== item?.id
+    ? [{ item: previous, at: now, how }, ...(state.history ?? [])].slice(0, MAX_HISTORY)
+    : state.history;
+  return { ...state, ...(history ? { history } : {}), nowPlaying: item, playback: { itemId: item?.id ?? null, playing: item !== null, position: 0, updatedAt: item ? now + START_LEAD_MS : now } };
 }
 
 /**
@@ -159,7 +169,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     case "remove": {
       if (state.nowPlaying?.id === action.itemId) {
         const [following = null, ...rest] = state.queue;
-        return { state: start({ ...state, queue: rest }, following, now), text: `removed ${state.nowPlaying.title}` };
+        return { state: start({ ...state, queue: rest }, following, now, "removed"), text: `removed ${state.nowPlaying.title}` };
       }
       const removed = state.queue.find(item => item.id === action.itemId);
       if (!removed) return null;
@@ -206,7 +216,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
       const text = action.ended
         ? following ? `${state.nowPlaying.title} finished` : "The queue finished"
         : `skipped ${state.nowPlaying.title}`;
-      return { state: start({ ...state, queue: rest }, following, now), text };
+      return { state: start({ ...state, queue: rest }, following, now, action.ended ? "finished" : "skipped"), text };
     }
     default:
       throw new WatchError("INVALID_ACTION", "Unknown room action.");

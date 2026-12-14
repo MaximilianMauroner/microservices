@@ -3,7 +3,7 @@ import type * as React from "react";
 import { Activity as ActivityIcon, ArrowUp, ExternalLink, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
-import { formatTime, originalLink, positionAt, splitLinks, type QueueItem, type RoomEvent } from "./domain.js";
+import { formatTime, originalLink, positionAt, splitLinks, type PlayedItem, type QueueItem, type RoomEvent } from "./domain.js";
 import { roomRequest, useLocalVolume, usePresence, useRoom, useViewerName, type ChatMessage, type Viewer } from "./client.js";
 import { Player, type PlayerHandle, type PlayerProblem } from "./players.js";
 
@@ -26,7 +26,7 @@ const CAPTIONS_KEY = "watch-together:captions";
 /** A chat message that is exactly one of these floats over the video instead of joining the chat. */
 const REACTIONS = ["👍", "😂", "😮", "❤️", "🔥", "👏"] as const;
 const isReaction = (text: string) => (REACTIONS as readonly string[]).includes(text);
-const CHAT_OVERLAY_MS = 7000;
+const CHAT_OVERLAY_MS = 5000;
 
 /** Opening /watch makes a new room and moves into it. */
 export function NewRoomPage() {
@@ -269,8 +269,8 @@ export function RoomPage({ token }: { token: string }) {
       element.webkitRequestFullscreen();
       return;
     }
-    // iPhone plays files in its own fullscreen player, which keeps playing in sync.
-    if (player.current?.nativeFullscreen()) return;
+    // iPhone has no element fullscreen. Its own video player would hide the chat and reactions,
+    // so the room fills the window instead.
     fallback();
   }, [windowFill]);
   const skip = useCallback(() => { if (current) void send({ type: "next", itemId: current.id }); }, [current, send]);
@@ -370,13 +370,23 @@ export function RoomPage({ token }: { token: string }) {
     tap.current = {
       at: now, zone, seeking: false,
       // Wait to see whether a second tap follows, so a double click never pauses everyone first.
+      // A click or tap on the picture toggles the controls, so clicking anything but a control hides them.
       timer: setTimeout(() => {
         tap.current = null;
-        if (pointer !== "mouse" && chromeVisible.current) hideChrome();
+        if (chromeVisible.current) hideChrome();
         else showChrome();
       }, 320),
     };
   }, [joined, join, togglePlay, fullscreen, seekBy, showFlash, showChrome, hideChrome]);
+
+  // A click anywhere outside the player hides its controls too.
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (chromeVisible.current && stage.current && !stage.current.contains(event.target as Node)) hideChrome();
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [hideChrome]);
 
   // Lock screen, headphone and media key controls on phones and desktops.
   useEffect(() => {
@@ -426,8 +436,8 @@ export function RoomPage({ token }: { token: string }) {
   };
   const playLabel = playback.playing ? "Pause for everyone" : "Play for everyone";
   const touchButton = "size-11 text-white hover:bg-white/15 hover:text-white sm:size-9";
-  // Paused video keeps its controls, as on YouTube.
-  const controlsShown = chrome || !playback.playing || scrub !== null;
+  // Controls always fade after a quiet moment, paused or not; a tap or mouse move brings them back.
+  const controlsShown = chrome || scrub !== null;
   const isYouTube = current?.source.kind === "youtube";
 
   const controlsBar = (
@@ -528,7 +538,7 @@ export function RoomPage({ token }: { token: string }) {
               onPointerLeave={endHold}
               onContextMenu={event => event.preventDefault()}
             />
-            <ChatOverlay messages={room.messages} showText={!(isFullscreen && fullscreenChat)} raised={controlsShown && joined} />
+            <ChatOverlay messages={room.messages} offset={clockOffset.current} showText={!(isFullscreen && fullscreenChat)} raised={controlsShown && joined} />
             {flash ? (
               <div key={flash.key} className={`pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-4 py-2 text-sm font-semibold text-white ${flash.side === "left" ? "left-[12%]" : flash.side === "right" ? "right-[12%]" : "left-1/2 -translate-x-1/2 top-6 translate-y-0"}`}>
                 {flash.text}
@@ -657,6 +667,9 @@ export function RoomPage({ token }: { token: string }) {
           <Trash2 /> Remove current video
         </Button>
       ) : null}
+      {state.history?.length ? (
+        <PlayedList history={state.history} offset={clockOffset.current} onQueue={item => void send({ type: "add", url: item.url })} />
+      ) : null}
     </aside>
   );
 
@@ -684,6 +697,38 @@ export function RoomPage({ token }: { token: string }) {
         Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · C chat in full screen · D playback details · Double-click the sides to jump · Hold for 2×
       </p>
     </Shell>
+  );
+}
+
+const PLAYED_HOW: Record<PlayedItem["how"], string> = { finished: "Finished", skipped: "Skipped", removed: "Removed", replaced: "Switched away" };
+
+/** What the room watched before, newest first, so anyone can put a video back in the queue. */
+function PlayedList({ history, offset, onQueue }: { history: PlayedItem[]; offset: number; onQueue(item: QueueItem): void }) {
+  const now = Date.now() + offset;
+  return (
+    <details open className="group mt-4 border-t pt-3">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+        <span>Played <span className="font-normal text-muted-foreground">· {history.length}</span></span>
+        <span className="text-xs font-normal text-muted-foreground group-open:hidden">Show</span>
+        <span className="hidden text-xs font-normal text-muted-foreground group-open:inline">Hide</span>
+      </summary>
+      <ol className="mt-2 grid max-h-72 grid-cols-[minmax(0,1fr)] gap-1 overflow-y-auto">
+        {history.map(entry => (
+          <li key={`${entry.item.id}-${entry.at}`} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-muted/60">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm" title={entry.item.title}>{entry.item.title}</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {PLAYED_HOW[entry.how]} {shortAgo(now - entry.at) === "now" ? "just now" : `${shortAgo(now - entry.at)} ago`}
+                {entry.item.addedBy ? ` · added by ${entry.item.addedBy}` : ""}
+              </p>
+            </div>
+            <Button variant="ghost" size="xs" aria-label={`Queue ${entry.item.title} again`} title="Queue again" onClick={() => onQueue(entry.item)}>
+              <ListPlus /> Again
+            </Button>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }
 
@@ -756,7 +801,7 @@ function Reactions({ onReact, compact = false }: { onReact(text: string): Promis
  * New chat lines fade in over the video and disappear after a few seconds, as on Twitch.
  * Reactions float up the right side. Only messages that arrive while the page is open show.
  */
-function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; showText: boolean; raised: boolean }) {
+function ChatOverlay({ messages, offset, showText, raised }: { messages: ChatMessage[]; offset: number; showText: boolean; raised: boolean }) {
   const [seenUpTo] = useState(() => messages.at(-1)?.id ?? 0);
   const [now, setNow] = useState(() => Date.now());
   /** When each message reached this page, so a late joiner never sees old ones flash by. */
@@ -766,7 +811,8 @@ function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; 
     const at = Date.now();
     setNow(at);
     setArrived(previous => {
-      const fresh = messages.filter(message => message.id > seenUpTo && !previous.has(message.id));
+      // Only messages sent just now; a backlog that arrives late, say after a reconnect, stays in the chat list.
+      const fresh = messages.filter(message => message.id > seenUpTo && !previous.has(message.id) && at + offset - message.at < CHAT_OVERLAY_MS);
       if (!fresh.length) return previous;
       const next = new Map([...previous].filter(([, time]) => at - time < CHAT_OVERLAY_MS));
       for (const message of fresh) next.set(message.id, at);
@@ -781,14 +827,15 @@ function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; 
     const at = arrived.get(message.id);
     return at !== undefined && now - at < CHAT_OVERLAY_MS;
   });
-  const lines = fresh.filter(message => !isReaction(message.text)).slice(-4);
+  // Only the newest message, briefly; the chat list keeps the rest.
+  const lines = fresh.filter(message => !isReaction(message.text)).slice(-1);
   const reactions = fresh.filter(message => isReaction(message.text)).slice(-12);
   return (
     <>
       {showText && lines.length ? (
         <ol aria-hidden="true" className={`pointer-events-none absolute left-3 grid max-w-[min(26rem,70%)] gap-1 transition-[bottom] duration-300 ${raised ? "bottom-24 sm:bottom-28" : "bottom-3"}`}>
           {lines.map(message => (
-            <li key={message.id} className="w-fit max-w-full animate-[watch-chat-fade_7s_ease-out_forwards] rounded-md bg-black/60 px-2.5 py-1 text-sm text-white shadow backdrop-blur-sm">
+            <li key={message.id} className="w-fit max-w-full animate-[watch-chat-fade_5s_ease-out_forwards] rounded-md bg-black/60 px-2.5 py-1 text-sm text-white shadow backdrop-blur-sm">
               <span className="font-semibold">{message.name}</span> <span className="break-words">{message.text}</span>
             </li>
           ))}
@@ -797,13 +844,23 @@ function ChatOverlay({ messages, showText, raised }: { messages: ChatMessage[]; 
       {reactions.map(message => (
         <span key={message.id} aria-hidden="true"
           className="watch-reaction pointer-events-none absolute animate-[watch-reaction-float_2.8s_ease-out_forwards] text-4xl drop-shadow"
-          style={{ right: `${8 + (message.id * 37) % 18}%`, bottom: raised ? "6rem" : "1.5rem" }}>
+          style={reactionSpot(message.id)}>
           {message.text}
           <span className="block text-center text-[0.625rem] font-semibold text-white">{message.name}</span>
         </span>
       ))}
     </>
   );
+}
+
+/**
+ * A scattered spot for a reaction, anywhere over the picture. It comes from the message id, so the
+ * spot stays put while the reaction floats.
+ */
+function reactionSpot(id: number): React.CSSProperties {
+  const random = (salt: number) => { const value = Math.sin(id * 12.9898 + salt * 78.233) * 43758.5453; return value - Math.floor(value); };
+  // Kept above the bottom third, where the chat lines and the controls sit.
+  return { left: `${6 + random(1) * 80}%`, top: `${16 + random(2) * 44}%` };
 }
 
 function shortAgo(ms: number) {

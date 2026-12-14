@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, cleanName, emptyRoom, MAX_QUEUE, originalLink, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, type RoomState } from "../../../products/watch/domain.js";
+import { applyAction, cleanName, emptyRoom, MAX_HISTORY, MAX_QUEUE, originalLink, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, type RoomState } from "../../../products/watch/domain.js";
 
 const ids = () => { let next = 0; return () => `item-${++next}`; };
 function room(...urls: string[]): RoomState {
@@ -207,5 +207,46 @@ describe("originalLink", () => {
   });
   it("opens a file link as it was added", () => {
     expect(originalLink(item("https://example.com/movie.mp4"), 90)).toBe("https://example.com/movie.mp4");
+  });
+});
+
+describe("history", () => {
+  const A = "https://cdn.example.test/a.mp4";
+  const B = "https://cdn.example.test/b.mp4";
+  const C = "https://cdn.example.test/c.mp4";
+
+  it("records each video that leaves the screen, newest first, with how it left", () => {
+    let state = room(A, B, C);
+    state = applyAction(state, { type: "next", itemId: "item-1", ended: true }, 2000, ids())!;
+    state = applyAction(state, { type: "next", itemId: "item-2" }, 3000, ids())!;
+    state = applyAction(state, { type: "remove", itemId: "item-3" }, 4000, ids())!;
+    expect(state.nowPlaying).toBeNull();
+    expect(state.history?.map(entry => [entry.item.title, entry.how, entry.at])).toEqual([
+      ["c", "removed", 4000],
+      ["b", "skipped", 3000],
+      ["a", "finished", 2000],
+    ]);
+  });
+
+  it("marks a video cut short by play now as replaced", () => {
+    const state = applyAction(room(A, B), { type: "playNow", itemId: "item-2" }, 2000, ids())!;
+    expect(state.history).toEqual([{ item: expect.objectContaining({ id: "item-1" }), at: 2000, how: "replaced" }]);
+  });
+
+  it("leaves the history alone for queue edits and playback changes", () => {
+    const state = room(A, B);
+    const paused = applyAction(state, { type: "pause", position: 3 }, 2000, ids())!;
+    expect(paused.history).toBeUndefined();
+  });
+
+  it("keeps only the most recent videos", () => {
+    const newId = ids();
+    let state = emptyRoom(0);
+    for (let index = 0; index < MAX_HISTORY + 5; index++) {
+      state = applyAction(state, { type: "add", url: `https://cdn.example.test/${index}.mp4` }, 1000, newId)!;
+      state = applyAction(state, { type: "next", itemId: state.nowPlaying!.id, ended: true }, 2000 + index, newId)!;
+    }
+    expect(state.history).toHaveLength(MAX_HISTORY);
+    expect(state.history?.[0]?.item.title).toBe(`${MAX_HISTORY + 4}`);
   });
 });

@@ -24,8 +24,6 @@ export type PlayerHandle = {
   prime(): void;
   /** True while the player waits for data. The room does not correct drift then. */
   buffering(): boolean;
-  /** Native fullscreen for browsers without element fullscreen, such as iPhone Safari. Returns false when unavailable. */
-  nativeFullscreen(): boolean;
   time(): number | undefined;
   duration(): number | undefined;
   /** What the player is doing right now, for the playback details panel. */
@@ -91,12 +89,20 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
   };
   // Sound with no picture means the device cannot decode the video, often AV1 on older iPads.
   // A picture that turns up later clears the warning, so a slow first frame is not a lasting alarm.
+  // The size is only known once the file's header has loaded; before that it reads 0 even for a fine
+  // video, for example right after joining mid-video. So only sound playing on for three seconds with
+  // a loaded header and still no picture counts.
   useEffect(() => {
+    let noPicture = 0;
+    let last = -1;
     const timer = setInterval(() => {
       const element = video.current;
-      if (!element || element.paused || element.currentTime <= 2) return;
-      if (element.videoWidth === 0) report(true);
-      else if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) report(false);
+      if (!element) return;
+      if (element.videoWidth > 0) { noPicture = 0; report(false); return; }
+      const advancing = !element.paused && element.currentTime > last + 0.5;
+      last = element.currentTime;
+      if (!advancing || element.readyState < HTMLMediaElement.HAVE_METADATA) { noPicture = 0; return; }
+      if (++noPicture >= 3) report(true);
     }, 1000);
     return () => clearInterval(timer);
   }, [url]);
@@ -155,12 +161,6 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
       void element.play().then(() => element.pause()).catch(() => {});
     },
     buffering: () => Boolean(video.current && !video.current.paused && video.current.readyState < HTMLMediaElement.HAVE_FUTURE_DATA),
-    nativeFullscreen: () => {
-      const element = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-      if (!element?.webkitEnterFullscreen) return false;
-      element.webkitEnterFullscreen();
-      return true;
-    },
     time: () => video.current?.currentTime,
     duration: () => (video.current && Number.isFinite(video.current.duration) ? video.current.duration : undefined),
     stats: () => {
@@ -337,7 +337,6 @@ function YouTubePlayer({ videoId, volume, captions, onEnded, onProblem, onEvent,
     isPlaying: () => state.current.playerState === 1 || state.current.playerState === 3 || (loadingJump() && state.current.lastPlayAt > 0),
     buffering: () => state.current.playerState === 3 || loadingJump(),
     prime: () => {},
-    nativeFullscreen: () => false,
     time: () => {
       const current = state.current;
       if (!current.ready || !current.timeAt) return undefined;
