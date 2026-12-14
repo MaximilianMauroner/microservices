@@ -90,6 +90,14 @@ export function classifyRoute(pathname: string, method: string): RouteAccess {
     return { kind: "public" };
   }
 
+  if ((pathname === "/api/watch/rooms" && normalizedMethod === "POST") ||
+    (/^\/api\/watch\/rooms\/[^/]+(?:\/updates)?$/.test(pathname) && normalizedMethod === "GET") ||
+    (/^\/api\/watch\/rooms\/[^/]+\/actions$/.test(pathname) && normalizedMethod === "POST")) return { kind: "public" };
+
+  if (isWatchPath(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
+    return { kind: "public" };
+  }
+
   if (/^\/drop\/[^/]+\/?$/.test(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
     return { kind: "public" };
   }
@@ -128,6 +136,11 @@ export function isServerFunctionPath(
 
 export function isMarkdownSharePath(pathname: string): boolean {
   return /^\/(?:markdown|share)\/?$/.test(pathname) || /^\/(?:markdown|share)\/d\/[^/]+\/?$/.test(pathname);
+}
+
+/** Watch Together pages: the landing page that opens a room, and one room. */
+export function isWatchPath(pathname: string): boolean {
+  return /^\/watch\/?$/.test(pathname) || /^\/watch\/r\/[^/]+\/?$/.test(pathname);
 }
 
 export function isHashedBrowserAssetPath(pathname: string): boolean {

@@ -7,6 +7,7 @@
 @source "../products/money";
 @source "../products/feedback";
 @source "../products/kitchen";
+@source "../products/watch";
 
 /* `dark:` follows the app theme on <html data-theme>, not the OS setting. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));

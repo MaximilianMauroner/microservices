@@ -29,6 +29,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ShareRouteImport } from './routes/share'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as StatusRouteImport } from './routes/status'
+import { Route as WatchRouteImport } from './routes/watch'
 import { Route as DotwellKnownSplatRouteImport } from './routes/[.]well-known/$'
 import { Route as ApiExternalUploadsRouteImport } from './routes/api/external-uploads'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
@@ -55,6 +56,7 @@ import { Route as PublisherArtifactsRouteImport } from './routes/publisher/artif
 import { Route as PublisherQrRouteImport } from './routes/publisher/qr'
 import { Route as PublisherReceiveRouteImport } from './routes/publisher/receive'
 import { Route as ShareIndexRouteImport } from './routes/share/index'
+import { Route as WatchIndexRouteImport } from './routes/watch/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiBodyshopImportRouteImport } from './routes/api/bodyshop/import'
 import { Route as ApiDropSplatRouteImport } from './routes/api/drop/$'
@@ -75,6 +77,7 @@ import { Route as ApiPublicCatalogRouteImport } from './routes/api/public/catalo
 import { Route as ApiShareDocumentsRouteImport } from './routes/api/share/documents'
 import { Route as ApiUploadLinksSplatRouteImport } from './routes/api/upload-links/$'
 import { Route as ApiUploadsSplatRouteImport } from './routes/api/uploads/$'
+import { Route as ApiWatchRoomsRouteImport } from './routes/api/watch/rooms'
 import { Route as FeedbackFTokenRouteImport } from './routes/feedback/f/$token'
 import { Route as FeedbackFormsIndexRouteImport } from './routes/feedback/forms/index'
 import { Route as FeedbackFormsFormIdRouteImport } from './routes/feedback/forms/$formId'
@@ -87,6 +90,7 @@ import { Route as KitchenKitchenIdIngredientsRouteImport } from './routes/kitche
 import { Route as KitchenKitchenIdShoppingRouteImport } from './routes/kitchen/$kitchenId/shopping'
 import { Route as MarkdownDSlugRouteImport } from './routes/markdown/d/$slug'
 import { Route as ShareDSlugRouteImport } from './routes/share/d/$slug'
+import { Route as WatchRTokenRouteImport } from './routes/watch/r/$token'
 import { Route as ApiBodyshopAppActionsRouteImport } from './routes/api/bodyshop/app/actions'
 import { Route as ApiBodyshopAppHealthRouteImport } from './routes/api/bodyshop/app/health'
 import { Route as ApiBodyshopAppTodayRouteImport } from './routes/api/bodyshop/app/today'
@@ -96,6 +100,7 @@ import { Route as ApiMoneyImportsPreviewRouteImport } from './routes/api/money/i
 import { Route as ApiMoneyImportsReimportRouteImport } from './routes/api/money/imports/reimport'
 import { Route as ApiShareDocumentsSplatRouteImport } from './routes/api/share/documents/$'
 import { Route as ApiStatusHeartbeatsMonitorIdRouteImport } from './routes/api/status/heartbeats/$monitorId'
+import { Route as ApiWatchRoomsSplatRouteImport } from './routes/api/watch/rooms/$'
 import { Route as KitchenKitchenIdRecipesIndexRouteImport } from './routes/kitchen/$kitchenId/recipes/index'
 import { Route as KitchenKitchenIdRecipesRecipeIdRouteImport } from './routes/kitchen/$kitchenId/recipes/$recipeId'
 import { Route as ApiFeedbackFormsFormIdExportRouteImport } from './routes/api/feedback/forms/$formId/export'
@@ -198,6 +203,11 @@ const SignInRoute = SignInRouteImport.update({
 const StatusRoute = StatusRouteImport.update({
   id: '/status',
   path: '/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WatchRoute = WatchRouteImport.update({
+  id: '/watch',
+  path: '/watch',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DotwellKnownSplatRoute = DotwellKnownSplatRouteImport.update({
@@ -330,6 +340,11 @@ const ShareIndexRoute = ShareIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ShareRoute,
 } as any)
+const WatchIndexRoute = WatchIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => WatchRoute,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -430,6 +445,11 @@ const ApiUploadsSplatRoute = ApiUploadsSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => ApiUploadsRoute,
 } as any)
+const ApiWatchRoomsRoute = ApiWatchRoomsRouteImport.update({
+  id: '/api/watch/rooms',
+  path: '/api/watch/rooms',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FeedbackFTokenRoute = FeedbackFTokenRouteImport.update({
   id: '/f/$token',
   path: '/f/$token',
@@ -493,6 +513,11 @@ const ShareDSlugRoute = ShareDSlugRouteImport.update({
   path: '/d/$slug',
   getParentRoute: () => ShareRoute,
 } as any)
+const WatchRTokenRoute = WatchRTokenRouteImport.update({
+  id: '/r/$token',
+  path: '/r/$token',
+  getParentRoute: () => WatchRoute,
+} as any)
 const ApiBodyshopAppActionsRoute = ApiBodyshopAppActionsRouteImport.update({
   id: '/api/bodyshop/app/actions',
   path: '/api/bodyshop/app/actions',
@@ -540,6 +565,11 @@ const ApiStatusHeartbeatsMonitorIdRoute =
     path: '/api/status/heartbeats/$monitorId',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiWatchRoomsSplatRoute = ApiWatchRoomsSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => ApiWatchRoomsRoute,
+} as any)
 const KitchenKitchenIdRecipesIndexRoute =
   KitchenKitchenIdRecipesIndexRouteImport.update({
     id: '/recipes/',
@@ -580,6 +610,7 @@ export interface FileRoutesByFullPath {
   '/share': typeof ShareRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/status': typeof StatusRoute
+  '/watch': typeof WatchRouteWithChildren
   '/kitchen/$kitchenId': typeof KitchenKitchenIdRouteRouteWithChildren
   '/.well-known/$': typeof DotwellKnownSplatRoute
   '/api/external-uploads': typeof ApiExternalUploadsRouteWithChildren
@@ -606,6 +637,7 @@ export interface FileRoutesByFullPath {
   '/markdown/': typeof MarkdownIndexRoute
   '/publisher/': typeof PublisherIndexRoute
   '/share/': typeof ShareIndexRoute
+  '/watch/': typeof WatchIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bodyshop/import': typeof ApiBodyshopImportRouteWithChildren
   '/api/drop/$': typeof ApiDropSplatRoute
@@ -626,6 +658,7 @@ export interface FileRoutesByFullPath {
   '/api/share/documents': typeof ApiShareDocumentsRouteWithChildren
   '/api/upload-links/$': typeof ApiUploadLinksSplatRoute
   '/api/uploads/$': typeof ApiUploadsSplatRoute
+  '/api/watch/rooms': typeof ApiWatchRoomsRouteWithChildren
   '/feedback/f/$token': typeof FeedbackFTokenRoute
   '/feedback/forms/$formId': typeof FeedbackFormsFormIdRoute
   '/feedback/responses/$submissionId': typeof FeedbackResponsesSubmissionIdRoute
@@ -636,6 +669,7 @@ export interface FileRoutesByFullPath {
   '/kitchen/$kitchenId/shopping': typeof KitchenKitchenIdShoppingRoute
   '/markdown/d/$slug': typeof MarkdownDSlugRoute
   '/share/d/$slug': typeof ShareDSlugRoute
+  '/watch/r/$token': typeof WatchRTokenRoute
   '/feedback/forms/': typeof FeedbackFormsIndexRoute
   '/kitchen/$kitchenId/': typeof KitchenKitchenIdIndexRoute
   '/api/bodyshop/app/actions': typeof ApiBodyshopAppActionsRoute
@@ -647,6 +681,7 @@ export interface FileRoutesByFullPath {
   '/api/money/imports/reimport': typeof ApiMoneyImportsReimportRoute
   '/api/share/documents/$': typeof ApiShareDocumentsSplatRoute
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
+  '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
   '/kitchen/$kitchenId/recipes/': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
@@ -691,6 +726,7 @@ export interface FileRoutesByTo {
   '/markdown': typeof MarkdownIndexRoute
   '/publisher': typeof PublisherIndexRoute
   '/share': typeof ShareIndexRoute
+  '/watch': typeof WatchIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bodyshop/import': typeof ApiBodyshopImportRouteWithChildren
   '/api/drop/$': typeof ApiDropSplatRoute
@@ -711,6 +747,7 @@ export interface FileRoutesByTo {
   '/api/share/documents': typeof ApiShareDocumentsRouteWithChildren
   '/api/upload-links/$': typeof ApiUploadLinksSplatRoute
   '/api/uploads/$': typeof ApiUploadsSplatRoute
+  '/api/watch/rooms': typeof ApiWatchRoomsRouteWithChildren
   '/feedback/f/$token': typeof FeedbackFTokenRoute
   '/feedback/forms/$formId': typeof FeedbackFormsFormIdRoute
   '/feedback/responses/$submissionId': typeof FeedbackResponsesSubmissionIdRoute
@@ -721,6 +758,7 @@ export interface FileRoutesByTo {
   '/kitchen/$kitchenId/shopping': typeof KitchenKitchenIdShoppingRoute
   '/markdown/d/$slug': typeof MarkdownDSlugRoute
   '/share/d/$slug': typeof ShareDSlugRoute
+  '/watch/r/$token': typeof WatchRTokenRoute
   '/feedback/forms': typeof FeedbackFormsIndexRoute
   '/kitchen/$kitchenId': typeof KitchenKitchenIdIndexRoute
   '/api/bodyshop/app/actions': typeof ApiBodyshopAppActionsRoute
@@ -732,6 +770,7 @@ export interface FileRoutesByTo {
   '/api/money/imports/reimport': typeof ApiMoneyImportsReimportRoute
   '/api/share/documents/$': typeof ApiShareDocumentsSplatRoute
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
+  '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
   '/kitchen/$kitchenId/recipes': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
@@ -758,6 +797,7 @@ export interface FileRoutesById {
   '/share': typeof ShareRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/status': typeof StatusRoute
+  '/watch': typeof WatchRouteWithChildren
   '/kitchen/$kitchenId': typeof KitchenKitchenIdRouteRouteWithChildren
   '/.well-known/$': typeof DotwellKnownSplatRoute
   '/api/external-uploads': typeof ApiExternalUploadsRouteWithChildren
@@ -784,6 +824,7 @@ export interface FileRoutesById {
   '/markdown/': typeof MarkdownIndexRoute
   '/publisher/': typeof PublisherIndexRoute
   '/share/': typeof ShareIndexRoute
+  '/watch/': typeof WatchIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bodyshop/import': typeof ApiBodyshopImportRouteWithChildren
   '/api/drop/$': typeof ApiDropSplatRoute
@@ -804,6 +845,7 @@ export interface FileRoutesById {
   '/api/share/documents': typeof ApiShareDocumentsRouteWithChildren
   '/api/upload-links/$': typeof ApiUploadLinksSplatRoute
   '/api/uploads/$': typeof ApiUploadsSplatRoute
+  '/api/watch/rooms': typeof ApiWatchRoomsRouteWithChildren
   '/feedback/f/$token': typeof FeedbackFTokenRoute
   '/feedback/forms/$formId': typeof FeedbackFormsFormIdRoute
   '/feedback/responses/$submissionId': typeof FeedbackResponsesSubmissionIdRoute
@@ -814,6 +856,7 @@ export interface FileRoutesById {
   '/kitchen/$kitchenId/shopping': typeof KitchenKitchenIdShoppingRoute
   '/markdown/d/$slug': typeof MarkdownDSlugRoute
   '/share/d/$slug': typeof ShareDSlugRoute
+  '/watch/r/$token': typeof WatchRTokenRoute
   '/feedback/forms/': typeof FeedbackFormsIndexRoute
   '/kitchen/$kitchenId/': typeof KitchenKitchenIdIndexRoute
   '/api/bodyshop/app/actions': typeof ApiBodyshopAppActionsRoute
@@ -825,6 +868,7 @@ export interface FileRoutesById {
   '/api/money/imports/reimport': typeof ApiMoneyImportsReimportRoute
   '/api/share/documents/$': typeof ApiShareDocumentsSplatRoute
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
+  '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
   '/kitchen/$kitchenId/recipes/': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
@@ -852,6 +896,7 @@ export interface FileRouteTypes {
     | '/share'
     | '/sign-in'
     | '/status'
+    | '/watch'
     | '/kitchen/$kitchenId'
     | '/.well-known/$'
     | '/api/external-uploads'
@@ -878,6 +923,7 @@ export interface FileRouteTypes {
     | '/markdown/'
     | '/publisher/'
     | '/share/'
+    | '/watch/'
     | '/api/auth/$'
     | '/api/bodyshop/import'
     | '/api/drop/$'
@@ -898,6 +944,7 @@ export interface FileRouteTypes {
     | '/api/share/documents'
     | '/api/upload-links/$'
     | '/api/uploads/$'
+    | '/api/watch/rooms'
     | '/feedback/f/$token'
     | '/feedback/forms/$formId'
     | '/feedback/responses/$submissionId'
@@ -908,6 +955,7 @@ export interface FileRouteTypes {
     | '/kitchen/$kitchenId/shopping'
     | '/markdown/d/$slug'
     | '/share/d/$slug'
+    | '/watch/r/$token'
     | '/feedback/forms/'
     | '/kitchen/$kitchenId/'
     | '/api/bodyshop/app/actions'
@@ -919,6 +967,7 @@ export interface FileRouteTypes {
     | '/api/money/imports/reimport'
     | '/api/share/documents/$'
     | '/api/status/heartbeats/$monitorId'
+    | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
     | '/kitchen/$kitchenId/recipes/'
     | '/api/feedback/forms/$formId/export'
@@ -963,6 +1012,7 @@ export interface FileRouteTypes {
     | '/markdown'
     | '/publisher'
     | '/share'
+    | '/watch'
     | '/api/auth/$'
     | '/api/bodyshop/import'
     | '/api/drop/$'
@@ -983,6 +1033,7 @@ export interface FileRouteTypes {
     | '/api/share/documents'
     | '/api/upload-links/$'
     | '/api/uploads/$'
+    | '/api/watch/rooms'
     | '/feedback/f/$token'
     | '/feedback/forms/$formId'
     | '/feedback/responses/$submissionId'
@@ -993,6 +1044,7 @@ export interface FileRouteTypes {
     | '/kitchen/$kitchenId/shopping'
     | '/markdown/d/$slug'
     | '/share/d/$slug'
+    | '/watch/r/$token'
     | '/feedback/forms'
     | '/kitchen/$kitchenId'
     | '/api/bodyshop/app/actions'
@@ -1004,6 +1056,7 @@ export interface FileRouteTypes {
     | '/api/money/imports/reimport'
     | '/api/share/documents/$'
     | '/api/status/heartbeats/$monitorId'
+    | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
     | '/kitchen/$kitchenId/recipes'
     | '/api/feedback/forms/$formId/export'
@@ -1029,6 +1082,7 @@ export interface FileRouteTypes {
     | '/share'
     | '/sign-in'
     | '/status'
+    | '/watch'
     | '/kitchen/$kitchenId'
     | '/.well-known/$'
     | '/api/external-uploads'
@@ -1055,6 +1109,7 @@ export interface FileRouteTypes {
     | '/markdown/'
     | '/publisher/'
     | '/share/'
+    | '/watch/'
     | '/api/auth/$'
     | '/api/bodyshop/import'
     | '/api/drop/$'
@@ -1075,6 +1130,7 @@ export interface FileRouteTypes {
     | '/api/share/documents'
     | '/api/upload-links/$'
     | '/api/uploads/$'
+    | '/api/watch/rooms'
     | '/feedback/f/$token'
     | '/feedback/forms/$formId'
     | '/feedback/responses/$submissionId'
@@ -1085,6 +1141,7 @@ export interface FileRouteTypes {
     | '/kitchen/$kitchenId/shopping'
     | '/markdown/d/$slug'
     | '/share/d/$slug'
+    | '/watch/r/$token'
     | '/feedback/forms/'
     | '/kitchen/$kitchenId/'
     | '/api/bodyshop/app/actions'
@@ -1096,6 +1153,7 @@ export interface FileRouteTypes {
     | '/api/money/imports/reimport'
     | '/api/share/documents/$'
     | '/api/status/heartbeats/$monitorId'
+    | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
     | '/kitchen/$kitchenId/recipes/'
     | '/api/feedback/forms/$formId/export'
@@ -1122,6 +1180,7 @@ export interface RootRouteChildren {
   ShareRoute: typeof ShareRouteWithChildren
   SignInRoute: typeof SignInRoute
   StatusRoute: typeof StatusRoute
+  WatchRoute: typeof WatchRouteWithChildren
   DotwellKnownSplatRoute: typeof DotwellKnownSplatRoute
   ApiExternalUploadsRoute: typeof ApiExternalUploadsRouteWithChildren
   ApiMcpRoute: typeof ApiMcpRoute
@@ -1150,6 +1209,7 @@ export interface RootRouteChildren {
   ApiOpsSplatRoute: typeof ApiOpsSplatRoute
   ApiPublicCatalogRoute: typeof ApiPublicCatalogRoute
   ApiShareDocumentsRoute: typeof ApiShareDocumentsRouteWithChildren
+  ApiWatchRoomsRoute: typeof ApiWatchRoomsRouteWithChildren
   ApiBodyshopAppActionsRoute: typeof ApiBodyshopAppActionsRoute
   ApiBodyshopAppHealthRoute: typeof ApiBodyshopAppHealthRoute
   ApiBodyshopAppTodayRoute: typeof ApiBodyshopAppTodayRoute
@@ -1297,6 +1357,13 @@ declare module '@tanstack/react-router' {
       path: '/status'
       fullPath: '/status'
       preLoaderRoute: typeof StatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/watch': {
+      id: '/watch'
+      path: '/watch'
+      fullPath: '/watch'
+      preLoaderRoute: typeof WatchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.well-known/$': {
@@ -1481,6 +1548,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShareIndexRouteImport
       parentRoute: typeof ShareRoute
     }
+    '/watch/': {
+      id: '/watch/'
+      path: '/'
+      fullPath: '/watch/'
+      preLoaderRoute: typeof WatchIndexRouteImport
+      parentRoute: typeof WatchRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -1621,6 +1695,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiUploadsSplatRouteImport
       parentRoute: typeof ApiUploadsRoute
     }
+    '/api/watch/rooms': {
+      id: '/api/watch/rooms'
+      path: '/api/watch/rooms'
+      fullPath: '/api/watch/rooms'
+      preLoaderRoute: typeof ApiWatchRoomsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/feedback/f/$token': {
       id: '/feedback/f/$token'
       path: '/f/$token'
@@ -1705,6 +1786,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShareDSlugRouteImport
       parentRoute: typeof ShareRoute
     }
+    '/watch/r/$token': {
+      id: '/watch/r/$token'
+      path: '/r/$token'
+      fullPath: '/watch/r/$token'
+      preLoaderRoute: typeof WatchRTokenRouteImport
+      parentRoute: typeof WatchRoute
+    }
     '/api/bodyshop/app/actions': {
       id: '/api/bodyshop/app/actions'
       path: '/api/bodyshop/app/actions'
@@ -1767,6 +1855,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/status/heartbeats/$monitorId'
       preLoaderRoute: typeof ApiStatusHeartbeatsMonitorIdRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/api/watch/rooms/$': {
+      id: '/api/watch/rooms/$'
+      path: '/$'
+      fullPath: '/api/watch/rooms/$'
+      preLoaderRoute: typeof ApiWatchRoomsSplatRouteImport
+      parentRoute: typeof ApiWatchRoomsRoute
     }
     '/kitchen/$kitchenId/recipes/': {
       id: '/kitchen/$kitchenId/recipes/'
@@ -1925,6 +2020,18 @@ const ShareRouteChildren: ShareRouteChildren = {
 
 const ShareRouteWithChildren = ShareRoute._addFileChildren(ShareRouteChildren)
 
+interface WatchRouteChildren {
+  WatchIndexRoute: typeof WatchIndexRoute
+  WatchRTokenRoute: typeof WatchRTokenRoute
+}
+
+const WatchRouteChildren: WatchRouteChildren = {
+  WatchIndexRoute: WatchIndexRoute,
+  WatchRTokenRoute: WatchRTokenRoute,
+}
+
+const WatchRouteWithChildren = WatchRoute._addFileChildren(WatchRouteChildren)
+
 interface ApiExternalUploadsRouteChildren {
   ApiExternalUploadsSplatRoute: typeof ApiExternalUploadsSplatRoute
 }
@@ -2009,6 +2116,18 @@ const ApiShareDocumentsRouteChildren: ApiShareDocumentsRouteChildren = {
 const ApiShareDocumentsRouteWithChildren =
   ApiShareDocumentsRoute._addFileChildren(ApiShareDocumentsRouteChildren)
 
+interface ApiWatchRoomsRouteChildren {
+  ApiWatchRoomsSplatRoute: typeof ApiWatchRoomsSplatRoute
+}
+
+const ApiWatchRoomsRouteChildren: ApiWatchRoomsRouteChildren = {
+  ApiWatchRoomsSplatRoute: ApiWatchRoomsSplatRoute,
+}
+
+const ApiWatchRoomsRouteWithChildren = ApiWatchRoomsRoute._addFileChildren(
+  ApiWatchRoomsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppReviewRoute: AppReviewRoute,
@@ -2030,6 +2149,7 @@ const rootRouteChildren: RootRouteChildren = {
   ShareRoute: ShareRouteWithChildren,
   SignInRoute: SignInRoute,
   StatusRoute: StatusRoute,
+  WatchRoute: WatchRouteWithChildren,
   DotwellKnownSplatRoute: DotwellKnownSplatRoute,
   ApiExternalUploadsRoute: ApiExternalUploadsRouteWithChildren,
   ApiMcpRoute: ApiMcpRoute,
@@ -2058,6 +2178,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiOpsSplatRoute: ApiOpsSplatRoute,
   ApiPublicCatalogRoute: ApiPublicCatalogRoute,
   ApiShareDocumentsRoute: ApiShareDocumentsRouteWithChildren,
+  ApiWatchRoomsRoute: ApiWatchRoomsRouteWithChildren,
   ApiBodyshopAppActionsRoute: ApiBodyshopAppActionsRoute,
   ApiBodyshopAppHealthRoute: ApiBodyshopAppHealthRoute,
   ApiBodyshopAppTodayRoute: ApiBodyshopAppTodayRoute,

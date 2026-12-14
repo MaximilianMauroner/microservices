@@ -1,6 +1,7 @@
 import { checkReadiness } from "./readiness.js";
 import { createDocumentShare } from "../products/documents/service.js";
 import { ANONYMOUS_DOCUMENT_OWNER } from "../products/documents/types.js";
+import { createWatchTogether } from "../products/watch/service.js";
 import { startJobs } from "./jobs.js";
 import { createFetchApp, createPostgresUploadLinkRepository, createPostgresUploadStorage, ActivityTracker } from "#publisher";
 import {
@@ -50,6 +51,7 @@ export type PlatformRuntime = {
   kitchenCatalog: KitchenCatalog;
   bodyshop: BodyshopStore;
   documentShare: ReturnType<typeof createDocumentShare>;
+  watch: ReturnType<typeof createWatchTogether>;
   stop: () => Promise<void>;
 };
 
@@ -93,6 +95,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
   });
   const documentShare = createDocumentShare(config.databaseUrl, config.publicOrigin,
     async (request) => (await identity.resolvePrincipal(request))?.subject ?? ANONYMOUS_DOCUMENT_OWNER);
+  const watch = createWatchTogether(config.databaseUrl, config.publicOrigin);
   const artifactStorage = createPostgresUploadStorage(config.artifact.s3, config.databaseUrl);
   const uploadLinks = createPostgresUploadLinkRepository(config.databaseUrl);
   const activityTracker = new ActivityTracker();
@@ -163,6 +166,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
         kitchenCatalog.close(),
         bodyshop.close(),
         documentShare.close(),
+        watch.close(),
         identity.close()
       ]);
     };
@@ -194,6 +198,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       kitchenCatalog,
       bodyshop,
       documentShare,
+      watch,
       health: async () => {
         await checkReadiness(services.publisher.readiness, [
           identity.readiness(),
@@ -204,7 +209,8 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
           kitchen.readiness(),
           kitchenCatalog.readiness(),
           bodyshop.readiness(),
-          documentShare.readiness()
+          documentShare.readiness(),
+          watch.readiness()
         ]);
       },
       stop
@@ -220,6 +226,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     await kitchenCatalog.close();
     await bodyshop.close();
     await documentShare.close();
+    await watch.close();
     await identity.close();
     throw error;
   }

@@ -3,13 +3,16 @@ export function documentContentSecurityPolicy(
   nonce: string,
   development: boolean,
   connectOrigins: readonly string[] = [],
-  allowHttpsImages = false
+  allowHttpsImages = false,
+  /** Watch Together plays YouTube embeds and https video files. */
+  allowVideoEmbeds = false
 ): string {
   const styleSources = development
     ? "'self' 'unsafe-inline'"
     : `'self' 'nonce-${nonce}'`;
 
   const connectSources = ["'self'", ...connectOrigins].join(" ");
-  const imageSources = ["'self'", "data:", ...(allowHttpsImages ? ["https:"] : [])].join(" ");
-  return `default-src 'none'; style-src ${styleSources}; style-src-attr 'unsafe-inline'; script-src 'self' 'nonce-${nonce}'; connect-src ${connectSources}; img-src ${imageSources}; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
+  const imageSources = ["'self'", "data:", ...(allowHttpsImages ? ["https:"] : allowVideoEmbeds ? ["https://i.ytimg.com"] : [])].join(" ");
+  const videoSources = allowVideoEmbeds ? "; frame-src https://www.youtube-nocookie.com; media-src https:" : "";
+  return `default-src 'none'; style-src ${styleSources}; style-src-attr 'unsafe-inline'; script-src 'self' 'nonce-${nonce}'; connect-src ${connectSources}; img-src ${imageSources}; font-src 'self'${videoSources}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 }

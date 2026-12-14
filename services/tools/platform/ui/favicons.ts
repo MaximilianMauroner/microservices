@@ -7,6 +7,7 @@ import networkConsole from "../../products/dashboard/public/assets/icons/network
 import publisher from "../../products/dashboard/public/assets/icons/publisher.png?url&no-inline";
 import status from "../../products/dashboard/public/assets/icons/status.png?url&no-inline";
 import tools from "../../products/dashboard/public/assets/icons/tools.png?url&no-inline";
+import watch from "../../products/dashboard/public/assets/icons/watch.svg?url&no-inline";
 
 export const favicons = {
   directory: tools,
@@ -17,7 +18,8 @@ export const favicons = {
   money,
   networkConsole,
   publisher,
-  status
+  status,
+  watch
 } as const;
 
 export function faviconLink(href: string) {

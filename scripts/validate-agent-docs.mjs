@@ -12,9 +12,7 @@ if (listed.error || listed.status !== 0) {
 const markdownFiles = listed.stdout.split('\0').filter(Boolean);
 
 const AGENT_INSTRUCTION_BUDGET_BYTES = 512;
-const instructionAllowances = new Map([
-  ['.agents/skills/verify-microservices/SKILL.md', 7021],
-]);
+const instructionAllowances = new Map();
 const instructionFiles = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).stdout.split('\0')
   .filter((file) => /(^|\/)(AGENTS|CLAUDE)\.md$|^\.agents\/skills\/|^\.cursor\/rules\//.test(file));
 const sharedInstructionFiles = instructionFiles.filter((file) => !instructionAllowances.has(file));

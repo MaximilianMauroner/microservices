@@ -4,7 +4,8 @@ import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 type Waiter = { key: string; finish(): void };
 type Listener = { sql: ReturnType<typeof connectPostgres>; waiters: Set<Waiter>; ready: Promise<void>; listening: boolean; idleTimer?: ReturnType<typeof setTimeout> };
 
-export function createDocumentChanges(databaseUrl: string) {
+/** Wakes long-poll requests when a row keyed by a token changes. Writers send `pg_notify(channel, sha256(token))`. */
+export function createDocumentChanges(databaseUrl: string, channel = "markdown_share") {
   let active: Listener | undefined;
   let closed = false;
   const closing = new Set<Promise<void>>();
@@ -17,10 +18,10 @@ export function createDocumentChanges(databaseUrl: string) {
   }
   function listener(): Listener {
     if (active) return active;
-    const sql = connectPostgres(databaseUrl, { max: 1, idle_timeout: 30, connect_timeout: 5, connection: { application_name: "markdown-share-changes" } });
+    const sql = connectPostgres(databaseUrl, { max: 1, idle_timeout: 30, connect_timeout: 5, connection: { application_name: `${channel.replaceAll("_", "-")}-changes` } });
     const state: Listener = { sql, waiters: new Set(), ready: Promise.resolve(), listening: false };
     active = state;
-    state.ready = sql.listen("markdown_share", payload => {
+    state.ready = sql.listen(channel, payload => {
       for (const waiter of [...state.waiters]) if (waiter.key === payload) waiter.finish();
     }, () => {
       if (state.listening) for (const waiter of [...state.waiters]) waiter.finish();
