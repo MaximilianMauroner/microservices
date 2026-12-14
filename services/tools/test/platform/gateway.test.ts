@@ -212,7 +212,8 @@ describe("platform fetch gateway", () => {
       ["GET", "/watch"], ["GET", `/watch/r/${capability}`], ["POST", "/api/watch/rooms"],
       ["GET", `/api/watch/rooms/${capability}`], ["GET", `/api/watch/rooms/${capability}/updates`],
       ["POST", `/api/watch/rooms/${capability}/actions`], ["POST", `/api/watch/rooms/${capability}/messages`],
-      ["POST", `/api/watch/rooms/${capability}/presence`], ["POST", `/api/watch/rooms/${capability}/leave`]
+      ["POST", `/api/watch/rooms/${capability}/presence`], ["POST", `/api/watch/rooms/${capability}/leave`],
+      ["POST", `/api/watch/rooms/${capability}/signal`], ["POST", `/api/watch/rooms/${capability}/inbox`]
     ] as const;
     for (const [method, path] of publicRequests) {
       expect((await request(platform, path, { method })).status, `${method} ${path} without a session`).toBe(200);

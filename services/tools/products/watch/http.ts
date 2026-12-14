@@ -1,12 +1,26 @@
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
 import { clientAddress, createRateLimit } from "../../platform/security/rate-limit.js";
 import { cleanName, MAX_NAME_LENGTH, parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
-import { MAX_MESSAGE_LENGTH, type RoomSnapshot, type WatchRepository } from "./repository.js";
+import { MAX_MESSAGE_LENGTH, MAX_SIGNAL_LENGTH, signalKey, viewerId, type CallState, type RoomSnapshot, type WatchRepository } from "./repository.js";
 
 export const WATCH_API = "/api/watch/rooms";
 export const ROOM_TOKEN = /^[0-9a-f]{48}$/;
 const MAX_BODY_BYTES = 16 * 1024;
 const SESSION_ID = /^[A-Za-z0-9-]{16,64}$/;
+const VIEWER_ID = /^[0-9a-f]{16}$/;
+/** Setting up one call connection takes a burst of small messages, so calls get their own allowance. */
+const SIGNALS_PER_MINUTE = 900;
+
+function callState(value: unknown): CallState | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { audio, video } = value as Record<string, unknown>;
+  return { audio: audio === true, video: video === true };
+}
+function sessionOf(body: Record<string, unknown>): string {
+  const sessionId = body.sessionId;
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new WatchError("INVALID_ACTION", "Invalid viewer session.");
+  return sessionId;
+}
 
 function viewerName(value: unknown): string {
   const name = cleanName(value);
@@ -27,6 +41,9 @@ export type TitleLookup = (url: string) => Promise<string | undefined>;
 export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined) {
   const allowCreate = createRateLimit({ limit: ROOMS_PER_HOUR, windowMs: 60 * 60 * 1000 });
   const allowAction = createRateLimit({ limit: ACTIONS_PER_MINUTE, windowMs: 60 * 1000 });
+  const allowSignal = createRateLimit({ limit: SIGNALS_PER_MINUTE, windowMs: 60 * 1000 });
+  // Waiting for messages has its own allowance, so a busy call cannot starve sending them.
+  const allowInbox = createRateLimit({ limit: SIGNALS_PER_MINUTE, windowMs: 60 * 1000 });
   return async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
@@ -71,16 +88,45 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
       if (request.method === "POST" && (action === "presence" || action === "leave")) {
         if (!allowAction(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
         const body = await readBody(request);
-        const sessionId = body.sessionId;
-        if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new WatchError("INVALID_ACTION", "Invalid viewer session.");
+        const sessionId = sessionOf(body);
         if (action === "leave") await repository.leave(token, sessionId);
-        else await repository.touch(token, sessionId, viewerName(body.name));
+        else await repository.touch(token, sessionId, viewerName(body.name), callState(body.call));
         return json(null);
+      }
+      if (request.method === "POST" && action === "signal") {
+        if (!allowSignal(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
+        const body = await readBody(request);
+        const sessionId = sessionOf(body);
+        if (typeof body.to !== "string" || !VIEWER_ID.test(body.to)) throw new WatchError("INVALID_ACTION", "Invalid call recipient.");
+        if (typeof body.body !== "string" || !body.body || body.body.length > MAX_SIGNAL_LENGTH) throw new WatchError("INVALID_ACTION", "Invalid call message.");
+        await repository.signal(token, sessionId, body.to, body.body);
+        return json(null);
+      }
+      // Waits for call setup messages addressed to this viewer, like the room's own update wait.
+      if (request.method === "POST" && action === "inbox") {
+        if (!allowInbox(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
+        const body = await readBody(request);
+        const sessionId = sessionOf(body);
+        const ack = body.ack ?? [];
+        if (!Array.isArray(ack) || ack.length > 200 || !ack.every(id => Number.isSafeInteger(id) && (id as number) > 0)) {
+          throw new WatchError("INVALID_ACTION", "Invalid inbox acknowledgement.");
+        }
+        const subscription = changes.subscribe(signalKey(token, viewerId(sessionId)), request.signal);
+        try {
+          await subscription.ready;
+          const waiting = await repository.signals(token, sessionId, ack as number[]);
+          if (waiting.length) return json({ signals: waiting });
+          await subscription.promise;
+          if (request.signal.aborted) return new Response(null, { status: 499 });
+          return json({ signals: await repository.signals(token, sessionId, []) });
+        } finally {
+          subscription.cancel();
+        }
       }
       if (request.method === "POST" && action === "messages") {
         if (!allowAction(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
         const body = await readBody(request);
-        const text = typeof body.text === "string" ? body.text.replace(/\r\n?/g, "\n").trim() : "";
+        const text = typeof body.text === "string" ? body.text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim() : "";
         if (!text || [...text].length > MAX_MESSAGE_LENGTH) throw new WatchError("INVALID_ACTION", `Messages hold 1 to ${MAX_MESSAGE_LENGTH} characters.`);
         return room(await repository.say(token, viewerName(body.name), text));
       }

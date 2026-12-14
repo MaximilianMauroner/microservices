@@ -1,0 +1,420 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { request, type CallState, type Viewer } from "./client.js";
+
+/**
+ * A small video call between the room's viewers. Video and audio flow directly between browsers
+ * (WebRTC); the room's server only passes the setup messages. Every pair of callers holds one
+ * connection, which suits a handful of friends. A public STUN server lets browsers find their own
+ * address; networks that block direct connections would need a relay, which this does not use.
+ */
+const ICE_SERVERS: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
+const SPEAKING_LEVEL = 0.045;
+const SPEAKING_HOLD_MS = 450;
+/**
+ * Every caller sends a separate copy of their camera to each other caller, so the upload is split.
+ * The browser already lowers quality on a poor connection; these caps keep a bigger call from
+ * overrunning a home upload in the first place.
+ */
+const VIDEO_BITRATE_BY_CALLERS = [900_000, 900_000, 600_000, 420_000, 320_000];
+const QUALITY_CHECK_MS = 3000;
+const CAMERA: MediaTrackConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" };
+const MAX_ICE_RESTARTS = 3;
+const DISCONNECTED_RESTART_MS = 5000;
+/** A caller missing from presence keeps a working connection this long, in case their tab was only asleep. */
+const ABSENT_GRACE_MS = 20_000;
+
+export type CallPeer = {
+  id: string;
+  name: string;
+  stream: MediaStream | null;
+  /** `connecting` until media flows, `failed` when no route between the two browsers was found. */
+  status: "connecting" | "connected" | "failed";
+  state: CallState;
+  /** How well the connection carries the call, judged from loss and delay; null until measured. */
+  quality: CallQuality | null;
+};
+
+export type CallQuality = "good" | "fair" | "poor";
+
+export type CallProblem = "blocked" | "no-device" | "unsupported" | "failed";
+
+type Link = {
+  pc: RTCPeerConnection;
+  polite: boolean;
+  makingOffer: boolean;
+  ignoreOffer: boolean;
+  pendingCandidates: RTCIceCandidateInit[];
+  restarts: number;
+  disconnectTimer?: ReturnType<typeof setTimeout>;
+  /** Messages to one peer go out one after another, so an answer never overtakes its offer. */
+  outbox: Promise<unknown>;
+};
+
+type Signal = { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; bye?: true };
+
+/** The first 16 hex characters of SHA-256, matching the public viewer id the server shows. */
+async function publicId(sessionId: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sessionId));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 16);
+}
+
+export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
+  const [joined, setJoined] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [local, setLocal] = useState<MediaStream | null>(null);
+  const [audio, setAudio] = useState(true);
+  const [video, setVideo] = useState(true);
+  /** Whether a camera was found on joining; it stays true while the camera is switched off. */
+  const [hasCamera, setHasCamera] = useState(false);
+  const [problem, setProblem] = useState<CallProblem | null>(null);
+  const [myId, setMyId] = useState<string | null>(null);
+  const [streams, setStreams] = useState<ReadonlyMap<string, MediaStream>>(new Map());
+  const [statuses, setStatuses] = useState<ReadonlyMap<string, CallPeer["status"]>>(new Map());
+  const [speaking, setSpeaking] = useState<ReadonlySet<string>>(new Set());
+  const [qualities, setQualities] = useState<ReadonlyMap<string, CallQuality>>(new Map());
+  const links = useRef(new Map<string, Link>());
+  const localRef = useRef<MediaStream | null>(null);
+  const path = `/${encodeURIComponent(token)}`;
+
+  useEffect(() => { void publicId(sessionId).then(setMyId); }, [sessionId]);
+
+  const send = useCallback((to: string, message: Signal) => {
+    const link = links.current.get(to);
+    // A message lost to a deploy or a brief outage is sent again, a few times, before giving up.
+    const deliver = async () => {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try { await request(`${path}/signal`, { method: "POST", body: JSON.stringify({ sessionId, to, body: JSON.stringify(message) }) }); return; } catch {
+          await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+        }
+      }
+    };
+    if (!link) { void deliver(); return; }
+    link.outbox = link.outbox.then(deliver);
+  }, [path, sessionId]);
+
+  const drop = useCallback((id: string) => {
+    const link = links.current.get(id);
+    if (!link) return;
+    links.current.delete(id);
+    clearTimeout(link.disconnectTimer);
+    link.pc.close();
+    setStreams(previous => { const next = new Map(previous); next.delete(id); return next; });
+    setStatuses(previous => { const next = new Map(previous); next.delete(id); return next; });
+    setQualities(previous => { const next = new Map(previous); next.delete(id); return next; });
+  }, []);
+
+  /** Opens the connection to one other caller, using the "perfect negotiation" pattern from the WebRTC spec. */
+  const connect = useCallback((id: string): Link => {
+    const existing = links.current.get(id);
+    if (existing) return existing;
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    // Either side may offer first. When both do, the polite one gives way.
+    const link: Link = { pc, polite: (myId ?? "") > id, makingOffer: false, ignoreOffer: false, pendingCandidates: [], restarts: 0, outbox: Promise.resolve() };
+    links.current.set(id, link);
+    setStatuses(previous => new Map(previous).set(id, "connecting"));
+    const stream = localRef.current;
+    if (stream) for (const track of stream.getTracks()) pc.addTrack(track, stream);
+    pc.onnegotiationneeded = async () => {
+      try {
+        link.makingOffer = true;
+        await pc.setLocalDescription();
+        if (pc.localDescription) send(id, { description: pc.localDescription.toJSON() });
+      } catch { /* a newer negotiation replaces this one */ } finally {
+        link.makingOffer = false;
+      }
+    };
+    pc.onicecandidate = ({ candidate }) => { if (candidate) send(id, { candidate: candidate.toJSON() }); };
+    pc.ontrack = ({ track, streams: [remote] }) => {
+      setStreams(previous => {
+        const current = previous.get(id);
+        const next = new Map(previous);
+        if (remote) next.set(id, remote);
+        else if (current) current.addTrack(track);
+        else next.set(id, new MediaStream([track]));
+        return next;
+      });
+    };
+    // A restart finds a new route after a network change. Only one side starts it, so the two do
+    // not collide, and it gives up after a few tries: without a relay some networks never connect.
+    const restart = () => {
+      if (link.polite || link.restarts >= MAX_ICE_RESTARTS || links.current.get(id) !== link) return;
+      link.restarts++;
+      pc.restartIce();
+    };
+    pc.onconnectionstatechange = () => {
+      const state = pc.connectionState;
+      clearTimeout(link.disconnectTimer);
+      if (state === "connected") {
+        link.restarts = 0;
+        setStatuses(previous => new Map(previous).set(id, "connected"));
+      }
+      // A brief "disconnected" often heals by itself; one that lasts means the route is gone.
+      if (state === "disconnected") link.disconnectTimer = setTimeout(restart, DISCONNECTED_RESTART_MS);
+      if (state === "failed") {
+        setStatuses(previous => new Map(previous).set(id, "failed"));
+        restart();
+      }
+    };
+    return link;
+  }, [myId, send]);
+
+  const receive = useCallback(async (from: string, message: Signal) => {
+    if (message.bye) { drop(from); return; }
+    const link = connect(from);
+    const { pc } = link;
+    if (message.description) {
+      const offerCollision = message.description.type === "offer" && (link.makingOffer || pc.signalingState !== "stable");
+      link.ignoreOffer = !link.polite && offerCollision;
+      if (link.ignoreOffer) return;
+      await pc.setRemoteDescription(message.description);
+      for (const candidate of link.pendingCandidates.splice(0)) await pc.addIceCandidate(candidate).catch(() => {});
+      if (message.description.type === "offer") {
+        await pc.setLocalDescription();
+        if (pc.localDescription) send(from, { description: pc.localDescription.toJSON() });
+      }
+    } else if (message.candidate && !link.ignoreOffer) {
+      if (!pc.remoteDescription) { link.pendingCandidates.push(message.candidate); return; }
+      await pc.addIceCandidate(message.candidate).catch(() => { /* ignored offers bring stale candidates */ });
+    }
+  }, [connect, drop, send]);
+
+  // Waits for setup messages from other callers while in the call.
+  useEffect(() => {
+    if (!joined || !myId) return;
+    const controller = new AbortController();
+    void (async () => {
+      // Messages are acknowledged on the next request; until then the server sends them again, so
+      // the ids already handled are remembered to skip repeats.
+      let ack: number[] = [];
+      const handled = new Set<number>();
+      let failures = 0;
+      while (!controller.signal.aborted) {
+        try {
+          const { signals } = await request<{ signals: { id: number; from: string; body: string }[] }>(`${path}/inbox`, {
+            method: "POST", body: JSON.stringify({ sessionId, ack }), signal: controller.signal,
+          });
+          failures = 0;
+          ack = signals.map(signal => signal.id);
+          for (const signal of signals) {
+            if (handled.has(signal.id)) continue;
+            handled.add(signal.id);
+            try { await receive(signal.from, JSON.parse(signal.body) as Signal); } catch { /* one bad message must not stop the call */ }
+          }
+          if (handled.size > 2000) for (const id of [...handled].slice(0, 1000)) handled.delete(id);
+        } catch {
+          if (controller.signal.aborted) return;
+          failures++;
+          await new Promise(resolve => setTimeout(resolve, Math.min(15_000, 1000 * 2 ** failures) * (0.7 + Math.random() * 0.6)));
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [joined, myId, path, sessionId, receive]);
+
+  // Connects to everyone who is in the call and lets go of those who left.
+  const callers = viewers.filter(viewer => viewer.call && viewer.id !== myId);
+  const callerKey = callers.map(viewer => viewer.id).sort().join(",");
+  useEffect(() => {
+    if (!joined || !myId) return;
+    const wanted = new Set(callerKey ? callerKey.split(",") : []);
+    for (const id of wanted) connect(id);
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (const [id, link] of links.current) {
+      if (wanted.has(id)) continue;
+      // Someone who said goodbye is already gone. Someone whose heartbeat lapsed may be back soon.
+      if (link.pc.connectionState === "connected") timers.push(setTimeout(() => drop(id), ABSENT_GRACE_MS));
+      else drop(id);
+    }
+    return () => timers.forEach(clearTimeout);
+  }, [joined, myId, callerKey, connect, drop]);
+
+  // Marks who is talking, for the glow around their picture and to quiet the movie.
+  useEffect(() => {
+    if (!joined) return;
+    const AudioContextClass = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextClass) return;
+    const context = new AudioContextClass();
+    // Browsers start an audio context paused unless a tap allowed it; joining the call was that tap.
+    void context.resume().catch(() => {});
+    const meters: { id: string; analyser: AnalyserNode; data: Float32Array<ArrayBuffer>; lastLoud: number }[] = [];
+    const sources: [string, MediaStream | null][] = [["me", local], ...[...streams]];
+    for (const [id, stream] of sources) {
+      if (!stream?.getAudioTracks().length) continue;
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      context.createMediaStreamSource(stream).connect(analyser);
+      meters.push({ id, analyser, data: new Float32Array(analyser.fftSize), lastLoud: 0 });
+    }
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const loud = new Set<string>();
+      for (const meter of meters) {
+        meter.analyser.getFloatTimeDomainData(meter.data);
+        let sum = 0;
+        for (const sample of meter.data) sum += sample * sample;
+        if (Math.sqrt(sum / meter.data.length) > SPEAKING_LEVEL) meter.lastLoud = now;
+        if (now - meter.lastLoud < SPEAKING_HOLD_MS) loud.add(meter.id);
+      }
+      setSpeaking(previous => (previous.size === loud.size && [...loud].every(id => previous.has(id)) ? previous : loud));
+    }, 100);
+    return () => { clearInterval(timer); void context.close(); };
+  }, [joined, local, streams]);
+
+  // Keeps the call smooth on weak connections: caps each copy of the camera by how many people
+  // receive one, then steps the picture down while the connection loses packets or lags, and back
+  // up once it recovers. Sound always goes first; only the picture gives way.
+  useEffect(() => {
+    if (!joined) return;
+    // Kept per connection, so a reconnect starts fresh.
+    const steps = new WeakMap<RTCPeerConnection, number>();
+    const goodStreak = new WeakMap<RTCPeerConnection, number>();
+    const timer = setInterval(() => {
+      const cap = VIDEO_BITRATE_BY_CALLERS[Math.min(links.current.size, VIDEO_BITRATE_BY_CALLERS.length - 1)]!;
+      for (const [id, link] of links.current) {
+        if (link.pc.connectionState !== "connected") continue;
+        const pc = link.pc;
+        void pc.getStats().then(report => {
+          // What the other side reports about the video this browser sends them: how much got lost
+          // on the way, and how long a round trip takes.
+          let loss = 0, rtt = 0, limited = false;
+          report.forEach(entry => {
+            if (entry.type === "remote-inbound-rtp" && entry.kind === "video") {
+              if (typeof entry.fractionLost === "number") loss = Math.max(loss, entry.fractionLost);
+              if (typeof entry.roundTripTime === "number") rtt = Math.max(rtt, entry.roundTripTime);
+            }
+            if (entry.type === "candidate-pair" && entry.state === "succeeded" && entry.nominated && typeof entry.currentRoundTripTime === "number") rtt = Math.max(rtt, entry.currentRoundTripTime);
+            if (entry.type === "outbound-rtp" && entry.kind === "video" && entry.qualityLimitationReason === "bandwidth") limited = true;
+          });
+          // The peer left while the numbers were being gathered.
+          if (links.current.get(id) !== link) return;
+          const quality: CallQuality = loss > 0.08 || rtt > 0.6 ? "poor" : loss > 0.02 || rtt > 0.3 || limited ? "fair" : "good";
+          setQualities(previous => (previous.get(id) === quality ? previous : new Map(previous).set(id, quality)));
+          // 0 is full quality; each step halves the bitrate and shrinks the picture. The browser
+          // saying it is short of bandwidth counts as a reason to step down too.
+          const step = steps.get(pc) ?? 0;
+          // Stepping back up waits for a few good checks in a row, so quality does not see-saw.
+          const streak = quality === "good" && !limited ? (goodStreak.get(pc) ?? 0) + 1 : 0;
+          goodStreak.set(pc, streak);
+          const next = quality === "poor" || limited ? Math.min(step + 1, 3) : streak >= 3 ? Math.max(step - 1, 0) : step;
+          if (next < step) goodStreak.set(pc, 0);
+          const changed = next !== step;
+          steps.set(pc, next);
+          for (const sender of link.pc.getSenders()) {
+            if (sender.track?.kind !== "video") continue;
+            const parameters = sender.getParameters();
+            if (!parameters.encodings?.length) continue;
+            const maxBitrate = Math.round(cap / 2 ** next);
+            const scale = 2 ** Math.min(next, 2);
+            const encoding = parameters.encodings[0]!;
+            if (!changed && encoding.maxBitrate === maxBitrate) continue;
+            encoding.maxBitrate = maxBitrate;
+            encoding.scaleResolutionDownBy = scale;
+            void sender.setParameters(parameters).catch(() => { /* some browsers refuse while negotiating */ });
+          }
+        }).catch(() => {});
+      }
+    }, QUALITY_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [joined]);
+
+  const join = useCallback(async () => {
+    if (joined || joining) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") { setProblem("unsupported"); return; }
+    setJoining(true);
+    setProblem(null);
+    const voice = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: voice, video: CAMERA });
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : "";
+      // Without a camera, or with only the camera refused, join with the microphone alone.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: voice }).catch(() => null);
+      if (!stream) setProblem(name === "NotAllowedError" || name === "SecurityError" ? "blocked" : name === "NotFoundError" ? "no-device" : "failed");
+    }
+    setJoining(false);
+    if (!stream) return;
+    localRef.current = stream;
+    setLocal(stream);
+    setAudio(stream.getAudioTracks().length > 0);
+    setVideo(stream.getVideoTracks().length > 0);
+    setHasCamera(stream.getVideoTracks().length > 0);
+    setJoined(true);
+  }, [joined, joining]);
+
+  const leave = useCallback(() => {
+    for (const id of [...links.current.keys()]) { send(id, { bye: true }); drop(id); }
+    localRef.current?.getTracks().forEach(track => track.stop());
+    localRef.current = null;
+    setLocal(null);
+    setJoined(false);
+    setSpeaking(new Set());
+  }, [drop, send]);
+
+  // Hanging up when the page goes away keeps the camera light from staying on.
+  useEffect(() => () => {
+    localRef.current?.getTracks().forEach(track => track.stop());
+    for (const link of links.current.values()) link.pc.close();
+    links.current.clear();
+  }, []);
+
+  const dismissProblem = useCallback(() => setProblem(null), []);
+  const toggleAudio = useCallback(() => {
+    const tracks = localRef.current?.getAudioTracks() ?? [];
+    if (!tracks.length) return;
+    const next = !tracks[0]!.enabled;
+    for (const track of tracks) track.enabled = next;
+    setAudio(next);
+  }, []);
+  /**
+   * Turning the camera off releases it, so its light goes out too; turning it on asks for it again.
+   * The new picture replaces the old one on each connection without setting the call up again.
+   */
+  const toggleVideo = useCallback(async () => {
+    const stream = localRef.current;
+    if (!stream || !hasCamera) return;
+    const current = stream.getVideoTracks()[0];
+    if (current) {
+      for (const link of links.current.values()) {
+        for (const sender of link.pc.getSenders()) if (sender.track === current) void sender.replaceTrack(null).catch(() => {});
+      }
+      current.stop();
+      stream.removeTrack(current);
+      setVideo(false);
+      return;
+    }
+    const camera = await navigator.mediaDevices.getUserMedia({ video: CAMERA }).catch(() => null);
+    const track = camera?.getVideoTracks()[0];
+    if (!track || localRef.current !== stream) { track?.stop(); return; }
+    stream.addTrack(track);
+    for (const link of links.current.values()) {
+      const transceiver = link.pc.getTransceivers().find(entry => entry.receiver.track.kind === "video" && entry.sender.track === null);
+      if (transceiver) void transceiver.sender.replaceTrack(track).catch(() => {});
+      else link.pc.addTrack(track, stream);
+    }
+    setVideo(true);
+  }, [hasCamera]);
+
+  const peers: CallPeer[] = joined ? callers.map(viewer => ({
+    id: viewer.id,
+    name: viewer.name,
+    stream: streams.get(viewer.id) ?? null,
+    status: statuses.get(viewer.id) ?? "connecting",
+    state: viewer.call!,
+    quality: qualities.get(viewer.id) ?? null,
+  })) : [];
+
+  const hasMicrophone = Boolean(local?.getAudioTracks().length);
+
+  return {
+    joined, joining, problem, local, peers, speaking, myId,
+    /** What to report with presence: null outside the call. */
+    state: joined ? { audio: audio && hasMicrophone, video: video && hasCamera } : null,
+    audio: audio && hasMicrophone, video: video && hasCamera, hasCamera, hasMicrophone,
+    /** Callers other than this viewer, whether or not this viewer has joined. */
+    others: callers,
+    join, leave, toggleAudio, toggleVideo, dismissProblem,
+  };
+}
+
+export type Call = ReturnType<typeof useCall>;

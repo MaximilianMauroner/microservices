@@ -82,7 +82,9 @@ const platformRequestMiddleware = createMiddleware().server(
     }
     if (watchRoom) {
       headers.set("Cache-Control", "private, no-store");
-      headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+      // The room's video call needs the camera and microphone, for the page itself only: the
+      // YouTube embed and any other frame still cannot ask for them.
+      headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=()");
       headers.set("X-Robots-Tag", "noindex, nofollow");
     }
     if (markdownShare) {

@@ -1,0 +1,374 @@
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Loader2, Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, VideoOff, WifiOff } from "lucide-react";
+import type { Call, CallPeer } from "./call.js";
+
+type Corner = "tl" | "tr" | "bl" | "br";
+type Layout = { corner: Corner; width: number; minimized: boolean };
+const LAYOUT_KEY = "watch-together:call-dock";
+const MARGIN = 12;
+/** Room left free at the bottom while the player's controls show. */
+const CONTROLS_CLEARANCE = 112;
+const MIN_WIDTH = 150;
+const SPRING = "cubic-bezier(0.22, 1.25, 0.36, 1)";
+
+function readLayout(): Layout {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(LAYOUT_KEY) ?? "null") as Partial<Layout> | null;
+    if (saved && ["tl", "tr", "bl", "br"].includes(saved.corner ?? "") && typeof saved.width === "number") {
+      return { corner: saved.corner!, width: saved.width, minimized: saved.minimized === true };
+    }
+  } catch { /* storage unavailable */ }
+  return { corner: "br", width: 240, minimized: false };
+}
+
+const hue = (text: string) => [...text].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 7);
+
+/**
+ * The video call as a floating window over the player, in the page and in full screen. Drag it
+ * anywhere and it springs to the nearest corner; flick it to throw it. Resize it from the corner
+ * that points into the picture, or shrink it to a pill.
+ */
+export function CallDock({ call, name, raised }: { call: Call; name: string; raised: boolean }) {
+  const dock = useRef<HTMLDivElement>(null);
+  const [layout, setLayout] = useState<Layout>(() => (typeof window === "undefined" ? { corner: "br", width: 240, minimized: false } : readLayout()));
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const gesture = useRef<{ startX: number; startY: number; originX: number; originY: number; lastX: number; lastY: number; lastAt: number; vx: number; vy: number; moved: boolean } | null>(null);
+
+  useEffect(() => { try { window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* storage unavailable */ } }, [layout]);
+
+  // Follows the player's size (it changes with full screen and theater) and the dock's own size.
+  useLayoutEffect(() => {
+    const element = dock.current;
+    const parent = element?.parentElement;
+    if (!element || !parent) return;
+    const observer = new ResizeObserver(() => {
+      setArea({ width: parent.clientWidth, height: parent.clientHeight });
+      setSize({ width: element.offsetWidth, height: element.offsetHeight });
+    });
+    observer.observe(parent);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [call.joined]);
+
+  if (!call.joined) return <CallInvite call={call} />;
+
+  const maxWidth = Math.max(MIN_WIDTH, Math.min(area.width * 0.6, 640) || 640);
+  const width = layout.minimized ? undefined : Math.min(Math.max(layout.width, MIN_WIDTH), maxWidth);
+  const right = layout.corner === "tr" || layout.corner === "br";
+  const bottom = layout.corner === "bl" || layout.corner === "br";
+  const bottomGap = raised ? CONTROLS_CLEARANCE : MARGIN;
+  const restX = right ? area.width - size.width - MARGIN : MARGIN;
+  const restY = bottom ? area.height - size.height - bottomGap : MARGIN;
+  const x = drag?.x ?? restX;
+  const y = drag?.y ?? restY;
+
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || (event.target as HTMLElement).closest("button, [data-resize]")) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = { startX: event.clientX, startY: event.clientY, originX: x, originY: y, lastX: event.clientX, lastY: event.clientY, lastAt: performance.now(), vx: 0, vy: 0, moved: false };
+  };
+  const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = gesture.current;
+    if (!current) return;
+    const dx = event.clientX - current.startX;
+    const dy = event.clientY - current.startY;
+    if (!current.moved && Math.hypot(dx, dy) < 4) return;
+    current.moved = true;
+    const now = performance.now();
+    const elapsed = Math.max(1, now - current.lastAt);
+    current.vx = (event.clientX - current.lastX) / elapsed;
+    current.vy = (event.clientY - current.lastY) / elapsed;
+    current.lastX = event.clientX;
+    current.lastY = event.clientY;
+    current.lastAt = now;
+    setDrag({
+      x: Math.min(Math.max(current.originX + dx, 0), area.width - size.width),
+      y: Math.min(Math.max(current.originY + dy, 0), area.height - size.height),
+    });
+  };
+  const endDrag = () => {
+    const current = gesture.current;
+    gesture.current = null;
+    if (!current?.moved || !drag) { setDrag(null); return; }
+    // A flick carries on in its direction, so a quick throw lands in the far corner.
+    const centerX = drag.x + size.width / 2 + current.vx * 220;
+    const centerY = drag.y + size.height / 2 + current.vy * 220;
+    const corner = `${centerY < area.height / 2 ? "t" : "b"}${centerX < area.width / 2 ? "l" : "r"}` as Corner;
+    setLayout(previous => ({ ...previous, corner }));
+    setDrag(null);
+  };
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    event.preventDefault();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = width ?? layout.width;
+    setResizing(true);
+    const move = (moveEvent: PointerEvent) => {
+      // The dock grows away from its corner, so the handle moves against it on the right side.
+      const delta = (moveEvent.clientX - startX) * (right ? -1 : 1);
+      setLayout(previous => ({ ...previous, width: Math.round(Math.min(Math.max(startWidth + delta, MIN_WIDTH), maxWidth)) }));
+    };
+    const up = () => {
+      setResizing(false);
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+
+  const peers = call.peers;
+  const columns = peers.length > 2 ? 2 : 1;
+  const settled = area.width > 0 && size.width > 0;
+
+  return (
+    <div
+      ref={dock}
+      role="region"
+      aria-label="Video call"
+      className={`watch-call-dock group/dock absolute top-0 left-0 z-20 touch-none select-none ${drag ? "cursor-grabbing" : "cursor-grab"} ${settled ? "" : "opacity-0"}`}
+      style={{
+        width,
+        transform: `translate3d(${x}px, ${y}px, 0) scale(${drag ? 1.03 : 1})`,
+        transition: drag || resizing ? "box-shadow 200ms" : `transform 520ms ${SPRING}, width 320ms ease, box-shadow 200ms`,
+      }}
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onClick={event => event.stopPropagation()}
+      onDoubleClick={event => event.stopPropagation()}
+    >
+      {/* Voices play from here, so shrinking the window or hiding a camera never silences anyone. */}
+      {call.peers.map(peer => (peer.stream ? <RemoteAudio key={peer.id} stream={peer.stream} /> : null))}
+      {layout.minimized ? (
+        <MinimizedCall call={call} name={name} onExpand={() => setLayout(previous => ({ ...previous, minimized: false }))} />
+      ) : (
+        <div className={`watch-call-pop relative overflow-hidden rounded-2xl bg-black/70 p-1.5 ring-1 ring-white/15 backdrop-blur-md transition-shadow ${drag ? "shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)]" : "shadow-[0_12px_36px_-12px_rgba(0,0,0,0.7)]"}`}>
+          {peers.length ? (
+            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+              {peers.map(peer => <PeerTile key={peer.id} peer={peer} speaking={call.speaking.has(peer.id)} />)}
+            </div>
+          ) : (
+            <SelfTile call={call} name={name} large />
+          )}
+          {peers.length ? (
+            <div className={`absolute top-3 w-[30%] transition-[left,right] duration-300 ${right ? "right-3" : "left-3"}`}>
+              <SelfTile call={call} name={name} />
+            </div>
+          ) : null}
+          <CallToolbar call={call} onMinimize={() => setLayout(previous => ({ ...previous, minimized: true }))} />
+          <div
+            data-resize
+            aria-hidden="true"
+            title="Drag to resize"
+            onPointerDown={startResize}
+            className={`absolute ${bottom ? "top-0" : "bottom-0"} ${right ? "left-0 cursor-nwse-resize" : "right-0 cursor-nesw-resize"} ${bottom && right ? "cursor-nwse-resize" : ""} ${bottom && !right ? "cursor-nesw-resize" : ""} size-6 opacity-0 transition-opacity group-hover/dock:opacity-100 [@media(hover:none)]:opacity-60`}
+          >
+            <span className={`absolute ${bottom ? "top-1.5" : "bottom-1.5"} ${right ? "left-1.5" : "right-1.5"} size-2.5 rounded-sm border-white/80 ${bottom ? "border-t-2" : "border-b-2"} ${right ? "border-l-2" : "border-r-2"}`} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CallToolbar({ call, onMinimize }: { call: Call; onMinimize(): void }) {
+  const button = "flex size-8 items-center justify-center rounded-full text-white transition hover:scale-110 active:scale-95 [&_svg]:size-4";
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center opacity-0 transition-all duration-200 group-hover/dock:pointer-events-auto group-hover/dock:opacity-100 group-focus-within/dock:pointer-events-auto group-focus-within/dock:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+      <div className="flex items-center gap-1 rounded-full bg-black/60 p-1 ring-1 ring-white/10 backdrop-blur-md">
+        <button type="button" className={`${button} ${call.audio ? "bg-white/15 hover:bg-white/25" : "bg-white text-black"}`} disabled={!call.hasMicrophone}
+          aria-label={call.audio ? "Mute your microphone" : "Unmute your microphone"} aria-pressed={!call.audio} onClick={call.toggleAudio}>
+          {call.audio ? <Mic /> : <MicOff className="text-black" />}
+        </button>
+        <button type="button" className={`${button} ${call.video ? "bg-white/15 hover:bg-white/25" : "bg-white text-black"}`} disabled={!call.hasCamera}
+          aria-label={call.video ? "Turn your camera off" : "Turn your camera on"} aria-pressed={!call.video} onClick={call.toggleVideo}>
+          {call.video ? <Video /> : <VideoOff className="text-black" />}
+        </button>
+        <button type="button" className={`${button} bg-white/15 hover:bg-white/25`} aria-label="Shrink the call window" onClick={onMinimize}>
+          <Minimize2 />
+        </button>
+        <button type="button" className={`${button} bg-red-500 hover:bg-red-600`} aria-label="Leave the call" onClick={call.leave}>
+          <PhoneOff />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function MinimizedCall({ call, name, onExpand }: { call: Call; name: string; onExpand(): void }) {
+  const people = [{ id: "me", name }, ...call.peers];
+  return (
+    <div className="watch-call-pop flex items-center gap-2 rounded-full bg-black/70 py-1.5 pr-1.5 pl-2 ring-1 ring-white/15 backdrop-blur-md shadow-lg">
+      <div className="flex -space-x-2">
+        {people.slice(0, 4).map(person => (
+          <span key={person.id} className={`flex size-7 items-center justify-center rounded-full text-xs font-semibold text-white ring-2 transition-shadow ${call.speaking.has(person.id) ? "ring-emerald-400" : "ring-black/70"}`}
+            style={{ background: `hsl(${hue(person.name)} 55% 42%)` }}>
+            {person.name.slice(0, 1).toUpperCase()}
+          </span>
+        ))}
+      </div>
+      <span className="text-xs font-medium text-white/90">{people.length} in call</span>
+      {!call.audio ? <MicOff className="size-3.5 text-red-400" aria-label="Your microphone is muted" /> : null}
+      <button type="button" aria-label="Show the call window" onClick={onExpand}
+        className="flex size-7 items-center justify-center rounded-full bg-white/15 text-white transition hover:scale-110 hover:bg-white/25 [&_svg]:size-3.5">
+        <Maximize2 />
+      </button>
+    </div>
+  );
+}
+
+/** Pictures only; the sound comes from RemoteAudio. */
+function StreamVideo({ stream, mirrored }: { stream: MediaStream; mirrored?: boolean }) {
+  const element = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = element.current;
+    if (!video) return;
+    if (video.srcObject !== stream) video.srcObject = stream;
+    void video.play().catch(() => {});
+    return () => { video.srcObject = null; };
+  }, [stream]);
+  return <video ref={element} autoPlay playsInline muted className={`size-full object-cover ${mirrored ? "-scale-x-100" : ""}`} />;
+}
+
+function RemoteAudio({ stream }: { stream: MediaStream }) {
+  const element = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const audio = element.current;
+    if (!audio) return;
+    audio.srcObject = stream;
+    void audio.play().catch(() => {});
+    return () => { audio.srcObject = null; };
+  }, [stream]);
+  return <audio ref={element} autoPlay />;
+}
+
+function Avatar({ name, speaking, small }: { name: string; speaking: boolean; small?: boolean }) {
+  return (
+    <div className="flex size-full items-center justify-center bg-zinc-900">
+      <span className={`flex items-center justify-center rounded-full font-semibold text-white transition-transform duration-200 ${small ? "size-9 text-sm" : "size-14 text-xl"} ${speaking ? "scale-110" : ""}`}
+        style={{ background: `hsl(${hue(name)} 55% 42%)`, boxShadow: speaking ? `0 0 0 6px hsl(${hue(name)} 70% 55% / 0.25)` : undefined }}>
+        {name.slice(0, 1).toUpperCase()}
+      </span>
+    </div>
+  );
+}
+
+function PeerTile({ peer, speaking }: { peer: CallPeer; speaking: boolean }) {
+  const showsVideo = peer.state.video && peer.stream?.getVideoTracks().length;
+  return (
+    <div className={`watch-call-pop relative aspect-[4/3] overflow-hidden rounded-xl bg-zinc-900 ring-2 transition-[box-shadow,--tw-ring-color] duration-150 ${speaking ? "ring-emerald-400 shadow-[0_0_0_4px_rgba(52,211,153,0.25)]" : "ring-transparent"}`}>
+      {peer.stream && showsVideo ? <StreamVideo stream={peer.stream} /> : null}
+      {!showsVideo ? <div className="absolute inset-0"><Avatar name={peer.name} speaking={speaking} /></div> : null}
+      {peer.status !== "connected" ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 px-2 text-center text-[11px] text-white/85">
+          {peer.status === "failed" ? <WifiOff className="size-4" /> : <Loader2 className="size-4 animate-spin" />}
+          {peer.status === "failed" ? "Couldn't connect. A network between you may block direct calls." : "Connecting…"}
+        </div>
+      ) : null}
+      {peer.status === "connected" && peer.quality && peer.quality !== "good" ? (
+        // Just a small signal icon; the explanation is in its tooltip, not over the picture.
+        <span className={`absolute top-1.5 left-1.5 rounded-md bg-black/45 p-1 ${peer.quality === "poor" ? "text-red-300" : "text-amber-200"}`}
+          title={peer.quality === "poor" ? "Weak connection: the picture is lowered to keep the call smooth" : "The picture is lowered a little to keep the call smooth"}
+          role="img" aria-label={peer.quality === "poor" ? "Weak connection" : "Lower quality"}>
+          <SignalBars quality={peer.quality} />
+        </span>
+      ) : null}
+      <span className="absolute bottom-1.5 left-1.5 flex max-w-[calc(100%-0.75rem)] items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+        {!peer.state.audio ? <MicOff className="size-3 shrink-0 text-red-400" aria-label="Muted" /> : null}
+        <span className="truncate">{peer.name}</span>
+      </span>
+    </div>
+  );
+}
+
+function SignalBars({ quality }: { quality: "fair" | "poor" }) {
+  const lit = quality === "fair" ? 2 : 1;
+  return (
+    <span className="flex items-end gap-px" aria-hidden="true">
+      {[0, 1, 2].map(bar => <span key={bar} className={`w-0.5 rounded-sm ${bar < lit ? "bg-current" : "bg-white/25"}`} style={{ height: 4 + bar * 3 }} />)}
+    </span>
+  );
+}
+
+function SelfTile({ call, name, large }: { call: Call; name: string; large?: boolean }) {
+  const speaking = call.speaking.has("me");
+  return (
+    <div className={`watch-call-pop relative overflow-hidden bg-zinc-900 ring-2 transition-shadow duration-150 ${large ? "aspect-[4/3] rounded-xl" : "aspect-[3/4] rounded-lg shadow-lg"} ${speaking ? "ring-emerald-400" : large ? "ring-transparent" : "ring-white/20"}`}>
+      {call.local && call.video ? <StreamVideo stream={call.local} mirrored /> : <Avatar name={name} speaking={speaking} small={!large} />}
+      {large ? (
+        <span className="watch-chat-line absolute inset-x-0 top-2 mx-auto w-fit rounded-full bg-black/55 px-2.5 py-1 text-[11px] text-white/90 backdrop-blur-sm">Waiting for others to join…</span>
+      ) : null}
+      {!call.audio ? (
+        <span className="absolute top-1 right-1 rounded-full bg-red-500 p-0.5 text-white"><MicOff className="size-2.5" aria-label="You are muted" /></span>
+      ) : null}
+    </div>
+  );
+}
+
+const PROBLEMS = {
+  blocked: "Camera and microphone are blocked. Allow them in your browser's address bar, then try again.",
+  "no-device": "No camera or microphone was found.",
+  unsupported: "This browser can't make video calls.",
+  failed: "The camera or microphone could not start. Another app may be using it.",
+} as const;
+
+/** How long the "in a call · Join" hint and a camera problem stay over the video. */
+const HINT_MS = 7000;
+
+/**
+ * Before joining: a short hint over the video when someone starts or joins the call. It leaves on
+ * its own; the header and the player controls keep a lasting way in.
+ */
+function CallInvite({ call }: { call: Call }) {
+  const count = call.others.length;
+  const [shownFor, setShownFor] = useState(0);
+  const [lastCount, setLastCount] = useState(count);
+  if (count !== lastCount) {
+    setLastCount(count);
+    if (count > lastCount) setShownFor(count);
+  }
+  const visible = shownFor > 0 && shownFor === count;
+  useEffect(() => {
+    if (!visible) return;
+    const timer = setTimeout(() => setShownFor(0), HINT_MS);
+    return () => clearTimeout(timer);
+  }, [visible, shownFor]);
+  const problem = call.problem;
+  const dismissProblem = call.dismissProblem;
+  useEffect(() => {
+    if (!problem) return;
+    const timer = setTimeout(dismissProblem, HINT_MS + 3000);
+    return () => clearTimeout(timer);
+  }, [problem, dismissProblem]);
+  if (call.problem) {
+    return (
+      <div role="alert" className="watch-call-pop absolute top-3 left-3 z-20 flex max-w-xs items-start gap-2 rounded-xl bg-black/80 p-3 text-xs text-white ring-1 ring-white/15 backdrop-blur-md"
+        onClick={event => event.stopPropagation()}>
+        <VideoOff className="mt-0.5 size-4 shrink-0 text-red-400" />
+        <span className="flex-1">{PROBLEMS[call.problem]}</span>
+        <button type="button" className="text-white/70 hover:text-white" aria-label="Dismiss" onClick={call.dismissProblem}>✕</button>
+      </div>
+    );
+  }
+  if (!count || !visible) return null;
+  const names = call.others.map(other => other.name);
+  const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]} and ${names.length - 1} others`;
+  return (
+    <button type="button" onClick={event => { event.stopPropagation(); void call.join(); }} disabled={call.joining}
+      className="watch-call-pop absolute top-3 left-3 z-20 flex items-center gap-2 rounded-full bg-black/70 py-1.5 pr-3 pl-1.5 text-xs font-medium text-white ring-1 ring-white/15 backdrop-blur-md transition hover:scale-[1.03] hover:bg-black/80">
+      <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500 [&_svg]:size-3.5">{call.joining ? <Loader2 className="animate-spin" /> : <Video />}</span>
+      {who} {names.length === 1 ? "is" : "are"} in a call · Join
+    </button>
+  );
+}

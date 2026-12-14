@@ -10,7 +10,16 @@ export const WATCH_CHANNEL = "watch_rooms";
 
 /** A viewer counts as present this long after their last heartbeat. */
 export const PRESENCE_TTL_MS = 40_000;
-export type Viewer = { id: string; name: string };
+/** Presence rows this old belong to closed tabs and are deleted. */
+const STALE_PRESENCE_MS = 10 * 60_000;
+/** What a viewer in the video call sends. Absent when the viewer is not in the call. */
+export type CallState = { audio: boolean; video: boolean };
+export type Viewer = { id: string; name: string; call?: CallState };
+/** One call setup message (offer, answer or network candidate) for a single viewer. */
+export type CallSignal = { id: number; from: string; body: string };
+/** Undelivered call setup messages are useless after this long and get deleted. */
+export const SIGNAL_TTL_MS = 60_000;
+export const MAX_SIGNAL_LENGTH = 12_000;
 export type ChatMessage = { id: number; at: number; name: string; text: string };
 export type RoomSnapshot = { token: string; version: number; expiresAt: number; state: RoomState; viewers: Viewer[]; messages: ChatMessage[] };
 /** Messages shown to a viewer who joins. Older ones are deleted. */
@@ -23,7 +32,16 @@ export type WatchRepository = {
   open(token: string): Promise<RoomSnapshot | null>;
   act(token: string, action: RoomAction, by?: string | null): Promise<RoomSnapshot>;
   /** Records a heartbeat. Wakes the room only when someone joins or renames. */
-  touch(token: string, sessionId: string, name: string): Promise<void>;
+  touch(token: string, sessionId: string, name: string, call?: CallState | null): Promise<void>;
+  /** Passes a call setup message from a present viewer to another present viewer, by their public id. */
+  signal(token: string, sessionId: string, to: string, body: string): Promise<void>;
+  /** Call setup messages for this viewer after `after`, oldest first. */
+  /**
+   * Deletes the acknowledged messages, then returns every message still waiting for this viewer.
+   * Acknowledging instead of reading past a position means a message whose insert commits late,
+   * behind a newer one, is still delivered.
+   */
+  signals(token: string, sessionId: string, ack: number[]): Promise<CallSignal[]>;
   leave(token: string, sessionId: string): Promise<void>;
   /** Posts a chat message. It bumps the room version, so every viewer's wait returns. */
   say(token: string, name: string, text: string): Promise<RoomSnapshot>;
@@ -37,14 +55,20 @@ function snapshot(row: Row, extra: { viewers: Viewer[]; messages: ChatMessage[] 
   return { token: row.token, version: Number(row.version), expiresAt: Number(row.expires_at), state: row.state, ...extra };
 }
 /** Other viewers see a hash, so nobody can end someone else's session. */
-function viewerId(sessionId: string) { return createHash("sha256").update(sessionId).digest("hex").slice(0, 16); }
+export function viewerId(sessionId: string) { return createHash("sha256").update(sessionId).digest("hex").slice(0, 16); }
+/** The change key a viewer's signal inbox waits on. */
+export function signalKey(token: string, id: string) { return `${token}:call:${id}`; }
+const callFlags = (call: CallState | null | undefined) => (call ? (call.audio ? 1 : 0) | (call.video ? 2 : 0) : null);
 
 export function createWatchRepository(databaseUrl: string): WatchRepository {
   const sql = connectPostgres(databaseUrl, { max: 4, idle_timeout: 120, connection: { jit: "off" } });
   async function viewers(tx: Sql, token: string): Promise<Viewer[]> {
-    const rows = await tx<{ session_id: string; name: string }[]>`SELECT session_id, name FROM tools.watch_presence
+    const rows = await tx<{ session_id: string; name: string; call_flags: number | null }[]>`SELECT session_id, name, call_flags FROM tools.watch_presence
       WHERE token=${token} AND seen_at > ${Date.now() - PRESENCE_TTL_MS} ORDER BY name, session_id LIMIT 50`;
-    return rows.map(row => ({ id: viewerId(row.session_id), name: row.name }));
+    return rows.map(row => ({
+      id: viewerId(row.session_id), name: row.name,
+      ...(row.call_flags === null ? {} : { call: { audio: (row.call_flags & 1) === 1, video: (row.call_flags & 2) === 2 } }),
+    }));
   }
   async function messages(tx: Sql, token: string): Promise<ChatMessage[]> {
     const rows = await tx<{ id: string; at: string; name: string; text: string }[]>`SELECT id, at, name, text FROM
@@ -53,6 +77,14 @@ export function createWatchRepository(databaseUrl: string): WatchRepository {
   }
   const extras = async (tx: Sql, token: string) => ({ viewers: await viewers(tx, token), messages: await messages(tx, token) });
   const notify = (tx: Sql, token: string) => tx`SELECT pg_notify(${WATCH_CHANNEL}, ${roomChangeKey(token)})`;
+  /**
+   * Who is watching changed. Bumping the version as well means a viewer whose wait starts just
+   * after the change still sees it at once, instead of after the wait times out.
+   */
+  const changed = async (tx: Sql, token: string) => {
+    await tx`UPDATE tools.watch_rooms SET version=version+1 WHERE token=${token}`;
+    await notify(tx, token);
+  };
   return {
     async create() {
       const now = Date.now();
@@ -89,30 +121,63 @@ export function createWatchRepository(databaseUrl: string): WatchRepository {
         const [row] = await tx<Row[]>`UPDATE tools.watch_rooms SET version=version+1, updated_at=${now}, expires_at=${now + ROOM_LIFETIME_MS}
           WHERE token=${token} AND expires_at > ${now} RETURNING token, version, expires_at, state`;
         if (!row) throw new WatchError("ROOM_UNAVAILABLE", "This room does not exist or has expired.");
-        const [inserted] = await tx<{ id: string }[]>`INSERT INTO tools.watch_messages (token, at, name, text) VALUES (${token}, ${now}, ${name}, ${text}) RETURNING id`;
-        await tx`DELETE FROM tools.watch_messages WHERE token=${token} AND id <= ${Number(inserted!.id) - KEPT_MESSAGES}`;
+        await tx`INSERT INTO tools.watch_messages (token, at, name, text) VALUES (${token}, ${now}, ${name}, ${text})`;
+        // Message ids count across all rooms, so the newest messages of this room are kept by rank.
+        await tx`DELETE FROM tools.watch_messages WHERE token=${token} AND id < (
+          SELECT id FROM tools.watch_messages WHERE token=${token} ORDER BY id DESC OFFSET ${KEPT_MESSAGES - 1} LIMIT 1)`;
         await notify(tx, token);
         return snapshot(row, await extras(tx, token));
       });
     },
-    async touch(token, sessionId, name) {
+    async touch(token, sessionId, name, call = null) {
       await sql.begin(async transaction => {
         const tx = transaction as unknown as Sql;
         const now = Date.now();
-        const [room] = await tx`SELECT 1 FROM tools.watch_rooms WHERE token=${token} AND expires_at > ${now} FOR SHARE`;
+        const [room] = await tx`SELECT 1 FROM tools.watch_rooms WHERE token=${token} AND expires_at > ${now} FOR UPDATE`;
         if (!room) throw new WatchError("ROOM_UNAVAILABLE", "This room does not exist or has expired.");
-        const [previous] = await tx<{ name: string; seen_at: string }[]>`SELECT name, seen_at FROM tools.watch_presence WHERE token=${token} AND session_id=${sessionId}`;
-        await tx`INSERT INTO tools.watch_presence (token, session_id, name, seen_at) VALUES (${token}, ${sessionId}, ${name}, ${now})
-          ON CONFLICT (token, session_id) DO UPDATE SET name=EXCLUDED.name, seen_at=EXCLUDED.seen_at`;
-        if (!previous || previous.name !== name || Number(previous.seen_at) <= now - PRESENCE_TTL_MS) await notify(tx, token);
+        const flags = callFlags(call);
+        const [previous] = await tx<{ name: string; seen_at: string; call_flags: number | null }[]>`SELECT name, seen_at, call_flags FROM tools.watch_presence WHERE token=${token} AND session_id=${sessionId}`;
+        await tx`INSERT INTO tools.watch_presence (token, session_id, name, seen_at, call_flags) VALUES (${token}, ${sessionId}, ${name}, ${now}, ${flags})
+          ON CONFLICT (token, session_id) DO UPDATE SET name=EXCLUDED.name, seen_at=EXCLUDED.seen_at, call_flags=EXCLUDED.call_flags`;
+        // Joining or leaving the call starts with an empty inbox, so nothing from an earlier call replays.
+        if ((previous?.call_flags ?? null) === null || flags === null) {
+          if ((previous?.call_flags ?? null) !== flags) await tx`DELETE FROM tools.watch_signals WHERE token=${token} AND to_id=${viewerId(sessionId)}`;
+        }
+        // Viewers who left without saying goodbye are cleared out as others come and go.
+        await tx`DELETE FROM tools.watch_presence WHERE token=${token} AND seen_at < ${now - STALE_PRESENCE_MS}`;
+        if (!previous || previous.name !== name || previous.call_flags !== flags || Number(previous.seen_at) <= now - PRESENCE_TTL_MS) await changed(tx, token);
       });
     },
     async leave(token, sessionId) {
       await sql.begin(async transaction => {
         const tx = transaction as unknown as Sql;
+        // The room row is locked first, in the same order as presence updates, so the two never deadlock.
+        await tx`SELECT 1 FROM tools.watch_rooms WHERE token=${token} FOR UPDATE`;
         const removed = await tx`DELETE FROM tools.watch_presence WHERE token=${token} AND session_id=${sessionId} RETURNING 1`;
-        if (removed.length) await notify(tx, token);
+        if (removed.length) await changed(tx, token);
       });
+    },
+    async signal(token, sessionId, to, body) {
+      const now = Date.now();
+      const present = await sql<{ session_id: string }[]>`SELECT session_id FROM tools.watch_presence WHERE token=${token} AND seen_at > ${now - PRESENCE_TTL_MS}`;
+      const ids = new Set(present.map(row => viewerId(row.session_id)));
+      const from = viewerId(sessionId);
+      if (!present.some(row => row.session_id === sessionId) || !ids.has(to) || to === from) {
+        throw new WatchError("INVALID_ACTION", "That viewer is not in this room.");
+      }
+      await sql.begin(async transaction => {
+        const tx = transaction as unknown as Sql;
+        await tx`DELETE FROM tools.watch_signals WHERE id IN (SELECT id FROM tools.watch_signals WHERE at <= ${now - SIGNAL_TTL_MS} LIMIT 500)`;
+        await tx`INSERT INTO tools.watch_signals (token, to_id, from_id, at, body) VALUES (${token}, ${to}, ${from}, ${now}, ${body})`;
+        await tx`SELECT pg_notify(${WATCH_CHANNEL}, ${roomChangeKey(signalKey(token, to))})`;
+      });
+    },
+    async signals(token, sessionId, ack) {
+      const to = viewerId(sessionId);
+      if (ack.length) await sql`DELETE FROM tools.watch_signals WHERE token=${token} AND to_id=${to} AND id = ANY(${ack}::bigint[])`;
+      const rows = await sql<{ id: string; from_id: string; body: string }[]>`SELECT id, from_id, body FROM tools.watch_signals
+        WHERE token=${token} AND to_id=${to} AND at > ${Date.now() - SIGNAL_TTL_MS} ORDER BY id LIMIT 200`;
+      return rows.map(row => ({ id: Number(row.id), from: row.from_id, body: row.body }));
     },
     async readiness() { await sql`SELECT token FROM tools.watch_rooms LIMIT 0`; },
     async close() { await sql.end({ timeout: 5 }); },
