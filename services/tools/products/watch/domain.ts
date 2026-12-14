@@ -3,33 +3,50 @@ export type VideoSource =
   | { kind: "youtube"; videoId: string }
   | { kind: "file"; url: string };
 
-export type QueueItem = { id: string; url: string; title: string; addedAt: number; source: VideoSource };
+export type QueueItem = { id: string; url: string; title: string; addedAt: number; source: VideoSource; addedBy?: string };
 
 export type Playback = {
   /** The queue item on screen, or null when nothing is loaded. */
   itemId: string | null;
   playing: boolean;
-  /** Position in seconds at `updatedAt`. While playing, the position advances with the clock. */
+  /**
+   * Position in seconds at `updatedAt`. While playing, the position advances with the clock after
+   * `updatedAt`. A start or resume sets `updatedAt` slightly ahead, so every player can buffer first.
+   */
   position: number;
   updatedAt: number;
+  /** Shared playback speed, such as 2 while someone holds the video. Absent means 1. */
+  rate?: number;
 };
 
-export type RoomState = { nowPlaying: QueueItem | null; queue: QueueItem[]; playback: Playback };
+export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
+/** Lead times give every viewer a moment to buffer before playback moves. */
+export const START_LEAD_MS = 3000;
+export const RESUME_LEAD_MS = 1000;
+export const SEEK_LEAD_MS = 1500;
+
+/** The last change, shown to everyone as "Anna paused". */
+export type RoomEvent = { by: string | null; text: string; at: number };
+
+export type RoomState = { nowPlaying: QueueItem | null; queue: QueueItem[]; playback: Playback; lastEvent?: RoomEvent };
 
 export type RoomAction =
-  /** `title` comes from the server's lookup, never from the browser. */
-  | { type: "add"; url: string; title?: string }
+  /** `title` comes from the server's lookup, never from the browser. `playNext` puts the video first in the queue. */
+  | { type: "add"; url: string; title?: string; playNext?: boolean }
   | { type: "remove"; itemId: string }
   | { type: "moveUp"; itemId: string }
   | { type: "playNow"; itemId: string }
   | { type: "play"; position: number }
   | { type: "pause"; position: number }
   | { type: "seek"; position: number }
+  | { type: "rate"; rate: number; position: number }
   /** Skip or end of video. `itemId` names the video that finished, so repeated reports advance once. */
-  | { type: "next"; itemId: string };
+  | { type: "next"; itemId: string; ended?: boolean };
 
 export const MAX_QUEUE = 100;
 export const MAX_URL_LENGTH = 2048;
+export const MAX_NAME_LENGTH = 32;
 const FILE_EXTENSION = /\.(?:mp4|m4v|webm|mov|ogv|ogg)$/i;
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -68,14 +85,35 @@ export function parseVideoLink(input: string): { source: VideoSource; url: strin
   if (url.protocol !== "https:") throw new WatchError("INVALID_LINK", "Video files must use an https link.");
   if (!FILE_EXTENSION.test(url.pathname)) throw new WatchError("INVALID_LINK", "Use a YouTube link or a direct link to an .mp4, .webm, .mov, .m4v or .ogv file.");
   url.hash = "";
-  const name = decodeURIComponent(url.pathname.split("/").pop() ?? "").slice(0, 120) || url.hostname;
+  let name = url.pathname.split("/").pop() ?? "";
+  try { name = decodeURIComponent(name); } catch { /* keep the encoded name */ }
+  name = name.replace(FILE_EXTENSION, "").replace(/\s+/g, " ").trim().slice(0, 200) || url.hostname;
   return { source: { kind: "file", url: url.href }, url: url.href, title: name };
+}
+
+/** Splits pasted text into links, so several videos can be queued at once. */
+export function splitLinks(text: string): string[] {
+  return text.split(/\s+/).map(part => part.trim()).filter(Boolean);
 }
 
 /** The position a viewer should show at `now`. */
 export function positionAt(playback: Playback, now: number): number {
   if (!playback.playing) return playback.position;
-  return playback.position + Math.max(0, now - playback.updatedAt) / 1000;
+  return playback.position + ((playback.rate ?? 1) * Math.max(0, now - playback.updatedAt)) / 1000;
+}
+
+export function formatTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = String(total % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+/** Normalizes a display name, or returns null when it is unusable. */
+export function cleanName(value: unknown): string | null {
+  const name = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  return name && [...name].length <= MAX_NAME_LENGTH ? name : null;
 }
 
 function cleanPosition(position: unknown): number {
@@ -84,39 +122,52 @@ function cleanPosition(position: unknown): number {
 }
 
 function start(state: RoomState, item: QueueItem | null, now: number): RoomState {
-  return { ...state, nowPlaying: item, playback: { itemId: item?.id ?? null, playing: item !== null, position: 0, updatedAt: now } };
+  return { ...state, nowPlaying: item, playback: { itemId: item?.id ?? null, playing: item !== null, position: 0, updatedAt: item ? now + START_LEAD_MS : now } };
 }
 
-/** Applies one action. Returns null when the action changes nothing, so the caller skips the write. */
-export function applyAction(state: RoomState, action: RoomAction, now: number, newId: () => string): RoomState | null {
+/**
+ * Applies one action by `by` (a display name, or null). Returns null when the action changes
+ * nothing, so the caller skips the write.
+ */
+export function applyAction(state: RoomState, action: RoomAction, now: number, newId: () => string, by: string | null = null): RoomState | null {
+  // A video that ends on its own is nobody's doing.
+  const actor = action.type === "next" && action.ended ? null : by;
+  const next = transition(state, action, now, newId, actor);
+  if (!next) return null;
+  return { ...next.state, lastEvent: { by: actor, text: next.text, at: now } };
+}
+
+function transition(state: RoomState, action: RoomAction, now: number, newId: () => string, by: string | null): { state: RoomState; text: string } | null {
   switch (action.type) {
     case "add": {
       if (state.queue.length >= MAX_QUEUE) throw new WatchError("QUEUE_FULL", `The queue holds at most ${MAX_QUEUE} videos.`);
       const parsed = parseVideoLink(typeof action.url === "string" ? action.url : "");
       const title = action.title?.trim().slice(0, 200) || parsed.title;
-      const item: QueueItem = { id: newId(), url: parsed.url, title, addedAt: now, source: parsed.source };
-      if (!state.nowPlaying) return start(state, item, now);
-      return { ...state, queue: [...state.queue, item] };
+      const item: QueueItem = { id: newId(), url: parsed.url, title, addedAt: now, source: parsed.source, ...(by ? { addedBy: by } : {}) };
+      if (!state.nowPlaying) return { state: start(state, item, now), text: `started ${title}` };
+      const queue = action.playNext ? [item, ...state.queue] : [...state.queue, item];
+      return { state: { ...state, queue }, text: `${action.playNext ? "queued next" : "added"} ${title}` };
     }
     case "remove": {
       if (state.nowPlaying?.id === action.itemId) {
-        const [next = null, ...rest] = state.queue;
-        return start({ ...state, queue: rest }, next, now);
+        const [following = null, ...rest] = state.queue;
+        return { state: start({ ...state, queue: rest }, following, now), text: `removed ${state.nowPlaying.title}` };
       }
-      const queue = state.queue.filter(item => item.id !== action.itemId);
-      return queue.length === state.queue.length ? null : { ...state, queue };
+      const removed = state.queue.find(item => item.id === action.itemId);
+      if (!removed) return null;
+      return { state: { ...state, queue: state.queue.filter(item => item !== removed) }, text: `removed ${removed.title}` };
     }
     case "moveUp": {
       const index = state.queue.findIndex(item => item.id === action.itemId);
       if (index <= 0) return null;
       const queue = [...state.queue];
       [queue[index - 1], queue[index]] = [queue[index]!, queue[index - 1]!];
-      return { ...state, queue };
+      return { state: { ...state, queue }, text: `moved ${queue[index - 1]!.title} up` };
     }
     case "playNow": {
       const item = state.queue.find(entry => entry.id === action.itemId);
       if (!item) return null;
-      return start({ ...state, queue: state.queue.filter(entry => entry.id !== item.id) }, item, now);
+      return { state: start({ ...state, queue: state.queue.filter(entry => entry.id !== item.id) }, item, now), text: `started ${item.title}` };
     }
     case "play":
     case "pause":
@@ -124,12 +175,26 @@ export function applyAction(state: RoomState, action: RoomAction, now: number, n
       if (!state.nowPlaying) return null;
       const position = cleanPosition(action.position);
       const playing = action.type === "seek" ? state.playback.playing : action.type === "play";
-      return { ...state, playback: { itemId: state.nowPlaying.id, playing, position, updatedAt: now } };
+      const text = action.type === "seek" ? `jumped to ${formatTime(position)}` : action.type === "play" ? "pressed play" : "paused";
+      const lead = !playing ? 0 : action.type === "play" ? RESUME_LEAD_MS : SEEK_LEAD_MS;
+      const rate = state.playback.rate;
+      return { state: { ...state, playback: { itemId: state.nowPlaying.id, playing, position, updatedAt: now + lead, ...(rate && rate !== 1 ? { rate } : {}) } }, text };
+    }
+    case "rate": {
+      if (!state.nowPlaying || !(RATES as readonly number[]).includes(action.rate)) return null;
+      if ((state.playback.rate ?? 1) === action.rate) return null;
+      const position = cleanPosition(action.position);
+      const playback: Playback = { itemId: state.nowPlaying.id, playing: state.playback.playing, position, updatedAt: Math.max(now, state.playback.playing ? state.playback.updatedAt : now) };
+      if (action.rate !== 1) playback.rate = action.rate;
+      return { state: { ...state, playback }, text: action.rate === 1 ? "went back to normal speed" : `is watching at ${action.rate}×` };
     }
     case "next": {
       if (!state.nowPlaying || state.nowPlaying.id !== action.itemId) return null;
-      const [next = null, ...rest] = state.queue;
-      return start({ ...state, queue: rest }, next, now);
+      const [following = null, ...rest] = state.queue;
+      const text = action.ended
+        ? following ? `${state.nowPlaying.title} finished` : "The queue finished"
+        : `skipped ${state.nowPlaying.title}`;
+      return { state: start({ ...state, queue: rest }, following, now), text };
     }
     default:
       throw new WatchError("INVALID_ACTION", "Unknown room action.");
@@ -145,11 +210,16 @@ export function readAction(body: Record<string, unknown>): RoomAction {
   switch (body.type) {
     case "add":
       if (typeof body.url !== "string") throw new WatchError("INVALID_LINK", "Paste a video link.");
-      return { type: "add", url: body.url };
-    case "remove": case "moveUp": case "playNow": case "next":
+      return { type: "add", url: body.url, ...(body.playNext === true ? { playNext: true } : {}) };
+    case "remove": case "moveUp": case "playNow":
       return { type: body.type, itemId: id() };
+    case "next":
+      return { type: "next", itemId: id(), ...(body.ended === true ? { ended: true } : {}) };
     case "play": case "pause": case "seek":
       return { type: body.type, position: cleanPosition(body.position) };
+    case "rate":
+      if (typeof body.rate !== "number" || !(RATES as readonly number[]).includes(body.rate)) throw new WatchError("INVALID_ACTION", "Unsupported playback speed.");
+      return { type: "rate", rate: body.rate, position: cleanPosition(body.position) };
     default:
       throw new WatchError("INVALID_ACTION", "Unknown room action.");
   }

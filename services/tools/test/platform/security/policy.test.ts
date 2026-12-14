@@ -53,6 +53,10 @@ describe("central platform route policy", () => {
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/updates`, "GET")).toEqual({ kind: "public" });
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/actions`, "POST")).toEqual({ kind: "public" });
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/actions`, "GET")).toEqual({ kind: "human-session" });
+    for (const action of ["messages", "presence", "leave"]) {
+      expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/${action}`, "POST")).toEqual({ kind: "public" });
+      expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/${action}`, "GET")).toEqual({ kind: "human-session" });
+    }
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/other`, "POST")).toEqual({ kind: "human-session" });
     expect(classifyRoute("/markdown", "GET")).toEqual({ kind: "public" });
     expect(classifyRoute("/markdown/d/notes.md--capability", "HEAD")).toEqual({ kind: "public" });

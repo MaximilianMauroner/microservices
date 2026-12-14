@@ -1,11 +1,18 @@
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
 import { clientAddress, createRateLimit } from "../../platform/security/rate-limit.js";
-import { parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
-import type { RoomSnapshot, WatchRepository } from "./repository.js";
+import { cleanName, MAX_NAME_LENGTH, parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
+import { MAX_MESSAGE_LENGTH, type RoomSnapshot, type WatchRepository } from "./repository.js";
 
 export const WATCH_API = "/api/watch/rooms";
 export const ROOM_TOKEN = /^[0-9a-f]{48}$/;
 const MAX_BODY_BYTES = 16 * 1024;
+const SESSION_ID = /^[A-Za-z0-9-]{16,64}$/;
+
+function viewerName(value: unknown): string {
+  const name = cleanName(value);
+  if (!name) throw new WatchError("INVALID_ACTION", `Use a name with 1 to ${MAX_NAME_LENGTH} characters.`);
+  return name;
+}
 const ROOMS_PER_HOUR = 30;
 const ACTIONS_PER_MINUTE = 240;
 
@@ -61,14 +68,31 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
           subscription.cancel();
         }
       }
+      if (request.method === "POST" && (action === "presence" || action === "leave")) {
+        if (!allowAction(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
+        const body = await readBody(request);
+        const sessionId = body.sessionId;
+        if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new WatchError("INVALID_ACTION", "Invalid viewer session.");
+        if (action === "leave") await repository.leave(token, sessionId);
+        else await repository.touch(token, sessionId, viewerName(body.name));
+        return json(null);
+      }
+      if (request.method === "POST" && action === "messages") {
+        if (!allowAction(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
+        const body = await readBody(request);
+        const text = typeof body.text === "string" ? body.text.replace(/\r\n?/g, "\n").trim() : "";
+        if (!text || [...text].length > MAX_MESSAGE_LENGTH) throw new WatchError("INVALID_ACTION", `Messages hold 1 to ${MAX_MESSAGE_LENGTH} characters.`);
+        return room(await repository.say(token, viewerName(body.name), text));
+      }
       if (request.method === "POST" && action === "actions") {
         if (!allowAction(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
-        let roomAction: RoomAction = readAction(await readBody(request));
+        const body = await readBody(request);
+        let roomAction: RoomAction = readAction(body);
         if (roomAction.type === "add") {
           const parsed = parseVideoLink(roomAction.url);
           roomAction = { ...roomAction, title: await lookupTitle(parsed.url).catch(() => undefined) };
         }
-        return room(await repository.act(token, roomAction));
+        return room(await repository.act(token, roomAction, cleanName(body.by)));
       }
       return methodNotAllowed();
     } catch (error) {

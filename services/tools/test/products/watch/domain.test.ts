@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, emptyRoom, MAX_QUEUE, parseVideoLink, positionAt, readAction, type RoomState } from "../../../products/watch/domain.js";
+import { applyAction, cleanName, emptyRoom, MAX_QUEUE, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, type RoomState } from "../../../products/watch/domain.js";
 
 const ids = () => { let next = 0; return () => `item-${++next}`; };
 function room(...urls: string[]): RoomState {
@@ -26,7 +26,7 @@ describe("parseVideoLink", () => {
   it("accepts direct https video files and names them after the file", () => {
     const parsed = parseVideoLink("https://cdn.example.test/films/My%20Trip.mp4?sig=1#t=3");
     expect(parsed.source).toEqual({ kind: "file", url: "https://cdn.example.test/films/My%20Trip.mp4?sig=1" });
-    expect(parsed.title).toBe("My Trip.mp4");
+    expect(parsed.title).toBe("My Trip");
   });
 
   it.each([
@@ -47,7 +47,8 @@ describe("applyAction", () => {
   it("starts the first video and queues the rest", () => {
     const state = room(YT, "https://youtu.be/aaaaaaaaaaa");
     expect(state.nowPlaying?.id).toBe("item-1");
-    expect(state.playback).toEqual({ itemId: "item-1", playing: true, position: 0, updatedAt: 1000 });
+    expect(state.playback).toEqual({ itemId: "item-1", playing: true, position: 0, updatedAt: 1000 + START_LEAD_MS });
+    expect(positionAt(state.playback, 1000 + START_LEAD_MS - 1), "everyone buffers at the start first").toBe(0);
     expect(state.queue.map(item => item.id)).toEqual(["item-2"]);
   });
 
@@ -60,7 +61,7 @@ describe("applyAction", () => {
     const state = room(YT, "https://youtu.be/aaaaaaaaaaa", "https://youtu.be/bbbbbbbbbbb");
     const advanced = applyAction(state, { type: "next", itemId: "item-1" }, 2000, ids())!;
     expect(advanced.nowPlaying?.id).toBe("item-2");
-    expect(advanced.playback).toEqual({ itemId: "item-2", playing: true, position: 0, updatedAt: 2000 });
+    expect(advanced.playback).toEqual({ itemId: "item-2", playing: true, position: 0, updatedAt: 2000 + START_LEAD_MS });
     expect(applyAction(advanced, { type: "next", itemId: "item-1" }, 2001, ids())).toBeNull();
   });
 
@@ -77,7 +78,10 @@ describe("applyAction", () => {
     const sought = applyAction(paused, { type: "seek", position: 40 }, 4000, ids())!;
     expect(sought.playback.playing).toBe(false);
     const playing = applyAction(sought, { type: "play", position: 40 }, 5000, ids())!;
-    expect(positionAt(playing.playback, 7500)).toBe(42.5);
+    expect(positionAt(playing.playback, 5000 + RESUME_LEAD_MS)).toBe(40);
+    expect(positionAt(playing.playback, 7500 + RESUME_LEAD_MS)).toBe(42.5);
+    const jumped = applyAction(playing, { type: "seek", position: 90 }, 8000, ids())!;
+    expect(jumped.playback).toMatchObject({ playing: true, position: 90, updatedAt: 8000 + SEEK_LEAD_MS });
     expect(positionAt(sought.playback, 9999)).toBe(40);
   });
 
@@ -99,6 +103,45 @@ describe("applyAction", () => {
     expect(applyAction(removedCurrent, { type: "remove", itemId: "missing" }, 11, ids())).toBeNull();
   });
 
+  it("queues a video next when asked", () => {
+    const state = room(YT, "https://youtu.be/aaaaaaaaaaa");
+    const next = applyAction(state, { type: "add", url: "https://youtu.be/bbbbbbbbbbb", playNext: true }, 5, () => "first", "Anna")!;
+    expect(next.queue.map(item => item.id)).toEqual(["first", "item-2"]);
+    expect(next.queue[0]!.addedBy).toBe("Anna");
+    expect(next.lastEvent).toEqual({ by: "Anna", text: "queued next YouTube · bbbbbbbbbbb", at: 5 });
+  });
+
+  it("describes changes and credits nobody for a video that ends on its own", () => {
+    const state = room(YT, "https://youtu.be/aaaaaaaaaaa");
+    expect(applyAction(state, { type: "seek", position: 83 }, 1, ids(), "Max")!.lastEvent).toEqual({ by: "Max", text: "jumped to 1:23", at: 1 });
+    expect(applyAction(state, { type: "pause", position: 3 }, 1, ids(), "Max")!.lastEvent?.text).toBe("paused");
+    expect(applyAction(state, { type: "next", itemId: "item-1" }, 1, ids(), "Max")!.lastEvent?.text).toBe("skipped YouTube · dQw4w9WgXcQ");
+    expect(applyAction(state, { type: "next", itemId: "item-1", ended: true }, 1, ids(), "Max")!.lastEvent).toEqual({ by: null, text: "YouTube · dQw4w9WgXcQ finished", at: 1 });
+  });
+
+  it("shares a playback speed and keeps it across pauses and seeks", () => {
+    const state = room(YT);
+    const started = 1000 + START_LEAD_MS;
+    const fast = applyAction(state, { type: "rate", rate: 2, position: 10 }, started + 10_000, ids(), "Anna")!;
+    expect(fast.playback).toMatchObject({ rate: 2, position: 10, playing: true, updatedAt: started + 10_000 });
+    expect(positionAt(fast.playback, started + 15_000)).toBe(20);
+    expect(fast.lastEvent?.text).toBe("is watching at 2×");
+    expect(applyAction(fast, { type: "rate", rate: 2, position: 12 }, 1, ids())).toBeNull();
+    const paused = applyAction(fast, { type: "pause", position: 20 }, started + 15_000, ids())!;
+    expect(paused.playback.rate).toBe(2);
+    const normal = applyAction(paused, { type: "rate", rate: 1, position: 20 }, started + 16_000, ids())!;
+    expect(normal.playback.rate).toBeUndefined();
+    expect(normal.lastEvent?.text).toBe("went back to normal speed");
+    expect(applyAction(state, { type: "rate", rate: 3, position: 1 }, 1, ids())).toBeNull();
+    expect(() => readAction({ type: "rate", rate: 16, position: 1 })).toThrow("Unsupported playback speed");
+  });
+
+  it("keeps the lead-in when the speed changes before playback starts", () => {
+    const state = room(YT);
+    const fast = applyAction(state, { type: "rate", rate: 2, position: 0 }, 1500, ids())!;
+    expect(fast.playback.updatedAt).toBe(1000 + START_LEAD_MS);
+  });
+
   it("limits the queue", () => {
     const state = room(YT);
     const full = { ...state, queue: Array.from({ length: MAX_QUEUE }, () => state.nowPlaying!) };
@@ -106,7 +149,26 @@ describe("applyAction", () => {
   });
 });
 
+describe("helpers", () => {
+  it("splits pasted links on any whitespace", () => {
+    expect(splitLinks(" https://youtu.be/a \n\nhttps://youtu.be/b\thttps://x.test/c.mp4 ")).toEqual(["https://youtu.be/a", "https://youtu.be/b", "https://x.test/c.mp4"]);
+  });
+
+  it("cleans names", () => {
+    expect(cleanName("  Sleepy \n Otter ")).toBe("Sleepy Otter");
+    expect(cleanName("")).toBeNull();
+    expect(cleanName("x".repeat(33))).toBeNull();
+    expect(cleanName(7)).toBeNull();
+  });
+});
+
 describe("readAction", () => {
+  it("keeps play-next and end flags only when they are exactly true", () => {
+    expect(readAction({ type: "add", url: YT, playNext: true })).toEqual({ type: "add", url: YT, playNext: true });
+    expect(readAction({ type: "add", url: YT, playNext: "yes" })).toEqual({ type: "add", url: YT });
+    expect(readAction({ type: "next", itemId: "a-1", ended: true })).toEqual({ type: "next", itemId: "a-1", ended: true });
+  });
+
   it("drops a browser-supplied title", () => {
     expect(readAction({ type: "add", url: YT, title: "spoofed" })).toEqual({ type: "add", url: YT });
   });

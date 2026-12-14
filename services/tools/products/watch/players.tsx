@@ -7,12 +7,25 @@ export type PlayerHandle = {
   pause(): void;
   seek(seconds: number): void;
   setVolume(volume: number): void;
+  /** Speeds up or slows down slightly to drift back into sync without a jump. */
+  setRate(rate: number): void;
   isPlaying(): boolean;
+  /**
+   * Call inside a tap or click. iPhone and iPad load no video data and allow no sound until a
+   * player starts from a user gesture, so this starts and immediately pauses it.
+   */
+  prime(): void;
+  /** True while the player waits for data. The room does not correct drift then. */
+  buffering(): boolean;
+  /** Native fullscreen for browsers without element fullscreen, such as iPhone Safari. Returns false when unavailable. */
+  nativeFullscreen(): boolean;
   time(): number | undefined;
   duration(): number | undefined;
 };
 
-type PlayerProps = { item: QueueItem; volume: number; onEnded(): void; ref: Ref<PlayerHandle> };
+/** `blocked`: the browser refused to start without a tap. `unsupported`: this device cannot show the video. */
+export type PlayerProblem = "blocked" | "unsupported";
+type PlayerProps = { item: QueueItem; volume: number; onEnded(): void; onProblem(problem: PlayerProblem): void; ref: Ref<PlayerHandle> };
 
 export function Player(props: PlayerProps) {
   return props.item.source.kind === "youtube"
@@ -20,19 +33,49 @@ export function Player(props: PlayerProps) {
     : <FilePlayer {...props} url={props.item.source.url} />;
 }
 
-function FilePlayer({ url, volume, onEnded, ref }: Omit<PlayerProps, "item"> & { url: string }) {
+function FilePlayer({ url, volume, onEnded, onProblem, ref }: Omit<PlayerProps, "item"> & { url: string }) {
   const video = useRef<HTMLVideoElement>(null);
+  const problem = useRef(onProblem);
+  useEffect(() => { problem.current = onProblem; });
+  // Sound with no picture means the device cannot decode the video, often AV1 on older iPads.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const element = video.current;
+      if (element && !element.paused && element.currentTime > 2 && element.videoWidth === 0) problem.current("unsupported");
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [url]);
   useImperativeHandle(ref, () => ({
-    play: () => { void video.current?.play().catch(() => {}); },
+    play: () => {
+      void video.current?.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "NotAllowedError") problem.current("blocked");
+      });
+    },
     pause: () => video.current?.pause(),
     seek: (seconds) => { if (video.current) video.current.currentTime = seconds; },
     setVolume: (value) => { if (video.current) video.current.volume = value; },
+    setRate: (rate) => { if (video.current && video.current.playbackRate !== rate) video.current.playbackRate = rate; },
     isPlaying: () => Boolean(video.current && !video.current.paused && !video.current.ended),
+    prime: () => {
+      const element = video.current;
+      if (!element || !element.paused) return;
+      if (element.readyState === HTMLMediaElement.HAVE_NOTHING) element.load();
+      void element.play().then(() => element.pause()).catch(() => {});
+    },
+    buffering: () => Boolean(video.current && !video.current.paused && video.current.readyState < HTMLMediaElement.HAVE_FUTURE_DATA),
+    nativeFullscreen: () => {
+      const element = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+      if (!element?.webkitEnterFullscreen) return false;
+      element.webkitEnterFullscreen();
+      return true;
+    },
     time: () => video.current?.currentTime,
     duration: () => (video.current && Number.isFinite(video.current.duration) ? video.current.duration : undefined),
   }), []);
   useEffect(() => { if (video.current) video.current.volume = volume; }, [volume]);
-  return <video ref={video} src={url} className="size-full bg-black object-contain" playsInline preload="auto" onEnded={onEnded} />;
+  // preload="auto" lets the browser keep a generous buffer ahead of the play position.
+  return <video ref={video} src={url} className="size-full bg-black object-contain" playsInline preload="auto" onEnded={onEnded}
+    onError={() => { if (video.current?.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || video.current?.error?.code === MediaError.MEDIA_ERR_DECODE) problem.current("unsupported"); }} />;
 }
 
 const YOUTUBE_ORIGIN = "https://www.youtube-nocookie.com";
@@ -41,7 +84,7 @@ type YouTubeInfo = { currentTime?: number; duration?: number; playerState?: numb
 /** Controls the embed through the IFrame API message protocol, so the page loads no third-party script. */
 function YouTubePlayer({ videoId, volume, onEnded, ref }: Omit<PlayerProps, "item"> & { videoId: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const state = useRef({ time: 0, timeAt: 0, duration: 0, playerState: -1, ready: false });
+  const state = useRef({ time: 0, timeAt: 0, duration: 0, playerState: -1, ready: false, rate: 1 });
   const ended = useRef(onEnded);
   const volumeRef = useRef(volume);
   useEffect(() => { ended.current = onEnded; volumeRef.current = volume; });
@@ -91,12 +134,20 @@ function YouTubePlayer({ videoId, volume, onEnded, ref }: Omit<PlayerProps, "ite
       state.current.timeAt = Date.now();
     },
     setVolume: (value) => command("setVolume", [Math.round(value * 100)]),
+    setRate: (rate) => {
+      if (state.current.rate === rate) return;
+      state.current.rate = rate;
+      command("setPlaybackRate", [rate]);
+    },
     // Buffering counts as playing, so the room does not send play again while the video loads.
     isPlaying: () => state.current.playerState === 1 || state.current.playerState === 3,
+    buffering: () => state.current.playerState === 3,
+    prime: () => {},
+    nativeFullscreen: () => false,
     time: () => {
       const current = state.current;
       if (!current.ready || !current.timeAt) return undefined;
-      return current.time + (current.playerState === 1 ? (Date.now() - current.timeAt) / 1000 : 0);
+      return current.time + (current.playerState === 1 ? (current.rate * (Date.now() - current.timeAt)) / 1000 : 0);
     },
     duration: () => state.current.duration || undefined,
   }), []);

@@ -11,5 +11,17 @@ export async function applyWatchSchema(sql: Sql): Promise<void> {
       state jsonb NOT NULL
     );
     CREATE INDEX IF NOT EXISTS watch_rooms_expiry ON tools.watch_rooms (expires_at);
+    CREATE TABLE IF NOT EXISTS tools.watch_presence (
+      token text NOT NULL REFERENCES tools.watch_rooms(token) ON DELETE CASCADE,
+      session_id text NOT NULL, name text NOT NULL, seen_at bigint NOT NULL,
+      PRIMARY KEY (token, session_id)
+    );
+    CREATE INDEX IF NOT EXISTS watch_presence_seen ON tools.watch_presence (seen_at);
+    CREATE TABLE IF NOT EXISTS tools.watch_messages (
+      id bigserial PRIMARY KEY,
+      token text NOT NULL REFERENCES tools.watch_rooms(token) ON DELETE CASCADE,
+      at bigint NOT NULL, name text NOT NULL, text text NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS watch_messages_room ON tools.watch_messages (token, id);
   `);
 }
