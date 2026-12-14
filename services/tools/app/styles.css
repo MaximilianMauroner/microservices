@@ -776,3 +776,19 @@ html[data-theme="light"]:has([data-suite-accent]) {
 .kitchen-progress { pointer-events: none; opacity: 0; background: var(--kitchen-hue, var(--foreground)); transform-origin: left; transform: scaleX(0); }
 .kitchen-progress--on { opacity: .7; transition: opacity .15s .15s, transform 2.5s .15s cubic-bezier(.1, .7, .3, 1); transform: scaleX(.85); }
 @media (prefers-reduced-motion: reduce) { .kitchen-progress--on { transition: opacity .15s .15s; transform: scaleX(1); } }
+
+/* Watch Together: chat that fades over the video, and floating reactions. */
+@keyframes watch-chat-fade {
+  0% { opacity: 0; transform: translateY(6px); }
+  6% { opacity: 1; transform: none; }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes watch-reaction-float {
+  0% { opacity: 0; transform: translateY(0) scale(0.6); }
+  12% { opacity: 1; transform: translateY(-16px) scale(1.15); }
+  100% { opacity: 0; transform: translateY(-220px) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .watch-reaction { animation-duration: 1.2s !important; }
+}

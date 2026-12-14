@@ -36,6 +36,7 @@ export type RoomAction =
   | { type: "add"; url: string; title?: string; playNext?: boolean }
   | { type: "remove"; itemId: string }
   | { type: "moveUp"; itemId: string }
+  | { type: "clear" }
   | { type: "playNow"; itemId: string }
   | { type: "play"; position: number }
   | { type: "pause"; position: number }
@@ -110,6 +111,13 @@ export function formatTime(seconds: number): string {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
 
+/** The video's own page at a position, so a viewer whose player is stuck can watch it there. */
+export function originalLink(item: QueueItem, seconds: number): string {
+  if (item.source.kind !== "youtube") return item.url;
+  const at = Math.max(0, Math.floor(seconds));
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(item.source.videoId)}${at ? `&t=${at}s` : ""}`;
+}
+
 /** Normalizes a display name, or returns null when it is unusable. */
 export function cleanName(value: unknown): string | null {
   const name = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
@@ -164,6 +172,10 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
       [queue[index - 1], queue[index]] = [queue[index]!, queue[index - 1]!];
       return { state: { ...state, queue }, text: `moved ${queue[index - 1]!.title} up` };
     }
+    case "clear": {
+      if (!state.queue.length) return null;
+      return { state: { ...state, queue: [] }, text: `cleared ${state.queue.length === 1 ? "1 video" : `${state.queue.length} videos`} from the queue` };
+    }
     case "playNow": {
       const item = state.queue.find(entry => entry.id === action.itemId);
       if (!item) return null;
@@ -217,6 +229,8 @@ export function readAction(body: Record<string, unknown>): RoomAction {
       return { type: "next", itemId: id(), ...(body.ended === true ? { ended: true } : {}) };
     case "play": case "pause": case "seek":
       return { type: body.type, position: cleanPosition(body.position) };
+    case "clear":
+      return { type: "clear" };
     case "rate":
       if (typeof body.rate !== "number" || !(RATES as readonly number[]).includes(body.rate)) throw new WatchError("INVALID_ACTION", "Unsupported playback speed.");
       return { type: "rate", rate: body.rate, position: cleanPosition(body.position) };
