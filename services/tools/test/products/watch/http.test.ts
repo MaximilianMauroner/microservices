@@ -1,30 +1,47 @@
 import { describe, expect, it } from "vitest";
 import { applyAction, emptyRoom, WatchError, type RoomAction } from "../../../products/watch/domain.js";
 import { createWatchHandler, type RoomChanges } from "../../../products/watch/http.js";
-import type { RoomSnapshot, WatchRepository } from "../../../products/watch/repository.js";
+import type { ChatMessage, RoomSnapshot, WatchRepository } from "../../../products/watch/repository.js";
 
 const ORIGIN = "https://tools.example.test";
 const TOKEN = "a".repeat(48);
 
 function setup(lookup?: (url: string) => Promise<string | undefined>) {
   const rooms = new Map<string, RoomSnapshot>();
+  const presence = new Map<string, string>();
+  const messages: ChatMessage[] = [];
+  const acted: (string | null)[] = [];
   const waiters = new Map<string, Set<() => void>>();
   let counter = 0;
   const repository: WatchRepository = {
     async create() {
-      const room = { token: TOKEN, version: 0, expiresAt: 1, state: emptyRoom(0) };
+      const room = { token: TOKEN, version: 0, expiresAt: 1, state: emptyRoom(0), viewers: [], messages: [] };
       rooms.set(room.token, room);
       return room;
     },
     async open(token) { return rooms.get(token) ?? null; },
-    async act(token, action: RoomAction) {
+    async act(token, action: RoomAction, by = null) {
       const room = rooms.get(token);
       if (!room) throw new WatchError("ROOM_UNAVAILABLE", "gone");
-      const next = applyAction(room.state, action, 1000, () => `id-${++counter}`);
+      acted.push(by);
+      const next = applyAction(room.state, action, 1000, () => `id-${++counter}`, by);
       if (!next) return room;
       const saved = { ...room, version: room.version + 1, state: next };
       rooms.set(token, saved);
       for (const wake of waiters.get(token) ?? []) wake();
+      return saved;
+    },
+    async touch(token, sessionId, name) {
+      if (!rooms.has(token)) throw new WatchError("ROOM_UNAVAILABLE", "gone");
+      presence.set(sessionId, name);
+    },
+    async leave(_token, sessionId) { presence.delete(sessionId); },
+    async say(token, name, text) {
+      const room = rooms.get(token);
+      if (!room) throw new WatchError("ROOM_UNAVAILABLE", "gone");
+      messages.push({ id: messages.length + 1, at: 1, name, text });
+      const saved = { ...room, version: room.version + 1, messages: [...messages] };
+      rooms.set(token, saved);
       return saved;
     },
     async readiness() {},
@@ -46,7 +63,7 @@ function setup(lookup?: (url: string) => Promise<string | undefined>) {
     method: "POST", body: JSON.stringify(body), headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
   }));
   const get = (path: string, signal?: AbortSignal) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, { signal }));
-  return { handle, post, get, rooms };
+  return { handle, post, get, rooms, presence, acted };
 }
 
 describe("watch room handler", () => {
@@ -98,6 +115,43 @@ describe("watch room handler", () => {
     expect(body.version).toBe(1);
     const behind = await (await get(`/${TOKEN}/updates?version=0`)).json();
     expect(behind.version).toBe(1);
+  });
+
+  it("tracks presence with a cleaned name and refuses bad sessions", async () => {
+    const { post, presence } = setup();
+    await post("", {});
+    const session = "0123456789abcdef-session";
+    expect((await post(`/${TOKEN}/presence`, { sessionId: session, name: "  Sleepy   Otter " })).status).toBe(200);
+    expect(presence.get(session)).toBe("Sleepy Otter");
+    expect((await post(`/${TOKEN}/presence`, { sessionId: "short", name: "A" })).status).toBe(400);
+    expect((await post(`/${TOKEN}/presence`, { sessionId: session, name: "x".repeat(33) })).status).toBe(400);
+    expect((await post(`/${TOKEN}/presence`, { sessionId: session, name: "   " })).status).toBe(400);
+    expect((await post(`/${TOKEN}/leave`, { sessionId: session })).status).toBe(200);
+    expect(presence.has(session)).toBe(false);
+    expect((await post(`/${"c".repeat(48)}/presence`, { sessionId: session, name: "A" })).status).toBe(404);
+  });
+
+  it("posts chat messages and bumps the room version", async () => {
+    const { post } = setup();
+    await post("", {});
+    const response = await post(`/${TOKEN}/messages`, { name: "Anna", text: "  hello\r\nthere  " });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.version).toBe(1);
+    expect(body.messages).toEqual([{ id: 1, at: 1, name: "Anna", text: "hello\nthere" }]);
+    expect((await post(`/${TOKEN}/messages`, { name: "Anna", text: "   " })).status).toBe(400);
+    expect((await post(`/${TOKEN}/messages`, { name: "Anna", text: "x".repeat(501) })).status).toBe(400);
+    expect((await post(`/${TOKEN}/messages`, { name: "", text: "hi" })).status).toBe(400);
+  });
+
+  it("credits actions to the sender's cleaned name", async () => {
+    const { post, acted } = setup();
+    await post("", {});
+    const body = await (await post(`/${TOKEN}/actions`, { type: "add", url: "https://youtu.be/dQw4w9WgXcQ", by: " Anna " })).json();
+    expect(acted).toEqual(["Anna"]);
+    expect(body.state.lastEvent).toMatchObject({ by: "Anna", text: "started YouTube · dQw4w9WgXcQ" });
+    await post(`/${TOKEN}/actions`, { type: "pause", position: 1, by: 42 });
+    expect(acted.at(-1)).toBeNull();
   });
 
   it("hides unknown, malformed and missing rooms behind one answer", async () => {
