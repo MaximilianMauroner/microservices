@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyAction, emptyRoom, WatchError, type RoomAction } from "../../../products/watch/domain.js";
 import { createWatchHandler, type RoomChanges } from "../../../products/watch/http.js";
-import type { ChatMessage, RoomSnapshot, WatchRepository } from "../../../products/watch/repository.js";
+import { signalKey, viewerId, type CallSignal, type CallState, type ChatMessage, type RoomSnapshot, type WatchRepository } from "../../../products/watch/repository.js";
 
 const ORIGIN = "https://tools.example.test";
 const TOKEN = "a".repeat(48);
@@ -9,6 +9,9 @@ const TOKEN = "a".repeat(48);
 function setup(lookup?: (url: string) => Promise<string | undefined>) {
   const rooms = new Map<string, RoomSnapshot>();
   const presence = new Map<string, string>();
+  const calls = new Map<string, CallState | null>();
+  const signals: (CallSignal & { to: string })[] = [];
+  let signalCount = 0;
   const messages: ChatMessage[] = [];
   const acted: (string | null)[] = [];
   const waiters = new Map<string, Set<() => void>>();
@@ -31,9 +34,20 @@ function setup(lookup?: (url: string) => Promise<string | undefined>) {
       for (const wake of waiters.get(token) ?? []) wake();
       return saved;
     },
-    async touch(token, sessionId, name) {
+    async touch(token, sessionId, name, call = null) {
       if (!rooms.has(token)) throw new WatchError("ROOM_UNAVAILABLE", "gone");
       presence.set(sessionId, name);
+      calls.set(sessionId, call);
+    },
+    async signal(token, sessionId, to, body) {
+      const known = new Set([...presence.keys()].map(viewerId));
+      if (!presence.has(sessionId) || !known.has(to)) throw new WatchError("INVALID_ACTION", "That viewer is not in this room.");
+      signals.push({ id: ++signalCount, from: viewerId(sessionId), to, body });
+      for (const wake of waiters.get(signalKey(token, to)) ?? []) wake();
+    },
+    async signals(_token, sessionId, ack) {
+      for (let index = signals.length - 1; index >= 0; index--) if (ack.includes(signals[index]!.id) && signals[index]!.to === viewerId(sessionId)) signals.splice(index, 1);
+      return signals.filter(entry => entry.to === viewerId(sessionId)).map(({ id, from, body }) => ({ id, from, body }));
     },
     async leave(_token, sessionId) { presence.delete(sessionId); },
     async say(token, name, text) {
@@ -63,7 +77,7 @@ function setup(lookup?: (url: string) => Promise<string | undefined>) {
     method: "POST", body: JSON.stringify(body), headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
   }));
   const get = (path: string, signal?: AbortSignal) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, { signal }));
-  return { handle, post, get, rooms, presence, acted };
+  return { handle, post, get, rooms, presence, calls, acted };
 }
 
 describe("watch room handler", () => {
@@ -162,5 +176,45 @@ describe("watch room handler", () => {
     expect((await post(`/${TOKEN}/actions`, { type: "play", position: 1 })).status).toBe(404);
     expect((await get(`/${TOKEN}/somewhere`)).status).toBe(405);
     expect((await get(`/${TOKEN}/updates`)).status).toBe(400);
+  });
+
+  it("stores call state with presence", async () => {
+    const { post, calls } = setup();
+    await post("", {});
+    const alice = "alice-session-0001";
+    await post(`/${TOKEN}/presence`, { sessionId: alice, name: "Alice", call: { audio: true, video: false } });
+    expect(calls.get(alice)).toEqual({ audio: true, video: false });
+    await post(`/${TOKEN}/presence`, { sessionId: alice, name: "Alice" });
+    expect(calls.get(alice)).toBeNull();
+  });
+
+  it("passes call messages between present viewers and wakes the waiting inbox", async () => {
+    const { post } = setup();
+    await post("", {});
+    const alice = "alice-session-0001";
+    const bob = "bob-session-000002";
+    await post(`/${TOKEN}/presence`, { sessionId: alice, name: "Alice" });
+    await post(`/${TOKEN}/presence`, { sessionId: bob, name: "Bob" });
+    const waiting = post(`/${TOKEN}/inbox`, { sessionId: bob, ack: [] });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const sent = await post(`/${TOKEN}/signal`, { sessionId: alice, to: viewerId(bob), body: "{\"description\":1}" });
+    expect(sent.status).toBe(200);
+    const inbox = await waiting;
+    expect(await inbox.json()).toEqual({ signals: [{ id: 1, from: viewerId(alice), body: "{\"description\":1}" }] });
+    // Unacknowledged messages come again, so one lost response loses nothing.
+    const later = await post(`/${TOKEN}/inbox`, { sessionId: bob, ack: [] });
+    expect((await later.json()).signals).toHaveLength(1);
+  });
+
+  it("refuses call messages to strangers, from strangers, or that are malformed", async () => {
+    const { post } = setup();
+    await post("", {});
+    const alice = "alice-session-0001";
+    await post(`/${TOKEN}/presence`, { sessionId: alice, name: "Alice" });
+    expect((await post(`/${TOKEN}/signal`, { sessionId: alice, to: "0".repeat(16), body: "x" })).status).toBe(400);
+    expect((await post(`/${TOKEN}/signal`, { sessionId: "stranger-session-01", to: viewerId(alice), body: "x" })).status).toBe(400);
+    expect((await post(`/${TOKEN}/signal`, { sessionId: alice, to: "not-an-id", body: "x" })).status).toBe(400);
+    expect((await post(`/${TOKEN}/signal`, { sessionId: alice, to: viewerId(alice), body: "x".repeat(20_000) })).status).toBe(400);
+    expect((await post(`/${TOKEN}/inbox`, { sessionId: alice, ack: [-1] })).status).toBe(400);
   });
 });

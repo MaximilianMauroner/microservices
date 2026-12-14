@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type * as React from "react";
-import { Activity as ActivityIcon, ArrowUp, ExternalLink, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { Activity as ActivityIcon, ArrowUp, ExternalLink, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Video, VideoOff, MicOff, PhoneOff, Volume2, VolumeX } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
 import { formatTime, originalLink, positionAt, splitLinks, type PlayedItem, type QueueItem, type RoomEvent } from "./domain.js";
 import { roomRequest, useLocalVolume, usePresence, useRoom, useViewerName, type ChatMessage, type Viewer } from "./client.js";
 import { Player, type PlayerHandle, type PlayerProblem } from "./players.js";
+import { useCall } from "./call.js";
+import { CallDock } from "./CallDock.js";
 
 const SYNC_INTERVAL_MS = 500;
 /** Beyond this drift a viewer jumps back into sync. Below it, a small speed change closes the gap. */
@@ -26,7 +28,11 @@ const CAPTIONS_KEY = "watch-together:captions";
 /** A chat message that is exactly one of these floats over the video instead of joining the chat. */
 const REACTIONS = ["👍", "😂", "😮", "❤️", "🔥", "👏"] as const;
 const isReaction = (text: string) => (REACTIONS as readonly string[]).includes(text);
-const CHAT_OVERLAY_MS = 5000;
+/** Over the video, each chat line stays this long after it arrives on this device, like a stream chat. */
+const CHAT_OVERLAY_MS = 8000;
+const CHAT_OVERLAY_LINES = 4;
+/** Messages older than this when they arrive (a backlog after reconnecting) stay in the chat list only. */
+const CHAT_BACKLOG_MS = 60_000;
 
 /** Opening /watch makes a new room and moves into it. */
 export function NewRoomPage() {
@@ -58,12 +64,17 @@ export function NewRoomPage() {
 export function RoomPage({ token }: { token: string }) {
   const [name, setName] = useViewerName();
   const { room, gone, offline, notice, send, say, clockOffset } = useRoom(token, name);
-  usePresence(token, name);
+  const [sessionId] = useState(() => crypto.randomUUID());
+  const call = useCall(token, sessionId, room?.viewers ?? []);
+  usePresence(token, name, sessionId, call.state);
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [joined, setJoined] = useState(false);
   const [volume, setVolume] = useLocalVolume();
   const [muted, setMuted] = useState(false);
+  // The movie gets quieter while someone in the call talks, so voices carry over it.
+  const othersTalking = call.peers.some(peer => call.speaking.has(peer.id));
+  const playerVolume = muted ? 0 : othersTalking ? volume * 0.35 : volume;
   const [theater, setTheater] = useTheater();
   const [clock, setClock] = useState({ time: 0, duration: 0, behind: 0 });
   /** Set while this viewer's player has made no progress for STALL_MS although the room plays. */
@@ -104,14 +115,23 @@ export function RoomPage({ token }: { token: string }) {
 
   const state = room?.state;
   const current = state?.nowPlaying ?? null;
-  const playback = state?.playback;
+  const latestPlayback = state?.playback;
+  // Chat, presence and quiet polls deliver a fresh copy of the same playback. Keeping the old one
+  // when nothing in it changed stops those from restarting the sync loop and its stall timer.
+  const playbackKey = latestPlayback ? `${latestPlayback.itemId}|${latestPlayback.playing}|${latestPlayback.position}|${latestPlayback.updatedAt}|${latestPlayback.rate ?? 1}` : "";
+  const playback = useMemo(() => latestPlayback, [playbackKey]);
   const roomTime = useCallback(() => (playback ? positionAt(playback, Date.now() + clockOffset.current) : 0), [playback, clockOffset]);
 
   const finish = useCallback(() => {
-    if (!current || endedFor.current === current.id) return;
+    // An out-of-date view (offline, or a paused room) must never end the video for everyone.
+    if (!current || endedFor.current === current.id || offline || !playback?.playing) return;
     endedFor.current = current.id;
-    void send({ type: "next", itemId: current.id, ended: true });
-  }, [current, send]);
+    const duration = player.current?.duration();
+    void send({ type: "next", itemId: current.id, ended: true, ...(duration ? { duration } : {}) }).then(sent => {
+      // A report lost to a network error is sent again on a later tick.
+      if (!sent && endedFor.current === current.id) setTimeout(() => { if (endedFor.current === current.id) endedFor.current = null; }, 3000);
+    });
+  }, [current, send, offline, playback?.playing]);
 
   // Every viewer follows the room: same video, same play state, same position.
   useEffect(() => {
@@ -243,12 +263,12 @@ export function RoomPage({ token }: { token: string }) {
   const togglePlay = useCallback(() => {
     if (!playback || !current) return;
     if (!joined) join();
-    void send(playback.playing ? { type: "pause", position: roomTime() } : { type: "play", position: roomTime() });
+    void send({ type: playback.playing ? "pause" : "play", position: roomTime(), itemId: current.id });
   }, [playback, current, send, roomTime, joined, join]);
   const seekBy = useCallback((delta: number) => {
     if (!current) return;
     const duration = clock.duration || Infinity;
-    void send({ type: "seek", position: Math.max(0, Math.min(roomTime() + delta, duration - 1)) });
+    void send({ type: "seek", position: Math.max(0, Math.min(roomTime() + delta, duration - 1)), itemId: current.id });
   }, [current, clock.duration, roomTime, send]);
   /**
    * Real fullscreen where the browser allows it. Where it refuses (an embedded browser, iPhone with a
@@ -294,7 +314,7 @@ export function RoomPage({ token }: { token: string }) {
     handle.play();
   };
 
-  useEffect(() => { player.current?.setVolume(muted ? 0 : volume); }, [volume, muted, current]);
+  useEffect(() => { player.current?.setVolume(playerVolume); }, [playerVolume, current]);
 
   useEffect(() => {
     const change = () => {
@@ -323,7 +343,7 @@ export function RoomPage({ token }: { token: string }) {
   }, []);
 
   const setRoomRate = useCallback((rate: number) => {
-    if (current) void send({ type: "rate", rate, position: roomTime() });
+    if (current) void send({ type: "rate", rate, position: roomTime(), itemId: current.id });
   }, [current, send, roomTime]);
 
   /** Press and hold plays everyone at 2×, as on YouTube. Letting go returns to normal speed. */
@@ -390,7 +410,8 @@ export function RoomPage({ token }: { token: string }) {
 
   // Lock screen, headphone and media key controls on phones and desktops.
   useEffect(() => {
-    if (!("mediaSession" in navigator) || !current) return;
+    // Only a viewer who joined playback answers media keys, so a background tab cannot pause everyone.
+    if (!("mediaSession" in navigator) || !current || !joined) return;
     const session = navigator.mediaSession;
     const artwork = current.source.kind === "youtube" ? [{ src: `https://i.ytimg.com/vi/${current.source.videoId}/hqdefault.jpg`, sizes: "480x360", type: "image/jpeg" }] : [];
     try { session.metadata = new MediaMetadata({ title: current.title, artist: "Watch Together", artwork }); } catch { /* unsupported */ }
@@ -404,7 +425,7 @@ export function RoomPage({ token }: { token: string }) {
     ];
     for (const [action, handler] of handlers) { try { session.setActionHandler(action, handler); } catch { /* unsupported action */ } }
     return () => { for (const [action] of handlers) { try { session.setActionHandler(action, null); } catch { /* unsupported action */ } } };
-  }, [current, playback?.playing, togglePlay, skip, seekBy]);
+  }, [current, joined, playback?.playing, togglePlay, skip, seekBy]);
 
   useShortcuts({
     " ": togglePlay, k: togglePlay,
@@ -431,7 +452,7 @@ export function RoomPage({ token }: { token: string }) {
   const shownTime = scrub ?? clock.time;
   const commitScrub = () => {
     if (scrub === null) return;
-    void send({ type: "seek", position: scrub });
+    void send({ type: "seek", position: scrub, ...(current ? { itemId: current.id } : {}) });
     setScrub(null);
   };
   const playLabel = playback.playing ? "Pause for everyone" : "Play for everyone";
@@ -494,6 +515,13 @@ export function RoomPage({ token }: { token: string }) {
               <MessageSquare />
             </Button>
           ) : null}
+          {!call.joined ? (
+            <Button variant="ghost" size="icon" className={`${touchButton} relative`} disabled={call.joining}
+              aria-label={call.others.length ? `Join the video call (${call.others.length} in it)` : "Start a video call"} onClick={() => void call.join()}>
+              <Video />
+              {call.others.length ? <span className="absolute top-1 right-1 size-2 rounded-full bg-emerald-400" aria-hidden="true" /> : null}
+            </Button>
+          ) : null}
           <Button variant="ghost" size="icon" className={touchButton} aria-label={isFullscreen ? "Exit full screen" : "Full screen"} disabled={!current} onClick={fullscreen}>
             {isFullscreen ? <Minimize /> : <Maximize />}
           </Button>
@@ -517,7 +545,7 @@ export function RoomPage({ token }: { token: string }) {
       >
         {current ? (
           <>
-            <Player key={`${current.id}:${reloadKey}`} ref={player} item={current} volume={muted ? 0 : volume} captions={captions} onEnded={finish}
+            <Player key={`${current.id}:${reloadKey}`} ref={player} item={current} volume={playerVolume} captions={captions} onEnded={finish}
               onEvent={note}
               onProblem={kind => {
                 if (kind) note(`problem reported: ${kind}`);
@@ -623,6 +651,7 @@ export function RoomPage({ token }: { token: string }) {
             <p className="text-xs">Add a YouTube or video file link to start.</p>
           </div>
         )}
+        <CallDock call={call} name={name} raised={controlsShown && joined && Boolean(current)} />
       </div>
 
       <div className={`mx-auto px-3 sm:px-0 ${theater ? "max-w-[calc((100dvh-12rem)*16/9)]" : ""}`}>
@@ -682,6 +711,13 @@ export function RoomPage({ token }: { token: string }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ViewerList viewers={room.viewers} name={name} onRename={setName} />
+          {call.joined ? (
+            <Button variant="destructive-subtle" onClick={call.leave}><PhoneOff /> Leave call</Button>
+          ) : (
+            <Button variant="outline" disabled={call.joining} onClick={() => void call.join()}>
+              <Video /> {call.joining ? "Starting…" : call.others.length ? `Join call · ${call.others.length}` : "Start a call"}
+            </Button>
+          )}
           <ShareLink />
         </div>
       </header>
@@ -811,8 +847,9 @@ function ChatOverlay({ messages, offset, showText, raised }: { messages: ChatMes
     const at = Date.now();
     setNow(at);
     setArrived(previous => {
-      // Only messages sent just now; a backlog that arrives late, say after a reconnect, stays in the chat list.
-      const fresh = messages.filter(message => message.id > seenUpTo && !previous.has(message.id) && at + offset - message.at < CHAT_OVERLAY_MS);
+      // Timed from arrival, not from sending: a message that took a few seconds to get here still shows
+      // in full. Only a real backlog, say after a long reconnect, stays in the chat list.
+      const fresh = messages.filter(message => message.id > seenUpTo && !previous.has(message.id) && at + offset - message.at < CHAT_BACKLOG_MS);
       if (!fresh.length) return previous;
       const next = new Map([...previous].filter(([, time]) => at - time < CHAT_OVERLAY_MS));
       for (const message of fresh) next.set(message.id, at);
@@ -821,22 +858,25 @@ function ChatOverlay({ messages, offset, showText, raised }: { messages: ChatMes
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
     // Messages change identity on every poll; the newest id says when there is something new.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastId, seenUpTo]);
   const fresh = messages.filter(message => {
     const at = arrived.get(message.id);
     return at !== undefined && now - at < CHAT_OVERLAY_MS;
   });
-  // Only the newest message, briefly; the chat list keeps the rest.
-  const lines = fresh.filter(message => !isReaction(message.text)).slice(-1);
+  // The newest few, newest at the bottom; the chat list keeps the rest.
+  const lines = fresh.filter(message => !isReaction(message.text)).slice(-CHAT_OVERLAY_LINES);
   const reactions = fresh.filter(message => isReaction(message.text)).slice(-12);
   return (
     <>
       {showText && lines.length ? (
-        <ol aria-hidden="true" className={`pointer-events-none absolute left-3 grid max-w-[min(26rem,70%)] gap-1 transition-[bottom] duration-300 ${raised ? "bottom-24 sm:bottom-28" : "bottom-3"}`}>
-          {lines.map(message => (
-            <li key={message.id} className="w-fit max-w-full animate-[watch-chat-fade_5s_ease-out_forwards] rounded-md bg-black/60 px-2.5 py-1 text-sm text-white shadow backdrop-blur-sm">
-              <span className="font-semibold">{message.name}</span> <span className="break-words">{message.text}</span>
+        <ol aria-hidden="true" className={`pointer-events-none absolute left-3 grid max-w-[min(26rem,60%)] gap-1 transition-[bottom] duration-300 ${raised ? "bottom-24 sm:bottom-28" : "bottom-3"}`}>
+          {lines.map((message, index) => (
+            // Older lines step back as new ones arrive below them.
+            <li key={message.id} className="w-fit max-w-full transition-opacity duration-500" style={{ opacity: [1, 0.75, 0.5, 0.3][lines.length - 1 - index] }}>
+              <div className="watch-chat-line rounded-lg bg-black/60 px-2.5 py-1 text-sm leading-snug text-white shadow backdrop-blur-sm">
+                <span className="mr-1.5 font-bold" style={{ color: nameColor(message.name) }}>{message.name}</span>
+                <span className="break-words">{message.text}</span>
+              </div>
             </li>
           ))}
         </ol>
@@ -851,6 +891,12 @@ function ChatOverlay({ messages, offset, showText, raised }: { messages: ChatMes
       ))}
     </>
   );
+}
+
+/** A steady, readable colour per name, as stream chats do. */
+function nameColor(name: string) {
+  const hue = [...name].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 11);
+  return `hsl(${hue} 85% 72%)`;
 }
 
 /**
@@ -899,6 +945,12 @@ function ViewerList({ viewers, name, onRename }: { viewers: Viewer[]; name: stri
               <li key={viewer.id} className="flex items-center gap-2 truncate">
                 <span className="size-2 shrink-0 rounded-full bg-positive" aria-hidden="true" />
                 <span className="truncate">{viewer.name}</span>
+                {viewer.call ? (
+                  <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground [&_svg]:size-3.5" title="In the video call">
+                    {viewer.call.video ? <Video aria-label="Camera on" /> : <VideoOff aria-label="Camera off" />}
+                    {viewer.call.audio ? null : <MicOff aria-label="Muted" />}
+                  </span>
+                ) : null}
               </li>
             )) : <li className="text-muted-foreground">Connecting…</li>}
           </ul>

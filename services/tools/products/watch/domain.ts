@@ -43,12 +43,22 @@ export type RoomAction =
   | { type: "moveUp"; itemId: string }
   | { type: "clear" }
   | { type: "playNow"; itemId: string }
-  | { type: "play"; position: number }
-  | { type: "pause"; position: number }
-  | { type: "seek"; position: number }
-  | { type: "rate"; rate: number; position: number }
-  /** Skip or end of video. `itemId` names the video that finished, so repeated reports advance once. */
-  | { type: "next"; itemId: string; ended?: boolean };
+  /**
+   * `itemId` names the video the viewer saw when they pressed the button. A press that reaches the
+   * room after it moved on to another video is ignored instead of landing on the new one.
+   */
+  | { type: "play"; position: number; itemId?: string }
+  | { type: "pause"; position: number; itemId?: string }
+  | { type: "seek"; position: number; itemId?: string }
+  | { type: "rate"; rate: number; position: number; itemId?: string }
+  /**
+   * Skip or end of video. `itemId` names the video that finished, so repeated reports advance once.
+   * `duration` is how long the reporting viewer's player says the video is.
+   */
+  | { type: "next"; itemId: string; ended?: boolean; duration?: number };
+
+/** How close to the end the room must be before a viewer's "it ended" counts. */
+const END_TOLERANCE_SECONDS = 15;
 
 export const MAX_QUEUE = 100;
 export const MAX_URL_LENGTH = 2048;
@@ -125,7 +135,8 @@ export function originalLink(item: QueueItem, seconds: number): string {
 
 /** Normalizes a display name, or returns null when it is unusable. */
 export function cleanName(value: unknown): string | null {
-  const name = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  // Control characters (a NUL most of all) cannot be stored and would fail every later save.
+  const name = typeof value === "string" ? value.replace(/\s+/g, " ").replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
   return name && [...name].length <= MAX_NAME_LENGTH ? name : null;
 }
 
@@ -194,7 +205,10 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     case "play":
     case "pause":
     case "seek": {
-      if (!state.nowPlaying) return null;
+      if (!state.nowPlaying || (action.itemId && action.itemId !== state.nowPlaying.id)) return null;
+      // A second press of play (two people at once, or a retry) must not restart the lead-in.
+      if (action.type === "play" && state.playback.playing) return null;
+      if (action.type === "pause" && !state.playback.playing) return null;
       const position = cleanPosition(action.position);
       const playing = action.type === "seek" ? state.playback.playing : action.type === "play";
       const text = action.type === "seek" ? `jumped to ${formatTime(position)}` : action.type === "play" ? "pressed play" : "paused";
@@ -204,6 +218,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     }
     case "rate": {
       if (!state.nowPlaying || !(RATES as readonly number[]).includes(action.rate)) return null;
+      if (action.itemId && action.itemId !== state.nowPlaying.id) return null;
       if ((state.playback.rate ?? 1) === action.rate) return null;
       const position = cleanPosition(action.position);
       const playback: Playback = { itemId: state.nowPlaying.id, playing: state.playback.playing, position, updatedAt: Math.max(now, state.playback.playing ? state.playback.updatedAt : now) };
@@ -212,6 +227,10 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     }
     case "next": {
       if (!state.nowPlaying || state.nowPlaying.id !== action.itemId) return null;
+      // "It ended" from a viewer whose view is out of date (a laptop waking up) must not skip a
+      // video the room paused or rewound. Only a playing room near the reported end moves on.
+      if (action.ended && !state.playback.playing) return null;
+      if (action.ended && action.duration && positionAt(state.playback, now) < action.duration - END_TOLERANCE_SECONDS) return null;
       const [following = null, ...rest] = state.queue;
       const text = action.ended
         ? following ? `${state.nowPlaying.title} finished` : "The queue finished"
@@ -236,14 +255,17 @@ export function readAction(body: Record<string, unknown>): RoomAction {
     case "remove": case "moveUp": case "playNow":
       return { type: body.type, itemId: id() };
     case "next":
-      return { type: "next", itemId: id(), ...(body.ended === true ? { ended: true } : {}) };
+      return {
+        type: "next", itemId: id(), ...(body.ended === true ? { ended: true } : {}),
+        ...(typeof body.duration === "number" && Number.isFinite(body.duration) && body.duration > 0 ? { duration: body.duration } : {}),
+      };
     case "play": case "pause": case "seek":
-      return { type: body.type, position: cleanPosition(body.position) };
+      return { type: body.type, position: cleanPosition(body.position), ...(body.itemId === undefined ? {} : { itemId: id() }) };
     case "clear":
       return { type: "clear" };
     case "rate":
       if (typeof body.rate !== "number" || !(RATES as readonly number[]).includes(body.rate)) throw new WatchError("INVALID_ACTION", "Unsupported playback speed.");
-      return { type: "rate", rate: body.rate, position: cleanPosition(body.position) };
+      return { type: "rate", rate: body.rate, position: cleanPosition(body.position), ...(body.itemId === undefined ? {} : { itemId: id() }) };
     default:
       throw new WatchError("INVALID_ACTION", "Unknown room action.");
   }

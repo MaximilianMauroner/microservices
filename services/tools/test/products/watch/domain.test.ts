@@ -250,3 +250,44 @@ describe("history", () => {
     expect(state.history?.[0]?.item.title).toBe(`${MAX_HISTORY + 4}`);
   });
 });
+
+describe("stale actions", () => {
+  it("ignores a press meant for a video that is no longer on screen", () => {
+    const state = room(YT, "https://cdn.example.test/b.mp4");
+    const moved = applyAction(state, { type: "next", itemId: "item-1" }, 2000, ids())!;
+    expect(applyAction(moved, { type: "seek", position: 2400, itemId: "item-1" }, 3000, ids())).toBeNull();
+    expect(applyAction(moved, { type: "pause", position: 2400, itemId: "item-1" }, 3000, ids())).toBeNull();
+    expect(applyAction(moved, { type: "rate", rate: 2, position: 2400, itemId: "item-1" }, 3000, ids())).toBeNull();
+    expect(applyAction(moved, { type: "seek", position: 5, itemId: "item-2" }, 3000, ids())!.playback.position).toBe(5);
+  });
+
+  it("does not restart the lead-in when play is pressed twice", () => {
+    const state = room(YT);
+    expect(state.playback.playing).toBe(true);
+    expect(applyAction(state, { type: "play", position: 3 }, 5000, ids())).toBeNull();
+    const paused = applyAction(state, { type: "pause", position: 3 }, 5000, ids())!;
+    expect(applyAction(paused, { type: "pause", position: 3 }, 5001, ids())).toBeNull();
+  });
+
+  it("lets an out-of-date viewer end a video only while the room plays near its end", () => {
+    const state = room(YT, YT);
+    const paused = applyAction(state, { type: "pause", position: 30 }, 5000, ids())!;
+    expect(applyAction(paused, { type: "next", itemId: "item-1", ended: true, duration: 600 }, 6000, ids())).toBeNull();
+    const rewound = applyAction(state, { type: "seek", position: 10 }, 5000, ids())!;
+    expect(applyAction(rewound, { type: "next", itemId: "item-1", ended: true, duration: 600 }, 6000, ids())).toBeNull();
+    const nearEnd = applyAction(state, { type: "seek", position: 595 }, 5000, ids())!;
+    expect(applyAction(nearEnd, { type: "next", itemId: "item-1", ended: true, duration: 600 }, 7000, ids())!.nowPlaying?.id).toBe("item-2");
+    // A plain skip still works from anywhere.
+    expect(applyAction(paused, { type: "next", itemId: "item-1" }, 6000, ids())!.nowPlaying?.id).toBe("item-2");
+  });
+
+  it("reads the video id on playback presses and the duration on end reports", () => {
+    expect(readAction({ type: "seek", position: 4, itemId: "a-1" })).toEqual({ type: "seek", position: 4, itemId: "a-1" });
+    expect(readAction({ type: "next", itemId: "a-1", ended: true, duration: 61.5 })).toEqual({ type: "next", itemId: "a-1", ended: true, duration: 61.5 });
+    expect(() => readAction({ type: "pause", position: 4, itemId: "../x" })).toThrow();
+  });
+
+  it("strips control characters from names", () => {
+    expect(cleanName("Max\u0000\u0007")).toBe("Max");
+  });
+});
