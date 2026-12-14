@@ -51,6 +51,7 @@ describe("central platform route policy", () => {
     expect(classifyRoute("/api/watch/rooms", "GET")).toEqual({ kind: "human-session" });
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}`, "GET")).toEqual({ kind: "public" });
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/updates`, "GET")).toEqual({ kind: "public" });
+    expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/comments`, "GET")).toEqual({ kind: "public" });
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/actions`, "POST")).toEqual({ kind: "public" });
     expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/actions`, "GET")).toEqual({ kind: "human-session" });
     for (const action of ["messages", "presence", "leave", "signal", "inbox"]) {
