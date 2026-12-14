@@ -3,7 +3,7 @@ import type * as React from "react";
 import { Activity as ActivityIcon, ArrowUp, ExternalLink, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
-import { formatTime, originalLink, positionAt, splitLinks, type QueueItem, type RoomEvent } from "./domain.js";
+import { formatTime, originalLink, positionAt, splitLinks, type PlayedItem, type QueueItem, type RoomEvent } from "./domain.js";
 import { roomRequest, useLocalVolume, usePresence, useRoom, useViewerName, type ChatMessage, type Viewer } from "./client.js";
 import { Player, type PlayerHandle, type PlayerProblem } from "./players.js";
 
@@ -667,6 +667,9 @@ export function RoomPage({ token }: { token: string }) {
           <Trash2 /> Remove current video
         </Button>
       ) : null}
+      {state.history?.length ? (
+        <PlayedList history={state.history} offset={clockOffset.current} onQueue={item => void send({ type: "add", url: item.url })} />
+      ) : null}
     </aside>
   );
 
@@ -694,6 +697,38 @@ export function RoomPage({ token }: { token: string }) {
         Shortcuts: Space play/pause · ← → 10 s · N next · F full screen · M mute · T theater · C chat in full screen · D playback details · Double-click the sides to jump · Hold for 2×
       </p>
     </Shell>
+  );
+}
+
+const PLAYED_HOW: Record<PlayedItem["how"], string> = { finished: "Finished", skipped: "Skipped", removed: "Removed", replaced: "Switched away" };
+
+/** What the room watched before, newest first, so anyone can put a video back in the queue. */
+function PlayedList({ history, offset, onQueue }: { history: PlayedItem[]; offset: number; onQueue(item: QueueItem): void }) {
+  const now = Date.now() + offset;
+  return (
+    <details open className="group mt-4 border-t pt-3">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+        <span>Played <span className="font-normal text-muted-foreground">· {history.length}</span></span>
+        <span className="text-xs font-normal text-muted-foreground group-open:hidden">Show</span>
+        <span className="hidden text-xs font-normal text-muted-foreground group-open:inline">Hide</span>
+      </summary>
+      <ol className="mt-2 grid max-h-72 grid-cols-[minmax(0,1fr)] gap-1 overflow-y-auto">
+        {history.map(entry => (
+          <li key={`${entry.item.id}-${entry.at}`} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-muted/60">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm" title={entry.item.title}>{entry.item.title}</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {PLAYED_HOW[entry.how]} {shortAgo(now - entry.at) === "now" ? "just now" : `${shortAgo(now - entry.at)} ago`}
+                {entry.item.addedBy ? ` · added by ${entry.item.addedBy}` : ""}
+              </p>
+            </div>
+            <Button variant="ghost" size="xs" aria-label={`Queue ${entry.item.title} again`} title="Queue again" onClick={() => onQueue(entry.item)}>
+              <ListPlus /> Again
+            </Button>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }
 
@@ -808,13 +843,23 @@ function ChatOverlay({ messages, offset, showText, raised }: { messages: ChatMes
       {reactions.map(message => (
         <span key={message.id} aria-hidden="true"
           className="watch-reaction pointer-events-none absolute animate-[watch-reaction-float_2.8s_ease-out_forwards] text-4xl drop-shadow"
-          style={{ right: `${8 + (message.id * 37) % 18}%`, bottom: raised ? "6rem" : "1.5rem" }}>
+          style={reactionSpot(message.id)}>
           {message.text}
           <span className="block text-center text-[0.625rem] font-semibold text-white">{message.name}</span>
         </span>
       ))}
     </>
   );
+}
+
+/**
+ * A scattered spot for a reaction, anywhere over the picture. It comes from the message id, so the
+ * spot stays put while the reaction floats.
+ */
+function reactionSpot(id: number): React.CSSProperties {
+  const random = (salt: number) => { const value = Math.sin(id * 12.9898 + salt * 78.233) * 43758.5453; return value - Math.floor(value); };
+  // Kept above the bottom third, where the chat lines and the controls sit.
+  return { left: `${6 + random(1) * 80}%`, top: `${16 + random(2) * 44}%` };
 }
 
 function shortAgo(ms: number) {
