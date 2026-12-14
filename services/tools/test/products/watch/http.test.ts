@@ -78,7 +78,14 @@ function setup(lookup?: (url: string) => Promise<string | undefined>, comments?:
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, {
     method: "POST", body: JSON.stringify(body), headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
   }));
-  const get = (path: string, signal?: AbortSignal) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, { signal }));
+  const get = (path: string, signal?: AbortSignal) => {
+    const request = new Request(`${ORIGIN}/api/watch/rooms${path}`);
+    // The handler gets the caller's signal itself. A Request built with `{ signal }` only follows it
+    // through an internal link that is sometimes lost under the test runner, so an aborted wait
+    // would never end.
+    if (signal) Object.defineProperty(request, "signal", { value: signal });
+    return handle(request);
+  };
   return { handle, post, get, rooms, presence, calls, acted };
 }
 
