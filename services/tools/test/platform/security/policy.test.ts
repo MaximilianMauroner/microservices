@@ -43,6 +43,17 @@ describe("central platform route policy", () => {
     expect(classifyRoute("/share/d/notes.tex--capability", "HEAD")).toEqual({ kind: "public" });
     expect(classifyRoute("/share", "POST")).toEqual({ kind: "human-session" });
     expect(classifyRoute("/share/private", "GET")).toEqual({ kind: "human-session" });
+    expect(classifyRoute("/watch", "GET")).toEqual({ kind: "public" });
+    expect(classifyRoute(`/watch/r/${"a".repeat(48)}`, "GET")).toEqual({ kind: "public" });
+    expect(classifyRoute("/watch", "POST")).toEqual({ kind: "human-session" });
+    expect(classifyRoute("/watch/private", "GET")).toEqual({ kind: "human-session" });
+    expect(classifyRoute("/api/watch/rooms", "POST")).toEqual({ kind: "public" });
+    expect(classifyRoute("/api/watch/rooms", "GET")).toEqual({ kind: "human-session" });
+    expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}`, "GET")).toEqual({ kind: "public" });
+    expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/updates`, "GET")).toEqual({ kind: "public" });
+    expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/actions`, "POST")).toEqual({ kind: "public" });
+    expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/actions`, "GET")).toEqual({ kind: "human-session" });
+    expect(classifyRoute(`/api/watch/rooms/${"a".repeat(48)}/other`, "POST")).toEqual({ kind: "human-session" });
     expect(classifyRoute("/markdown", "GET")).toEqual({ kind: "public" });
     expect(classifyRoute("/markdown/d/notes.md--capability", "HEAD")).toEqual({ kind: "public" });
     expect(classifyRoute("/markdown", "POST")).toEqual({ kind: "human-session" });

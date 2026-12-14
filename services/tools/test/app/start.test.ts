@@ -244,5 +244,17 @@ describe("TanStack Start request boundaries", () => {
     const policy = documentContentSecurityPolicy("request-nonce", false);
     expect(policy).toContain("img-src 'self' data:;");
     expect(policy).not.toContain("img-src 'self' data: https:;");
+    expect(policy).not.toContain("frame-src");
+    expect(policy).not.toContain("media-src");
+  });
+
+  it("lets Watch Together frame only YouTube and play https video files", () => {
+    const policy = documentContentSecurityPolicy("request-nonce", false, [], false, true);
+    expect(policy).toContain("frame-src https://www.youtube-nocookie.com;");
+    expect(policy).toContain("media-src https:;");
+    expect(policy).toContain("img-src 'self' data: https://i.ytimg.com;");
+    expect(policy).toContain("script-src 'self' 'nonce-request-nonce';");
+    expect(policy).toContain("connect-src 'self';");
+    expect(policy).toContain("frame-ancestors 'none'");
   });
 });

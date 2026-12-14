@@ -2,6 +2,7 @@ import postgres from "postgres";
 import { migrateKitchenCatalogSources } from "../../products/kitchen/migrate-catalog-sources.js";
 import { migrateKitchenPersonSettings } from "../../products/kitchen/migrate-person-settings.js";
 import { applyMarkdownShareSchema } from "../../products/documents/schema.js";
+import { applyWatchSchema } from "../../products/watch/schema.js";
 import { assignExistingRowsToAdmin } from "./assign-existing-owner.js";
 import {
   DISPOSABLE_DATABASE_SENTINEL,
@@ -63,6 +64,7 @@ try {
   await reconcileRuntimeSchema(database);
   await registerAppClients(database);
   await applyMarkdownShareSchema(database, process.env.AUTH_ALLOWED_GOOGLE_SUBJECT);
+  await applyWatchSchema(database);
 } finally {
   await database.end();
 }

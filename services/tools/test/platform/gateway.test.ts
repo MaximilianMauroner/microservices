@@ -208,7 +208,10 @@ describe("platform fetch gateway", () => {
       ["GET", `/api/share/documents/${capability}/updates`], ["POST", `/api/share/documents/${capability}/steps`],
       ["POST", `/api/share/documents/${capability}/pin`], ["POST", `/api/share/documents/${capability}/checkpoints`],
       ["GET", `/api/share/documents/${capability}/checkpoints/compare`], ["POST", `/api/share/documents/${capability}/presence`],
-      ["POST", `/api/share/documents/${capability}/leave`]
+      ["POST", `/api/share/documents/${capability}/leave`],
+      ["GET", "/watch"], ["GET", `/watch/r/${capability}`], ["POST", "/api/watch/rooms"],
+      ["GET", `/api/watch/rooms/${capability}`], ["GET", `/api/watch/rooms/${capability}/updates`],
+      ["POST", `/api/watch/rooms/${capability}/actions`]
     ] as const;
     for (const [method, path] of publicRequests) {
       expect((await request(platform, path, { method })).status, `${method} ${path} without a session`).toBe(200);

@@ -51,5 +51,6 @@ export function currentProduct(pathname: string) {
 }
 
 export const EXTERNAL_TOOLS = [
+  { id: "watch", label: "Watch Together", to: "/watch", icon: favicons.watch },
   { id: "network-console", label: "Fleet Hub", to: "https://coding.tailbc92d.ts.net", icon: favicons.networkConsole }
 ] as const;
