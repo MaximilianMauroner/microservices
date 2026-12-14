@@ -13,7 +13,7 @@ export default defineConfig({
     maxWorkers: 1,
     testTimeout: HANG_LIMIT_MS,
     hookTimeout: HANG_LIMIT_MS,
-    exclude: [...configDefaults.exclude, "test/harness/journeys.test.ts", "test/products/money/money-repository.integration.test.ts", "test/products/money/money-ledger-contributions.integration.test.ts"],
+    exclude: [...configDefaults.exclude],
     include: ["test/**/*.test.{ts,tsx}"],
     setupFiles: ["./test/support/router-link-mock.tsx"]
   }

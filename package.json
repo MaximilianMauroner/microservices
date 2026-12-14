@@ -13,7 +13,6 @@
     "docker:up": "docker compose up --build",
     "docker:down": "docker compose down",
     "docker:reset": "docker compose down -v",
-    "local:stack": "pnpm --dir services/tools exec tsx test/harness/local-stack-cli.ts",
     "start:tools": "pnpm --dir services/tools run start",
     "start:status": "pnpm --dir services/tools run status:start",
     "test": "pnpm run test:scripts && pnpm -r --workspace-concurrency=1 run test",
@@ -21,7 +20,6 @@
     "test:tools": "pnpm --dir services/tools run test",
     "typecheck": "pnpm -r run typecheck",
     "typecheck:tools": "pnpm --dir services/tools run typecheck",
-    "validate": "node scripts/validate-tracked-files.mjs && node scripts/validate-agent-docs.mjs",
-    "verify": "pnpm run validate && pnpm --dir services/tools exec tsx test/harness/run.ts workspace"
+    "validate": "node scripts/validate-tracked-files.mjs && node scripts/validate-agent-docs.mjs"
   }
 }

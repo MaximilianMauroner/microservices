@@ -13,25 +13,13 @@ Each direct child of `services/` is one deployment.
 corepack enable
 pnpm install --frozen-lockfile
 pnpm run check    # tracked files, typecheck, and tests; no Docker
-pnpm run verify   # check plus PostgreSQL contracts and built-app journeys; needs the local Docker socket
-pnpm run local:stack /absolute/private/run-dir [seconds]
 ```
-
-The scripts print BLOCKED and name the fix when a prerequisite is missing.
-
-Run `pnpm run verify` for changes across service, authentication, storage,
-or runtime boundaries.
 
 ## Local stack data
 
-`pnpm run local:stack` keeps a Feedback encryption key in the run directory and
-derives the Bodyshop key from it. Do not delete the key while you keep encrypted
-Feedback responses or Bodyshop records. Delete stack volumes only with separate
-authorization. The `pnpm run docker:reset` command deletes the default stack
-volumes and requires explicit authorization.
-
-If a run leaves an `active.lock`, check that its recorded process and stack
-have stopped before removing the lock. Retain the run directory for recovery.
+`pnpm run docker:up` runs the app with local PostgreSQL and MinIO. The
+`pnpm run docker:reset` command deletes the default stack volumes and requires
+explicit authorization.
 
 The stack checks storage and Document Share over HTTP. Automated verification
 needs no Google login. Publisher browser diagnostics are optional.
