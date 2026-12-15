@@ -1,5 +1,11 @@
-import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { QueueItem } from "./domain.js";
+import { audioContext, canSetMediaVolume } from "./audio.js";
+
+/** Links to files uploaded to this site. Their storage allows the cross-origin reads Web Audio needs. */
+function isOwnUpload(url: string): boolean {
+  try { return new URL(url).pathname.startsWith("/files/"); } catch { return false; }
+}
 
 /** The room drives every player through this handle. Players have no controls of their own. */
 export type PlayerHandle = {
@@ -21,7 +27,11 @@ export type PlayerHandle = {
    * Call inside a tap or click. iPhone and iPad load no video data and allow no sound until a
    * player starts from a user gesture, so this starts and immediately pauses it.
    */
-  prime(): void;
+  /**
+   * Unlocks playback from inside a tap, for browsers that only start media from one. With
+   * `keepPlaying` the video keeps going (the room is playing), otherwise it stops again at once.
+   */
+  prime(keepPlaying: boolean): void;
   /** True while the player waits for data. The room does not correct drift then. */
   buffering(): boolean;
   time(): number | undefined;
@@ -81,6 +91,31 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
   const problem = useRef(onProblem);
   const logEvent = useRef(onEvent);
   const unsupported = useRef(false);
+  /**
+   * iPhone and iPad ignore a video's volume, so this site's own uploads, which allow it, play
+   * through the audio engine there, and a gain sets their volume. Other servers may not allow it,
+   * and asking would stop their videos from loading at all, so they keep full volume on those devices.
+   */
+  const [routable] = useState(() => !canSetMediaVolume() && isOwnUpload(url));
+  const gain = useRef<GainNode | null>(null);
+  const applyVolume = (value: number) => {
+    const element = video.current;
+    if (!element) return;
+    if (!routable) { element.volume = value; return; }
+    if (!gain.current && value < 1) {
+      const context = audioContext();
+      // Routing is for good: a stopped engine would leave the video silent, so only a running one routes.
+      if (!context || context.state !== "running") return;
+      try {
+        const node = context.createGain();
+        context.createMediaElementSource(element).connect(node).connect(context.destination);
+        gain.current = node;
+      } catch { return; }
+    }
+    if (gain.current) gain.current.gain.value = value;
+  };
+  /** When this file was last loaded again after a failed download. */
+  const reloads = useRef<number[]>([]);
   useEffect(() => { problem.current = onProblem; logEvent.current = onEvent; });
   const report = (next: boolean) => {
     if (unsupported.current === next) return;
@@ -139,7 +174,7 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
     },
     pause: () => video.current?.pause(),
     seek: (seconds) => { if (video.current) video.current.currentTime = seconds; },
-    setVolume: (value) => { if (video.current) video.current.volume = value; },
+    setVolume: value => applyVolume(value),
     setRate: (rate) => { if (video.current && video.current.playbackRate !== rate) video.current.playbackRate = rate; },
     smoothRate: true,
     pictureInPicture: () => {
@@ -154,11 +189,12 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
       return false;
     },
     isPlaying: () => Boolean(video.current && !video.current.paused && !video.current.ended),
-    prime: () => {
+    prime: (keepPlaying) => {
       const element = video.current;
       if (!element || !element.paused) return;
       if (element.readyState === HTMLMediaElement.HAVE_NOTHING) element.load();
-      void element.play().then(() => element.pause()).catch(() => {});
+      // On a slow network play() settles late. Pausing then would stop a room that is playing.
+      void element.play().then(() => { if (!keepPlaying) element.pause(); }).catch(() => {});
     },
     buffering: () => Boolean(video.current && !video.current.paused && video.current.readyState < HTMLMediaElement.HAVE_FUTURE_DATA),
     time: () => video.current?.currentTime,
@@ -178,13 +214,24 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
       };
     },
   }), []);
-  useEffect(() => { if (video.current) video.current.volume = volume; }, [volume]);
+  useEffect(() => applyVolume(volume), [volume]);
   // preload="auto" lets the browser keep a generous buffer ahead of the play position.
-  return <video ref={video} src={url} className="size-full bg-black object-contain" playsInline preload="auto" onEnded={onEnded}
+  return <video ref={video} src={url} crossOrigin={routable ? "anonymous" : undefined} className="size-full bg-black object-contain" playsInline preload="auto" onEnded={onEnded}
     onError={() => {
       const element = video.current;
-      // A failure after the picture showed is a network or server problem; the stall notice covers it.
-      if (!element || element.videoWidth > 0) return;
+      if (!element) return;
+      // A failure after the picture showed is a network or server problem, or a download link that
+      // expired. Loading again asks the link for a fresh download; the sync loop then puts the video
+      // back at the room's position and starts it. A few tries, then the stall notice takes over.
+      if (element.videoWidth > 0 || element.error?.code === MediaError.MEDIA_ERR_NETWORK) {
+        const now = Date.now();
+        reloads.current = reloads.current.filter(at => now - at < RELOAD_WINDOW_MS);
+        if (reloads.current.length >= MAX_RELOADS) return;
+        reloads.current.push(now);
+        logEvent.current(`download failed (error ${element.error?.code ?? "?"}); loading it again`);
+        setTimeout(() => video.current?.load(), 1000 * reloads.current.length);
+        return;
+      }
       if (element.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || element.error?.code === MediaError.MEDIA_ERR_DECODE) report(true);
     }} />;
 }
@@ -196,12 +243,15 @@ const YOUTUBE_STATES: Record<number, string> = { [-1]: "not started", 0: "ended"
 /** Controls the embed through the IFrame API message protocol, so the page loads no third-party script. */
 /** YouTube player states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued. */
 const NOT_STARTED = new Set([-1, 5]);
+/** A file whose download fails is loaded again at most this often within the window. */
+const MAX_RELOADS = 3;
+const RELOAD_WINDOW_MS = 2 * 60_000;
 const START_PATIENCE_MS = 5000;
 const JUMP_PATIENCE_MS = 10_000;
 
 function YouTubePlayer({ videoId, volume, captions, onEnded, onProblem, onEvent, ref }: Omit<PlayerProps, "item"> & { videoId: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const state = useRef({ time: 0, timeAt: 0, duration: 0, playerState: -1, ready: false, rate: 1, pendingSeek: 0, playRequestedAt: 0, lastPlayAt: 0, started: false, loadingSince: 0, reported: false, loaded: 0, quality: "" });
+  const state = useRef({ time: 0, timeAt: 0, duration: 0, playerState: -1, ready: false, rate: 1, pendingSeek: 0, lastSeekTarget: -1, playRequestedAt: 0, lastPlayAt: 0, started: false, loadingSince: 0, reported: false, loaded: 0, quality: "" });
   const ended = useRef(onEnded);
   const problem = useRef(onProblem);
   const logEvent = useRef(onEvent);
@@ -243,6 +293,9 @@ function YouTubePlayer({ videoId, volume, captions, onEnded, onProblem, onEvent,
     current.playRequestedAt = 0;
     current.lastPlayAt = 0;
     current.started = false;
+    // A fresh player runs at normal speed; the sync loop asks for the room's speed again once it is ready.
+    current.rate = 1;
+    current.lastSeekTarget = -1;
     listen.current = setInterval(() => {
       if (state.current.ready) { clearInterval(listen.current); return; }
       frame.current?.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), YOUTUBE_ORIGIN);
@@ -306,6 +359,8 @@ function YouTubePlayer({ videoId, volume, captions, onEnded, onProblem, onEvent,
     play: () => {
       const current = state.current;
       const now = Date.now();
+      // Before the handshake the command would be lost. The sync loop asks again every half second.
+      if (!current.ready) return;
       // Loading a jump can take seconds, and YouTube stays unstarted or buffering meanwhile.
       // Repeating play then interrupts the load and can leave the embed stuck, so wait it out.
       if (current.playerState !== 2 && current.playerState !== 0 && now - current.lastPlayAt < START_PATIENCE_MS) return;
@@ -319,15 +374,22 @@ function YouTubePlayer({ videoId, volume, captions, onEnded, onProblem, onEvent,
     pause: () => { state.current.lastPlayAt = 0; command("pauseVideo"); },
     seek: (seconds) => {
       const current = state.current;
+      // A paused YouTube video shows the keyframe nearest the target, so it never reads back exactly
+      // where it was sent. Sending the same target again would only reload the frame, every second.
+      if (current.playerState === 2 && Math.abs(seconds - current.lastSeekTarget) < 0.5) return;
       current.time = seconds;
       current.timeAt = Date.now();
+      // Until the player is ready, and before the first start, the seek waits for the next play.
+      if (!current.ready) { current.pendingSeek = seconds; return; }
+      current.lastSeekTarget = seconds;
       // seekTo starts an unstarted or cued video, so the seek waits for the next play instead.
       if (NOT_STARTED.has(current.playerState) && !current.started) { current.pendingSeek = seconds; return; }
       command("seekTo", [seconds, true]);
     },
     setVolume: (value) => command("setVolume", [Math.round(value * 100)]),
     setRate: (rate) => {
-      if (state.current.rate === rate) return;
+      // Not cached before the handshake, so the speed is really applied once the player can hear it.
+      if (!state.current.ready || state.current.rate === rate) return;
       state.current.rate = rate;
       command("setPlaybackRate", [rate]);
     },

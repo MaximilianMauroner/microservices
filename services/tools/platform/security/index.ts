@@ -92,7 +92,7 @@ export function classifyRoute(pathname: string, method: string): RouteAccess {
 
   if ((pathname === "/api/watch/rooms" && normalizedMethod === "POST") ||
     (/^\/api\/watch\/rooms\/[^/]+(?:\/(?:updates|comments|ice))?$/.test(pathname) && normalizedMethod === "GET") ||
-    (/^\/api\/watch\/rooms\/[^/]+\/(?:actions|messages|presence|leave|signal|inbox)$/.test(pathname) && normalizedMethod === "POST")) return { kind: "public" };
+    (/^\/api\/watch\/rooms\/[^/]+\/(?:actions|messages|presence|leave|signal|inbox|comments)$/.test(pathname) && normalizedMethod === "POST")) return { kind: "public" };
 
   if (isWatchPath(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
     return { kind: "public" };
@@ -138,9 +138,9 @@ export function isMarkdownSharePath(pathname: string): boolean {
   return /^\/(?:markdown|share)\/?$/.test(pathname) || /^\/(?:markdown|share)\/d\/[^/]+\/?$/.test(pathname);
 }
 
-/** Watch Together pages: the landing page that opens a room, and one room. */
+/** Watch Together pages: the landing page that opens a room, one room, and the home screen app's manifest. */
 export function isWatchPath(pathname: string): boolean {
-  return /^\/watch\/?$/.test(pathname) || /^\/watch\/r\/[^/]+\/?$/.test(pathname);
+  return /^\/watch\/?$/.test(pathname) || /^\/watch\/r\/[^/]+\/?$/.test(pathname) || pathname === "/watch/manifest.webmanifest";
 }
 
 export function isHashedBrowserAssetPath(pathname: string): boolean {

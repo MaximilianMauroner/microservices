@@ -33,5 +33,9 @@ export async function applyWatchSchema(sql: Sql): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS watch_signals_inbox ON tools.watch_signals (token, to_id, id);
     CREATE INDEX IF NOT EXISTS watch_signals_age ON tools.watch_signals (at);
+    -- What a viewer is doing right now: bit 1 = their video is buffering, bit 2 = typing in the chat.
+    ALTER TABLE tools.watch_presence ADD COLUMN IF NOT EXISTS status smallint NOT NULL DEFAULT 0;
+    -- The message a chat message answers, if any.
+    ALTER TABLE tools.watch_messages ADD COLUMN IF NOT EXISTS reply_to bigint;
   `);
 }

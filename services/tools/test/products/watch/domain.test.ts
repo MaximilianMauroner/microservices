@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, cleanName, emptyRoom, MAX_HISTORY, MAX_QUEUE, originalLink, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, youtubeIdOf, type RoomState } from "../../../products/watch/domain.js";
+import { applyAction, cleanName, displayTitle, emptyRoom, LONG_PAUSE_MS, MAX_HISTORY, MAX_QUEUE, pauseUnwatched, originalLink, parseVideoLink, positionAt, readAction, RESUME_LEAD_MS, SEEK_LEAD_MS, splitLinks, START_LEAD_MS, youtubeIdOf, type RoomState } from "../../../products/watch/domain.js";
 
 const ids = () => { let next = 0; return () => `item-${++next}`; };
 function room(...urls: string[]): RoomState {
@@ -300,5 +300,93 @@ describe("youtubeIdOf", () => {
     expect(youtubeIdOf({ id: "b", url: file.url, title: file.title, source: file.source, addedAt: 0 })).toBe("U9okKOlpFQY");
     const plain = parseVideoLink("https://tools.example.test/files/x/holiday.mp4");
     expect(youtubeIdOf({ id: "c", url: plain.url, title: plain.title, source: plain.source, addedAt: 0 })).toBeNull();
+  });
+});
+
+describe("displayTitle", () => {
+  it("drops the YouTube id that downloaded files end in", () => {
+    expect(displayTitle("Folge 14 ｜ MANHUNT Saigon [U9okKOlpFQY]")).toBe("Folge 14 ｜ MANHUNT Saigon");
+    expect(displayTitle("Rick Astley - Never Gonna Give You Up")).toBe("Rick Astley - Never Gonna Give You Up");
+    expect(displayTitle("[U9okKOlpFQY]")).toBe("[U9okKOlpFQY]");
+    expect(displayTitle("Notes [draft] part 2")).toBe("Notes [draft] part 2");
+  });
+});
+
+describe("comforts in the room", () => {
+  const playing = (state: RoomState, at = 10_000) => applyAction(state, { type: "play", position: 0 }, at, ids())!;
+  it("waits for a buffering viewer and lets only that wait be resumed", () => {
+    const start = room(YT);
+    const paused = applyAction(start, { type: "pause", position: 5 }, 5000, ids())!;
+    expect(applyAction(paused, { type: "resume", position: 5 }, 6000, ids())).toBeNull();
+    const waiting = applyAction(playing(paused), { type: "wait", position: 12 }, 20_000, ids(), "Ben")!;
+    expect(waiting.playback).toMatchObject({ playing: false, position: 12, waitingFor: "Ben" });
+    expect(waiting.lastEvent?.text).toMatch(/catching up/);
+    // A seek keeps the wait; a resume ends it with a short lead.
+    const moved = applyAction(waiting, { type: "seek", position: 11 }, 21_000, ids(), "Anna")!;
+    expect(moved.playback.waitingFor).toBe("Ben");
+    const resumed = applyAction(moved, { type: "resume", position: 11 }, 23_000, ids(), "Ben")!;
+    expect(resumed.playback).toMatchObject({ playing: true, position: 11, updatedAt: 23_000 + RESUME_LEAD_MS });
+    expect(resumed.playback.waitingFor).toBeUndefined();
+    expect(applyAction(resumed, { type: "wait", position: 11 }, 24_000, ids(), "Anna")!.playback.waitingFor).toBe("Anna");
+  });
+
+  it("counts down from three again after a long pause", () => {
+    const paused = applyAction(room(YT), { type: "pause", position: 5 }, 5000, ids())!;
+    expect(applyAction(paused, { type: "play", position: 5 }, 10_000, ids())!.playback.updatedAt).toBe(10_000 + RESUME_LEAD_MS);
+    expect(applyAction(paused, { type: "play", position: 5 }, 5000 + LONG_PAUSE_MS, ids())!.playback.updatedAt).toBe(5000 + LONG_PAUSE_MS + START_LEAD_MS);
+  });
+
+  it("moves a queued video to any place", () => {
+    const state = room(YT, "https://youtu.be/aaaaaaaaaaa", "https://youtu.be/bbbbbbbbbbb", "https://youtu.be/ccccccccccc");
+    const ids_ = state.queue.map(item => item.id);
+    const moved = applyAction(state, { type: "move", itemId: ids_[2]!, to: 0 }, 2000, ids())!;
+    expect(moved.queue.map(item => item.id)).toEqual([ids_[2], ids_[0], ids_[1]]);
+    expect(applyAction(state, { type: "move", itemId: ids_[0]!, to: 99 }, 2000, ids())!.queue.map(item => item.id)).toEqual([ids_[1], ids_[2], ids_[0]]);
+    expect(applyAction(state, { type: "move", itemId: ids_[1]!, to: 1 }, 2000, ids())).toBeNull();
+    expect(() => readAction({ type: "move", itemId: "x", to: -1 })).toThrow(/queue place/);
+  });
+
+  it("orders the queue by votes, one vote per person, and keeps order among equals", () => {
+    const state = room(YT, "https://youtu.be/aaaaaaaaaaa", "https://youtu.be/bbbbbbbbbbb", "https://youtu.be/ccccccccccc");
+    const [a, b, c] = state.queue.map(item => item.id);
+    const once = applyAction(state, { type: "vote", itemId: c! }, 2000, ids(), "Anna")!;
+    expect(once.queue.map(item => item.id)).toEqual([c, a, b]);
+    const twice = applyAction(once, { type: "vote", itemId: b! }, 2000, ids(), "Ben")!;
+    expect(twice.queue.map(item => item.id)).toEqual([c, b, a]);
+    const more = applyAction(twice, { type: "vote", itemId: b! }, 2000, ids(), "Anna")!;
+    expect(more.queue.map(item => [item.id, item.votes])).toEqual([[b, ["Ben", "Anna"]], [c, ["Anna"]], [a, undefined]]);
+    const back = applyAction(more, { type: "vote", itemId: b! }, 2000, ids(), "Ben")!;
+    expect(back.queue.find(item => item.id === b)!.votes).toEqual(["Anna"]);
+    expect(applyAction(state, { type: "vote", itemId: a! }, 2000, ids(), null)).toBeNull();
+  });
+
+  it("shuffles Up next and keeps voted videos first", () => {
+    const links = Array.from({ length: 12 }, (_, index) => `https://youtu.be/${String.fromCharCode(97 + index).repeat(11)}`);
+    const state = room(YT, ...links);
+    const voted = applyAction(state, { type: "vote", itemId: state.queue[7]!.id }, 2000, ids(), "Anna")!;
+    const shuffled = applyAction(voted, { type: "shuffle" }, 3000, ids(), "Ben")!;
+    expect(shuffled.queue[0]!.id).toBe(state.queue[7]!.id);
+    expect(new Set(shuffled.queue.map(item => item.id))).toEqual(new Set(state.queue.map(item => item.id)));
+    expect(shuffled.lastEvent?.text).toBe("shuffled Up next");
+    expect(readAction({ type: "shuffle" })).toEqual({ type: "shuffle" });
+    expect(applyAction(room(YT, links[0]!), { type: "shuffle" }, 3000, ids())).toBeNull();
+  });
+
+  it("adds many videos at once, starting the first when nothing plays", () => {
+    const state = applyAction(emptyRoom(0), { type: "addMany", items: [{ url: YT, title: "One", duration: 60 }, { url: "https://youtu.be/aaaaaaaaaaa" }] }, 1000, ids())!;
+    expect(state.nowPlaying).toMatchObject({ title: "One", duration: 60 });
+    expect(state.queue).toHaveLength(1);
+    expect(state.lastEvent?.text).toBe("added 2 videos");
+    const full = room(...Array.from({ length: MAX_QUEUE + 1 }, (_, index) => `https://cdn.example.test/${index}.mp4`));
+    expect(() => applyAction(full, { type: "addMany", items: [{ url: YT }] }, 1000, ids())).toThrow(/at most/);
+  });
+
+  it("pauses a room everyone left where they stopped watching", () => {
+    // A new room starts playing its first video after the lead-in.
+    const state = room(YT);
+    const paused = pauseUnwatched(state, 1000 + START_LEAD_MS + 30_000, 999_999)!;
+    expect(paused.playback).toMatchObject({ playing: false, position: 30, updatedAt: 999_999 });
+    expect(paused.lastEvent?.text).toMatch(/when everyone left/);
+    expect(pauseUnwatched(paused, 0, 1)).toBeNull();
   });
 });

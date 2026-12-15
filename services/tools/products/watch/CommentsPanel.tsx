@@ -17,13 +17,19 @@ export function useEndComments() {
   return [enabled, set] as const;
 }
 
+const PLACEMENT = {
+  float: "absolute z-30 top-3 right-3 bottom-24 sm:bottom-20 w-[min(20rem,calc(100%-1.5rem))] rounded-2xl bg-black/80 shadow-2xl ring-1 ring-white/15 backdrop-blur-md",
+  fill: "absolute z-30 inset-0 bg-zinc-950",
+  inline: "relative mx-3 mt-3 h-[min(60dvh,34rem)] rounded-2xl bg-zinc-950 shadow-lg ring-1 ring-white/10",
+} as const;
+
 type Loaded = { comments: VideoComment[]; next: string | null; total: string | null; unavailable: boolean };
 
 /**
  * The video's YouTube comments in a panel over the player, so they work in full screen too. More
  * load as you scroll. Clicks and scrolling stay inside, so the video keeps playing undisturbed.
  */
-export function CommentsPanel({ token, videoId, title, autoOpen, onAutoOpen, onClose, onWrite, fill }: {
+export function CommentsPanel({ token, videoId, title, autoOpen, onAutoOpen, onClose, onWrite, placement = "float" }: {
   token: string;
   videoId: string;
   title: string;
@@ -32,8 +38,11 @@ export function CommentsPanel({ token, videoId, title, autoOpen, onAutoOpen, onC
   onClose(): void;
   /** Opens the message bar, so the room can talk about the video while reading. */
   onWrite?: () => void;
-  /** Fills the player instead of floating at its side, for when nothing else is on screen. */
-  fill?: boolean;
+  /**
+   * Floats at the player's side; fills the player when nothing else is on screen; or sits as a
+   * card below the video on phones, where a 16:9 player is too short to read over.
+   */
+  placement?: "float" | "fill" | "inline";
 }) {
   const [state, setState] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(false);
@@ -47,8 +56,11 @@ export function CommentsPanel({ token, videoId, title, autoOpen, onAutoOpen, onC
     busy.current = true;
     setLoading(true);
     try {
-      const query = `video=${encodeURIComponent(videoId)}${page ? `&page=${encodeURIComponent(page)}` : ""}`;
-      const found = await request<CommentPage & { unavailable?: boolean }>(`/${encodeURIComponent(token)}/comments?${query}`);
+      // Later pages travel in the body: their tokens outgrow what a URL can carry.
+      const path = `/${encodeURIComponent(token)}/comments`;
+      const found = await request<CommentPage & { unavailable?: boolean }>(page
+        ? path
+        : `${path}?video=${encodeURIComponent(videoId)}`, page ? { method: "POST", body: JSON.stringify({ video: videoId, page }) } : {});
       setFailed(false);
       setState(previous => {
         const seen = new Set(previous?.comments.map(comment => comment.id));
@@ -102,7 +114,7 @@ export function CommentsPanel({ token, videoId, title, autoOpen, onAutoOpen, onC
       role="dialog"
       aria-label="YouTube comments"
       data-own-keys
-      className={`watch-call-pop absolute z-30 flex flex-col overflow-hidden text-white ${fill ? "inset-0 bg-zinc-950" : "top-3 right-3 bottom-24 sm:bottom-20 w-[min(24rem,calc(100%-1.5rem))] rounded-2xl bg-black/80 shadow-2xl ring-1 ring-white/15 backdrop-blur-md"}`}
+      className={`watch-call-pop flex flex-col overflow-hidden text-white ${PLACEMENT[placement]}`}
       onClick={stop} onPointerDown={stop} onDoubleClick={stop} onWheel={stop} onTouchStart={stop}
     >
       <header className="flex items-start gap-2 border-b border-white/10 px-3.5 py-2.5">
@@ -139,12 +151,12 @@ export function CommentsPanel({ token, videoId, title, autoOpen, onAutoOpen, onC
       {onWrite ? (
         <button type="button" onClick={onWrite}
           className="mx-3.5 my-2 flex items-center justify-center gap-2 rounded-full bg-white/15 px-3 py-2 text-xs font-medium hover:bg-white/25">
-          <Pencil className="size-3.5" /> Write in the room chat <kbd className="rounded border border-white/25 px-1 text-[10px] text-white/70">Enter</kbd>
+          <Pencil className="size-3.5" /> Write in the room chat <kbd className="rounded border border-white/25 px-1 text-[10px] text-white/70 pointer-coarse:hidden">Enter</kbd>
         </button>
       ) : null}
       <label className="flex cursor-pointer items-center gap-2 border-t border-white/10 px-3.5 py-2 text-[11px] text-white/70">
         <input type="checkbox" className="accent-white" checked={autoOpen} onChange={event => onAutoOpen(event.target.checked)} />
-        Open comments by themselves at the end of each video
+        Offer comments near the end of each video
       </label>
     </div>
   );

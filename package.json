@@ -8,6 +8,7 @@
   },
   "scripts": {
     "check": "pnpm run validate && pnpm run typecheck && pnpm run test",
+    "verify": "pnpm run check",
     "build": "pnpm run build:tools",
     "build:tools": "pnpm --dir services/tools run build",
     "docker:up": "docker compose up --build",

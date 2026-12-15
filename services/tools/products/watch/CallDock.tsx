@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Loader2, Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, VideoOff } from "lucide-react";
+import { AudioLines, Check, Loader2, Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, VideoOff, Volume1, Volume2, VolumeX } from "lucide-react";
 import type { Call, CallPeer } from "./call.js";
+import { audioContext, canSetMediaVolume, DUCK_LEVELS, type DuckSettings, type DuckWhen } from "./audio.js";
 
 type Corner = "tl" | "tr" | "bl" | "br";
 type Layout = { corner: Corner; width: number; minimized: boolean };
@@ -28,13 +29,14 @@ const hue = (text: string) => [...text].reduce((sum, char) => (sum * 31 + char.c
  * anywhere and it springs to the nearest corner; flick it to throw it. Resize it from the corner
  * that points into the picture, or shrink it to a pill.
  */
-export function CallDock({ call, name, raised }: { call: Call; name: string; raised: boolean }) {
+export function CallDock({ call, name, raised, duck, onDuck }: { call: Call; name: string; raised: boolean; duck: DuckSettings; onDuck(value: DuckSettings): void }) {
   const dock = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<Layout>(() => (typeof window === "undefined" ? { corner: "br", width: 240, minimized: false } : readLayout()));
   const [area, setArea] = useState({ width: 0, height: 0 });
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [resizing, setResizing] = useState(false);
+  const [voices, setVoices] = useVoiceVolumes();
   const gesture = useRef<{ startX: number; startY: number; originX: number; originY: number; lastX: number; lastY: number; lastAt: number; vx: number; vy: number; moved: boolean } | null>(null);
 
   useEffect(() => { try { window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* storage unavailable */ } }, [layout]);
@@ -66,7 +68,7 @@ export function CallDock({ call, name, raised }: { call: Call; name: string; rai
   const y = drag?.y ?? restY;
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest("button, [data-resize]")) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest("button, input, [data-resize]")) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     gesture.current = { startX: event.clientX, startY: event.clientY, originX: x, originY: y, lastX: event.clientX, lastY: event.clientY, lastAt: performance.now(), vx: 0, vy: 0, moved: false };
@@ -127,6 +129,7 @@ export function CallDock({ call, name, raised }: { call: Call; name: string; rai
   };
 
   const peers = call.peers;
+  const volumeOf = (peer: CallPeer) => voices[peer.name] ?? 1;
   const columns = peers.length > 2 ? 2 : 1;
   const settled = area.width > 0 && size.width > 0;
 
@@ -149,14 +152,15 @@ export function CallDock({ call, name, raised }: { call: Call; name: string; rai
       onDoubleClick={event => event.stopPropagation()}
     >
       {/* Voices play from here, so shrinking the window or hiding a camera never silences anyone. */}
-      {call.peers.map(peer => (peer.stream ? <RemoteAudio key={peer.id} stream={peer.stream} /> : null))}
+      {call.peers.map(peer => (peer.stream ? <RemoteAudio key={peer.id} stream={peer.stream} volume={volumeOf(peer)} /> : null))}
       {layout.minimized ? (
         <MinimizedCall call={call} name={name} onExpand={() => setLayout(previous => ({ ...previous, minimized: false }))} />
       ) : (
         <div className={`watch-call-pop relative overflow-hidden rounded-2xl bg-black/70 p-1.5 ring-1 ring-white/15 backdrop-blur-md transition-shadow ${drag ? "shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)]" : "shadow-[0_12px_36px_-12px_rgba(0,0,0,0.7)]"}`}>
           {peers.length ? (
             <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-              {peers.map(peer => <PeerTile key={peer.id} peer={peer} speaking={call.speaking.has(peer.id)} selfOn={right ? "right" : "left"} onRetry={() => call.retry(peer.id)} />)}
+              {peers.map(peer => <PeerTile key={peer.id} peer={peer} speaking={call.speaking.has(peer.id)} selfOn={right ? "right" : "left"} onRetry={() => call.retry(peer.id)}
+                volume={volumeOf(peer)} onVolume={value => setVoices(peer.name, value)} />)}
             </div>
           ) : (
             <SelfTile call={call} name={name} large />
@@ -166,7 +170,7 @@ export function CallDock({ call, name, raised }: { call: Call; name: string; rai
               <SelfTile call={call} name={name} />
             </div>
           ) : null}
-          <CallToolbar call={call} onMinimize={() => setLayout(previous => ({ ...previous, minimized: true }))} />
+          <CallToolbar call={call} duck={duck} onDuck={onDuck} onMinimize={() => setLayout(previous => ({ ...previous, minimized: true }))} />
           <div
             data-resize
             aria-hidden="true"
@@ -182,10 +186,23 @@ export function CallDock({ call, name, raised }: { call: Call; name: string; rai
   );
 }
 
-function CallToolbar({ call, onMinimize }: { call: Call; onMinimize(): void }) {
+function CallToolbar({ call, onMinimize, duck, onDuck }: { call: Call; onMinimize(): void; duck: DuckSettings; onDuck(value: DuckSettings): void }) {
   const button = "flex size-8 items-center justify-center rounded-full text-white transition hover:scale-110 active:scale-95 [&_svg]:size-4";
+  const [menu, setMenu] = useState(false);
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center opacity-0 transition-all duration-200 group-hover/dock:pointer-events-auto group-hover/dock:opacity-100 group-focus-within/dock:pointer-events-auto group-focus-within/dock:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+    <div className={`absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 transition-all duration-200 ${menu ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover/dock:pointer-events-auto group-hover/dock:opacity-100 group-focus-within/dock:pointer-events-auto group-focus-within/dock:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"}`}>
+      {menu ? <DuckMenu duck={duck} onDuck={onDuck} onClose={() => setMenu(false)} /> : null}
+      {call.hasMicrophone && (!call.audio || call.holding) ? (
+        // While muted, holding this talks; letting go mutes again. On a keyboard, hold V.
+        <button type="button"
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold shadow-lg ring-1 transition select-none [-webkit-touch-callout:none] touch-none ${call.holding ? "scale-105 bg-emerald-400 text-black ring-emerald-200" : "bg-black/70 text-white ring-white/20 hover:bg-black/80"}`}
+          aria-label="Hold to talk" aria-pressed={call.holding}
+          onPointerDown={event => { event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); call.holdToTalk(true); }}
+          onPointerUp={() => call.holdToTalk(false)} onPointerCancel={() => call.holdToTalk(false)}
+          onContextMenu={event => event.preventDefault()}>
+          <Mic className="size-3.5" /> {call.holding ? "Talking…" : "Hold to talk"}
+        </button>
+      ) : null}
       <div className="flex items-center gap-1 rounded-full bg-black/60 p-1 ring-1 ring-white/10 backdrop-blur-md">
         <button type="button" className={`${button} ${call.audio ? "bg-white/15 hover:bg-white/25" : "bg-white text-black"}`} disabled={!call.hasMicrophone}
           aria-label={call.audio ? "Mute your microphone" : "Unmute your microphone"} aria-pressed={!call.audio} onClick={call.toggleAudio}>
@@ -195,6 +212,11 @@ function CallToolbar({ call, onMinimize }: { call: Call; onMinimize(): void }) {
           aria-label={call.video ? "Turn your camera off" : "Turn your camera on"} aria-pressed={!call.video} onClick={call.toggleVideo}>
           {call.video ? <Video /> : <VideoOff className="text-black" />}
         </button>
+        <button type="button" className={`${button} ${menu ? "bg-white text-black" : "bg-white/15 hover:bg-white/25"} relative`}
+          aria-label="Movie volume while people talk" aria-expanded={menu} onClick={() => setMenu(open => !open)}>
+          <AudioLines />
+          {duck.when !== "off" ? <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-emerald-400" aria-hidden="true" /> : null}
+        </button>
         <button type="button" className={`${button} bg-white/15 hover:bg-white/25`} aria-label="Shrink the call window" onClick={onMinimize}>
           <Minimize2 />
         </button>
@@ -202,6 +224,43 @@ function CallToolbar({ call, onMinimize }: { call: Call; onMinimize(): void }) {
           <PhoneOff />
         </button>
       </div>
+    </div>
+  );
+}
+
+const DUCK_WHEN: { when: DuckWhen; label: string }[] = [
+  { when: "others", label: "When others talk" },
+  { when: "anyone", label: "When anyone talks, me too" },
+  { when: "off", label: "Never" },
+];
+
+/** Whether the movie gets quieter while people talk, and by how much. Kept on this device. */
+function DuckMenu({ duck, onDuck, onClose }: { duck: DuckSettings; onDuck(value: DuckSettings): void; onClose(): void }) {
+  const option = "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-white/10";
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [onClose]);
+  return (
+    <div role="group" aria-label="Movie volume while people talk" onPointerDown={event => event.stopPropagation()}
+      className="watch-call-pop w-56 max-w-[calc(100%-1rem)] rounded-xl bg-black/85 p-1.5 text-white shadow-xl ring-1 ring-white/15 backdrop-blur-md">
+      <p className="px-2 pt-1 pb-1.5 text-[11px] font-semibold text-white/70">Make the movie quieter</p>
+      {DUCK_WHEN.map(choice => (
+        <button key={choice.when} type="button" className={option} aria-pressed={duck.when === choice.when} onClick={() => onDuck({ ...duck, when: choice.when })}>
+          <Check className={`size-3.5 shrink-0 ${duck.when === choice.when ? "" : "invisible"}`} /> {choice.label}
+        </button>
+      ))}
+      <p className="px-2 pt-2 pb-1 text-[11px] font-semibold text-white/70">How much quieter</p>
+      <div className="flex gap-1 px-1 pb-1">
+        {DUCK_LEVELS.map(choice => (
+          <button key={choice.level} type="button" disabled={duck.when === "off"} aria-pressed={duck.level === choice.level} onClick={() => onDuck({ ...duck, level: choice.level })}
+            className={`flex-1 rounded-full px-2 py-1 text-[11px] disabled:opacity-40 ${duck.level === choice.level ? "bg-white text-black" : "bg-white/15 hover:bg-white/25"}`}>
+            {choice.label}
+          </button>
+        ))}
+      </div>
+      {!canSetMediaVolume() ? <p className="px-2 pt-1 pb-1 text-[10px] leading-snug text-white/55">On this device only uploaded files get quieter; YouTube keeps its volume.</p> : null}
     </div>
   );
 }
@@ -241,16 +300,65 @@ function StreamVideo({ stream, mirrored }: { stream: MediaStream; mirrored?: boo
   return <video ref={element} autoPlay playsInline muted className={`size-full object-cover ${mirrored ? "-scale-x-100" : ""}`} />;
 }
 
-function RemoteAudio({ stream }: { stream: MediaStream }) {
+/**
+ * One caller's voice, at the volume this viewer chose for them. Where the browser ignores an
+ * element's volume (iPhone and iPad), a quieter voice goes through the page's audio engine instead.
+ */
+function RemoteAudio({ stream, volume }: { stream: MediaStream; volume: number }) {
   const element = useRef<HTMLAudioElement>(null);
+  const route = useRef<{ source: MediaStreamAudioSourceNode; gain: GainNode } | null>(null);
   useEffect(() => {
     const audio = element.current;
     if (!audio) return;
     audio.srcObject = stream;
     void audio.play().catch(() => {});
-    return () => { audio.srcObject = null; };
+    return () => {
+      audio.srcObject = null;
+      route.current?.source.disconnect();
+      route.current?.gain.disconnect();
+      route.current = null;
+    };
   }, [stream]);
+  useEffect(() => {
+    const audio = element.current;
+    if (!audio) return;
+    if (canSetMediaVolume()) { audio.volume = volume; return; }
+    const context = audioContext();
+    if (volume >= 1 && !route.current) return;
+    if (!route.current && context && context.state === "running") {
+      try {
+        const source = context.createMediaStreamSource(stream);
+        const gain = context.createGain();
+        source.connect(gain).connect(context.destination);
+        route.current = { source, gain };
+      } catch { /* the browser keeps playing the voice as it is */ }
+    }
+    if (route.current) {
+      route.current.gain.gain.value = volume;
+      // The element stays attached, as browsers need, but silent: the voice plays through the gain.
+      audio.muted = true;
+    }
+  }, [volume, stream]);
   return <audio ref={element} autoPlay />;
+}
+
+const VOICES_KEY = "watch-together:voice-volumes";
+
+/** How loud each caller plays on this device, by name, so it stays the same next time. */
+function useVoiceVolumes() {
+  const [voices, setState] = useState<Record<string, number>>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(VOICES_KEY) ?? "{}") as Record<string, unknown>;
+      return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] >= 0 && entry[1] <= 1));
+    } catch { return {}; }
+  });
+  const set = (name: string, value: number) => setState(previous => {
+    const next = { ...previous, [name]: value };
+    if (value === 1) delete next[name];
+    try { window.localStorage.setItem(VOICES_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    return next;
+  });
+  return [voices, set] as const;
 }
 
 function Avatar({ name, speaking, small }: { name: string; speaking: boolean; small?: boolean }) {
@@ -272,8 +380,9 @@ function failureText(peer: CallPeer) {
   return "Couldn't connect. A network between you may block direct calls.";
 }
 
-function PeerTile({ peer, speaking, selfOn, onRetry }: { peer: CallPeer; speaking: boolean; selfOn: "left" | "right"; onRetry(): void }) {
+function PeerTile({ peer, speaking, selfOn, onRetry, volume, onVolume }: { peer: CallPeer; speaking: boolean; selfOn: "left" | "right"; onRetry(): void; volume: number; onVolume(value: number): void }) {
   const showsVideo = peer.state.video && peer.stream?.getVideoTracks().length;
+  const [adjusting, setAdjusting] = useState(false);
   return (
     <div className={`watch-call-pop relative aspect-[4/3] overflow-hidden rounded-xl bg-zinc-900 ring-2 transition-[box-shadow,--tw-ring-color] duration-150 ${speaking ? "ring-emerald-400 shadow-[0_0_0_4px_rgba(52,211,153,0.25)]" : "ring-transparent"}`}>
       {peer.stream && showsVideo ? <StreamVideo stream={peer.stream} /> : null}
@@ -299,6 +408,20 @@ function PeerTile({ peer, speaking, selfOn, onRetry }: { peer: CallPeer; speakin
           role="img" aria-label={peer.quality === "poor" ? "Weak connection" : "Lower quality"}>
           <SignalBars quality={peer.quality} />
         </span>
+      ) : null}
+      {peer.status === "connected" ? (
+        <div className={`absolute top-1.5 ${selfOn === "right" ? "left-1.5" : "right-1.5"} flex items-center gap-1 ${peer.quality && peer.quality !== "good" && selfOn === "right" ? "top-9" : ""}`}>
+          {adjusting ? (
+            <input type="range" min={0} max={1} step={0.05} value={volume} aria-label={`Volume of ${peer.name}`}
+              className="h-5 w-20 accent-white" autoFocus onBlur={() => setAdjusting(false)}
+              onChange={event => onVolume(Number(event.target.value))} onPointerDown={event => event.stopPropagation()} />
+          ) : null}
+          <button type="button" aria-label={`${peer.name}'s volume: ${Math.round(volume * 100)}%`} aria-expanded={adjusting} title={`${peer.name}'s volume`}
+            className={`rounded-md bg-black/45 p-1 text-white/85 hover:bg-black/65 [&_svg]:size-3.5 ${volume < 1 ? "text-amber-200" : ""}`}
+            onClick={event => { event.stopPropagation(); setAdjusting(open => !open); }}>
+            {volume === 0 ? <VolumeX /> : volume < 1 ? <Volume1 /> : <Volume2 />}
+          </button>
+        </div>
       ) : null}
       <span className="absolute bottom-1.5 left-1.5 flex max-w-[calc(100%-0.75rem)] items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
         {!peer.state.audio ? <MicOff className="size-3 shrink-0 text-red-400" aria-label="Muted" /> : null}

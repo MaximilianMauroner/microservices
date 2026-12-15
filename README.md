@@ -13,6 +13,7 @@ Each direct child of `services/` is one deployment.
 corepack enable
 pnpm install --frozen-lockfile
 pnpm run check    # tracked files, typecheck, and tests; no Docker
+pnpm run verify   # the same, under the name the push gate runs
 ```
 
 ## Local stack data
