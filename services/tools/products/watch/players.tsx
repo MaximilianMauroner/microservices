@@ -265,7 +265,8 @@ function YouTubePlayer({ videoId, volume, captions, onEnded, onProblem, onEvent,
       const current = state.current;
       // Once a video has played, a later unstarted state is only a jump loading, never a refusal.
       if (current.reported || current.started || !current.ready || !current.playRequestedAt) return;
-      if (NOT_STARTED.has(current.playerState) && Date.now() - current.playRequestedAt > START_PATIENCE_MS + 1000) {
+      // A refused start reads as unstarted, or on iPad as paused although only play was asked for since.
+      if ((NOT_STARTED.has(current.playerState) || (current.playerState === 2 && current.lastPlayAt > 0)) && Date.now() - current.playRequestedAt > START_PATIENCE_MS + 1000) {
         current.reported = true;
         problem.current("needs-tap");
       }

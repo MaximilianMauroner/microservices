@@ -108,6 +108,8 @@ export function RoomPage({ token }: { token: string }) {
   const [waitForMe, setWaitForMe] = useWaitForMe();
   const bufferingSince = useRef(0);
   const waitsSent = useRef<number[]>([]);
+  /** The video this player has really played. Loading its first seconds is not falling behind, so it never holds the room. */
+  const startedItem = useRef<string | null>(null);
   const waitStarted = useRef(0);
   const resumeSent = useRef(false);
   /** Seconds left before the room starts, and how many it counted from. */
@@ -256,7 +258,9 @@ export function RoomPage({ token }: { token: string }) {
             resumeSent.current = false;
             setBuffering(false);
           }
-          if (handle.isPlaying()) handle.pause();
+          // The player the room waits for keeps loading: pausing YouTube mid-load can hang it for good on iPad.
+          const loadingForRoom = !playback.playing && playback.waitingFor === name && handle.buffering();
+          if (handle.isPlaying() && !loadingForRoom) handle.pause();
           // The speed is left alone while paused: YouTube reloads on every speed change.
           if (actual !== undefined && !handle.buffering() && Math.abs(actual - expected) > IN_SYNC_SECONDS && Date.now() - lastSeek.current > 1000) {
             lastSeek.current = Date.now();
@@ -276,6 +280,7 @@ export function RoomPage({ token }: { token: string }) {
             handle.play();
           } else {
             everPlayed.current = true;
+            if (!handle.buffering()) startedItem.current = current.id;
             if (embedTap) setEmbedTap(false);
           }
           const drift = actual === undefined ? 0 : expected - actual;
@@ -321,7 +326,7 @@ export function RoomPage({ token }: { token: string }) {
           setBuffering(bufferingFor > 1200);
           waitsSent.current = waitsSent.current.filter(at => now - at < WAIT_WINDOW_MS);
           // A background tab is throttled and can't tell real buffering apart, so it never holds the room.
-          if (waitForMe && bufferingFor > WAIT_AFTER_MS && expected - (actual ?? expected) >= WAIT_BEHIND_SECONDS && !offline && document.visibilityState === "visible" && waitsSent.current.length < MAX_WAITS && now - (waitsSent.current.at(-1) ?? 0) > 20_000) {
+          if (waitForMe && startedItem.current === current.id && bufferingFor > WAIT_AFTER_MS && expected - (actual ?? expected) >= WAIT_BEHIND_SECONDS && !offline && document.visibilityState === "visible" && waitsSent.current.length < MAX_WAITS && now - (waitsSent.current.at(-1) ?? 0) > 20_000) {
             waitsSent.current.push(now);
             const at = Math.max(0, Math.min(actual ?? expected, expected));
             note(`wait: buffering for ${(bufferingFor / 1000).toFixed(1)} s, so the room waits at ${at.toFixed(1)} s`);
