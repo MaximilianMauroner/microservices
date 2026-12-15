@@ -93,6 +93,8 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
   const rate = useConversionRate();
   const usable = session?.server === server ? session : null;
   const [stream, setStream] = useState<JellyfinStream | null>(null);
+  // Set once this device failed to play the original, so Jellyfin converts it instead.
+  const [convert, setConvert] = useState(() => convertOnThisDevice.has(`${server} ${itemId}`));
   const original = useRef<{ session: typeof session; itemId: string } | null>(null);
   const inner = useRef<PlayerHandle>(null);
   const problem = useRef(props.onProblem);
@@ -102,7 +104,7 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
 
   useEffect(() => {
     // A conversion preference change must not interrupt an original already playing.
-    if (original.current?.session === usable && original.current.itemId === itemId) return;
+    if (!convert && original.current?.session === usable && original.current.itemId === itemId) return;
     original.current = null;
     setStream(null);
     if (!usable) { waitingFor.current = "not signed in to Jellyfin"; problem.current("needs-jellyfin"); return; }
@@ -110,7 +112,7 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
     const controller = new AbortController();
     const probe = document.createElement("video");
     logEvent.current("asking Jellyfin how to play this");
-    resolveStream(usable, itemId, deviceProfile(type => probe.canPlayType(type) !== ""), controller.signal, rate)
+    resolveStream(usable, itemId, deviceProfile(type => probe.canPlayType(type) !== ""), controller.signal, rate, convert)
       .then(next => {
         logEvent.current(`Jellyfin ${next.method === "Transcode" ? "converts the video for this device" : "sends the original file"}${next.hls ? " over HLS" : ""}${next.subtitles.length ? `, ${next.subtitles.length} subtitle track${next.subtitles.length === 1 ? "" : "s"}` : ""}`);
         problem.current(null);
@@ -123,7 +125,19 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
         problem.current("jellyfin-error", error instanceof JellyfinError ? error.message : "Jellyfin couldn't start this video.");
       });
     return () => controller.abort();
-  }, [usable?.server, usable?.token, usable?.userId, itemId, rate]);
+  }, [usable?.server, usable?.token, usable?.userId, itemId, rate, convert]);
+
+  // The browser said it plays the original, then showed no picture or rejected the file. Jellyfin
+  // can convert it to H.264, which every browser plays, so ask for that before showing a problem.
+  const onProblem = (next: PlayerProblem | null, detail?: string) => {
+    if (next === "unsupported" && stream?.method === "DirectStream" && !convert) {
+      convertOnThisDevice.add(`${server} ${itemId}`);
+      logEvent.current("this device can't play the original file; asking Jellyfin to convert it");
+      setConvert(true);
+      return;
+    }
+    props.onProblem(next, detail);
+  };
 
   // Jellyfin keeps a conversion alive only while it hears from the viewer, and fills in its own
   // Continue Watching from the same reports.
@@ -155,8 +169,11 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
   }), []);
 
   if (!stream) return <div className="size-full bg-black" />;
-  return <FilePlayer key={stream.url} {...props} ref={inner} url={stream.url} hls={stream.hls} subtitles={stream.subtitles} crossOrigin />;
+  return <FilePlayer key={stream.url} {...props} onProblem={onProblem} ref={inner} url={stream.url} hls={stream.hls} subtitles={stream.subtitles} crossOrigin />;
 }
+
+/** Jellyfin items this page already saw fail as originals. Try again goes straight to a conversion. */
+const convertOnThisDevice = new Set<string>();
 
 /** Whether this browser plays HLS playlists by itself, as Safari does. Others need hls.js. */
 function playsHlsNatively(): boolean {
