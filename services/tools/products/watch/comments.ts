@@ -26,7 +26,8 @@ const TIMEOUT_MS = 6000;
 const CACHE_MS = 10 * 60_000;
 const CACHE_LIMIT = 200;
 const FALLBACK_CLIENT_VERSION = "2.20261214.00.00";
-export const MAX_PAGE_TOKEN_LENGTH = 4000;
+/** Tokens grow by about 120 characters a page; this allows a few thousand comments. */
+export const MAX_PAGE_TOKEN_LENGTH = 24_000;
 
 type Json = Record<string, unknown>;
 

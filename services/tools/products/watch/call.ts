@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request, type CallState, type Viewer } from "./client.js";
+import { audioContext, unlockAudio } from "./audio.js";
 
 /**
  * A small video call between the room's viewers. Video and audio flow directly between browsers
@@ -299,37 +300,51 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     return () => timers.forEach(clearTimeout);
   }, [joined, myId, callerKey, connect, drop]);
 
-  // Marks who is talking, for the glow around their picture and to quiet the movie.
+  // Marks who is talking, for the glow around their picture and to quiet the movie. One shared
+  // audio engine, unlocked by the tap that joined the call (iOS keeps an engine made later silent);
+  // each voice is attached once and detached when it leaves.
+  const meters = useRef(new Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; data: Float32Array<ArrayBuffer>; lastLoud: number }>());
+  useEffect(() => {
+    const context = audioContext();
+    if (!context) return;
+    const wanted = new Map<string, MediaStream>();
+    if (joined) {
+      if (local?.getAudioTracks().length) wanted.set("me", local);
+      for (const [id, stream] of streams) if (stream.getAudioTracks().length) wanted.set(id, stream);
+    }
+    for (const [id, meter] of meters.current) {
+      if (wanted.get(id) === meter.stream) continue;
+      meter.source.disconnect();
+      meters.current.delete(id);
+    }
+    for (const [id, stream] of wanted) {
+      if (meters.current.has(id)) continue;
+      try {
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 512;
+        const source = context.createMediaStreamSource(stream);
+        source.connect(analyser);
+        meters.current.set(id, { stream, source, analyser, data: new Float32Array(analyser.fftSize), lastLoud: 0 });
+      } catch { /* a stream without live audio yet; the next change tries again */ }
+    }
+  }, [joined, local, streams]);
   useEffect(() => {
     if (!joined) return;
-    const AudioContextClass = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const context = new AudioContextClass();
-    // Browsers start an audio context paused unless a tap allowed it; joining the call was that tap.
-    void context.resume().catch(() => {});
-    const meters: { id: string; analyser: AnalyserNode; data: Float32Array<ArrayBuffer>; lastLoud: number }[] = [];
-    const sources: [string, MediaStream | null][] = [["me", local], ...[...streams]];
-    for (const [id, stream] of sources) {
-      if (!stream?.getAudioTracks().length) continue;
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 512;
-      context.createMediaStreamSource(stream).connect(analyser);
-      meters.push({ id, analyser, data: new Float32Array(analyser.fftSize), lastLoud: 0 });
-    }
     const timer = setInterval(() => {
       const now = Date.now();
       const loud = new Set<string>();
-      for (const meter of meters) {
+      for (const [id, meter] of meters.current) {
         meter.analyser.getFloatTimeDomainData(meter.data);
         let sum = 0;
         for (const sample of meter.data) sum += sample * sample;
         if (Math.sqrt(sum / meter.data.length) > SPEAKING_LEVEL) meter.lastLoud = now;
-        if (now - meter.lastLoud < SPEAKING_HOLD_MS) loud.add(meter.id);
+        if (now - meter.lastLoud < SPEAKING_HOLD_MS) loud.add(id);
       }
       setSpeaking(previous => (previous.size === loud.size && [...loud].every(id => previous.has(id)) ? previous : loud));
     }, 100);
-    return () => { clearInterval(timer); void context.close(); };
-  }, [joined, local, streams]);
+    return () => clearInterval(timer);
+  }, [joined]);
+  useEffect(() => () => { for (const meter of meters.current.values()) meter.source.disconnect(); meters.current.clear(); }, []);
 
   // Keeps the call smooth on weak connections: caps each copy of the camera by how many people
   // receive one, then steps the picture down while the connection loses packets or lags, and back
@@ -391,6 +406,8 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const join = useCallback(async () => {
     if (joined || joining) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") { setProblem("unsupported"); return; }
+    // Still inside the tap: after the camera prompt below, iOS would no longer count it as one.
+    unlockAudio();
     setJoining(true);
     setProblem(null);
     // Relay logins are fetched alongside the camera prompt, so joining is no slower.
@@ -438,9 +455,30 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const toggleAudio = useCallback(() => {
     const tracks = localRef.current?.getAudioTracks() ?? [];
     if (!tracks.length) return;
+    pushing.current = false;
+    setHolding(false);
     const next = !tracks[0]!.enabled;
     for (const track of tracks) track.enabled = next;
     setAudio(next);
+  }, []);
+  /** Push to talk: while held, a muted microphone is on; letting go mutes it again. */
+  const pushing = useRef(false);
+  const [holding, setHolding] = useState(false);
+  const holdToTalk = useCallback((active: boolean) => {
+    const tracks = localRef.current?.getAudioTracks() ?? [];
+    if (!tracks.length) return;
+    if (active) {
+      if (tracks[0]!.enabled) return;
+      pushing.current = true;
+      for (const track of tracks) track.enabled = true;
+      setAudio(true);
+      setHolding(true);
+    } else if (pushing.current) {
+      pushing.current = false;
+      for (const track of tracks) track.enabled = false;
+      setAudio(false);
+      setHolding(false);
+    }
   }, []);
   /**
    * Turning the camera off releases it, so its light goes out too; turning it on asks for it again.
@@ -504,6 +542,8 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     /** Callers other than this viewer, whether or not this viewer has joined. */
     others: callers,
     join, leave, toggleAudio, toggleVideo, dismissProblem, retry,
+    /** Whether the microphone is on only because someone holds the talk button. */
+    holding, holdToTalk,
   };
 }
 

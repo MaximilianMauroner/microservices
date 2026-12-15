@@ -3,8 +3,10 @@ import type { RoomAction, RoomState } from "./domain.js";
 
 /** Set while the viewer is in the room's video call. */
 export type CallState = { audio: boolean; video: boolean };
-export type Viewer = { id: string; name: string; call?: CallState };
-export type ChatMessage = { id: number; at: number; name: string; text: string };
+/** What this viewer is doing right now, shown to the others. */
+export type ViewerStatus = { buffering?: boolean; typing?: boolean; away?: boolean };
+export type Viewer = { id: string; name: string; call?: CallState; buffering?: true; typing?: true; away?: true };
+export type ChatMessage = { id: number; at: number; name: string; text: string; reply?: { id: number; name: string; text: string } };
 export type RoomView = { token: string; version: number; expiresAt: number; state: RoomState; viewers: Viewer[]; messages: ChatMessage[]; serverNow: number };
 export class RoomRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); this.name = "RoomRequestError"; }
@@ -132,10 +134,10 @@ export function useRoom(token: string, name: string) {
     return result;
   }, [token, accept, name]);
 
-  const say = useCallback(async (text: string): Promise<boolean> => {
+  const say = useCallback(async (text: string, replyTo?: number): Promise<boolean> => {
     const sentAt = Date.now();
     try {
-      accept(await roomRequest(`/${encodeURIComponent(token)}/messages`, { method: "POST", body: JSON.stringify({ name, text }) }), sentAt);
+      accept(await roomRequest(`/${encodeURIComponent(token)}/messages`, { method: "POST", body: JSON.stringify({ name, text, ...(replyTo ? { replyTo } : {}) }) }), sentAt);
       return true;
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "The message was not sent.");
@@ -150,17 +152,24 @@ export function useRoom(token: string, name: string) {
  * Tells the room this tab is watching, under `name`, until the tab closes. `call` says whether this
  * viewer is in the video call; a change is reported at once.
  */
-export function usePresence(token: string, name: string, sessionId: string, call: CallState | null = null) {
+export function usePresence(token: string, name: string, sessionId: string, call: CallState | null = null, status: ViewerStatus = {}) {
   const audio = call?.audio;
   const video = call?.video;
+  const buffering = Boolean(status.buffering);
+  const typing = Boolean(status.typing);
   useEffect(() => {
     const path = `/${encodeURIComponent(token)}`;
     const state = audio === undefined ? null : { audio, video: Boolean(video) };
-    const beat = () => { void request(`${path}/presence`, { method: "POST", body: JSON.stringify({ sessionId, name, call: state }) }).catch(() => {}); };
+    // A tab in the background counts as away, unless its viewer is in the call: they're still with everyone.
+    const beat = () => {
+      const away = document.visibilityState !== "visible" && !state;
+      void request(`${path}/presence`, { method: "POST", body: JSON.stringify({ sessionId, name, call: state, status: { buffering, typing, away } }) }).catch(() => {});
+    };
     const leave = () => {
       void fetch(`/api/watch/rooms${path}/leave`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId }) }).catch(() => {});
     };
-    const visible = () => { if (document.visibilityState === "visible") beat(); };
+    // Going to the background and coming back are both reported at once, so the count stays true.
+    const visible = () => beat();
     beat();
     const timer = setInterval(beat, HEARTBEAT_MS);
     window.addEventListener("pagehide", leave);
@@ -172,37 +181,59 @@ export function usePresence(token: string, name: string, sessionId: string, call
       window.removeEventListener("pageshow", beat);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [token, name, sessionId, audio, video]);
+  }, [token, name, sessionId, audio, video, buffering, typing]);
   // Leave only when the room itself changes or closes, not on every rename.
   useEffect(() => () => {
     void fetch(`/api/watch/rooms/${encodeURIComponent(token)}/leave`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId }) }).catch(() => {});
   }, [token, sessionId]);
 }
 
-const ADJECTIVES = ["Sleepy", "Cosy", "Curious", "Sunny", "Quiet", "Brave", "Snacking", "Popcorn"];
-const ANIMALS = ["Otter", "Fox", "Panda", "Owl", "Koala", "Badger", "Llama", "Penguin"];
+const ADJECTIVES = [
+  "Sleepy", "Cosy", "Curious", "Sunny", "Quiet", "Brave", "Snacking", "Popcorn", "Fuzzy", "Jolly", "Cheeky", "Dreamy",
+  "Mellow", "Zippy", "Plucky", "Breezy", "Giggly", "Toasty", "Wobbly", "Dapper", "Sparkly", "Chill", "Bouncy", "Witty",
+];
+const ANIMALS = [
+  "Otter", "Fox", "Panda", "Owl", "Koala", "Badger", "Llama", "Penguin", "Hedgehog", "Sloth", "Capybara", "Lynx",
+  "Walrus", "Moose", "Puffin", "Raccoon", "Gecko", "Narwhal", "Alpaca", "Hamster", "Quokka", "Seal", "Yak", "Lemur",
+];
+const NAME_CHOSEN_KEY = "watch-together:name-chosen";
 
 function storage(): Storage | undefined {
   try { return window.localStorage; } catch { return undefined; }
 }
 
-/** A display name kept in this browser, so returning viewers keep it. */
+/** A friendly made-up name, different from `not` when one is given. */
+export function randomName(not?: string): string {
+  const pick = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)]!;
+  for (let tries = 0; tries < 8; tries++) {
+    const name = `${pick(ADJECTIVES)} ${pick(ANIMALS)}`;
+    if (name !== not) return name;
+  }
+  return `${pick(ADJECTIVES)} ${pick(ANIMALS)}`;
+}
+
+/**
+ * This device's name in rooms. It starts as a made-up one; `chosen` says whether the viewer has
+ * picked or confirmed a name yet, so the room can ask once.
+ */
 export function useViewerName() {
   const [name, setName] = useState(() => {
     const saved = storage()?.getItem(NAME_KEY);
     if (saved) return saved;
-    const pick = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)]!;
-    const generated = `${pick(ADJECTIVES)} ${pick(ANIMALS)}`;
+    const generated = randomName();
     storage()?.setItem(NAME_KEY, generated);
     return generated;
   });
+  const [chosen, setChosen] = useState(() => storage()?.getItem(NAME_CHOSEN_KEY) === "yes");
   const save = useCallback((value: string) => {
     const clean = value.replace(/\s+/g, " ").trim().slice(0, 32);
     if (!clean) return;
     storage()?.setItem(NAME_KEY, clean);
+    storage()?.setItem(NAME_CHOSEN_KEY, "yes");
     setName(clean);
+    setChosen(true);
   }, []);
-  return [name, save] as const;
+  return [name, save, chosen] as const;
 }
 
 /** Volume and mute stay per device, and survive reloads. */

@@ -13,6 +13,7 @@ export function documentContentSecurityPolicy(
 
   const connectSources = ["'self'", ...connectOrigins].join(" ");
   const imageSources = ["'self'", "data:", ...(allowHttpsImages ? ["https:"] : allowVideoEmbeds ? ["https://i.ytimg.com"] : [])].join(" ");
-  const videoSources = allowVideoEmbeds ? "; frame-src https://www.youtube-nocookie.com; media-src https:" : "";
+  // The room can be added to a home screen as an app, which needs its manifest.
+  const videoSources = allowVideoEmbeds ? "; frame-src https://www.youtube-nocookie.com; media-src https:; manifest-src 'self'" : "";
   return `default-src 'none'; style-src ${styleSources}; style-src-attr 'unsafe-inline'; script-src 'self' 'nonce-${nonce}'; connect-src ${connectSources}; img-src ${imageSources}; font-src 'self'${videoSources}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 }

@@ -252,6 +252,7 @@ describe("TanStack Start request boundaries", () => {
     const policy = documentContentSecurityPolicy("request-nonce", false, [], false, true);
     expect(policy).toContain("frame-src https://www.youtube-nocookie.com;");
     expect(policy).toContain("media-src https:;");
+    expect(policy).toContain("manifest-src 'self';");
     expect(policy).toContain("img-src 'self' data: https://i.ytimg.com;");
     expect(policy).toContain("script-src 'self' 'nonce-request-nonce';");
     expect(policy).toContain("connect-src 'self';");

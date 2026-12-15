@@ -3,7 +3,8 @@ import { clientAddress, createRateLimit } from "../../platform/security/rate-lim
 import { cleanName, MAX_NAME_LENGTH, parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
 import { MAX_PAGE_TOKEN_LENGTH, type CommentLookup } from "./comments.js";
 import type { IceLookup } from "./relay.js";
-import { MAX_MESSAGE_LENGTH, MAX_SIGNAL_LENGTH, signalKey, viewerId, type CallState, type RoomSnapshot, type WatchRepository } from "./repository.js";
+import { MAX_MESSAGE_LENGTH, MAX_SIGNAL_LENGTH, signalKey, viewerId, type CallState, type RoomSnapshot, type ViewerStatus, type WatchRepository } from "./repository.js";
+import { playlistIdOf, type Playlist, type VideoFacts } from "./youtube.js";
 
 export const WATCH_API = "/api/watch/rooms";
 export const ROOM_TOKEN = /^[0-9a-f]{48}$/;
@@ -17,6 +18,11 @@ function callState(value: unknown): CallState | null {
   if (typeof value !== "object" || value === null) return null;
   const { audio, video } = value as Record<string, unknown>;
   return { audio: audio === true, video: video === true };
+}
+function viewerStatus(value: unknown): ViewerStatus {
+  if (typeof value !== "object" || value === null) return {};
+  const { buffering, typing, away } = value as Record<string, unknown>;
+  return { buffering: buffering === true, typing: typing === true, away: away === true };
 }
 function sessionOf(body: Record<string, unknown>): string {
   const sessionId = body.sessionId;
@@ -40,11 +46,13 @@ export type RoomChanges = {
   subscribe(token: string, signal?: AbortSignal): { ready: Promise<void>; promise: Promise<void>; cancel(): void };
 };
 
-/** Finds a display title for a link, or undefined when none is available. */
-export type TitleLookup = (url: string) => Promise<string | undefined>;
+/** Finds a display title, and the length where known, for a link. Undefined when nothing is known. */
+export type TitleLookup = (url: string) => Promise<string | VideoFacts | undefined>;
+/** Reads a YouTube playlist, or null when it can't be read. */
+export type PlaylistLookup = (listId: string) => Promise<Playlist | null>;
 
 /** Every room operation needs only the capability link. Changes must come from this site. */
-export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null, lookupIce: IceLookup = async () => []) {
+export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null, lookupIce: IceLookup = async () => [], lookupPlaylist: PlaylistLookup = async () => null) {
   const allowComments = createRateLimit({ limit: COMMENT_PAGES_PER_MINUTE, windowMs: 60 * 1000 });
   const allowIce = createRateLimit({ limit: ICE_REQUESTS_PER_MINUTE, windowMs: 60 * 1000 });
   const allowCreate = createRateLimit({ limit: ROOMS_PER_HOUR, windowMs: 60 * 60 * 1000 });
@@ -78,10 +86,13 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
       }
       // YouTube comments for a video in this room, a page at a time. Only rooms can ask, so this is
       // not an open proxy, and pages are cached so a full room asks YouTube once.
-      if (request.method === "GET" && action === "comments") {
+      // The first page is a GET. Later pages are POSTs: each page's token is longer than the last,
+      // and after a few hundred comments it no longer fits in a URL.
+      if ((request.method === "GET" || request.method === "POST") && action === "comments") {
         if (!allowComments(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
-        const video = url.searchParams.get("video") ?? "";
-        const page = url.searchParams.get("page");
+        const body = request.method === "POST" ? await readBody(request, MAX_PAGE_TOKEN_LENGTH + 1024) : null;
+        const video = body ? (typeof body.video === "string" ? body.video : "") : url.searchParams.get("video") ?? "";
+        const page = body ? (typeof body.page === "string" ? body.page : null) : url.searchParams.get("page");
         if (!YOUTUBE_VIDEO_ID.test(video)) throw new WatchError("INVALID_ACTION", "Invalid video.");
         if (page !== null && (page.length > MAX_PAGE_TOKEN_LENGTH || !PAGE_TOKEN.test(page))) throw new WatchError("INVALID_ACTION", "Invalid comments page.");
         if (!await repository.open(token)) return unavailable();
@@ -117,7 +128,7 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
         const body = await readBody(request);
         const sessionId = sessionOf(body);
         if (action === "leave") await repository.leave(token, sessionId);
-        else await repository.touch(token, sessionId, viewerName(body.name), callState(body.call));
+        else await repository.touch(token, sessionId, viewerName(body.name), callState(body.call), viewerStatus(body.status));
         return json(null);
       }
       if (request.method === "POST" && action === "signal") {
@@ -155,15 +166,30 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
         const body = await readBody(request);
         const text = typeof body.text === "string" ? body.text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim() : "";
         if (!text || [...text].length > MAX_MESSAGE_LENGTH) throw new WatchError("INVALID_ACTION", `Messages hold 1 to ${MAX_MESSAGE_LENGTH} characters.`);
-        return room(await repository.say(token, viewerName(body.name), text));
+        const replyTo = body.replyTo === undefined || body.replyTo === null ? null : body.replyTo;
+        if (replyTo !== null && !(Number.isSafeInteger(replyTo) && (replyTo as number) > 0)) throw new WatchError("INVALID_ACTION", "Invalid reply.");
+        return room(await repository.say(token, viewerName(body.name), text, replyTo as number | null));
       }
       if (request.method === "POST" && action === "actions") {
         if (!allowAction(`${clientAddress(request)}:${token}`)) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
         const body = await readBody(request);
         let roomAction: RoomAction = readAction(body);
         if (roomAction.type === "add") {
-          const parsed = parseVideoLink(roomAction.url);
-          roomAction = { ...roomAction, title: await lookupTitle(parsed.url).catch(() => undefined) };
+          // A playlist link queues the whole playlist, with the titles and lengths YouTube lists.
+          const list = playlistIdOf(roomAction.url);
+          if (list) {
+            const playlist = await lookupPlaylist(list).catch(() => null);
+            if (!playlist) throw new WatchError("INVALID_LINK", "That playlist could not be read. Private playlists and mixes don't work.");
+            roomAction = {
+              type: "addMany", ...(roomAction.playNext ? { playNext: true } : {}),
+              items: playlist.entries.map(entry => ({ url: `https://www.youtube.com/watch?v=${entry.videoId}`, ...(entry.title ? { title: entry.title } : {}), ...(entry.duration ? { duration: entry.duration } : {}) })),
+            };
+          } else {
+            const parsed = parseVideoLink(roomAction.url);
+            const facts = await lookupTitle(parsed.url).catch(() => undefined);
+            const known = typeof facts === "string" ? { title: facts } : facts ?? {};
+            roomAction = { ...roomAction, ...(known.title ? { title: known.title } : {}), ...(known.duration ? { duration: known.duration } : {}) };
+          }
         }
         return room(await repository.act(token, roomAction, cleanName(body.by)));
       }
@@ -191,9 +217,9 @@ function json(value: unknown, status = 200) {
   } });
 }
 
-async function readBody(request: Request): Promise<Record<string, unknown>> {
+async function readBody(request: Request, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   let bytes: Uint8Array | undefined;
-  try { bytes = await readBoundedBody(request, MAX_BODY_BYTES); } catch (error) {
+  try { bytes = await readBoundedBody(request, limit); } catch (error) {
     if (error instanceof RequestBodyTooLargeError) throw new WatchError("INVALID_ACTION", "The request is too large.");
     throw error;
   }

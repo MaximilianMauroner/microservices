@@ -3,7 +3,13 @@ export type VideoSource =
   | { kind: "youtube"; videoId: string }
   | { kind: "file"; url: string };
 
-export type QueueItem = { id: string; url: string; title: string; addedAt: number; source: VideoSource; addedBy?: string };
+export type QueueItem = {
+  id: string; url: string; title: string; addedAt: number; source: VideoSource; addedBy?: string;
+  /** Length in seconds, when the server could look it up. */
+  duration?: number;
+  /** Names of the viewers who want this one next. More votes move it up the queue. */
+  votes?: string[];
+};
 
 export type Playback = {
   /** The queue item on screen, or null when nothing is loaded. */
@@ -17,6 +23,11 @@ export type Playback = {
   updatedAt: number;
   /** Shared playback speed, such as 2 while someone holds the video. Absent means 1. */
   rate?: number;
+  /**
+   * Set while the room paused by itself because this viewer's video was buffering. Their player
+   * resumes the room once it caught up; anyone may resume it sooner.
+   */
+  waitingFor?: string;
 };
 
 export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -25,6 +36,8 @@ export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 export const START_LEAD_MS = 3000;
 export const RESUME_LEAD_MS = 1000;
 export const SEEK_LEAD_MS = 1500;
+/** After a pause this long, pressing play counts down from three again, as at the start. */
+export const LONG_PAUSE_MS = 60_000;
 
 /** The last change, shown to everyone as "Anna paused". */
 export type RoomEvent = { by: string | null; text: string; at: number };
@@ -38,10 +51,18 @@ export type RoomState = { nowPlaying: QueueItem | null; queue: QueueItem[]; play
 
 export type RoomAction =
   /** `title` comes from the server's lookup, never from the browser. `playNext` puts the video first in the queue. */
-  | { type: "add"; url: string; title?: string; playNext?: boolean }
+  | { type: "add"; url: string; title?: string; duration?: number; playNext?: boolean }
   | { type: "remove"; itemId: string }
   | { type: "moveUp"; itemId: string }
+  /** Moves a queued video to `to`, its new place counted from 0. */
+  | { type: "move"; itemId: string; to: number }
+  /** Adds or takes back this viewer's vote for a queued video. */
+  | { type: "vote"; itemId: string }
+  /** Several videos at once, such as a playlist. Only the server builds it, with looked-up titles. */
+  | { type: "addMany"; items: { url: string; title?: string; duration?: number }[]; playNext?: boolean }
   | { type: "clear" }
+  /** Puts Up next in a random order. Videos with votes stay first. */
+  | { type: "shuffle" }
   | { type: "playNow"; itemId: string }
   /**
    * `itemId` names the video the viewer saw when they pressed the button. A press that reaches the
@@ -51,6 +72,10 @@ export type RoomAction =
   | { type: "pause"; position: number; itemId?: string }
   | { type: "seek"; position: number; itemId?: string }
   | { type: "rate"; rate: number; position: number; itemId?: string }
+  /** The sender's video is buffering: the room pauses until it caught up. */
+  | { type: "wait"; position: number; itemId?: string }
+  /** Ends a wait started by "wait". A plain pause stays paused. */
+  | { type: "resume"; position: number; itemId?: string }
   /**
    * Skip or end of video. `itemId` names the video that finished, so repeated reports advance once.
    * `duration` is how long the reporting viewer's player says the video is.
@@ -170,12 +195,56 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
   switch (action.type) {
     case "add": {
       if (state.queue.length >= MAX_QUEUE) throw new WatchError("QUEUE_FULL", `The queue holds at most ${MAX_QUEUE} videos.`);
-      const parsed = parseVideoLink(typeof action.url === "string" ? action.url : "");
-      const title = action.title?.trim().slice(0, 200) || parsed.title;
-      const item: QueueItem = { id: newId(), url: parsed.url, title, addedAt: now, source: parsed.source, ...(by ? { addedBy: by } : {}) };
-      if (!state.nowPlaying) return { state: start(state, item, now), text: `started ${title}` };
+      const item = newItem(action, now, newId, by);
+      if (!state.nowPlaying) return { state: start(state, item, now), text: `started ${item.title}` };
       const queue = action.playNext ? [item, ...state.queue] : [...state.queue, item];
-      return { state: { ...state, queue }, text: `${action.playNext ? "queued next" : "added"} ${title}` };
+      return { state: { ...state, queue }, text: `${action.playNext ? "queued next" : "added"} ${item.title}` };
+    }
+    case "addMany": {
+      const room = MAX_QUEUE - state.queue.length;
+      if (room <= 0) throw new WatchError("QUEUE_FULL", `The queue holds at most ${MAX_QUEUE} videos.`);
+      const items = action.items.slice(0, room + (state.nowPlaying ? 0 : 1)).map(entry => newItem(entry, now, newId, by));
+      if (!items.length) return null;
+      const [first, ...rest] = items;
+      const base = state.nowPlaying ? state : start(state, first!, now);
+      const added = state.nowPlaying ? items : rest;
+      const queue = action.playNext ? [...added, ...base.queue] : [...base.queue, ...added];
+      return { state: { ...base, queue }, text: `added ${items.length === 1 ? items[0]!.title : `${items.length} videos`}` };
+    }
+    case "move": {
+      const index = state.queue.findIndex(item => item.id === action.itemId);
+      const to = Math.max(0, Math.min(state.queue.length - 1, Math.floor(action.to)));
+      if (index < 0 || index === to) return null;
+      const queue = [...state.queue];
+      const [moved] = queue.splice(index, 1);
+      queue.splice(to, 0, moved!);
+      return { state: { ...state, queue }, text: `moved ${moved!.title} to place ${to + 1}` };
+    }
+    case "shuffle": {
+      if (state.queue.length < 2) return null;
+      const queue = [...state.queue];
+      for (let index = queue.length - 1; index > 0; index--) {
+        const other = Math.floor(Math.random() * (index + 1));
+        [queue[index], queue[other]] = [queue[other]!, queue[index]!];
+      }
+      // What people voted for still comes first, most votes first.
+      queue.sort((a, b) => (b.votes?.length ?? 0) - (a.votes?.length ?? 0));
+      return { state: { ...state, queue }, text: "shuffled Up next" };
+    }
+    case "vote": {
+      if (!by) return null;
+      const target = state.queue.find(item => item.id === action.itemId);
+      if (!target) return null;
+      const had = target.votes?.includes(by) ?? false;
+      const votes = had ? (target.votes ?? []).filter(name => name !== by) : [...(target.votes ?? []), by].slice(-50);
+      const voted = { ...target, ...(votes.length ? { votes } : {}) };
+      if (!votes.length) delete voted.votes;
+      // More votes play sooner. Equal votes keep their order, so a manual move still holds among them.
+      const queue = state.queue.map(item => (item === target ? voted : item))
+        .map((item, index) => ({ item, index }))
+        .sort((a, b) => (b.item.votes?.length ?? 0) - (a.item.votes?.length ?? 0) || a.index - b.index)
+        .map(entry => entry.item);
+      return { state: { ...state, queue }, text: `${had ? "took back a vote for" : "voted for"} ${target.title}` };
     }
     case "remove": {
       if (state.nowPlaying?.id === action.itemId) {
@@ -204,17 +273,30 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     }
     case "play":
     case "pause":
-    case "seek": {
+    case "seek":
+    case "wait":
+    case "resume": {
       if (!state.nowPlaying || (action.itemId && action.itemId !== state.nowPlaying.id)) return null;
       // A second press of play (two people at once, or a retry) must not restart the lead-in.
-      if (action.type === "play" && state.playback.playing) return null;
-      if (action.type === "pause" && !state.playback.playing) return null;
+      if ((action.type === "play" || action.type === "resume") && state.playback.playing) return null;
+      if ((action.type === "pause" || action.type === "wait") && !state.playback.playing) return null;
+      // Only a wait ends with "resume", so a buffering player never undoes someone's pause.
+      if (action.type === "resume" && !state.playback.waitingFor) return null;
       const position = cleanPosition(action.position);
-      const playing = action.type === "seek" ? state.playback.playing : action.type === "play";
-      const text = action.type === "seek" ? `jumped to ${formatTime(position)}` : action.type === "play" ? "pressed play" : "paused";
-      const lead = !playing ? 0 : action.type === "play" ? RESUME_LEAD_MS : SEEK_LEAD_MS;
+      const playing = action.type === "seek" ? state.playback.playing : action.type === "play" || action.type === "resume";
+      const text = action.type === "seek" ? `jumped to ${formatTime(position)}`
+        : action.type === "play" ? "pressed play"
+        : action.type === "wait" ? "is catching up, so the room waits"
+        : action.type === "resume" ? "caught up" : "paused";
+      // After a long pause everyone gets the three-second countdown again.
+      const pausedFor = state.playback.playing ? 0 : now - state.playback.updatedAt;
+      const lead = !playing ? 0 : action.type === "play" ? (pausedFor >= LONG_PAUSE_MS ? START_LEAD_MS : RESUME_LEAD_MS) : action.type === "resume" ? RESUME_LEAD_MS : SEEK_LEAD_MS;
       const rate = state.playback.rate;
-      return { state: { ...state, playback: { itemId: state.nowPlaying.id, playing, position, updatedAt: now + lead, ...(rate && rate !== 1 ? { rate } : {}) } }, text };
+      const playback: Playback = { itemId: state.nowPlaying.id, playing, position, updatedAt: now + lead, ...(rate && rate !== 1 ? { rate } : {}) };
+      // A seek during a wait keeps waiting; anything else ends it.
+      if (action.type === "wait") playback.waitingFor = by ?? "Someone";
+      else if (action.type === "seek" && state.playback.waitingFor) playback.waitingFor = state.playback.waitingFor;
+      return { state: { ...state, playback }, text };
     }
     case "rate": {
       if (!state.nowPlaying || !(RATES as readonly number[]).includes(action.rate)) return null;
@@ -242,6 +324,28 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
   }
 }
 
+function newItem(entry: { url: string; title?: string; duration?: number }, now: number, newId: () => string, by: string | null): QueueItem {
+  const parsed = parseVideoLink(typeof entry.url === "string" ? entry.url : "");
+  const title = entry.title?.trim().slice(0, 200) || parsed.title;
+  const duration = typeof entry.duration === "number" && Number.isFinite(entry.duration) && entry.duration > 0 && entry.duration < 7 * 24 * 3600 ? Math.round(entry.duration) : undefined;
+  return { id: newId(), url: parsed.url, title, addedAt: now, source: parsed.source, ...(by ? { addedBy: by } : {}), ...(duration ? { duration } : {}) };
+}
+
+/**
+ * Pauses a room nobody is watching any more, at the moment the last viewer was seen. Without this a
+ * room left playing runs on by itself, and the next visit finds the video long over.
+ */
+export function pauseUnwatched(state: RoomState, lastSeen: number, now: number): RoomState | null {
+  if (!state.nowPlaying || !state.playback.playing) return null;
+  const position = Math.max(0, positionAt(state.playback, Math.max(lastSeen, state.playback.updatedAt)));
+  const rate = state.playback.rate;
+  return {
+    ...state,
+    playback: { itemId: state.nowPlaying.id, playing: false, position, updatedAt: now, ...(rate && rate !== 1 ? { rate } : {}) },
+    lastEvent: { by: null, text: `Paused at ${formatTime(position)} when everyone left`, at: now },
+  };
+}
+
 /**
  * The YouTube video a queue item comes from: its own id, or for a file downloaded from YouTube the
  * `[id]` that download tools put at the end of the file name, as in `Episode 14 [U9okKOlpFQY].mp4`.
@@ -254,6 +358,14 @@ export function youtubeIdOf(item: QueueItem): string | null {
   return match ? match[1]! : null;
 }
 
+/**
+ * A title for people to read: files downloaded from YouTube end in their video id, as in
+ * `Episode 14 [U9okKOlpFQY]`, which matters to the comments but not to the viewers.
+ */
+export function displayTitle(title: string): string {
+  return title.replace(/\s*\[[A-Za-z0-9_-]{11}\]\s*$/, "").trim() || title;
+}
+
 /** Reads an untrusted action body. */
 export function readAction(body: Record<string, unknown>): RoomAction {
   const id = () => {
@@ -264,17 +376,20 @@ export function readAction(body: Record<string, unknown>): RoomAction {
     case "add":
       if (typeof body.url !== "string") throw new WatchError("INVALID_LINK", "Paste a video link.");
       return { type: "add", url: body.url, ...(body.playNext === true ? { playNext: true } : {}) };
-    case "remove": case "moveUp": case "playNow":
+    case "remove": case "moveUp": case "playNow": case "vote":
       return { type: body.type, itemId: id() };
+    case "move":
+      if (typeof body.to !== "number" || !Number.isSafeInteger(body.to) || body.to < 0 || body.to >= MAX_QUEUE) throw new WatchError("INVALID_ACTION", "Invalid queue place.");
+      return { type: "move", itemId: id(), to: body.to };
     case "next":
       return {
         type: "next", itemId: id(), ...(body.ended === true ? { ended: true } : {}),
         ...(typeof body.duration === "number" && Number.isFinite(body.duration) && body.duration > 0 ? { duration: body.duration } : {}),
       };
-    case "play": case "pause": case "seek":
+    case "play": case "pause": case "seek": case "wait": case "resume":
       return { type: body.type, position: cleanPosition(body.position), ...(body.itemId === undefined ? {} : { itemId: id() }) };
-    case "clear":
-      return { type: "clear" };
+    case "clear": case "shuffle":
+      return { type: body.type };
     case "rate":
       if (typeof body.rate !== "number" || !(RATES as readonly number[]).includes(body.rate)) throw new WatchError("INVALID_ACTION", "Unsupported playback speed.");
       return { type: "rate", rate: body.rate, position: cleanPosition(body.position), ...(body.itemId === undefined ? {} : { itemId: id() }) };

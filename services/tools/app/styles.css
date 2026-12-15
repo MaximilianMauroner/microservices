@@ -814,3 +814,12 @@ html[data-theme="light"]:has([data-suite-accent]) {
 }
 .watch-chat-line { animation: watch-chat-line 8s cubic-bezier(0.22, 1.2, 0.36, 1) forwards; }
 @media (prefers-reduced-motion: reduce) { .watch-chat-line { animation-timing-function: linear; } }
+
+/* Watch Together: the 3-2-1 before the room starts, each number popping in and fading. */
+@keyframes watch-count {
+  0% { opacity: 0; transform: scale(1.6); }
+  25% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0.15; transform: scale(0.9); }
+}
+.watch-count { animation: watch-count 1s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) { .watch-count { animation: none; } }

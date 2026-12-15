@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { IceLookup } from "../../../products/watch/relay.js";
 import { applyAction, emptyRoom, WatchError, type RoomAction } from "../../../products/watch/domain.js";
-import { createWatchHandler, type RoomChanges } from "../../../products/watch/http.js";
+import { createWatchHandler, type PlaylistLookup, type RoomChanges, type TitleLookup } from "../../../products/watch/http.js";
+import type { ViewerStatus } from "../../../products/watch/repository.js";
 import { signalKey, viewerId, type CallSignal, type CallState, type ChatMessage, type RoomSnapshot, type WatchRepository } from "../../../products/watch/repository.js";
 import type { CommentLookup } from "../../../products/watch/comments.js";
 
 const ORIGIN = "https://tools.example.test";
 const TOKEN = "a".repeat(48);
 
-function setup(lookup?: (url: string) => Promise<string | undefined>, comments?: CommentLookup, ice?: IceLookup) {
+function setup(lookup?: TitleLookup, comments?: CommentLookup, ice?: IceLookup, playlists?: PlaylistLookup) {
+  const statuses = new Map<string, ViewerStatus | undefined>();
+  const replies: (number | null)[] = [];
   const rooms = new Map<string, RoomSnapshot>();
   const presence = new Map<string, string>();
   const calls = new Map<string, CallState | null>();
@@ -36,10 +39,11 @@ function setup(lookup?: (url: string) => Promise<string | undefined>, comments?:
       for (const wake of waiters.get(token) ?? []) wake();
       return saved;
     },
-    async touch(token, sessionId, name, call = null) {
+    async touch(token, sessionId, name, call = null, status) {
       if (!rooms.has(token)) throw new WatchError("ROOM_UNAVAILABLE", "gone");
       presence.set(sessionId, name);
       calls.set(sessionId, call);
+      statuses.set(sessionId, status);
     },
     async signal(token, sessionId, to, body) {
       const known = new Set([...presence.keys()].map(viewerId));
@@ -52,7 +56,8 @@ function setup(lookup?: (url: string) => Promise<string | undefined>, comments?:
       return signals.filter(entry => entry.to === viewerId(sessionId)).map(({ id, from, body }) => ({ id, from, body }));
     },
     async leave(_token, sessionId) { presence.delete(sessionId); },
-    async say(token, name, text) {
+    async say(token, name, text, replyTo = null) {
+      replies.push(replyTo);
       const room = rooms.get(token);
       if (!room) throw new WatchError("ROOM_UNAVAILABLE", "gone");
       messages.push({ id: messages.length + 1, at: 1, name, text });
@@ -74,7 +79,7 @@ function setup(lookup?: (url: string) => Promise<string | undefined>, comments?:
       return { ready: Promise.resolve(), promise, cancel: () => { set.delete(finish); finish(); } };
     },
   };
-  const handle = createWatchHandler(repository, changes, ORIGIN, lookup, comments, ice);
+  const handle = createWatchHandler(repository, changes, ORIGIN, lookup, comments, ice, playlists);
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, {
     method: "POST", body: JSON.stringify(body), headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
   }));
@@ -86,7 +91,7 @@ function setup(lookup?: (url: string) => Promise<string | undefined>, comments?:
     if (signal) Object.defineProperty(request, "signal", { value: signal });
     return handle(request);
   };
-  return { handle, post, get, rooms, presence, calls, acted };
+  return { handle, post, get, rooms, presence, calls, acted, statuses, replies };
 }
 
 describe("watch room handler", () => {
@@ -244,6 +249,19 @@ describe("watch room handler", () => {
     expect((await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ&page=${encodeURIComponent("<script>")}`)).status).toBe(400);
   });
 
+  it("takes later comment pages in the body, since their tokens outgrow a URL", async () => {
+    const asked: (string | null)[] = [];
+    const { post } = setup(undefined, async (_video, page) => { asked.push(page); return { comments: [], next: null, total: null }; });
+    await post("", {});
+    const long = "A".repeat(6000);
+    expect((await post(`/${TOKEN}/comments`, { video: "dQw4w9WgXcQ", page: long })).status).toBe(200);
+    expect(asked).toEqual([long]);
+    expect((await post(`/${TOKEN}/comments`, { video: "dQw4w9WgXcQ", page: "A".repeat(30_000) })).status).toBe(400);
+    expect((await post(`/${TOKEN}/comments`, { video: "nope", page: "A" })).status).toBe(400);
+    expect((await post(`/${TOKEN}/comments`, { video: "dQw4w9WgXcQ", page: "<x>" })).status).toBe(400);
+    expect((await post(`/${TOKEN}/comments`, { video: "dQw4w9WgXcQ", page: "A" }, { Origin: "https://evil.example" })).status).toBe(403);
+  });
+
   it("hands callers the room's ICE servers, only for existing rooms", async () => {
     const servers = [{ urls: ["stun:stun.example.test:3478"] }, { urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
     const { get, post } = setup(undefined, undefined, async () => servers);
@@ -258,5 +276,43 @@ describe("watch room handler", () => {
     const { get, post } = setup(undefined, async () => null);
     await post("", {});
     expect(await (await get(`/${TOKEN}/comments?video=dQw4w9WgXcQ`)).json()).toEqual({ comments: [], next: null, total: null, unavailable: true });
+  });
+
+  it("stores lengths from the lookup and queues a whole playlist in one go", async () => {
+    const { post, rooms } = setup(async () => ({ title: "Never Gonna", duration: 213 }), undefined, undefined, async list => (list === "PLgood123456" ? {
+      title: "Mix", entries: [{ videoId: "aaaaaaaaaaa", title: "First", duration: 60 }, { videoId: "bbbbbbbbbbb", title: "Second" }],
+    } : null));
+    await post("", {});
+    await post(`/${TOKEN}/actions`, { type: "add", url: "https://youtu.be/dQw4w9WgXcQ" });
+    expect(rooms.get(TOKEN)!.state.nowPlaying).toMatchObject({ title: "Never Gonna", duration: 213 });
+    const response = await post(`/${TOKEN}/actions`, { type: "add", url: "https://www.youtube.com/playlist?list=PLgood123456&si=x" });
+    expect(response.status).toBe(200);
+    expect(rooms.get(TOKEN)!.state.queue.map(item => [item.title, item.duration])).toEqual([["First", 60], ["Second", undefined]]);
+    const missing = await post(`/${TOKEN}/actions`, { type: "add", url: "https://www.youtube.com/playlist?list=PLprivate1234" });
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).error.message).toMatch(/playlist could not be read/);
+  });
+
+  it("never lets a browser send many videos at once or set their titles", async () => {
+    const { post, rooms } = setup();
+    await post("", {});
+    expect((await post(`/${TOKEN}/actions`, { type: "addMany", items: [{ url: "https://youtu.be/dQw4w9WgXcQ" }] })).status).toBe(400);
+    await post(`/${TOKEN}/actions`, { type: "add", url: "https://youtu.be/dQw4w9WgXcQ", title: "Fake", duration: 5 });
+    expect(rooms.get(TOKEN)!.state.nowPlaying).toMatchObject({ title: "YouTube · dQw4w9WgXcQ" });
+    expect(rooms.get(TOKEN)!.state.nowPlaying?.duration).toBeUndefined();
+  });
+
+  it("passes buffering and typing with presence, and replies with messages", async () => {
+    const { post, statuses, replies } = setup();
+    await post("", {});
+    const session = "s".repeat(20);
+    await post(`/${TOKEN}/presence`, { sessionId: session, name: "Ben", status: { buffering: true, typing: "yes" } });
+    expect(statuses.get(session)).toEqual({ buffering: true, typing: false, away: false });
+    await post(`/${TOKEN}/presence`, { sessionId: session, name: "Ben", status: { away: true } });
+    expect(statuses.get(session)).toEqual({ buffering: false, typing: false, away: true });
+    expect((await post(`/${TOKEN}/messages`, { name: "Ben", text: "same", replyTo: 7 })).status).toBe(200);
+    expect((await post(`/${TOKEN}/messages`, { name: "Ben", text: "bad", replyTo: -1 })).status).toBe(400);
+    expect((await post(`/${TOKEN}/messages`, { name: "Ben", text: "bad", replyTo: "7" })).status).toBe(400);
+    expect(replies).toEqual([7]);
   });
 });

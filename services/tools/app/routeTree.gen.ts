@@ -57,6 +57,7 @@ import { Route as PublisherQrRouteImport } from './routes/publisher/qr'
 import { Route as PublisherReceiveRouteImport } from './routes/publisher/receive'
 import { Route as ShareIndexRouteImport } from './routes/share/index'
 import { Route as WatchIndexRouteImport } from './routes/watch/index'
+import { Route as WatchManifestDotwebmanifestRouteImport } from './routes/watch/manifest[.]webmanifest'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiBodyshopImportRouteImport } from './routes/api/bodyshop/import'
 import { Route as ApiDropSplatRouteImport } from './routes/api/drop/$'
@@ -345,6 +346,12 @@ const WatchIndexRoute = WatchIndexRouteImport.update({
   path: '/',
   getParentRoute: () => WatchRoute,
 } as any)
+const WatchManifestDotwebmanifestRoute =
+  WatchManifestDotwebmanifestRouteImport.update({
+    id: '/manifest.webmanifest',
+    path: '/manifest.webmanifest',
+    getParentRoute: () => WatchRoute,
+  } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -631,6 +638,7 @@ export interface FileRoutesByFullPath {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop/': typeof BodyshopIndexRoute
   '/feedback/': typeof FeedbackIndexRoute
   '/kitchen/': typeof KitchenIndexRoute
@@ -720,6 +728,7 @@ export interface FileRoutesByTo {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop': typeof BodyshopIndexRoute
   '/feedback': typeof FeedbackIndexRoute
   '/kitchen': typeof KitchenIndexRoute
@@ -818,6 +827,7 @@ export interface FileRoutesById {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop/': typeof BodyshopIndexRoute
   '/feedback/': typeof FeedbackIndexRoute
   '/kitchen/': typeof KitchenIndexRoute
@@ -917,6 +927,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/watch/manifest.webmanifest'
     | '/bodyshop/'
     | '/feedback/'
     | '/kitchen/'
@@ -1006,6 +1017,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/watch/manifest.webmanifest'
     | '/bodyshop'
     | '/feedback'
     | '/kitchen'
@@ -1103,6 +1115,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/watch/manifest.webmanifest'
     | '/bodyshop/'
     | '/feedback/'
     | '/kitchen/'
@@ -1553,6 +1566,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/watch/'
       preLoaderRoute: typeof WatchIndexRouteImport
+      parentRoute: typeof WatchRoute
+    }
+    '/watch/manifest.webmanifest': {
+      id: '/watch/manifest.webmanifest'
+      path: '/manifest.webmanifest'
+      fullPath: '/watch/manifest.webmanifest'
+      preLoaderRoute: typeof WatchManifestDotwebmanifestRouteImport
       parentRoute: typeof WatchRoute
     }
     '/api/auth/$': {
@@ -2021,11 +2041,13 @@ const ShareRouteChildren: ShareRouteChildren = {
 const ShareRouteWithChildren = ShareRoute._addFileChildren(ShareRouteChildren)
 
 interface WatchRouteChildren {
+  WatchManifestDotwebmanifestRoute: typeof WatchManifestDotwebmanifestRoute
   WatchIndexRoute: typeof WatchIndexRoute
   WatchRTokenRoute: typeof WatchRTokenRoute
 }
 
 const WatchRouteChildren: WatchRouteChildren = {
+  WatchManifestDotwebmanifestRoute: WatchManifestDotwebmanifestRoute,
   WatchIndexRoute: WatchIndexRoute,
   WatchRTokenRoute: WatchRTokenRoute,
 }
