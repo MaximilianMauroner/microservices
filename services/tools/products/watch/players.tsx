@@ -1,6 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { QueueItem } from "./domain.js";
 import { audioContext, canSetMediaVolume } from "./audio.js";
+import { deviceProfile, JellyfinError, reportPlayback, resolveStream, useJellyfinSession, type JellyfinStream, type Subtitle } from "./jellyfin.js";
+
+/** How often a Jellyfin viewer tells the server where they are. */
+const JELLYFIN_PROGRESS_MS = 10_000;
 
 /** Links to files uploaded to this site. Their storage allows the cross-origin reads Web Audio needs. */
 function isOwnUpload(url: string): boolean {
@@ -32,6 +36,8 @@ export type PlayerHandle = {
    * `keepPlaying` the video keeps going (the room is playing), otherwise it stops again at once.
    */
   prime(keepPlaying: boolean): void;
+  /** Retry a stalled native playlist without losing Safari's per-element playback permission. */
+  reloadNativeHls?(): boolean;
   /** True while the player waits for data. The room does not correct drift then. */
   buffering(): boolean;
   time(): number | undefined;
@@ -53,14 +59,16 @@ export type PlayerStats = {
 
 /** `blocked`: the browser refused to start without a tap. `unsupported`: this device cannot show the video. */
 /** `needs-tap`: an embed that only starts from a tap inside it, such as YouTube on iPhone and iPad. */
-export type PlayerProblem = "blocked" | "unsupported" | "needs-tap";
+/** `needs-jellyfin`: a Jellyfin video and this device is not signed in to its server. */
+/** `jellyfin-error`: Jellyfin refused or failed to start the video; the detail says why. */
+export type PlayerProblem = "blocked" | "unsupported" | "needs-tap" | "needs-jellyfin" | "jellyfin-error";
 type PlayerProps = {
   item: QueueItem;
   volume: number;
   captions: boolean;
   onEnded(): void;
   /** `null` means an earlier problem went away, for example the picture appeared after all. */
-  onProblem(problem: PlayerProblem | null): void;
+  onProblem(problem: PlayerProblem | null, detail?: string): void;
   /** Notable player events in words, for the playback details panel. */
   onEvent(text: string): void;
   ref: Ref<PlayerHandle>;
@@ -70,9 +78,92 @@ const READY_STATES = ["no data", "info only", "current frame", "some ahead", "en
 const fixed = (seconds: number) => seconds.toFixed(1);
 
 export function Player(props: PlayerProps) {
-  return props.item.source.kind === "youtube"
-    ? <YouTubePlayer {...props} videoId={props.item.source.videoId} />
-    : <FilePlayer {...props} url={props.item.source.url} />;
+  const source = props.item.source;
+  return source.kind === "youtube" ? <YouTubePlayer {...props} videoId={source.videoId} />
+    : source.kind === "jellyfin" ? <JellyfinPlayer {...props} server={source.server} itemId={source.itemId} />
+    : <FilePlayer {...props} url={source.url} />;
+}
+
+/**
+ * Plays a Jellyfin video with this viewer's own sign-in: Jellyfin says whether this browser can take
+ * the file as it is or needs it converted, and the file player does the rest.
+ */
+function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "item"> & { server: string; itemId: string }) {
+  const session = useJellyfinSession();
+  const usable = session?.server === server ? session : null;
+  const [stream, setStream] = useState<JellyfinStream | null>(null);
+  const inner = useRef<PlayerHandle>(null);
+  const problem = useRef(props.onProblem);
+  const logEvent = useRef(props.onEvent);
+  const waitingFor = useRef("not signed in to Jellyfin");
+  useEffect(() => { problem.current = props.onProblem; logEvent.current = props.onEvent; });
+
+  useEffect(() => {
+    setStream(null);
+    if (!usable) { waitingFor.current = "not signed in to Jellyfin"; problem.current("needs-jellyfin"); return; }
+    waitingFor.current = "asking Jellyfin how to play this";
+    const controller = new AbortController();
+    const probe = document.createElement("video");
+    logEvent.current("asking Jellyfin how to play this");
+    resolveStream(usable, itemId, deviceProfile(type => probe.canPlayType(type) !== ""), controller.signal)
+      .then(next => {
+        logEvent.current(`Jellyfin ${next.method === "Transcode" ? "converts the video for this device" : "sends the original file"}${next.hls ? " over HLS" : ""}${next.subtitles.length ? `, ${next.subtitles.length} subtitle track${next.subtitles.length === 1 ? "" : "s"}` : ""}`);
+        problem.current(null);
+        setStream(next);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        waitingFor.current = "Jellyfin couldn't start the video";
+        problem.current("jellyfin-error", error instanceof JellyfinError ? error.message : "Jellyfin couldn't start this video.");
+      });
+    return () => controller.abort();
+  }, [usable?.server, usable?.token, usable?.userId, itemId]);
+
+  // Jellyfin keeps a conversion alive only while it hears from the viewer, and fills in its own
+  // Continue Watching from the same reports.
+  useEffect(() => {
+    if (!stream || !usable) return;
+    const position = () => inner.current?.time() ?? 0;
+    const paused = () => !(inner.current?.isPlaying() ?? false);
+    reportPlayback(usable, itemId, stream, "start", position(), paused());
+    let last = position();
+    const timer = setInterval(() => { last = position(); reportPlayback(usable, itemId, stream, "progress", last, paused()); }, JELLYFIN_PROGRESS_MS);
+    return () => { clearInterval(timer); reportPlayback(usable, itemId, stream, "stop", inner.current?.time() ?? last, true); };
+  }, [stream]);
+
+  useImperativeHandle(ref, () => ({
+    play: () => inner.current?.play(),
+    pause: () => inner.current?.pause(),
+    seek: seconds => inner.current?.seek(seconds),
+    setVolume: value => inner.current?.setVolume(value),
+    setRate: rate => inner.current?.setRate(rate),
+    smoothRate: true,
+    pictureInPicture: () => inner.current?.pictureInPicture() ?? false,
+    isPlaying: () => inner.current?.isPlaying() ?? false,
+    prime: keepPlaying => inner.current?.prime(keepPlaying),
+    reloadNativeHls: () => inner.current?.reloadNativeHls?.() ?? false,
+    buffering: () => inner.current?.buffering() ?? false,
+    time: () => inner.current?.time(),
+    duration: () => inner.current?.duration(),
+    stats: () => inner.current?.stats() ?? { state: waitingFor.current, rate: 1 },
+  }), []);
+
+  if (!stream) return <div className="size-full bg-black" />;
+  return <FilePlayer key={stream.url} {...props} ref={inner} url={stream.url} hls={stream.hls} subtitles={stream.subtitles} crossOrigin />;
+}
+
+/** Whether this browser plays HLS playlists by itself, as Safari does. Others need hls.js. */
+function playsHlsNatively(): boolean {
+  return typeof document !== "undefined" && document.createElement("video").canPlayType("application/vnd.apple.mpegurl") !== "";
+}
+
+/** The subtitle track to show: the file's default, else one in the browser's language, else the first. */
+function preferredSubtitle(subtitles: readonly Subtitle[]): number {
+  const marked = subtitles.findIndex(track => track.preferred);
+  if (marked >= 0) return marked;
+  const language = typeof navigator === "undefined" ? "" : navigator.language.slice(0, 2).toLowerCase();
+  const local = subtitles.findIndex(track => track.language?.slice(0, 2).toLowerCase() === language);
+  return local >= 0 ? local : 0;
 }
 
 /** The downloaded stretch that contains the play position. */
@@ -86,8 +177,22 @@ function bufferedAround(element: HTMLVideoElement): { ahead: number; end: number
   return undefined;
 }
 
-function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<PlayerProps, "item"> & { url: string }) {
+type FileProps = Omit<PlayerProps, "item"> & {
+  url: string;
+  /** An HLS playlist rather than a file. */
+  hls?: boolean;
+  subtitles?: readonly Subtitle[];
+  /** The server allows cross-origin reads, which subtitle tracks from another site need. */
+  crossOrigin?: boolean;
+};
+
+function FilePlayer({ url, hls = false, subtitles = [], crossOrigin = false, volume, captions, onEnded, onProblem, onEvent, ref }: FileProps) {
   const video = useRef<HTMLVideoElement>(null);
+  /** Set while hls.js feeds the video. It recovers from its own errors, so the file reload stays out. */
+  const hlsPlayer = useRef<{ destroy(): void } | null>(null);
+  const [native] = useState(() => !hls || playsHlsNatively());
+  /** A jump asked for before the stream's length was known; applied as soon as it is. */
+  const pendingSeek = useRef<number | null>(null);
   const problem = useRef(onProblem);
   const logEvent = useRef(onEvent);
   const unsupported = useRef(false);
@@ -166,6 +271,40 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
     });
     return () => { for (const [name, listener] of listeners) element.removeEventListener(name, listener); };
   }, [url]);
+
+  // Browsers without HLS of their own get it from hls.js, loaded only when a converted stream plays.
+  useEffect(() => {
+    const element = video.current;
+    if (native || !element) return;
+    let cancelled = false;
+    void import("hls.js").then(({ default: Hls }) => {
+      if (cancelled) return;
+      if (!Hls.isSupported()) { report(true); return; }
+      // No worker: the page's security policy allows none, and one video doesn't need it.
+      const player = new Hls({ enableWorker: false, maxBufferLength: 60, backBufferLength: 30 });
+      hlsPlayer.current = player;
+      let mediaRecoveries = 0;
+      player.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        logEvent.current(`HLS ${data.type}: ${data.details}`);
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { setTimeout(() => player.startLoad(), 1000); return; }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries++ < 3) { player.recoverMediaError(); return; }
+        report(true);
+      });
+      player.loadSource(url);
+      player.attachMedia(element);
+    }).catch(() => { if (!cancelled) report(true); });
+    return () => { cancelled = true; hlsPlayer.current?.destroy(); hlsPlayer.current = null; };
+  }, [url, native]);
+
+  // Subtitles follow the room's subtitle button, on this device only.
+  useEffect(() => {
+    const tracks = video.current?.textTracks;
+    if (!tracks || !subtitles.length) return;
+    const chosen = preferredSubtitle(subtitles);
+    for (let index = 0; index < tracks.length; index++) tracks[index]!.mode = captions && index === chosen ? "showing" : "disabled";
+  }, [captions, subtitles]);
+
   useImperativeHandle(ref, () => ({
     play: () => {
       void video.current?.play().catch((error: unknown) => {
@@ -173,7 +312,14 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
       });
     },
     pause: () => video.current?.pause(),
-    seek: (seconds) => { if (video.current) video.current.currentTime = seconds; },
+    seek: (seconds) => {
+      const element = video.current;
+      if (!element) return;
+      // Before the stream's length is known a jump can be dropped (HLS above all), so it waits for it.
+      if (element.readyState < HTMLMediaElement.HAVE_METADATA) { pendingSeek.current = seconds; return; }
+      pendingSeek.current = null;
+      element.currentTime = seconds;
+    },
     setVolume: value => applyVolume(value),
     setRate: (rate) => { if (video.current && video.current.playbackRate !== rate) video.current.playbackRate = rate; },
     smoothRate: true,
@@ -189,15 +335,23 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
       return false;
     },
     isPlaying: () => Boolean(video.current && !video.current.paused && !video.current.ended),
+    reloadNativeHls: () => {
+      const element = video.current;
+      if (!element || !native || !hls) return false;
+      element.load();
+      return true;
+    },
     prime: (keepPlaying) => {
       const element = video.current;
       if (!element || !element.paused) return;
-      if (element.readyState === HTMLMediaElement.HAVE_NOTHING) element.load();
+      // hls.js owns the element's source; load() would throw its stream away.
+      if (element.readyState === HTMLMediaElement.HAVE_NOTHING && !hlsPlayer.current) element.load();
       // On a slow network play() settles late. Pausing then would stop a room that is playing.
       void element.play().then(() => { if (!keepPlaying) element.pause(); }).catch(() => {});
     },
     buffering: () => Boolean(video.current && !video.current.paused && video.current.readyState < HTMLMediaElement.HAVE_FUTURE_DATA),
-    time: () => video.current?.currentTime,
+    // A jump that waits for the stream already counts as done, so the room doesn't ask again.
+    time: () => pendingSeek.current ?? video.current?.currentTime,
     duration: () => (video.current && Number.isFinite(video.current.duration) ? video.current.duration : undefined),
     stats: () => {
       const element = video.current;
@@ -216,10 +370,16 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
   }), []);
   useEffect(() => applyVolume(volume), [volume]);
   // preload="auto" lets the browser keep a generous buffer ahead of the play position.
-  return <video ref={video} src={url} crossOrigin={routable ? "anonymous" : undefined} className="size-full bg-black object-contain" playsInline preload="auto" onEnded={onEnded}
+  return <video ref={video} src={native ? url : undefined} crossOrigin={routable || crossOrigin ? "anonymous" : undefined} className="size-full bg-black object-contain" playsInline preload="auto" onEnded={onEnded}
+    onLoadedMetadata={() => {
+      const element = video.current;
+      if (!element || pendingSeek.current === null) return;
+      element.currentTime = pendingSeek.current;
+      pendingSeek.current = null;
+    }}
     onError={() => {
       const element = video.current;
-      if (!element) return;
+      if (!element || hlsPlayer.current) return;
       // A failure after the picture showed is a network or server problem, or a download link that
       // expired. Loading again asks the link for a fresh download; the sync loop then puts the video
       // back at the room's position and starts it. A few tries, then the stall notice takes over.
@@ -233,7 +393,9 @@ function FilePlayer({ url, volume, onEnded, onProblem, onEvent, ref }: Omit<Play
         return;
       }
       if (element.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || element.error?.code === MediaError.MEDIA_ERR_DECODE) report(true);
-    }} />;
+    }}>
+    {subtitles.map(track => <track key={track.src} kind="subtitles" src={track.src} label={track.label} {...(track.language ? { srcLang: track.language } : {})} />)}
+  </video>;
 }
 
 const YOUTUBE_ORIGIN = "https://www.youtube-nocookie.com";

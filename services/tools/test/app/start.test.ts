@@ -251,11 +251,13 @@ describe("TanStack Start request boundaries", () => {
   it("lets Watch Together frame only YouTube and play https video files", () => {
     const policy = documentContentSecurityPolicy("request-nonce", false, [], false, true);
     expect(policy).toContain("frame-src https://www.youtube-nocookie.com;");
-    expect(policy).toContain("media-src https:;");
+    expect(policy).toContain("media-src https: blob:;");
     expect(policy).toContain("manifest-src 'self';");
-    expect(policy).toContain("img-src 'self' data: https://i.ytimg.com;");
+    expect(policy).toContain("img-src 'self' data: https://i.ytimg.com https://jellyfin.mauroner.net;");
     expect(policy).toContain("script-src 'self' 'nonce-request-nonce';");
-    expect(policy).toContain("connect-src 'self';");
+    // The room's Jellyfin server, for signing in, browsing and stream playlists; nothing else.
+    expect(policy).toContain("connect-src 'self' https://jellyfin.mauroner.net;");
+    expect(policy).not.toContain("worker-src");
     expect(policy).toContain("frame-ancestors 'none'");
   });
 });

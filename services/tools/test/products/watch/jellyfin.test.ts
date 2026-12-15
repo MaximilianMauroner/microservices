@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { authorizationHeader, chooseStream, deviceProfile, itemPoster, itemTitle, queueEntry, type JellyfinSession } from "../../../products/watch/jellyfin.js";
+
+const SERVER = "https://jellyfin.mauroner.net";
+const session: JellyfinSession = { server: SERVER, userId: "user1", userName: "Max", token: "tok123" };
+const ITEM = "0123456789abcdef0123456789abcdef";
+
+describe("chooseStream", () => {
+  it("streams the original file when the browser plays it, signed with the viewer's token", () => {
+    const stream = chooseStream(session, ITEM, {
+      PlaySessionId: "play1",
+      MediaSources: [{
+        Id: "src1", Container: "mov,mp4,m4a", ETag: "etag1", SupportsDirectPlay: true,
+        DefaultSubtitleStreamIndex: 3,
+        MediaStreams: [
+          { Type: "Subtitle", Index: 2, DeliveryMethod: "External", DeliveryUrl: "/Videos/x/src1/Subtitles/2/0/Stream.vtt", Language: "ger", DisplayTitle: "German" },
+          { Type: "Subtitle", Index: 3, DeliveryMethod: "External", DeliveryUrl: "/Videos/x/src1/Subtitles/3/0/Stream.vtt?ApiKey=server", Language: "eng" },
+          { Type: "Subtitle", Index: 4, DeliveryMethod: "Encode" },
+          { Type: "Audio", Index: 1 },
+        ],
+      }],
+    }, "device1");
+    const url = new URL(stream.url);
+    expect(url.origin + url.pathname).toBe(`${SERVER}/Videos/${ITEM}/stream.mov`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ static: "true", mediaSourceId: "src1", deviceId: "device1", playSessionId: "play1", tag: "etag1", ApiKey: "tok123" });
+    expect(stream).toMatchObject({ hls: false, method: "DirectStream", mediaSourceId: "src1", playSessionId: "play1" });
+    // Only text subtitles delivered as files; a URL the server already signed is left alone.
+    expect(stream.subtitles).toEqual([
+      { src: `${SERVER}/Videos/x/src1/Subtitles/2/0/Stream.vtt?ApiKey=tok123`, label: "German", language: "ger", preferred: false },
+      { src: `${SERVER}/Videos/x/src1/Subtitles/3/0/Stream.vtt?ApiKey=server`, label: "eng", language: "eng", preferred: true },
+    ]);
+  });
+
+  it("plays Jellyfin's HLS conversion when the file can't be sent as it is", () => {
+    const stream = chooseStream(session, ITEM, {
+      PlaySessionId: "play2",
+      MediaSources: [{ Id: "src2", SupportsDirectPlay: false, SupportsDirectStream: false, TranscodingUrl: `/videos/${ITEM}/master.m3u8?MediaSourceId=src2&VideoCodec=h264`, TranscodingSubProtocol: "hls" }],
+    }, "device1");
+    expect(stream.hls).toBe(true);
+    expect(stream.method).toBe("Transcode");
+    expect(stream.url).toBe(`${SERVER}/videos/${ITEM}/master.m3u8?MediaSourceId=src2&VideoCodec=h264&ApiKey=tok123`);
+  });
+
+  it("explains when Jellyfin can't or won't play the video", () => {
+    expect(() => chooseStream(session, ITEM, { ErrorCode: "NotAllowed" })).toThrow("may not play this video");
+    expect(() => chooseStream(session, ITEM, { MediaSources: [] })).toThrow("no playable file");
+    expect(() => chooseStream(session, ITEM, { MediaSources: [{ Id: "s" }] })).toThrow("can't convert it");
+  });
+});
+
+describe("deviceProfile", () => {
+  const codecs = (profile: Record<string, unknown>) => (profile.DirectPlayProfiles as { Container: string; VideoCodec: string; AudioCodec: string }[]);
+
+  it("asks for H.264 and AAC everywhere, and converts the rest over HLS", () => {
+    const profile = deviceProfile(() => false);
+    expect(codecs(profile)).toEqual([{ Type: "Video", Container: "mp4,m4v,mov", VideoCodec: "h264", AudioCodec: "aac,mp3" }]);
+    expect(profile.TranscodingProfiles).toEqual([expect.objectContaining({ Protocol: "hls", Container: "ts", VideoCodec: "h264", AudioCodec: "aac" })]);
+    expect(profile.SubtitleProfiles).toEqual([{ Format: "vtt", Method: "External" }]);
+  });
+
+  it("adds what the browser says it plays", () => {
+    const profile = deviceProfile(type => type.includes("hvc1") || type.includes("ac-3") || type.includes("vp9"));
+    expect(codecs(profile)[0]).toMatchObject({ VideoCodec: "h264,hevc", AudioCodec: "aac,mp3,ac3" });
+    expect(codecs(profile)[1]).toMatchObject({ Container: "webm" });
+  });
+});
+
+describe("helpers", () => {
+  it("builds Jellyfin's sign-in header without letting quotes break it", () => {
+    expect(authorizationHeader(undefined, "Safari on iPad", "dev1")).toBe('MediaBrowser Client="Watch Together", Device="Safari on iPad", DeviceId="dev1", Version="1.0.0"');
+    expect(authorizationHeader('t"o,k', "a\"b", "d")).toBe('MediaBrowser Client="Watch Together", Device="ab", DeviceId="d", Version="1.0.0", Token="tok"');
+  });
+
+  it("names episodes with their show and number, and films with their year", () => {
+    expect(itemTitle({ Id: "1", Type: "Episode", Name: "Pilot", SeriesName: "Show", ParentIndexNumber: 1, IndexNumber: 2 })).toBe("Show · S1E2 · Pilot");
+    expect(itemTitle({ Id: "1", Type: "Episode", Name: "Special", SeriesName: "Show" })).toBe("Show · Special");
+    expect(itemTitle({ Id: "1", Type: "Movie", Name: "Film", ProductionYear: 2024 })).toBe("Film (2024)");
+    expect(itemTitle({ Id: "1", Type: "Video" })).toBe("Untitled");
+  });
+
+  it("queues an item by its Jellyfin link, name and length, and finds a poster", () => {
+    expect(queueEntry(session, { Id: ITEM, Type: "Movie", Name: "Film", RunTimeTicks: 54_000_000_000 })).toEqual({ url: `${SERVER}/web/#/details?id=${ITEM}`, title: "Film", duration: 5400 });
+    expect(itemPoster(SERVER, { Id: "e", SeriesId: "s", SeriesPrimaryImageTag: "t" }, 96)).toBe(`${SERVER}/Items/s/Images/Primary?fillHeight=96&quality=80&tag=t`);
+    expect(itemPoster(SERVER, { Id: "e" }, 96)).toBeNull();
+  });
+});
