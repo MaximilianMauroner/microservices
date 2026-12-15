@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { jellyfinLink } from "./domain.js";
-import { JELLYFIN_SERVERS } from "./jellyfin-servers.js";
+import { jellyfinServer, DEFAULT_JELLYFIN_SERVER } from "./jellyfin-servers.js";
 
 /**
  * Talks to Jellyfin straight from the browser. Each viewer signs in with their own account, and the
@@ -8,7 +8,15 @@ import { JELLYFIN_SERVERS } from "./jellyfin-servers.js";
  */
 export type JellyfinSession = { server: string; userId: string; userName: string; token: string };
 
-export const DEFAULT_JELLYFIN_SERVER = JELLYFIN_SERVERS[0]!;
+const SERVER_KEY = "watch-together:jellyfin-server";
+
+export function preferredServer() {
+  return jellyfinServer(storage()?.getItem(SERVER_KEY) ?? "") ?? DEFAULT_JELLYFIN_SERVER;
+}
+
+export function saveServer(server: string) {
+  storage()?.setItem(SERVER_KEY, server);
+}
 const SESSION_KEY = "watch-together:jellyfin";
 const DEVICE_KEY = "watch-together:jellyfin-device";
 const CHANGE_EVENT = "watch-together:jellyfin-change";
@@ -65,7 +73,7 @@ export function readSession(): JellyfinSession | null {
   if (raw) {
     try {
       const value = JSON.parse(raw) as Partial<JellyfinSession>;
-      if (typeof value.server === "string" && JELLYFIN_SERVERS.includes(value.server) && typeof value.userId === "string" && typeof value.token === "string" && typeof value.userName === "string") {
+      if (typeof value.server === "string" && jellyfinServer(value.server) === value.server && typeof value.userId === "string" && typeof value.token === "string" && typeof value.userName === "string") {
         cachedSession = { server: value.server, userId: value.userId, userName: value.userName, token: value.token };
       }
     } catch { /* a broken entry counts as signed out */ }
@@ -126,7 +134,7 @@ async function call<T>(server: string, path: string, options: CallOptions = {}):
   let response: Response;
   try {
     response = await fetch(`${server}${path}`, {
-      method: options.method ?? "GET",
+      method: options.method ?? "GET", redirect: "error", credentials: "omit",
       headers: { Authorization: authorizationHeader(options.token), Accept: "application/json", ...(options.body === undefined ? {} : { "Content-Type": "application/json" }) },
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       ...(options.signal ? { signal: options.signal } : {}),
@@ -308,7 +316,12 @@ export type JellyfinStream = {
 
 /** Adds the sign-in to a server path, unless Jellyfin already put it there. */
 function signed(server: string, path: string, token: string): string {
-  const url = new URL(path, server);
+  const base = new URL(server);
+  const url = new URL(path, server + "/");
+  if (url.origin !== base.origin) throw new JellyfinError("Jellyfin returned a stream on another server.");
+  if (base.pathname !== "/" && !url.pathname.startsWith(base.pathname + "/")) {
+    url.pathname = base.pathname + url.pathname;
+  }
   if (!url.searchParams.has("ApiKey") && !url.searchParams.has("api_key")) url.searchParams.set("ApiKey", token);
   return url.href;
 }

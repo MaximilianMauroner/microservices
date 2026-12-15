@@ -1,3 +1,4 @@
+import { jellyfinServer } from "../../../products/watch/jellyfin-servers.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { authorizationHeader, chooseStream, deviceProfile, resolveStream, itemPoster, itemTitle, queueEntry, type JellyfinSession } from "../../../products/watch/jellyfin.js";
 
@@ -118,5 +119,25 @@ describe("helpers", () => {
     expect(queueEntry(session, { Id: ITEM, Type: "Movie", Name: "Film", RunTimeTicks: 54_000_000_000 })).toEqual({ url: `${SERVER}/web/#/details?id=${ITEM}`, title: "Film", duration: 5400 });
     expect(itemPoster(SERVER, { Id: "e", SeriesId: "s", SeriesPrimaryImageTag: "t" }, 96)).toBe(`${SERVER}/Items/s/Images/Primary?fillHeight=96&quality=80&tag=t`);
     expect(itemPoster(SERVER, { Id: "e" }, 96)).toBeNull();
+  });
+});
+
+describe("custom servers", () => {
+  it("normalizes a Jellyfin web home and preserves the port and base path", () => {
+    expect(jellyfinServer(" https://MEDIA.example:8443/jellyfin/web/index.html ")).toBe("https://media.example:8443/jellyfin");
+    expect(jellyfinServer("https://media.example/")).toBe("https://media.example");
+  });
+
+  it.each(["http://media.example", "https://u:p@media.example", "https://media.example/?token=x", "https://media.example/#secret", "bad"])("rejects %s", value => {
+    expect(jellyfinServer(value)).toBeNull();
+  });
+
+  it("keeps the proxy prefix once and never signs a foreign URL", () => {
+    const play = (path: string) => chooseStream({ ...session, server: "https://media.example/jf" }, ITEM,
+      { MediaSources: [{ Id: "v", TranscodingUrl: path }] }, "device");
+    for (const path of ["/jf/video.m3u8", "/video.m3u8", "video.m3u8"]) {
+      expect(play(path).url).toBe("https://media.example/jf/video.m3u8?ApiKey=tok123");
+    }
+    expect(() => play("//other.example/video.m3u8")).toThrow("another server");
   });
 });

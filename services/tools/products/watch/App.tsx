@@ -597,7 +597,7 @@ export function RoomPage({ token }: { token: string }) {
     if (!("mediaSession" in navigator) || !current || !joined) return;
     const session = navigator.mediaSession;
     const artwork = current.source.kind === "youtube" ? [{ src: `https://i.ytimg.com/vi/${current.source.videoId}/hqdefault.jpg`, sizes: "480x360", type: "image/jpeg" }]
-      : current.source.kind === "jellyfin" ? [{ src: posterUrl(current.source.server, current.source.itemId, 480), type: "image/jpeg" }] : [];
+      : current.source.kind === "jellyfin" && readSession()?.server === current.source.server ? [{ src: posterUrl(current.source.server, current.source.itemId, 480), type: "image/jpeg" }] : [];
     try { session.metadata = new MediaMetadata({ title: displayTitle(current.title), artist: "Watch Together", artwork }); } catch { /* unsupported */ }
     session.playbackState = playback?.playing && !held ? "playing" : "paused";
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
@@ -960,7 +960,7 @@ export function RoomPage({ token }: { token: string }) {
             {problem?.itemId === current.id && problem.kind === "needs-jellyfin" ? (
               <PlayerNotice
                 title="Connect Jellyfin to watch this"
-                detail="This video comes from Jellyfin. Each person signs in with their own Jellyfin account, once per device. Everyone else keeps watching."
+                detail={current.source.kind === "jellyfin" ? `This video uses ${current.source.server}. Only sign in if you trust this server. To switch servers, sign out first.` : ""}
               >
                 <NoticeButton onClick={openJellyfin}><Link2 /> Connect Jellyfin</NoticeButton>
                 <NoticeButton onClick={skip}><SkipForward /> Skip for everyone</NoticeButton>
@@ -1561,7 +1561,7 @@ function Thumbnail({ item, small = false }: { item: QueueItem; small?: boolean }
     <span className="relative shrink-0">
       {item.source.kind === "youtube"
         ? <img src={`https://i.ytimg.com/vi/${item.source.videoId}/mqdefault.jpg`} alt="" className={`${size} rounded object-cover`} loading="lazy" />
-        : item.source.kind === "jellyfin" && !brokenPoster
+        : item.source.kind === "jellyfin" && readSession()?.server === item.source.server && !brokenPoster
           ? <img src={posterUrl(item.source.server, item.source.itemId, 72)} alt="" className={`${size} rounded bg-muted object-cover`} loading="lazy" onError={() => setBrokenPoster(true)} />
         : file.thumbnail
           ? <img src={file.thumbnail} alt="" className={`${size} rounded object-cover`} />

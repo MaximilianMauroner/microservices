@@ -3,9 +3,10 @@ import { ArrowLeft, ChevronRight, ListPlus, Loader2, LogOut, Plus, Search } from
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../platform/ui/components/ui/dialog.js";
+import { jellyfinServer } from "./jellyfin-servers.js";
 import { formatTime } from "./domain.js";
 import {
-  continueWatching, DEFAULT_JELLYFIN_SERVER, finishQuickConnect, isPlayable, isSeries, itemPoster, itemSeconds, itemTitle, JellyfinError,
+  continueWatching, preferredServer, saveServer, finishQuickConnect, isPlayable, isSeries, itemPoster, itemSeconds, itemTitle, JellyfinError,
   queueEntry, quickConnectEnabled, recentlyAdded, searchLibrary, seriesEpisodes, signInWithPassword, signOut, startQuickConnect,
   CONVERSION_RATES, setConversionRate, useConversionRate, useJellyfinSession, type JellyfinItem, type JellyfinSession,
 } from "./jellyfin.js";
@@ -22,13 +23,14 @@ const message = (error: unknown) => error instanceof JellyfinError ? error.messa
 export function JellyfinPanel({ open, onOpenChange, onAdd, hasQueue }: { open: boolean; onOpenChange(open: boolean): void; onAdd: AddEntries; hasQueue: boolean }) {
   const session = useJellyfinSession();
   const rate = useConversionRate();
+  const [server, setServer] = useState(preferredServer);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(42rem,calc(100dvh-2rem))] flex-col gap-4 sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Jellyfin</DialogTitle>
           <DialogDescription>
-            {session ? `Signed in as ${session.userName} on ${serverHost(session.server)}. Anything you add plays for everyone who is signed in to Jellyfin.` : `Sign in to ${serverHost(DEFAULT_JELLYFIN_SERVER)} on this device. Everyone in the room signs in with their own account.`}
+            {session ? `Signed in as ${session.userName} on ${serverHost(session.server)}. Anything you add plays for everyone who is signed in to Jellyfin.` : `Choose a server you trust. Everyone signs in with their own account.`}
           </DialogDescription>
         </DialogHeader>
         <label className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
@@ -38,9 +40,35 @@ export function JellyfinPanel({ open, onOpenChange, onAdd, hasQueue }: { open: b
             {CONVERSION_RATES.map(value => <option key={value} value={value}>{value} Mbps</option>)}
           </select>
         </label>
-        {open ? (session ? <Library session={session} onAdd={onAdd} hasQueue={hasQueue} /> : <SignIn server={DEFAULT_JELLYFIN_SERVER} />) : null}
+        {open ? (session ? <Library session={session} onAdd={onAdd} hasQueue={hasQueue} /> : <ServerSignIn server={server} onChange={setServer} />) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ServerSignIn({ server, onChange }: { server: string; onChange(server: string): void }) {
+  const [address, setAddress] = useState(server);
+  const next = jellyfinServer(address);
+  const editing = address !== server;
+  return (
+    <>
+      <form className="grid gap-1.5" onSubmit={event => {
+        event.preventDefault();
+        if (!next) return;
+        saveServer(next);
+        setAddress(next);
+        onChange(next);
+      }}>
+        <label htmlFor="jellyfin-server" className="text-sm font-medium">Jellyfin server URL</label>
+        <div className="flex gap-2">
+          <Input id="jellyfin-server" type="url" required autoComplete="off" autoCapitalize="none" spellCheck={false}
+            value={address} onChange={event => setAddress(event.target.value)} placeholder="https://media.example.com" />
+          {editing ? <Button type="submit" disabled={!next}>Use server</Button> : null}
+        </div>
+        {editing && !next ? <p role="alert" className="text-xs text-destructive">Enter an HTTPS server URL without credentials, query or fragment.</p> : null}
+      </form>
+      {!editing ? <SignIn key={server} server={server} /> : null}
+    </>
   );
 }
 

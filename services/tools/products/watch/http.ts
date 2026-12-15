@@ -3,7 +3,6 @@ import { clientAddress, createRateLimit } from "../../platform/security/rate-lim
 import { cleanName, MAX_NAME_LENGTH, parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
 import { MAX_PAGE_TOKEN_LENGTH, type CommentLookup } from "./comments.js";
 import type { IceLookup } from "./relay.js";
-import { isJellyfinServer } from "./jellyfin-servers.js";
 import { MAX_MESSAGE_LENGTH, MAX_SIGNAL_LENGTH, signalKey, viewerId, type CallState, type RoomSnapshot, type ViewerStatus, type WatchRepository } from "./repository.js";
 import { playlistIdOf, type Playlist, type VideoFacts } from "./youtube.js";
 
@@ -189,7 +188,6 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
             const { title: sentTitle, duration: sentDuration, ...link } = roomAction;
             const parsed = parseVideoLink(link.url);
             if (parsed.source.kind === "jellyfin") {
-              if (!isJellyfinServer(parsed.source.server)) throw new WatchError("INVALID_LINK", "Watch Together only plays from its own Jellyfin server.");
               // Only a signed-in viewer can read a Jellyfin video's name, so theirs is the one there is.
               roomAction = { ...link, ...(sentTitle?.trim() ? { title: sentTitle } : {}), ...(sentDuration ? { duration: sentDuration } : {}) };
             } else {
