@@ -359,18 +359,27 @@ export function chooseStream(session: JellyfinSession, itemId: string, info: Pla
   throw new JellyfinError("This device can't play this video, and Jellyfin can't convert it.");
 }
 
-export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal, rate: ConversionRate = DEFAULT_RATE): Promise<JellyfinStream> {
+/**
+ * Asks Jellyfin how this device plays the item. `convert` skips the original and asks for a full
+ * H.264/AAC conversion, for when the browser claimed it could play the file but then couldn't.
+ */
+export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal, rate: ConversionRate = DEFAULT_RATE, convert = false): Promise<JellyfinStream> {
   const request = (limit: number) => call<PlaybackInfo>(session.server, `/Items/${encodeURIComponent(itemId)}/PlaybackInfo?userId=${session.userId}`, {
     method: "POST", token: session.token, ...(signal ? { signal } : {}),
     body: {
       UserId: session.userId, DeviceProfile: { ...profile, MaxStreamingBitrate: limit }, MaxStreamingBitrate: limit, AutoOpenLiveStream: true,
-      EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: true, AllowVideoStreamCopy: true, AllowAudioStreamCopy: true,
+      EnableDirectPlay: !convert, EnableDirectStream: !convert, EnableTranscoding: true, AllowVideoStreamCopy: !convert, AllowAudioStreamCopy: !convert,
     },
   });
+  const limit = rate * 1_000_000;
+  if (convert) {
+    const stream = chooseStream(session, itemId, await request(limit));
+    if (stream.method !== "Transcode") throw new JellyfinError("Jellyfin can't convert this video for this device.");
+    return stream;
+  }
   // A low conversion limit on the first request can force a compatible original to transcode.
   // PlaybackInfo negotiates a URL. Only opening it starts the conversion.
   const first = chooseStream(session, itemId, await request(MAX_BITRATE));
-  const limit = rate * 1_000_000;
   if (first.method !== "Transcode" || limit === MAX_BITRATE) return first;
   return chooseStream(session, itemId, await request(limit));
 }

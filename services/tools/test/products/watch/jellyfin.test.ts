@@ -85,6 +85,27 @@ describe("playback negotiation", () => {
   });
 });
 
+describe("conversion after a failed original", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks Jellyfin for a full conversion at the chosen quality, without the original", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+      bodies.push(JSON.parse(String(options.body)));
+      return Response.json({ MediaSources: [{ Id: "convert", TranscodingUrl: "/master.m3u8", TranscodingSubProtocol: "hls" }] });
+    });
+    const result = await resolveStream(session, ITEM, deviceProfile(() => true), undefined, 6, true);
+    expect(result).toMatchObject({ method: "Transcode", hls: true, mediaSourceId: "convert" });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ MaxStreamingBitrate: 6_000_000, EnableDirectPlay: false, EnableDirectStream: false, EnableTranscoding: true, AllowVideoStreamCopy: false, AllowAudioStreamCopy: false });
+  });
+
+  it("explains when Jellyfin offers only the original again", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ MediaSources: [{ Id: "original", SupportsDirectPlay: true }] }));
+    await expect(resolveStream(session, ITEM, deviceProfile(() => true), undefined, 8, true)).rejects.toThrow("can't convert this video");
+  });
+});
+
 describe("deviceProfile", () => {
   const codecs = (profile: Record<string, unknown>) => (profile.DirectPlayProfiles as { Container: string; VideoCodec: string; AudioCodec: string }[]);
 
