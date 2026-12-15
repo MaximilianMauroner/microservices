@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { authorizationHeader, chooseStream, deviceProfile, itemPoster, itemTitle, queueEntry, type JellyfinSession } from "../../../products/watch/jellyfin.js";
+import { jellyfinServer } from "../../../products/watch/jellyfin-servers.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { authorizationHeader, chooseStream, deviceProfile, resolveStream, itemPoster, itemTitle, queueEntry, type JellyfinSession } from "../../../products/watch/jellyfin.js";
 
 const SERVER = "https://jellyfin.mauroner.net";
 const session: JellyfinSession = { server: SERVER, userId: "user1", userName: "Max", token: "tok123" };
@@ -48,6 +49,42 @@ describe("chooseStream", () => {
   });
 });
 
+describe("playback negotiation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses a later direct-play version before a remux or conversion, including its subtitles", async () => {
+    const fetch = vi.fn(async () => Response.json({ MediaSources: [
+      { Id: "convert", TranscodingUrl: "/master.m3u8" },
+      { Id: "remux", SupportsDirectStream: true },
+      { Id: "original", SupportsDirectPlay: true, MediaStreams: [
+        { Type: "Subtitle", DeliveryMethod: "External", DeliveryUrl: "/original.vtt", Language: "en" },
+      ] },
+    ] }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await resolveStream(session, ITEM, deviceProfile(() => false), undefined, 4);
+    expect(result.mediaSourceId).toBe("original");
+    expect(result.subtitles[0]?.src).toContain("/original.vtt");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, 4, 12, 20] as const)("limits conversions at %s Mbps and uses the matching session", async rate => {
+    const limits: number[] = [];
+    vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+      const body = JSON.parse(String(options.body));
+      limits.push(body.MaxStreamingBitrate);
+      expect(body.DeviceProfile.MaxStreamingBitrate).toBe(body.MaxStreamingBitrate);
+      return Response.json({ PlaySessionId: String(body.MaxStreamingBitrate), MediaSources: [
+        { Id: "unavailable" }, { Id: "convert", TranscodingUrl: "/master.m3u8" },
+      ] });
+    });
+    const result = await resolveStream(session, ITEM, deviceProfile(() => false), undefined, rate);
+    const expected = (rate ?? 8) * 1_000_000;
+    expect(limits).toEqual(rate === 20 ? [20_000_000] : [20_000_000, expected]);
+    expect(result.playSessionId).toBe(String(expected));
+    expect(result.mediaSourceId).toBe("convert");
+  });
+});
+
 describe("deviceProfile", () => {
   const codecs = (profile: Record<string, unknown>) => (profile.DirectPlayProfiles as { Container: string; VideoCodec: string; AudioCodec: string }[]);
 
@@ -82,5 +119,25 @@ describe("helpers", () => {
     expect(queueEntry(session, { Id: ITEM, Type: "Movie", Name: "Film", RunTimeTicks: 54_000_000_000 })).toEqual({ url: `${SERVER}/web/#/details?id=${ITEM}`, title: "Film", duration: 5400 });
     expect(itemPoster(SERVER, { Id: "e", SeriesId: "s", SeriesPrimaryImageTag: "t" }, 96)).toBe(`${SERVER}/Items/s/Images/Primary?fillHeight=96&quality=80&tag=t`);
     expect(itemPoster(SERVER, { Id: "e" }, 96)).toBeNull();
+  });
+});
+
+describe("custom servers", () => {
+  it("normalizes a Jellyfin web home and preserves the port and base path", () => {
+    expect(jellyfinServer(" https://MEDIA.example:8443/jellyfin/web/index.html ")).toBe("https://media.example:8443/jellyfin");
+    expect(jellyfinServer("https://media.example/")).toBe("https://media.example");
+  });
+
+  it.each(["http://media.example", "https://u:p@media.example", "https://media.example/?token=x", "https://media.example/#secret", "bad"])("rejects %s", value => {
+    expect(jellyfinServer(value)).toBeNull();
+  });
+
+  it("keeps the proxy prefix once and never signs a foreign URL", () => {
+    const play = (path: string) => chooseStream({ ...session, server: "https://media.example/jf" }, ITEM,
+      { MediaSources: [{ Id: "v", TranscodingUrl: path }] }, "device");
+    for (const path of ["/jf/video.m3u8", "/video.m3u8", "video.m3u8"]) {
+      expect(play(path).url).toBe("https://media.example/jf/video.m3u8?ApiKey=tok123");
+    }
+    expect(() => play("//other.example/video.m3u8")).toThrow("another server");
   });
 });

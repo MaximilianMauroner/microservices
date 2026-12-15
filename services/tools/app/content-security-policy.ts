@@ -1,5 +1,3 @@
-import { JELLYFIN_SERVERS } from "../products/watch/jellyfin-servers.js";
-
 /** Builds the document policy while allowing Vite to inject styles in development. */
 export function documentContentSecurityPolicy(
   nonce: string,
@@ -14,8 +12,8 @@ export function documentContentSecurityPolicy(
     : `'self' 'nonce-${nonce}'`;
 
   // Watch rooms sign in to Jellyfin, browse it and fetch its stream playlists from the page itself.
-  const connectSources = ["'self'", ...connectOrigins, ...(allowVideoEmbeds ? JELLYFIN_SERVERS : [])].join(" ");
-  const imageSources = ["'self'", "data:", ...(allowHttpsImages ? ["https:"] : allowVideoEmbeds ? ["https://i.ytimg.com", ...JELLYFIN_SERVERS] : [])].join(" ");
+  const connectSources = ["'self'", ...connectOrigins, ...(allowVideoEmbeds ? ["https:"] : [])].join(" ");
+  const imageSources = ["'self'", "data:", ...(allowHttpsImages || allowVideoEmbeds ? ["https:"] : [])].join(" ");
   // The room can be added to a home screen as an app, which needs its manifest. Jellyfin streams
   // that need converting play through Media Source Extensions, which hands the video a blob: URL.
   const videoSources = allowVideoEmbeds ? "; frame-src https://www.youtube-nocookie.com; media-src https: blob:; manifest-src 'self'" : "";

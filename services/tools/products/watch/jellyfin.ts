@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { jellyfinLink } from "./domain.js";
-import { JELLYFIN_SERVERS } from "./jellyfin-servers.js";
+import { jellyfinServer, DEFAULT_JELLYFIN_SERVER } from "./jellyfin-servers.js";
 
 /**
  * Talks to Jellyfin straight from the browser. Each viewer signs in with their own account, and the
@@ -8,7 +8,15 @@ import { JELLYFIN_SERVERS } from "./jellyfin-servers.js";
  */
 export type JellyfinSession = { server: string; userId: string; userName: string; token: string };
 
-export const DEFAULT_JELLYFIN_SERVER = JELLYFIN_SERVERS[0]!;
+const SERVER_KEY = "watch-together:jellyfin-server";
+
+export function preferredServer() {
+  return jellyfinServer(storage()?.getItem(SERVER_KEY) ?? "") ?? DEFAULT_JELLYFIN_SERVER;
+}
+
+export function saveServer(server: string) {
+  storage()?.setItem(SERVER_KEY, server);
+}
 const SESSION_KEY = "watch-together:jellyfin";
 const DEVICE_KEY = "watch-together:jellyfin-device";
 const CHANGE_EVENT = "watch-together:jellyfin-change";
@@ -16,6 +24,27 @@ const CLIENT = "Watch Together";
 const VERSION = "1.0.0";
 /** What one viewer may pull from home. Higher-bitrate files are converted down by Jellyfin. */
 const MAX_BITRATE = 20_000_000;
+const QUALITY_KEY = "watch-together:jellyfin-quality";
+export const CONVERSION_RATES = [4, 6, 8, 12, 20] as const;
+type ConversionRate = typeof CONVERSION_RATES[number];
+const DEFAULT_RATE = 8;
+
+function readRate(): ConversionRate {
+  const saved = Number(storage()?.getItem(QUALITY_KEY));
+  return CONVERSION_RATES.find(rate => rate === saved) ?? DEFAULT_RATE;
+}
+
+export function useConversionRate(): ConversionRate {
+  return useSyncExternalStore(subscribe, readRate, () => DEFAULT_RATE);
+}
+
+export function setConversionRate(value: string) {
+  const rate = CONVERSION_RATES.find(candidate => String(candidate) === value);
+  if (!rate) return;
+  storage()?.setItem(QUALITY_KEY, String(rate));
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
 const TICKS_PER_SECOND = 10_000_000;
 
 export class JellyfinError extends Error {
@@ -44,7 +73,7 @@ export function readSession(): JellyfinSession | null {
   if (raw) {
     try {
       const value = JSON.parse(raw) as Partial<JellyfinSession>;
-      if (typeof value.server === "string" && JELLYFIN_SERVERS.includes(value.server) && typeof value.userId === "string" && typeof value.token === "string" && typeof value.userName === "string") {
+      if (typeof value.server === "string" && jellyfinServer(value.server) === value.server && typeof value.userId === "string" && typeof value.token === "string" && typeof value.userName === "string") {
         cachedSession = { server: value.server, userId: value.userId, userName: value.userName, token: value.token };
       }
     } catch { /* a broken entry counts as signed out */ }
@@ -60,7 +89,7 @@ function writeSession(session: JellyfinSession | null) {
 }
 
 function subscribe(onChange: () => void) {
-  const onStorage = (event: StorageEvent) => { if (event.key === SESSION_KEY) onChange(); };
+  const onStorage = (event: StorageEvent) => { if (event.key === SESSION_KEY || event.key === QUALITY_KEY || event.key === null) onChange(); };
   window.addEventListener(CHANGE_EVENT, onChange);
   window.addEventListener("storage", onStorage);
   return () => { window.removeEventListener(CHANGE_EVENT, onChange); window.removeEventListener("storage", onStorage); };
@@ -105,7 +134,7 @@ async function call<T>(server: string, path: string, options: CallOptions = {}):
   let response: Response;
   try {
     response = await fetch(`${server}${path}`, {
-      method: options.method ?? "GET",
+      method: options.method ?? "GET", redirect: "error", credentials: "omit",
       headers: { Authorization: authorizationHeader(options.token), Accept: "application/json", ...(options.body === undefined ? {} : { "Content-Type": "application/json" }) },
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       ...(options.signal ? { signal: options.signal } : {}),
@@ -287,7 +316,12 @@ export type JellyfinStream = {
 
 /** Adds the sign-in to a server path, unless Jellyfin already put it there. */
 function signed(server: string, path: string, token: string): string {
-  const url = new URL(path, server);
+  const base = new URL(server);
+  const url = new URL(path, server + "/");
+  if (url.origin !== base.origin) throw new JellyfinError("Jellyfin returned a stream on another server.");
+  if (base.pathname !== "/" && !url.pathname.startsWith(base.pathname + "/")) {
+    url.pathname = base.pathname + url.pathname;
+  }
   if (!url.searchParams.has("ApiKey") && !url.searchParams.has("api_key")) url.searchParams.set("ApiKey", token);
   return url.href;
 }
@@ -297,7 +331,11 @@ export function chooseStream(session: JellyfinSession, itemId: string, info: Pla
   if (info.ErrorCode) {
     throw new JellyfinError(info.ErrorCode === "NotAllowed" ? "Your Jellyfin account may not play this video." : `Jellyfin can't play this video (${info.ErrorCode}).`);
   }
-  const source = info.MediaSources?.[0];
+  const sources = info.MediaSources?.filter(source => source.Id) ?? [];
+  const source = sources.find(source => source.SupportsDirectPlay)
+    ?? sources.find(source => source.SupportsDirectStream)
+    ?? sources.find(source => source.TranscodingUrl)
+    ?? sources[0];
   if (!source?.Id) throw new JellyfinError("Jellyfin has no playable file for this video.");
   const playSessionId = info.PlaySessionId ?? "";
   const subtitles = (source.MediaStreams ?? [])
@@ -321,15 +359,20 @@ export function chooseStream(session: JellyfinSession, itemId: string, info: Pla
   throw new JellyfinError("This device can't play this video, and Jellyfin can't convert it.");
 }
 
-export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal): Promise<JellyfinStream> {
-  const info = await call<PlaybackInfo>(session.server, `/Items/${encodeURIComponent(itemId)}/PlaybackInfo?userId=${session.userId}`, {
+export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal, rate: ConversionRate = DEFAULT_RATE): Promise<JellyfinStream> {
+  const request = (limit: number) => call<PlaybackInfo>(session.server, `/Items/${encodeURIComponent(itemId)}/PlaybackInfo?userId=${session.userId}`, {
     method: "POST", token: session.token, ...(signal ? { signal } : {}),
     body: {
-      UserId: session.userId, DeviceProfile: profile, MaxStreamingBitrate: MAX_BITRATE, AutoOpenLiveStream: true,
+      UserId: session.userId, DeviceProfile: { ...profile, MaxStreamingBitrate: limit }, MaxStreamingBitrate: limit, AutoOpenLiveStream: true,
       EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: true, AllowVideoStreamCopy: true, AllowAudioStreamCopy: true,
     },
   });
-  return chooseStream(session, itemId, info);
+  // A low conversion limit on the first request can force a compatible original to transcode.
+  // PlaybackInfo negotiates a URL. Only opening it starts the conversion.
+  const first = chooseStream(session, itemId, await request(MAX_BITRATE));
+  const limit = rate * 1_000_000;
+  if (first.method !== "Transcode" || limit === MAX_BITRATE) return first;
+  return chooseStream(session, itemId, await request(limit));
 }
 
 /**

@@ -1,3 +1,4 @@
+import { jellyfinServer } from "./jellyfin-servers.js";
 /** Shared playback state of one Watch Together room. Every viewer's player follows it. */
 export type VideoSource =
   | { kind: "youtube"; videoId: string }
@@ -132,7 +133,9 @@ export function parseVideoLink(input: string): { source: VideoSource; url: strin
   if (jellyfinItem !== undefined) {
     if (url.protocol !== "https:") throw new WatchError("INVALID_LINK", "Jellyfin links must use https.");
     if (!jellyfinItem) throw new WatchError("INVALID_LINK", "That Jellyfin link does not name a video.");
-    return { source: { kind: "jellyfin", server: url.origin, itemId: jellyfinItem }, url: jellyfinLink(url.origin, jellyfinItem), title: "Jellyfin video" };
+    const server = jellyfinServer(url.origin + url.pathname);
+    if (!server || url.username || url.password) throw new WatchError("INVALID_LINK", "Use a Jellyfin link without credentials.");
+    return { source: { kind: "jellyfin", server, itemId: jellyfinItem }, url: jellyfinLink(server, jellyfinItem), title: "Jellyfin video" };
   }
   if (url.protocol !== "https:") throw new WatchError("INVALID_LINK", "Video files must use an https link.");
   if (!FILE_EXTENSION.test(url.pathname)) throw new WatchError("INVALID_LINK", "Use a YouTube link or a direct link to an .mp4, .webm, .mov, .m4v or .ogv file.");
@@ -150,7 +153,7 @@ const JELLYFIN_ITEM = /^[0-9a-f]{32}$/;
  * when the link is not a Jellyfin details page, null when it is one without a valid item.
  */
 function jellyfinItemOf(url: URL): string | null | undefined {
-  if (!/^\/web(?:\/(?:index\.html)?)?$/.test(url.pathname)) return undefined;
+  if (!/\/web(?:\/(?:index\.html)?)?$/.test(url.pathname)) return undefined;
   const [route = "", query = ""] = url.hash.replace(/^#!?/, "").split("?");
   if (!/^\/?details$/.test(route)) return undefined;
   const id = new URLSearchParams(query).get("id")?.replaceAll("-", "").toLowerCase() ?? "";

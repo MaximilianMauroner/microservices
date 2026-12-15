@@ -253,10 +253,10 @@ describe("TanStack Start request boundaries", () => {
     expect(policy).toContain("frame-src https://www.youtube-nocookie.com;");
     expect(policy).toContain("media-src https: blob:;");
     expect(policy).toContain("manifest-src 'self';");
-    expect(policy).toContain("img-src 'self' data: https://i.ytimg.com https://jellyfin.mauroner.net;");
+    expect(policy).toContain("img-src 'self' data: https:;");
     expect(policy).toContain("script-src 'self' 'nonce-request-nonce';");
-    // The room's Jellyfin server, for signing in, browsing and stream playlists; nothing else.
-    expect(policy).toContain("connect-src 'self' https://jellyfin.mauroner.net;");
+    // Only Watch pages support viewer-selected HTTPS servers.
+    expect(policy).toContain("connect-src 'self' https:;");
     expect(policy).not.toContain("worker-src");
     expect(policy).toContain("frame-ancestors 'none'");
   });
