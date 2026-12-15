@@ -16,6 +16,27 @@ const CLIENT = "Watch Together";
 const VERSION = "1.0.0";
 /** What one viewer may pull from home. Higher-bitrate files are converted down by Jellyfin. */
 const MAX_BITRATE = 20_000_000;
+const QUALITY_KEY = "watch-together:jellyfin-quality";
+export const CONVERSION_RATES = [4, 6, 8, 12, 20] as const;
+type ConversionRate = typeof CONVERSION_RATES[number];
+const DEFAULT_RATE = 8;
+
+function readRate(): ConversionRate {
+  const saved = Number(storage()?.getItem(QUALITY_KEY));
+  return CONVERSION_RATES.find(rate => rate === saved) ?? DEFAULT_RATE;
+}
+
+export function useConversionRate(): ConversionRate {
+  return useSyncExternalStore(subscribe, readRate, () => DEFAULT_RATE);
+}
+
+export function setConversionRate(value: string) {
+  const rate = CONVERSION_RATES.find(candidate => String(candidate) === value);
+  if (!rate) return;
+  storage()?.setItem(QUALITY_KEY, String(rate));
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
 const TICKS_PER_SECOND = 10_000_000;
 
 export class JellyfinError extends Error {
@@ -60,7 +81,7 @@ function writeSession(session: JellyfinSession | null) {
 }
 
 function subscribe(onChange: () => void) {
-  const onStorage = (event: StorageEvent) => { if (event.key === SESSION_KEY) onChange(); };
+  const onStorage = (event: StorageEvent) => { if (event.key === SESSION_KEY || event.key === QUALITY_KEY || event.key === null) onChange(); };
   window.addEventListener(CHANGE_EVENT, onChange);
   window.addEventListener("storage", onStorage);
   return () => { window.removeEventListener(CHANGE_EVENT, onChange); window.removeEventListener("storage", onStorage); };
@@ -297,7 +318,11 @@ export function chooseStream(session: JellyfinSession, itemId: string, info: Pla
   if (info.ErrorCode) {
     throw new JellyfinError(info.ErrorCode === "NotAllowed" ? "Your Jellyfin account may not play this video." : `Jellyfin can't play this video (${info.ErrorCode}).`);
   }
-  const source = info.MediaSources?.[0];
+  const sources = info.MediaSources?.filter(source => source.Id) ?? [];
+  const source = sources.find(source => source.SupportsDirectPlay)
+    ?? sources.find(source => source.SupportsDirectStream)
+    ?? sources.find(source => source.TranscodingUrl)
+    ?? sources[0];
   if (!source?.Id) throw new JellyfinError("Jellyfin has no playable file for this video.");
   const playSessionId = info.PlaySessionId ?? "";
   const subtitles = (source.MediaStreams ?? [])
@@ -321,15 +346,20 @@ export function chooseStream(session: JellyfinSession, itemId: string, info: Pla
   throw new JellyfinError("This device can't play this video, and Jellyfin can't convert it.");
 }
 
-export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal): Promise<JellyfinStream> {
-  const info = await call<PlaybackInfo>(session.server, `/Items/${encodeURIComponent(itemId)}/PlaybackInfo?userId=${session.userId}`, {
+export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal, rate: ConversionRate = DEFAULT_RATE): Promise<JellyfinStream> {
+  const request = (limit: number) => call<PlaybackInfo>(session.server, `/Items/${encodeURIComponent(itemId)}/PlaybackInfo?userId=${session.userId}`, {
     method: "POST", token: session.token, ...(signal ? { signal } : {}),
     body: {
-      UserId: session.userId, DeviceProfile: profile, MaxStreamingBitrate: MAX_BITRATE, AutoOpenLiveStream: true,
+      UserId: session.userId, DeviceProfile: { ...profile, MaxStreamingBitrate: limit }, MaxStreamingBitrate: limit, AutoOpenLiveStream: true,
       EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: true, AllowVideoStreamCopy: true, AllowAudioStreamCopy: true,
     },
   });
-  return chooseStream(session, itemId, info);
+  // A low conversion limit on the first request can force a compatible original to transcode.
+  // PlaybackInfo negotiates a URL. Only opening it starts the conversion.
+  const first = chooseStream(session, itemId, await request(MAX_BITRATE));
+  const limit = rate * 1_000_000;
+  if (first.method !== "Transcode" || limit === MAX_BITRATE) return first;
+  return chooseStream(session, itemId, await request(limit));
 }
 
 /**

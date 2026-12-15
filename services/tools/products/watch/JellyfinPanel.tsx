@@ -7,7 +7,7 @@ import { formatTime } from "./domain.js";
 import {
   continueWatching, DEFAULT_JELLYFIN_SERVER, finishQuickConnect, isPlayable, isSeries, itemPoster, itemSeconds, itemTitle, JellyfinError,
   queueEntry, quickConnectEnabled, recentlyAdded, searchLibrary, seriesEpisodes, signInWithPassword, signOut, startQuickConnect,
-  useJellyfinSession, type JellyfinItem, type JellyfinSession,
+  CONVERSION_RATES, setConversionRate, useConversionRate, useJellyfinSession, type JellyfinItem, type JellyfinSession,
 } from "./jellyfin.js";
 
 export type QueueEntry = { url: string; title?: string; duration?: number };
@@ -21,6 +21,7 @@ const message = (error: unknown) => error instanceof JellyfinError ? error.messa
 /** Signs this device in to Jellyfin, then browses the library to queue videos for the room. */
 export function JellyfinPanel({ open, onOpenChange, onAdd, hasQueue }: { open: boolean; onOpenChange(open: boolean): void; onAdd: AddEntries; hasQueue: boolean }) {
   const session = useJellyfinSession();
+  const rate = useConversionRate();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(42rem,calc(100dvh-2rem))] flex-col gap-4 sm:max-w-lg">
@@ -30,6 +31,13 @@ export function JellyfinPanel({ open, onOpenChange, onAdd, hasQueue }: { open: b
             {session ? `Signed in as ${session.userName} on ${serverHost(session.server)}. Anything you add plays for everyone who is signed in to Jellyfin.` : `Sign in to ${serverHost(DEFAULT_JELLYFIN_SERVER)} on this device. Everyone in the room signs in with their own account.`}
           </DialogDescription>
         </DialogHeader>
+        <label className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
+          <span>Conversion quality<span className="block text-xs text-muted-foreground">On this device only. Originals keep their quality.</span></span>
+          <select className="h-10 rounded-md border bg-background px-2 sm:h-9" aria-label="Conversion quality" value={rate}
+            onChange={event => setConversionRate(event.target.value)}>
+            {CONVERSION_RATES.map(value => <option key={value} value={value}>{value} Mbps</option>)}
+          </select>
+        </label>
         {open ? (session ? <Library session={session} onAdd={onAdd} hasQueue={hasQueue} /> : <SignIn server={DEFAULT_JELLYFIN_SERVER} />) : null}
       </DialogContent>
     </Dialog>
