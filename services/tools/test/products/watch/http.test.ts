@@ -302,6 +302,26 @@ describe("watch room handler", () => {
     expect(rooms.get(TOKEN)!.state.nowPlaying?.duration).toBeUndefined();
   });
 
+  it("queues Jellyfin videos with the signed-in viewer's title, only from the room's own server", async () => {
+    const seen: string[] = [];
+    const { post, rooms } = setup(async url => { seen.push(url); return "Looked up"; });
+    await post("", {});
+    const id = "0123456789abcdef0123456789abcdef";
+    const added = await post(`/${TOKEN}/actions`, { type: "add", url: `https://jellyfin.mauroner.net/web/#/details?id=${id}&serverId=x`, title: "Show · S1E2 · Pilot\u0000", duration: 1320 });
+    expect(added.status).toBe(200);
+    expect(rooms.get(TOKEN)!.state.nowPlaying).toMatchObject({
+      title: "Show · S1E2 · Pilot", duration: 1320, url: `https://jellyfin.mauroner.net/web/#/details?id=${id}`,
+      source: { kind: "jellyfin", server: "https://jellyfin.mauroner.net", itemId: id },
+    });
+    // Nobody looks up a Jellyfin link on the server: it could not read it without a sign-in.
+    expect(seen).toEqual([]);
+    const plain = await (await post(`/${TOKEN}/actions`, { type: "add", url: `https://jellyfin.mauroner.net/web/#/details?id=${id}` })).json();
+    expect(plain.state.queue.at(-1).title).toBe("Jellyfin video");
+    const foreign = await post(`/${TOKEN}/actions`, { type: "add", url: `https://jellyfin.evil.example/web/#/details?id=${id}`, title: "x" });
+    expect(foreign.status).toBe(400);
+    expect((await foreign.json()).error.message).toMatch(/own Jellyfin server/);
+  });
+
   it("passes buffering and typing with presence, and replies with messages", async () => {
     const { post, statuses, replies } = setup();
     await post("", {});

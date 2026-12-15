@@ -1,7 +1,9 @@
 /** Shared playback state of one Watch Together room. Every viewer's player follows it. */
 export type VideoSource =
   | { kind: "youtube"; videoId: string }
-  | { kind: "file"; url: string };
+  | { kind: "file"; url: string }
+  /** A video in a Jellyfin library. Every viewer streams it with their own Jellyfin sign-in. */
+  | { kind: "jellyfin"; server: string; itemId: string };
 
 export type QueueItem = {
   id: string; url: string; title: string; addedAt: number; source: VideoSource; addedBy?: string;
@@ -50,7 +52,10 @@ export const MAX_HISTORY = 50;
 export type RoomState = { nowPlaying: QueueItem | null; queue: QueueItem[]; playback: Playback; lastEvent?: RoomEvent; history?: PlayedItem[] };
 
 export type RoomAction =
-  /** `title` comes from the server's lookup, never from the browser. `playNext` puts the video first in the queue. */
+  /**
+   * `title` comes from the server's lookup, never from the browser, except for Jellyfin videos: only
+   * a signed-in viewer can read their names. `playNext` puts the video first in the queue.
+   */
   | { type: "add"; url: string; title?: string; duration?: number; playNext?: boolean }
   | { type: "remove"; itemId: string }
   | { type: "moveUp"; itemId: string }
@@ -123,6 +128,12 @@ export function parseVideoLink(input: string): { source: VideoSource; url: strin
     return { source: { kind: "youtube", videoId }, url: `https://www.youtube.com/watch?v=${videoId}`, title: `YouTube · ${videoId}` };
   }
   if (host === "youtube.com" || host === "youtube-nocookie.com") throw new WatchError("INVALID_LINK", "That YouTube link does not name a video.");
+  const jellyfinItem = jellyfinItemOf(url);
+  if (jellyfinItem !== undefined) {
+    if (url.protocol !== "https:") throw new WatchError("INVALID_LINK", "Jellyfin links must use https.");
+    if (!jellyfinItem) throw new WatchError("INVALID_LINK", "That Jellyfin link does not name a video.");
+    return { source: { kind: "jellyfin", server: url.origin, itemId: jellyfinItem }, url: jellyfinLink(url.origin, jellyfinItem), title: "Jellyfin video" };
+  }
   if (url.protocol !== "https:") throw new WatchError("INVALID_LINK", "Video files must use an https link.");
   if (!FILE_EXTENSION.test(url.pathname)) throw new WatchError("INVALID_LINK", "Use a YouTube link or a direct link to an .mp4, .webm, .mov, .m4v or .ogv file.");
   url.hash = "";
@@ -130,6 +141,25 @@ export function parseVideoLink(input: string): { source: VideoSource; url: strin
   try { name = decodeURIComponent(name); } catch { /* keep the encoded name */ }
   name = name.replace(FILE_EXTENSION, "").replace(/\s+/g, " ").trim().slice(0, 200) || url.hostname;
   return { source: { kind: "file", url: url.href }, url: url.href, title: name };
+}
+
+const JELLYFIN_ITEM = /^[0-9a-f]{32}$/;
+
+/**
+ * The item a Jellyfin web link names, as in `https://jellyfin.example/web/#/details?id=…`. Undefined
+ * when the link is not a Jellyfin details page, null when it is one without a valid item.
+ */
+function jellyfinItemOf(url: URL): string | null | undefined {
+  if (!/^\/web(?:\/(?:index\.html)?)?$/.test(url.pathname)) return undefined;
+  const [route = "", query = ""] = url.hash.replace(/^#!?/, "").split("?");
+  if (!/^\/?details$/.test(route)) return undefined;
+  const id = new URLSearchParams(query).get("id")?.replaceAll("-", "").toLowerCase() ?? "";
+  return JELLYFIN_ITEM.test(id) ? id : null;
+}
+
+/** The item's page in Jellyfin's own web app, the canonical link a room stores. */
+export function jellyfinLink(server: string, itemId: string): string {
+  return `${server}/web/#/details?id=${itemId}`;
 }
 
 /** Splits pasted text into links, so several videos can be queued at once. */
@@ -352,6 +382,7 @@ export function pauseUnwatched(state: RoomState, lastSeen: number, now: number):
  */
 export function youtubeIdOf(item: QueueItem): string | null {
   if (item.source.kind === "youtube") return item.source.videoId;
+  if (item.source.kind === "jellyfin") return null;
   let name = item.title;
   try { name = `${decodeURIComponent(new URL(item.source.url).pathname)} ${item.title}`; } catch { /* keep the title */ }
   const match = name.match(/\[([A-Za-z0-9_-]{11})\](?:\.[a-z0-9]+)?(?:\s|$)/i);
@@ -375,7 +406,12 @@ export function readAction(body: Record<string, unknown>): RoomAction {
   switch (body.type) {
     case "add":
       if (typeof body.url !== "string") throw new WatchError("INVALID_LINK", "Paste a video link.");
-      return { type: "add", url: body.url, ...(body.playNext === true ? { playNext: true } : {}) };
+      // The server keeps a browser's title and length only for Jellyfin videos; see the action type.
+      return {
+        type: "add", url: body.url, ...(body.playNext === true ? { playNext: true } : {}),
+        ...(typeof body.title === "string" ? { title: body.title.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200) } : {}),
+        ...(typeof body.duration === "number" && Number.isFinite(body.duration) && body.duration > 0 ? { duration: body.duration } : {}),
+      };
     case "remove": case "moveUp": case "playNow": case "vote":
       return { type: body.type, itemId: id() };
     case "move":

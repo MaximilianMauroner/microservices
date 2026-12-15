@@ -30,6 +30,31 @@ describe("parseVideoLink", () => {
   });
 
   it.each([
+    "https://jellyfin.example.test/web/#/details?id=0123456789ABCDEF0123456789abcdef&serverId=f13e",
+    "https://jellyfin.example.test/web/index.html#!/details?id=01234567-89ab-cdef-0123-456789abcdef",
+    "https://jellyfin.example.test/web/#details?id=0123456789abcdef0123456789abcdef",
+  ])("reads the Jellyfin item in %s", (link) => {
+    const parsed = parseVideoLink(link);
+    expect(parsed.source).toEqual({ kind: "jellyfin", server: "https://jellyfin.example.test", itemId: "0123456789abcdef0123456789abcdef" });
+    expect(parsed.url).toBe("https://jellyfin.example.test/web/#/details?id=0123456789abcdef0123456789abcdef");
+    expect(parsed.title).toBe("Jellyfin video");
+  });
+
+  it("keeps Jellyfin items out of the YouTube comments", () => {
+    const item = applyAction(emptyRoom(0), { type: "add", url: "https://jellyfin.example.test/web/#/details?id=0123456789abcdef0123456789abcdef", title: "Film [dQw4w9WgXcQ]" }, 1000, ids())!.nowPlaying!;
+    expect(youtubeIdOf(item)).toBeNull();
+    expect(originalLink(item, 30)).toBe(item.url);
+  });
+
+  it.each([
+    ["https://jellyfin.example.test/web/#/details?id=nothex", "does not name a video"],
+    ["http://jellyfin.example.test/web/#/details?id=0123456789abcdef0123456789abcdef", "Jellyfin links must use https."],
+    ["https://jellyfin.example.test/web/#/home", "Use a YouTube link"],
+  ])("rejects the Jellyfin link %j", (link, message) => {
+    expect(() => parseVideoLink(link)).toThrow(message);
+  });
+
+  it.each([
     ["", "Paste a video link."],
     ["not a url at all", "not a valid link"],
     ["example.test/page", "Use a YouTube link"],
@@ -169,8 +194,12 @@ describe("readAction", () => {
     expect(readAction({ type: "next", itemId: "a-1", ended: true })).toEqual({ type: "next", itemId: "a-1", ended: true });
   });
 
-  it("drops a browser-supplied title", () => {
-    expect(readAction({ type: "add", url: YT, title: "spoofed" })).toEqual({ type: "add", url: YT });
+  it("reads a browser-supplied title without control characters; the handler keeps it for Jellyfin only", () => {
+    expect(readAction({ type: "add", url: YT, title: "a\u0000b", duration: 5 })).toEqual({ type: "add", url: YT, title: "a b", duration: 5 });
+  });
+
+  it("ignores a malformed browser title", () => {
+    expect(readAction({ type: "add", url: YT, title: 5 })).toEqual({ type: "add", url: YT });
   });
 
   it.each([

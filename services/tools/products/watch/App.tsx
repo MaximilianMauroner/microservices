@@ -3,7 +3,7 @@ import type * as React from "react";
 import { Dices, Shuffle, Loader2, Activity as ActivityIcon, ArrowUp, ClipboardPaste, CornerDownRight, ExternalLink, GripVertical, Reply, RotateCcw, ThumbsUp, WifiOff, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Video, VideoOff, MessageSquareText, MicOff, PhoneOff, Volume2, VolumeX } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
-import { displayTitle, formatTime, originalLink, positionAt, splitLinks, youtubeIdOf, type PlayedItem, type QueueItem, type RoomAction, type RoomEvent } from "./domain.js";
+import { displayTitle, formatTime, originalLink, parseVideoLink, positionAt, splitLinks, youtubeIdOf, type PlayedItem, type QueueItem, type RoomAction, type RoomEvent } from "./domain.js";
 import { buzz, lastRoom, linksInAddress, useFileFacts, useLastRoom, usePasteAndDrop, useRotateToFill, useSeenMessages, useWakeLock, videoLinksIn } from "./comforts.js";
 import { toast } from "../../platform/ui/components/ui/toast.js";
 import { randomName, roomRequest, useLocalVolume, usePresence, useRoom, useViewerName, type ChatMessage, type Viewer } from "./client.js";
@@ -12,6 +12,8 @@ import { useCall } from "./call.js";
 import { CallDock } from "./CallDock.js";
 import { canSetMediaVolume, duckFactor, unlockAudio, useDuck, useSmooth } from "./audio.js";
 import { CommentsPanel, useEndComments } from "./CommentsPanel.js";
+import { JellyfinPanel, type QueueEntry } from "./JellyfinPanel.js";
+import { itemSeconds, itemTitle, libraryItem, posterUrl, readSession } from "./jellyfin.js";
 
 const SYNC_INTERVAL_MS = 500;
 /** Beyond this drift a viewer jumps back into sync. Below it, a small speed change closes the gap. */
@@ -52,6 +54,8 @@ const WAIT_LIMIT_MS = 30_000;
 const TYPING_IDLE_MS = 4000;
 /** A buffering viewer holds the room only once they fall this far behind; short hiccups catch up by themselves. */
 const WAIT_BEHIND_SECONDS = 5;
+/** Further behind than this, a viewer never holds the room: waiting would rewind everyone that far. */
+const WAIT_MAX_BEHIND_SECONDS = 20;
 /** Up next shows this many until someone asks for the rest. */
 const QUEUE_PREVIEW = 5;
 
@@ -161,7 +165,8 @@ export function RoomPage({ token }: { token: string }) {
   }, []);
   const [scrub, setScrub] = useState<number | null>(null);
   const [startsIn, setStartsIn] = useState(0);
-  const [problem, setProblem] = useState<{ itemId: string; kind: PlayerProblem } | null>(null);
+  const [problem, setProblem] = useState<{ itemId: string; kind: PlayerProblem; detail?: string } | null>(null);
+  const [jellyfinOpen, setJellyfinOpen] = useState(false);
   /** The embed needs a tap inside itself, so the layer that normally covers it steps aside. */
   const [embedTap, setEmbedTap] = useState(false);
   /** Whether a video already played on this page: then only iPhone and iPad can still need a tap. */
@@ -326,7 +331,10 @@ export function RoomPage({ token }: { token: string }) {
           setBuffering(bufferingFor > 1200);
           waitsSent.current = waitsSent.current.filter(at => now - at < WAIT_WINDOW_MS);
           // A background tab is throttled and can't tell real buffering apart, so it never holds the room.
-          if (waitForMe && startedItem.current === current.id && bufferingFor > WAIT_AFTER_MS && expected - (actual ?? expected) >= WAIT_BEHIND_SECONDS && !offline && document.visibilityState === "visible" && waitsSent.current.length < MAX_WAITS && now - (waitsSent.current.at(-1) ?? 0) > 20_000) {
+          // Far behind is a player still finding its place (a stream that is being converted starts slowly),
+          // not a hiccup: it jumps to the others instead of pulling the whole room back to itself.
+          const behind = expected - (actual ?? expected);
+          if (waitForMe && startedItem.current === current.id && bufferingFor > WAIT_AFTER_MS && behind >= WAIT_BEHIND_SECONDS && behind <= WAIT_MAX_BEHIND_SECONDS && !offline && document.visibilityState === "visible" && waitsSent.current.length < MAX_WAITS && now - (waitsSent.current.at(-1) ?? 0) > 20_000) {
             waitsSent.current.push(now);
             const at = Math.max(0, Math.min(actual ?? expected, expected));
             note(`wait: buffering for ${(bufferingFor / 1000).toFixed(1)} s, so the room waits at ${at.toFixed(1)} s`);
@@ -439,6 +447,12 @@ export function RoomPage({ token }: { token: string }) {
     fallback();
   }, [windowFill]);
   const skip = useCallback(() => { if (current) void send({ type: "next", itemId: current.id }); }, [current, send]);
+  /** The Jellyfin dialog lives outside the player, so full screen ends first or it would stay hidden. */
+  const openJellyfin = useCallback(() => {
+    if (windowFill) setWindowFill(false);
+    if (document.fullscreenElement) void document.exitFullscreen();
+    setJellyfinOpen(true);
+  }, [windowFill]);
   /** Throws this viewer's player away and loads the video again at the room's position. */
   const reloadVideo = () => {
     setStall(null);
@@ -575,7 +589,8 @@ export function RoomPage({ token }: { token: string }) {
     // Only a viewer who joined playback answers media keys, so a background tab cannot pause everyone.
     if (!("mediaSession" in navigator) || !current || !joined) return;
     const session = navigator.mediaSession;
-    const artwork = current.source.kind === "youtube" ? [{ src: `https://i.ytimg.com/vi/${current.source.videoId}/hqdefault.jpg`, sizes: "480x360", type: "image/jpeg" }] : [];
+    const artwork = current.source.kind === "youtube" ? [{ src: `https://i.ytimg.com/vi/${current.source.videoId}/hqdefault.jpg`, sizes: "480x360", type: "image/jpeg" }]
+      : current.source.kind === "jellyfin" ? [{ src: posterUrl(current.source.server, current.source.itemId, 480), type: "image/jpeg" }] : [];
     try { session.metadata = new MediaMetadata({ title: displayTitle(current.title), artist: "Watch Together", artwork }); } catch { /* unsupported */ }
     session.playbackState = playback?.playing && !held ? "playing" : "paused";
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
@@ -605,12 +620,25 @@ export function RoomPage({ token }: { token: string }) {
   useRotateToFill(joined && Boolean(current), isFullscreen, value => { if (value) setWindowFill(true); else if (windowFill) setWindowFill(false); });
 
   /** Adds links one after another, so they queue in order, and says how many went in. */
-  const addLinks = useCallback(async (links: string[], playNext = false) => {
+  const addEntries = useCallback(async (entries: QueueEntry[], playNext = false) => {
     let added = 0;
-    for (const url of playNext ? [...links].reverse() : links) if (await send({ type: "add", url, ...(playNext ? { playNext } : {}) })) added++;
+    for (const entry of playNext ? [...entries].reverse() : entries) if (await send({ type: "add", ...entry, ...(playNext ? { playNext } : {}) })) added++;
     if (added) toast.add({ title: added === 1 ? "Added to the queue" : `Added ${added} videos to the queue`, type: "success" });
     return added;
   }, [send]);
+  const addLinks = useCallback(async (links: string[], playNext = false) => {
+    // A pasted Jellyfin link has no name the server can read; a signed-in viewer looks it up first.
+    const entries = await Promise.all(links.map(async (url): Promise<QueueEntry> => {
+      const session = readSession();
+      let source;
+      try { source = parseVideoLink(url).source; } catch { return { url, title: "" }; }
+      if (source.kind !== "jellyfin" || session?.server !== source.server) return { url, title: "" };
+      const found = await libraryItem(session, source.itemId).catch(() => null);
+      const duration = found ? itemSeconds(found) : undefined;
+      return found ? { url, title: itemTitle(found), ...(duration ? { duration } : {}) } : { url, title: "" };
+    }));
+    return addEntries(entries.map(({ title, ...rest }) => (title ? { title, ...rest } : rest)), playNext);
+  }, [addEntries]);
   const dragging = usePasteAndDrop(links => void addLinks(links));
   // Links in the address (?add=…, or shared from another app) join the queue once, then leave the address.
   const addressRead = useRef(false);
@@ -715,6 +743,7 @@ export function RoomPage({ token }: { token: string }) {
   // Controls always fade after a quiet moment, paused or not; a tap or mouse move brings them back.
   const controlsShown = chrome || scrub !== null;
   const isYouTube = current?.source.kind === "youtube";
+  const isJellyfin = current?.source.kind === "jellyfin";
   const watchingCount = room.viewers.filter(viewer => !viewer.away).length;
   const othersBuffering = room.viewers.filter(viewer => viewer.buffering && viewer.name !== name).map(viewer => viewer.name);
   const othersTyping = [...new Set(room.viewers.filter(viewer => viewer.typing && viewer.name !== name).map(viewer => viewer.name))];
@@ -782,7 +811,7 @@ export function RoomPage({ token }: { token: string }) {
             </Button>
           ) : null}
           {isFullscreen ? <Reactions onReact={say} compact /> : null}
-          {isYouTube ? (
+          {isYouTube || isJellyfin ? (
             <Button variant="ghost" size="icon" className={`${touchButton} ${captions ? "" : "opacity-60"}`} aria-label={captions ? "Turn subtitles off on this device" : "Turn subtitles on on this device"} aria-pressed={captions} onClick={() => setCaptions(!captions)}>
               <Captions />
             </Button>
@@ -830,13 +859,13 @@ export function RoomPage({ token }: { token: string }) {
           <>
             <Player key={`${current.id}:${reloadKey}`} ref={player} item={current} volume={playerVolume} captions={captions} onEnded={finish}
               onEvent={note}
-              onProblem={kind => {
-                if (kind) note(`problem reported: ${kind}`);
+              onProblem={(kind, detail) => {
+                if (kind) note(`problem reported: ${kind}${detail ? ` (${detail})` : ""}`);
                 if (kind === null) setProblem(null);
                 else if (kind === "blocked") setJoined(false);
                 // A browser that already played here starts later videos from a script too; only iOS asks again.
                 else if (kind === "needs-tap") { if (!everPlayed.current || !canSetMediaVolume()) setEmbedTap(true); }
-                else setProblem({ itemId: current.id, kind });
+                else setProblem({ itemId: current.id, kind, ...(detail ? { detail } : {}) });
               }} />
             {dim > 0 ? <div className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: dim }} aria-hidden="true" /> : null}
             {/* YouTube shows its own title, "More videos" and logo while paused; a soft fade keeps them out of the way. */}
@@ -921,7 +950,21 @@ export function RoomPage({ token }: { token: string }) {
                 </div>
               </div>
             ) : null}
-            {problem?.itemId === current.id ? (
+            {problem?.itemId === current.id && problem.kind === "needs-jellyfin" ? (
+              <PlayerNotice
+                title="Connect Jellyfin to watch this"
+                detail="This video comes from Jellyfin. Each person signs in with their own Jellyfin account, once per device. Everyone else keeps watching."
+              >
+                <NoticeButton onClick={openJellyfin}><Link2 /> Connect Jellyfin</NoticeButton>
+                <NoticeButton onClick={skip}><SkipForward /> Skip for everyone</NoticeButton>
+              </PlayerNotice>
+            ) : problem?.itemId === current.id && problem.kind === "jellyfin-error" ? (
+              <PlayerNotice title="Jellyfin didn't start this video" detail={`${problem.detail ?? "Jellyfin couldn't start this video."} Everyone else keeps watching.`}>
+                <NoticeButton onClick={reloadVideo}><RefreshCw /> Try again</NoticeButton>
+                <NoticeLink href={originalLink(current, liveClock.time)}><ExternalLink /> Open in Jellyfin</NoticeLink>
+                <NoticeButton onClick={skip}><SkipForward /> Skip for everyone</NoticeButton>
+              </PlayerNotice>
+            ) : problem?.itemId === current.id ? (
               <PlayerNotice
                 title="This device can't play this video"
                 detail="The file is probably encoded as AV1 or VP9, or its server refused the download. An H.264 .mp4 plays everywhere. Everyone else keeps watching."
@@ -941,7 +984,7 @@ export function RoomPage({ token }: { token: string }) {
               >
                 <NoticeButton onClick={reloadVideo}><RefreshCw /> Reload video</NoticeButton>
                 <NoticeButton onClick={catchUp}><SkipForward /> Jump to everyone</NoticeButton>
-                <NoticeLink href={originalLink(current, stall.roomAt)}><ExternalLink /> {isYouTube ? "Open on YouTube" : "Open the file"}</NoticeLink>
+                <NoticeLink href={originalLink(current, stall.roomAt)}><ExternalLink /> {isYouTube ? "Open on YouTube" : isJellyfin ? "Open in Jellyfin" : "Open the file"}</NoticeLink>
                 <NoticeButton onClick={() => setDetails(true)}><ActivityIcon /> Details</NoticeButton>
               </PlayerNotice>
             ) : null}
@@ -1043,6 +1086,8 @@ export function RoomPage({ token }: { token: string }) {
   const queueSection = (
     <aside aria-label="Queue" className="min-w-0 self-start rounded-lg border p-2.5 sm:p-3">
       <AddVideo onAdd={addLinks} hasQueue={Boolean(current)} />
+      <Button type="button" variant="outline" className="mt-1.5 h-10 w-full sm:h-9" onClick={openJellyfin}><ListPlus /> Add from Jellyfin</Button>
+      <JellyfinPanel open={jellyfinOpen} onOpenChange={setJellyfinOpen} onAdd={addEntries} hasQueue={Boolean(current)} />
       {notice ? <p role="alert" className="mt-2 text-sm text-destructive">{notice}</p> : null}
       <div className="mt-3 flex items-center justify-between gap-1">
         <h2 className="text-sm font-semibold">Up next <span className="font-normal text-muted-foreground">· {state.queue.length}</span></h2>
@@ -1061,7 +1106,7 @@ export function RoomPage({ token }: { token: string }) {
         <QueueList queue={state.queue} name={name} onSend={send} />
       ) : <p className="mt-1.5 text-sm text-muted-foreground">Nothing queued yet. Paste several links, or a playlist, to fill it.</p>}
       {state.history?.length ? (
-        <PlayedList history={state.history} offset={clockOffset.current} onQueue={item => void send({ type: "add", url: item.url })} />
+        <PlayedList history={state.history} offset={clockOffset.current} onQueue={item => void send({ type: "add", url: item.url, ...(item.source.kind === "jellyfin" ? { title: item.title, ...(item.duration ? { duration: item.duration } : {}) } : {}) })} />
       ) : null}
     </aside>
   );
@@ -1502,12 +1547,15 @@ function UpNextPreview({ queue, onPlay }: { queue: QueueItem[]; onPlay(itemId: s
 /** A picture for a queued video: YouTube's own, or a frame the browser read from the file, with its length. */
 function Thumbnail({ item, small = false }: { item: QueueItem; small?: boolean }) {
   const file = useFileFacts(item.source.kind === "file" ? item.source.url : null);
+  const [brokenPoster, setBrokenPoster] = useState(false);
   const duration = item.duration ?? file.duration;
   const size = small ? "h-7 w-12" : "h-9 w-16";
   return (
     <span className="relative shrink-0">
       {item.source.kind === "youtube"
         ? <img src={`https://i.ytimg.com/vi/${item.source.videoId}/mqdefault.jpg`} alt="" className={`${size} rounded object-cover`} loading="lazy" />
+        : item.source.kind === "jellyfin" && !brokenPoster
+          ? <img src={posterUrl(item.source.server, item.source.itemId, 72)} alt="" className={`${size} rounded bg-muted object-cover`} loading="lazy" onError={() => setBrokenPoster(true)} />
         : file.thumbnail
           ? <img src={file.thumbnail} alt="" className={`${size} rounded object-cover`} />
           : <span className={`flex ${size} items-center justify-center rounded bg-muted text-[0.625rem] text-muted-foreground`}>VIDEO</span>}
@@ -1894,7 +1942,8 @@ function PlaybackDetails(props: DetailsProps) {
   }
   const pace = download.current.pace;
   const connection = (navigator as Navigator & { connection?: Connection }).connection;
-  const host = props.item.source.kind === "youtube" ? `YouTube ${props.item.source.videoId}` : safeHost(props.item.source.url);
+  const source = props.item.source;
+  const host = source.kind === "youtube" ? `YouTube ${source.videoId}` : source.kind === "jellyfin" ? `Jellyfin ${safeHost(source.server)}` : safeHost(source.url);
   const ahead = stats?.bufferedAhead;
   const verdict =
     stats === undefined ? "No player yet."
