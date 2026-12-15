@@ -470,7 +470,14 @@ export function RoomPage({ token }: { token: string }) {
     if (!current || stuckSeconds < AUTO_RELOAD_AFTER_S || autoReloadedFor.current === current.id) return;
     autoReloadedFor.current = current.id;
     note(`stuck: no progress for ${stuckSeconds} s, reloading the player by itself`);
-    reloadVideo();
+    // Replacing a video after the tap has expired makes Safari reject the next play().
+    // Keep the manual reload as a full retry, including a fresh Jellyfin playback session.
+    if (player.current?.reloadNativeHls?.()) {
+      progress.current = { time: -1, at: 0 };
+      lastSeek.current = 0;
+      setStall(null);
+      player.current.seek(roomTime());
+    } else reloadVideo();
   });
   /** Jumps this viewer's player to where the room is, which often frees a stalled buffer. */
   const catchUp = () => {

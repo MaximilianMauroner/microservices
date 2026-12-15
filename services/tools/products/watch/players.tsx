@@ -36,6 +36,8 @@ export type PlayerHandle = {
    * `keepPlaying` the video keeps going (the room is playing), otherwise it stops again at once.
    */
   prime(keepPlaying: boolean): void;
+  /** Retry a stalled native playlist without losing Safari's per-element playback permission. */
+  reloadNativeHls?(): boolean;
   /** True while the player waits for data. The room does not correct drift then. */
   buffering(): boolean;
   time(): number | undefined;
@@ -139,6 +141,7 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
     pictureInPicture: () => inner.current?.pictureInPicture() ?? false,
     isPlaying: () => inner.current?.isPlaying() ?? false,
     prime: keepPlaying => inner.current?.prime(keepPlaying),
+    reloadNativeHls: () => inner.current?.reloadNativeHls?.() ?? false,
     buffering: () => inner.current?.buffering() ?? false,
     time: () => inner.current?.time(),
     duration: () => inner.current?.duration(),
@@ -332,6 +335,12 @@ function FilePlayer({ url, hls = false, subtitles = [], crossOrigin = false, vol
       return false;
     },
     isPlaying: () => Boolean(video.current && !video.current.paused && !video.current.ended),
+    reloadNativeHls: () => {
+      const element = video.current;
+      if (!element || !native || !hls) return false;
+      element.load();
+      return true;
+    },
     prime: (keepPlaying) => {
       const element = video.current;
       if (!element || !element.paused) return;
