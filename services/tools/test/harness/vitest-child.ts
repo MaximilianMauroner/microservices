@@ -9,6 +9,10 @@ if ((phase !== "discover" && phase !== "run") || !reportPath || !["postgres", "i
   throw new Error("Usage: vitest-child.ts <discover|run> <report-path> [postgres|identity|journeys]");
 }
 const toolsRoot = fileURLToPath(new URL("../../", import.meta.url));
+// These suites share one database and must run one file at a time. Vitest applies VITEST_MAX_WORKERS after
+// `fileParallelism: false` has limited the workers to one, so the push gate's VITEST_MAX_WORKERS=2 would run
+// two database files at once and they would deadlock or delete each other's rows.
+delete process.env.VITEST_MAX_WORKERS;
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
