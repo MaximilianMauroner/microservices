@@ -49,7 +49,7 @@ export function MoneyReviewView(props: MoneyTrackerPageData & { tab: MoneyReview
             className={`-mb-px inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-medium ${props.tab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {TAB_LABELS[tab]}
-            <Badge variant="outline">{counts[tab].toLocaleString("en-GB")}{tab === "queue" ? " rows" : ""}</Badge>
+            <Badge variant="outline">{tab === "queue" ? countLabel(counts[tab], "row") : counts[tab].toLocaleString("en-GB")}</Badge>
           </Link>
         ))}
       </nav>
@@ -110,6 +110,7 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
   const [saving, setSaving] = useState<string>();
   const [error, setError] = useState<string>();
   const open = items.filter((item) => !done.some((entry) => entry.id === item.id));
+  const remaining = categorizeRemaining(total, items, done);
   const picks = (item: MoneyReviewCategoryItem) => [...new Set([...item.suggestions, ...common])].slice(0, 3);
   const apply = async (item: MoneyReviewCategoryItem, category: MoneyCategory) => {
     setSaving(item.id);
@@ -121,7 +122,7 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transactionId: item.id, category, createRule }),
       });
-      const body = (await response.json()) as { affectedCount?: number; message?: string };
+      const body = (await response.json().catch(() => ({}))) as { affectedCount?: number; message?: string };
       if (!response.ok) throw new Error(body.message ?? `The category was not saved (${response.status}).`);
       setDone((current) => [...current, { id: item.id, description: item.description, category, affected: body.affectedCount ?? 1 }]);
       await router.invalidate();
@@ -132,9 +133,9 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
     }
   };
   return (
-    <MoneyPanel title={<QueueTitle title="Categorize" count={Math.max(total - done.length, 0)} />}>
+    <MoneyPanel title={<QueueTitle title="Categorize" count={remaining} />}>
       {error ? <p className="px-4 pt-2 text-sm text-negative" role="alert">{error}</p> : null}
-      {spendingRows ? <p className="px-4 pt-2 text-xs text-muted-foreground">{Math.max(total - done.length, 0)} of {spendingRows.toLocaleString("en-GB")} spending and refund rows need a category ({((Math.max(total - done.length, 0) / spendingRows) * 100).toFixed(1)}%).</p> : null}
+      {spendingRows ? <p className="px-4 pt-2 text-xs text-muted-foreground">{remaining.toLocaleString("en-GB")} of {countLabel(spendingRows, "spending and refund row", "spending and refund rows")} {remaining === 1 ? "needs" : "need"} a category ({((remaining / spendingRows) * 100).toFixed(1)}%).</p> : null}
       <ul className="mt-2 divide-y border-t">
         {open.map((item) => {
           const options = picks(item);
@@ -172,7 +173,7 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
                       <RadioGroupItem id={`scope-${item.id}-merchant`} value="merchant" />
                       <label htmlFor={`scope-${item.id}-merchant`}>
                         {item.similarCount
-                          ? `This merchant description in ${item.accountName}: ${item.similarCount} other ${item.similarCount === 1 ? "row" : "rows"} and future imports`
+                          ? `This merchant description in ${item.accountName}: ${countLabel(item.similarCount, "other row")} and future imports`
                           : `This merchant description in ${item.accountName}, including future imports`}
                       </label>
                     </div>
@@ -188,19 +189,29 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
             <Check className="size-4 text-positive" aria-hidden="true" />
             <span>
               {entry.description} → <strong className="font-medium text-foreground">{moneyCategoryLabel(entry.category)}</strong>
-              {entry.affected > 1 ? ` · ${entry.affected} rows` : ""}
+              {entry.affected > 1 ? ` · ${countLabel(entry.affected, "row")}` : ""}
             </span>
           </li>
         ))}
       </ul>
       {total > items.length ? (
         <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-          Showing the newest {items.length} of {total.toLocaleString("en-GB")}.{" "}
+          Showing the newest {items.length.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")}.{" "}
           <Link to="/money" search={{ view: "transactions", review: true }} className="money-inline-link">Open all in Transactions</Link>
         </p>
       ) : null}
     </MoneyPanel>
   );
+}
+
+/**
+ * Rows still to categorize. The server total already excludes saved rows once the route data refreshes, which also
+ * drops them from `items`. Only saved rows the refresh has not caught up with yet are subtracted here, one each,
+ * because a merchant rule can also change rows that were never in the uncategorized total.
+ */
+export function categorizeRemaining(total: number, items: readonly Pick<MoneyReviewCategoryItem, "id">[], done: readonly Readonly<{ id: string }>[]) {
+  const pending = done.filter((entry) => items.some((item) => item.id === entry.id)).length;
+  return Math.max(total - pending, 0);
 }
 
 function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[] }) {
@@ -220,7 +231,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transactionIds: group.items.map((item) => item.id), disposition }),
       });
-      if (!response.ok) throw new Error(((await response.json()) as { message?: string }).message ?? `The treatment was not saved (${response.status}).`);
+      if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { message?: string }).message ?? `The treatment was not saved (${response.status}).`);
       await router.invalidate();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The treatment was not saved.");
@@ -244,7 +255,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
                 <p className="min-w-0 text-sm">
                   <strong className="font-semibold">{group.description || group.sourceType}</strong>{" "}
                   <span className="text-xs text-muted-foreground">
-                    {group.accountName} · {group.direction === "inflow" ? "incoming" : "outgoing"} · {group.count} {group.count === 1 ? "row" : "rows"}
+                    {group.accountName} · {group.direction === "inflow" ? "incoming" : "outgoing"} · {countLabel(group.count, "row")}
                   </span>
                 </p>
                 <strong className="shrink-0 font-semibold tabular-nums">{formatMinor(group.totalMinor, { precise: true, signed: true })}</strong>
@@ -263,7 +274,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
                 ))}
                 <span className="flex-1" />
                 <Button type="button" size="sm" disabled={!selected || saving !== undefined} onClick={() => void apply(group)}>
-                  {saving === group.representativeId ? "Saving…" : group.count === 1 ? "Apply" : `Apply to ${group.count} rows`}
+                  {saving === group.representativeId ? "Saving…" : group.count === 1 ? "Apply" : `Apply to ${countLabel(group.count, "row")}`}
                 </Button>
               </div>
             </li>
@@ -271,7 +282,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
         })}
       </ul>
       {groups.length > VISIBLE_GROUPS ? (
-        <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">{groups.length - VISIBLE_GROUPS} more groups appear as you finish these.</p>
+        <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">{countLabel(groups.length - VISIBLE_GROUPS, "more group")} {groups.length - VISIBLE_GROUPS === 1 ? "appears" : "appear"} as you finish these.</p>
       ) : null}
     </MoneyPanel>
   );
@@ -286,7 +297,7 @@ function PriceQueue({ positions }: { positions: MoneyTrackerPageData["marketData
     setError(undefined);
     try {
       const response = await fetch("/api/money/market-data", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      if (!response.ok) throw new Error(((await response.json()) as { message?: string }).message ?? `Prices were not refreshed (${response.status}).`);
+      if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { message?: string }).message ?? `Prices were not refreshed (${response.status}).`);
       await router.invalidate();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Prices were not refreshed.");

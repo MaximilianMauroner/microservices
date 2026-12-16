@@ -5,6 +5,7 @@ import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
 import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { formatAmount, type Ingredient, type Nutrition, type Recipe, scaledLines } from "../domain.js";
 import type { RecipeSummary } from "../server-functions.js";
@@ -16,7 +17,7 @@ const en = {
   namePlaceholder: "e.g. lentil and chickpea curry",
   minutesPlaceholder: "e.g. 30",
   title: "Recipes",
-  recipes: (count: number) => count === 1 ? "1 recipe" : `${count} recipes`,
+  recipes: (count: number) => countLabel(count, "recipe"),
   stillIdeas: (count: number) => count === 1 ? ", 1 still an idea without ingredients" : `, ${count} still ideas without ingredients`,
   intro: "Collect the dishes you cook. A name is enough to start.",
   newRecipe: "New recipe",
@@ -36,7 +37,7 @@ const en = {
   carbs: "Carbs",
   fat: "Fat",
   minutes: (count: number) => `${count} min`,
-  servings: (count: number) => count === 1 ? "1 serving" : `${count} servings`,
+  servings: (count: number) => countLabel(count, "serving"),
   servingsLabel: "Servings",
   noMatch: (query: string) => `No recipe matches “${query}”`,
   noRecipes: "No recipes yet",
@@ -59,6 +60,7 @@ const en = {
   copiedTo: (name: string) => `Copied to ${name}`,
   cancel: "Cancel",
   saveRecipe: "Save recipe",
+  saving: "Saving…",
   editTitle: (name: string) => `Edit ${name}`,
   amountsHint: "Amounts are for the number of servings you set.",
   name: "Name",
@@ -118,6 +120,7 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     copiedTo: (name: string) => `Kopiert nach ${name}`,
     cancel: "Abbrechen",
     saveRecipe: "Rezept speichern",
+    saving: "Wird gespeichert…",
     editTitle: (name: string) => `${name} bearbeiten`,
     amountsHint: "Die Mengen gelten für die Anzahl Portionen, die du einstellst.",
     name: "Name",
@@ -361,7 +364,7 @@ function RecipeEditor({ data, onDone }: { data: RecipeData; onDone: () => void }
       actions={(
         <>
           <Button variant="ghost" onClick={() => recipe ? onDone() : void navigate({ to: "/kitchen/$kitchenId/recipes", params: { kitchenId: data.kitchen.id } })}>{text.cancel}</Button>
-          <Button onClick={save} disabled={pending}>{text.saveRecipe}</Button>
+          <Button onClick={save} disabled={pending}>{pending ? text.saving : text.saveRecipe}</Button>
         </>
       )}
     >
@@ -395,7 +398,7 @@ function RecipeEditor({ data, onDone }: { data: RecipeData; onDone: () => void }
         </section>
         {error ? <p role="alert" className={cn("text-sm text-destructive")}>{error}</p> : null}
         <div className="flex justify-end gap-2 pb-4">
-          <Button type="submit" size="lg" className="px-6" disabled={pending}>{text.saveRecipe}</Button>
+          <Button type="submit" size="lg" className="px-6" disabled={pending}>{pending ? text.saving : text.saveRecipe}</Button>
         </div>
       </form>
     </KitchenPage>

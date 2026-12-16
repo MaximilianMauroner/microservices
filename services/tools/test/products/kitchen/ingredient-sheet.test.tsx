@@ -100,3 +100,36 @@ it("fills a new ingredient from a product that matches its typed name", () => sh
     }
   }
 ));
+
+it("says when the product search fails, offers a retry, and hides matches that belong to an older name", () => show(
+  <IngredientSheet ingredient="new" newName="" onClose={() => undefined} data={data} />,
+  async () => {
+    vi.useFakeTimers();
+    try {
+      const name = document.querySelector<HTMLInputElement>("#ingredient-name")!;
+      searchKitchenCatalog.mockRejectedValueOnce(new Error("fetch failed"));
+      await act(async () => { type(name, "kicher"); });
+      expect(document.body.textContent).toContain("Looking for matching products…");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(document.body.textContent).toContain("The product search did not answer.");
+      expect(document.body.textContent).not.toContain("fetch failed");
+
+      await act(async () => { button("Search again").click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(document.body.textContent).toContain("Fill in from a product");
+      expect([...document.querySelectorAll("button")].some((one) => one.textContent?.startsWith("Kichererbsen"))).toBe(true);
+
+      // While the next name is still being searched, the old match is gone, so it cannot be picked by mistake.
+      let answer: (products: never[]) => void = () => undefined;
+      searchKitchenCatalog.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+      await act(async () => { type(name, "kichererbsen rot"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect([...document.querySelectorAll("button")].some((one) => one.textContent?.startsWith("Kichererbsen"))).toBe(false);
+      expect(document.body.textContent).toContain("Looking for matching products…");
+      await act(async () => { answer([]); });
+      expect(document.body.textContent).not.toContain("Looking for matching products…");
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+));

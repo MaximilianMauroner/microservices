@@ -8,7 +8,7 @@ import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { type DayStatus, MEALS, type Meal } from "../domain.js";
 import type { getBodyshopDay } from "../server-functions.js";
-import { BodyshopPage, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, isNumberText, numberOrNull, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
+import { BodyshopPage, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, isNumberText, numberOrNull, optionalNumberError, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
 
 type Data = Awaited<ReturnType<typeof getBodyshopDay>>;
 type Entry = Data["entries"][number];
@@ -34,8 +34,8 @@ export function TodayPage({ data }: { data: Data }) {
       facts={isToday ? dayLabel(data.day) : <Link to="/bodyshop" search={{}} className="underline decoration-(--bs-line) underline-offset-4 hover:text-foreground">Back to today</Link>}
       actions={
         <nav aria-label="Days" className="flex shrink-0 gap-1.5">
-          <Link to="/bodyshop" search={{ day: shiftDay(data.day, -1) }} aria-label="Day before" className="bs-panel grid size-11 place-items-center rounded-full hover:bg-muted"><ChevronLeftIcon className="size-5" /></Link>
-          <Link to="/bodyshop" search={{ day: shiftDay(data.day, 1) }} aria-label="Next day" disabled={data.day >= data.today} className="bs-panel grid size-11 place-items-center rounded-full hover:bg-muted aria-disabled:pointer-events-none aria-disabled:opacity-30"><ChevronRightIcon className="size-5" /></Link>
+          <Link to="/bodyshop" search={{ day: shiftDay(data.day, -1) }} aria-label="Day before" className="bs-panel grid size-11 place-items-center rounded-full hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"><ChevronLeftIcon className="size-5" aria-hidden /></Link>
+          <Link to="/bodyshop" search={{ day: shiftDay(data.day, 1) }} aria-label="Next day" disabled={data.day >= data.today} className="bs-panel grid size-11 place-items-center rounded-full hover:bg-muted aria-disabled:pointer-events-none aria-disabled:opacity-30 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"><ChevronRightIcon className="size-5" aria-hidden /></Link>
         </nav>
       }>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)] lg:items-start lg:gap-8">
@@ -70,7 +70,7 @@ export function TodayPage({ data }: { data: Data }) {
       {isToday ? (
         <button type="button" aria-label="Add food" onClick={() => setAdding(mealNow())}
           className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 grid size-15 place-items-center rounded-[1.25rem] bg-(--bs-hue) text-(--bs-on-hue) shadow-[0_8px_24px_color-mix(in_srgb,var(--bs-hue)_40%,transparent)] focus-visible:ring-4 focus-visible:ring-ring/60 focus-visible:outline-none md:hidden">
-          <PlusIcon className="size-7" strokeWidth={2.5} />
+          <PlusIcon className="size-7" strokeWidth={2.5} aria-hidden />
         </button>
       ) : null}
     </BodyshopPage>
@@ -93,7 +93,7 @@ function MealList({ entries, meals, onAdd, onEdit }: { entries: readonly Entry[]
               <div className="flex items-center gap-2.5">
                 {own.length ? <span className="bs-figure text-[1.25rem]">{fmt(kcal)}</span> : <span className="bs-quiet text-sm">Nothing yet</span>}
                 <button type="button" aria-label={`Add to ${meal.toLowerCase()}`} onClick={() => onAdd(meal)} style={{ background: MEAL_COLORS[meal] }}
-                  className="grid size-11 place-items-center rounded-full text-(--bs-on-hue) md:size-9 hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"><PlusIcon className="size-5" strokeWidth={2.5} /></button>
+                  className="grid size-11 place-items-center rounded-full text-(--bs-on-hue) md:size-9 hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"><PlusIcon className="size-5" strokeWidth={2.5} aria-hidden /></button>
               </div>
             </header>
             {own.length ? (
@@ -145,7 +145,7 @@ function DayPanel({ data, onCheckIn }: { data: Data; onCheckIn: () => void }) {
         </div>
         <form onSubmit={submit} className="mt-3 flex gap-2">
           <Input inputMode="decimal" placeholder="Weight in kg" aria-label="Weight in kg" value={kg} onChange={(event) => setKg(event.target.value)} className="h-11" />
-          <Button type="submit" className="h-11 bg-(--bs-weight) px-5 hover:bg-(--bs-weight)/90" disabled={pending || numberOrNull(kg) === null}>{pending ? "Working…" : "Log"}</Button>
+          <Button type="submit" className="h-11 bg-(--bs-weight) px-5 hover:bg-(--bs-weight)/90" disabled={pending || numberOrNull(kg) === null}>{pending ? "Logging…" : "Log"}</Button>
         </form>
         {data.weights.length > 1 || (data.weights.length && data.weights[0]!.time) ? (
           <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Weigh-ins of the day">
@@ -164,8 +164,8 @@ function DayPanel({ data, onCheckIn }: { data: Data; onCheckIn: () => void }) {
           <h2 className="bs-title text-[1.0625rem]">Food log</h2>
           <span className="text-sm font-semibold" style={{ color: status === "Complete" ? COLORS.good : COLORS.quiet }}>{status === "Complete" ? "Complete" : status === "Unknown" ? "Not complete" : status}</span>
         </div>
-        <div className={cn(pending && "opacity-60")}>
-          <Segmented label="Food log status" options={STATUS_OPTIONS} value={override ?? "auto"}
+        <div>
+          <Segmented label="Food log status" options={STATUS_OPTIONS} value={override ?? "auto"} disabled={pending}
             onValue={(value) => void run({ type: "day.update", day: data.day, override: value === "auto" ? null : value as DayStatus }, "Day updated")} />
         </div>
         <p className="bs-quiet text-[0.8125rem] leading-snug">{statusReason(data.summary?.basis, status)} Only complete days count for the expenditure model.</p>
@@ -193,6 +193,13 @@ function AddSheet({ meal: start, foods, day, onClose }: { meal: Meal | undefined
   const count = numberOrNull(amount);
   const grams = food && count !== null ? (packages && food.fullSize ? count * food.fullSize.amount : count) : null;
   const kcal = food && grams !== null && food.kcal !== null ? (food.kcal * grams) / food.amount : null;
+  const kcalText = values.kcal.trim();
+  const estimateErrors = {
+    amount: optionalNumberError(amount, (value) => value > 0, "Enter an amount above 0, or leave it empty for 1."),
+    kcal: kcalText && (numberOrNull(kcalText) ?? -1) < 0 ? "Enter the calories as a number." : undefined,
+    protein: optionalNumberError(values.protein), carbs: optionalNumberError(values.carbs), fat: optionalNumberError(values.fat), fiber: optionalNumberError(values.fiber)
+  };
+  const estimateInvalid = Object.values(estimateErrors).some(Boolean);
 
   async function logSaved() {
     if (!food || count === null) return;
@@ -201,7 +208,7 @@ function AddSheet({ meal: start, foods, day, onClose }: { meal: Meal | undefined
   }
   async function logEstimate() {
     const kcalValue = numberOrNull(values.kcal);
-    if (!query.trim() || kcalValue === null) return;
+    if (!query.trim() || kcalValue === null || estimateInvalid) return;
     const result = await run({
       type: "food.log", day, items: [{
         food: query.trim(), meal, amount: numberOrNull(amount) ?? 1, unit: values.unit.trim() || "portion", range: Number(values.range), fiberRange: Number(values.range),
@@ -214,7 +221,7 @@ function AddSheet({ meal: start, foods, day, onClose }: { meal: Meal | undefined
   const footer = food ? (
     <Button onClick={() => void logSaved()} disabled={pending || count === null || count <= 0}>{pending ? "Logging…" : `Log ${kcal !== null ? `${fmt(kcal)} kcal` : ""}`}</Button>
   ) : estimate ? (
-    <Button onClick={() => void logEstimate()} disabled={pending || !query.trim() || numberOrNull(values.kcal) === null}>{pending ? "Logging…" : "Log estimate"}</Button>
+    <Button onClick={() => void logEstimate()} disabled={pending || !query.trim() || numberOrNull(values.kcal) === null || estimateInvalid}>{pending ? "Logging…" : "Log estimate"}</Button>
   ) : undefined;
 
   return (
@@ -242,13 +249,13 @@ function AddSheet({ meal: start, foods, day, onClose }: { meal: Meal | undefined
             <p className="text-sm text-muted-foreground">An estimate for a food that is not saved. Give the values for the amount you ate.</p>
             <Field label="Food"><Input value={query} onChange={(event) => setQuery(event.target.value)} /></Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Amount"><Input inputMode="decimal" value={amount} placeholder="1" onChange={(event) => setAmount(event.target.value)} /></Field>
+              <Field label="Amount" error={estimateErrors.amount}><Input inputMode="decimal" value={amount} placeholder="1" onChange={(event) => setAmount(event.target.value)} /></Field>
               <Field label="Unit"><Input value={values.unit} onChange={(event) => setValues({ ...values, unit: event.target.value })} /></Field>
-              <Field label="Calories"><Input inputMode="decimal" value={values.kcal} onChange={(event) => setValues({ ...values, kcal: event.target.value })} /></Field>
-              <Field label="Protein (g)"><Input inputMode="decimal" value={values.protein} onChange={(event) => setValues({ ...values, protein: event.target.value })} /></Field>
-              <Field label="Carbs (g)"><Input inputMode="decimal" value={values.carbs} onChange={(event) => setValues({ ...values, carbs: event.target.value })} /></Field>
-              <Field label="Fat (g)"><Input inputMode="decimal" value={values.fat} onChange={(event) => setValues({ ...values, fat: event.target.value })} /></Field>
-              <Field label="Fiber (g)"><Input inputMode="decimal" value={values.fiber} onChange={(event) => setValues({ ...values, fiber: event.target.value })} /></Field>
+              <Field label="Calories" error={estimateErrors.kcal}><Input inputMode="decimal" value={values.kcal} onChange={(event) => setValues({ ...values, kcal: event.target.value })} /></Field>
+              <Field label="Protein (g)" error={estimateErrors.protein}><Input inputMode="decimal" value={values.protein} onChange={(event) => setValues({ ...values, protein: event.target.value })} /></Field>
+              <Field label="Carbs (g)" error={estimateErrors.carbs}><Input inputMode="decimal" value={values.carbs} onChange={(event) => setValues({ ...values, carbs: event.target.value })} /></Field>
+              <Field label="Fat (g)" error={estimateErrors.fat}><Input inputMode="decimal" value={values.fat} onChange={(event) => setValues({ ...values, fat: event.target.value })} /></Field>
+              <Field label="Fiber (g)" error={estimateErrors.fiber}><Input inputMode="decimal" value={values.fiber} onChange={(event) => setValues({ ...values, fiber: event.target.value })} /></Field>
             </div>
             <div className="grid gap-1.5 text-sm">
               <span className="font-medium">How sure are you?</span>
@@ -264,14 +271,14 @@ function AddSheet({ meal: start, foods, day, onClose }: { meal: Meal | undefined
             <ul className="divide-y divide-(--surface-border)">
               {matches.map((one) => (
                 <li key={one.id}>
-                  <button type="button" className="flex w-full items-center justify-between gap-3 py-2.5 text-left" onClick={() => { setFood(one); setAmount(one.unit === "piece" || one.amount === 1 ? "1" : ""); }}>
+                  <button type="button" className="flex w-full items-center justify-between gap-3 rounded-md py-2.5 text-left hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset" onClick={() => { setFood(one); setAmount(one.unit === "piece" || one.amount === 1 ? "1" : ""); }}>
                     <span className="min-w-0 truncate">{one.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground">{fmt(one.kcal)} / {fmt(one.amount)} {one.unit}</span>
                   </button>
                 </li>
               ))}
             </ul>
-            {!matches.length ? <p className="py-2 text-sm text-muted-foreground">No saved food matches.</p> : null}
+            {!matches.length ? <p className="py-2 text-sm text-muted-foreground">{foods.length ? "No saved food matches." : "No saved foods yet. Log an estimate, or save foods you eat often on the Foods page."}</p> : null}
             <Button variant="outline" onClick={() => setEstimate(true)}>{query.trim() ? `Estimate "${query.trim()}"` : "Log an estimate"}</Button>
           </div>
         )}
@@ -303,7 +310,7 @@ function EditSheet({ entry, foods, onClose }: { entry: Entry; foods: readonly Fo
       description={`${entry.source}${entry.reference ? ` · ${fmt(entry.reference.nutrients.kcal)} kcal per ${fmt(entry.reference.amount, entry.reference.amount % 1 ? 1 : 0)} ${entry.reference.unit}` : ""}`}
       footer={<><ConfirmAction trigger={<Button variant="destructive-outline" disabled={pending}>Remove…</Button>} title={`Remove ${entry.food}?`} description="This removes the entry from your food log." action="Remove entry" onConfirm={() => void remove()} /><Button onClick={() => void save()} disabled={pending || Boolean(amountError)}>{pending ? "Saving…" : "Save"}</Button></>}>
       <div className="grid gap-4">
-        <Field label={`Amount in ${entry.unit}`} error={amountError}><Input inputMode="decimal" value={amount} aria-invalid={amountError ? true : undefined} onChange={(event) => setAmount(event.target.value)} className="h-11 text-lg" /></Field>
+        <Field label={`Amount in ${entry.unit}`} error={amountError}><Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} className="h-11 text-lg" /></Field>
         <Segmented label="Meal" options={MEALS.map((one) => [one, one] as const)} value={meal} onValue={setMeal} />
         <dl className="grid grid-cols-3 gap-2 text-sm">
           {([["Calories", entry.nutrients.kcal, ""], ["Protein", entry.nutrients.protein, " g"], ["Carbs", entry.nutrients.carbs, " g"], ["Fat", entry.nutrients.fat, " g"], ["Fiber", entry.nutrients.fiber, " g"], ["Range", null, ""]] as const).map(([label, value, unit]) => (
@@ -325,6 +332,9 @@ function TemplateSheet({ template, foods, day, onClose }: { template: Template; 
   const { run, pending } = useBodyshopAction();
   const [parts, setParts] = useState(template.parts.map((part) => ({ ...part, eaten: true, food: part.saved ? part.part : "", amount: String(part.amount) })));
   const missing = parts.some((part) => part.eaten && !part.food);
+  // A typo in an amount must not fall back to the usual amount without a word.
+  const badAmount = (part: (typeof parts)[number]) => part.eaten && !(numberOrNull(part.amount) !== null && numberOrNull(part.amount)! > 0);
+  const amountsInvalid = parts.some(badAmount);
   async function log() {
     const result = await run({
       type: "meal.log", day, template: template.name,
@@ -339,7 +349,7 @@ function TemplateSheet({ template, foods, day, onClose }: { template: Template; 
   }
   return (
     <Sheet open onOpenChange={(open) => { if (!open) onClose(); }} title={template.name} description={`${template.meal}. Untick what you did not eat.`}
-      footer={<div className="grid gap-2">{missing ? <p className="text-sm text-muted-foreground">Choose a food for each selected part.</p> : !parts.some((part) => part.eaten) ? <p className="text-sm text-muted-foreground">Select at least one part to log.</p> : null}<Button onClick={() => void log()} disabled={pending || missing || !parts.some((part) => part.eaten)}>{pending ? "Logging…" : "Log meal"}</Button></div>}>
+      footer={<div className="grid gap-2">{missing ? <p className="text-sm text-muted-foreground">Choose a food for each selected part.</p> : amountsInvalid ? <p className="text-sm text-muted-foreground">Enter each amount as a number above 0.</p> : !parts.some((part) => part.eaten) ? <p className="text-sm text-muted-foreground">Select at least one part to log.</p> : null}<Button onClick={() => void log()} disabled={pending || missing || amountsInvalid || !parts.some((part) => part.eaten)}>{pending ? "Logging…" : "Log meal"}</Button></div>}>
       <ul className="grid gap-3">
         {parts.map((part, index) => {
           const update = (change: Partial<typeof part>) => setParts(parts.map((one, at) => (at === index ? { ...one, ...change } : one)));
@@ -359,7 +369,7 @@ function TemplateSheet({ template, foods, day, onClose }: { template: Template; 
                       {foods.map((one) => <option key={one.id} value={one.name}>{one.name}</option>)}
                     </select>
                   ) : <span className="self-center text-sm text-muted-foreground">{food ? `${fmt(food.kcal)} kcal / ${fmt(food.amount)} ${food.unit}` : ""}</span>}
-                  <Input aria-label={`Amount of ${part.part}`} inputMode="decimal" value={part.amount} onChange={(event) => update({ amount: event.target.value })} className="h-9" />
+                  <Input aria-label={`Amount of ${part.part}`} aria-invalid={badAmount(part) || undefined} inputMode="decimal" value={part.amount} onChange={(event) => update({ amount: event.target.value })} className="h-9" />
                 </div>
               ) : null}
             </li>
@@ -402,8 +412,8 @@ function CheckInSheet({ open, data, onClose }: { open: boolean; data: Data; onCl
       <div className="grid gap-4">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Training"><Input value={form.training} placeholder="Rest, gym, run" onChange={(event) => setForm({ ...form, training: event.target.value })} /></Field>
-          <Field label="Steps" error={stepsInvalid ? "Enter a number or leave it empty." : undefined}><Input inputMode="numeric" value={form.steps} aria-invalid={stepsInvalid || undefined} onChange={(event) => setForm({ ...form, steps: event.target.value })} /></Field>
-          <Field label="Sleep (h)" error={sleepInvalid ? "Enter hours, for example 7,5, or leave it empty." : undefined}><Input inputMode="decimal" value={form.sleep} aria-invalid={sleepInvalid || undefined} onChange={(event) => setForm({ ...form, sleep: event.target.value })} /></Field>
+          <Field label="Steps" error={stepsInvalid ? "Enter a number or leave it empty." : undefined}><Input inputMode="numeric" value={form.steps} onChange={(event) => setForm({ ...form, steps: event.target.value })} /></Field>
+          <Field label="Sleep (h)" error={sleepInvalid ? "Enter hours, for example 7,5, or leave it empty." : undefined}><Input inputMode="decimal" value={form.sleep} onChange={(event) => setForm({ ...form, sleep: event.target.value })} /></Field>
         </div>
         <Field label="Training notes"><Input value={form.trainingNotes} onChange={(event) => setForm({ ...form, trainingNotes: event.target.value })} /></Field>
         {scale("Hunger (1 low, 5 high)", "hunger")}

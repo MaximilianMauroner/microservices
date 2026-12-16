@@ -58,11 +58,11 @@ it.each(["", "  "])("keeps stock unchanged when its amount is cleared to %j", (v
 }));
 
 it("restores the saved amount after an edit fails", () => show(async () => {
-  mocks.run.mockRejectedValueOnce(new Error("Connection lost"));
+  mocks.run.mockRejectedValueOnce(new Error("Enter an amount of 0 or more."));
   await edit("24");
   expect(mocks.run).toHaveBeenCalledWith({ data: { kitchenId: "kitchen", action: { type: "stock.set", ingredientId: ingredient.id, amount: 24 } } });
   expect(input().value).toBe("12");
-  expect(document.body.textContent).toContain("Connection lost");
+  expect(document.body.textContent).toContain("Enter an amount of 0 or more.");
 }));
 
 it("disables amount editing while its change is pending", () => show(async () => {

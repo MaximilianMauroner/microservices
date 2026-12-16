@@ -39,7 +39,7 @@ describe("feedback action confirmations", () => {
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
   it("confirms selected response deletion by keyboard and preserves partial failures", async () => {
-    api.deleteResponse.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+    api.deleteResponse.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("The server is offline."));
     await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[response, secondResponse]} />));
     await click(container.querySelector<HTMLInputElement>('[aria-label="Select response from Alice"]')!);
     await click(container.querySelector<HTMLInputElement>('[aria-label="Select response from Bob"]')!);
@@ -51,7 +51,7 @@ describe("feedback action confirmations", () => {
     await click(button("Delete selected…", container));
     await click(button("Delete responses", dialog()));
     expect(api.deleteResponse).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("1 deleted. offline");
+    expect(container.textContent).toContain("1 deleted. The server is offline.");
     expect(container.querySelector('[aria-label="Select response from Alice"]')).toBeNull();
     expect(container.querySelector('[aria-label="Select response from Bob"]')).not.toBeNull();
   });
@@ -70,7 +70,7 @@ describe("feedback action confirmations", () => {
   });
 
   it("confirms selected form deletion by keyboard and reports the number of responses", async () => {
-    api.deleteForm.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+    api.deleteForm.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("The server is offline."));
     await act(async () => root.render(<FeedbackHome forms={[form, secondForm]} />));
     await click(container.querySelector<HTMLInputElement>('[aria-label="Select all forms"]')!);
     await key(document.body, "Delete");
@@ -80,7 +80,7 @@ describe("feedback action confirmations", () => {
     await key(document.body, "Delete");
     await click(button("Delete forms", dialog()));
     expect(api.deleteForm).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("1 deleted. offline");
+    expect(container.textContent).toContain("1 deleted. The server is offline.");
     expect(container.querySelector('[aria-label="Select Workshop"]')).toBeNull();
     expect(container.querySelector('[aria-label="Select Other"]')).not.toBeNull();
   });
@@ -125,14 +125,14 @@ describe("feedback action confirmations", () => {
     confirm.mockRestore();
   });
 
-  it("confirms form deletion and link rotation separately", async () => {
+  it("confirms form deletion and link replacement separately", async () => {
     await act(async () => root.render(<FeedbackFormPage form={form} submissions={[]} publicOrigin="https://example.test" />));
-    await click(button("Rotate link", container));
+    await click(button("Replace link", container));
     expect(dialog().textContent).toContain("current public link will stop working");
     await click(button("Cancel", dialog()));
     expect(api.rotate).not.toHaveBeenCalled();
-    await click(button("Rotate link", container));
-    await click(button("Rotate link", dialog()));
+    await click(button("Replace link", container));
+    await click(button("Replace link", dialog()));
     expect(api.rotate).toHaveBeenCalledWith({ data: { formId: form.id } });
     await click(button("Delete permanently", container));
     expect(dialog().textContent).toContain("all 2 responses");
@@ -145,18 +145,40 @@ describe("feedback action confirmations", () => {
   });
 
   it("confirms individual response deletion and shows errors", async () => {
-    api.deleteResponse.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    api.deleteResponse.mockRejectedValueOnce(new Error("The server is offline.")).mockResolvedValueOnce(undefined);
     await act(async () => root.render(<FeedbackResponsePage submission={response} />));
     await click(button("Delete permanently", container));
     await click(button("Cancel", dialog()));
     expect(api.deleteResponse).not.toHaveBeenCalled();
     await click(button("Delete permanently", container));
     await click(button("Delete response", dialog()));
-    expect(container.textContent).toContain("offline");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("The server is offline.");
     expect(api.navigate).not.toHaveBeenCalled();
     await click(button("Delete permanently", container));
     await click(button("Delete response", dialog()));
     expect(api.deleteResponse).toHaveBeenCalledWith({ data: { submissionId: response.id } });
     expect(api.navigate).toHaveBeenCalledWith({ to: "/feedback/forms/$formId", params: { formId: form.id } });
+  });
+
+  it("replaces technical error text with a readable message", async () => {
+    api.deleteResponse.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await act(async () => root.render(<FeedbackResponsePage submission={response} />));
+    await click(button("Delete permanently", container));
+    await click(button("Delete response", dialog()));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("The change could not be saved. Check your connection and try again.");
+  });
+
+  it("shows action-specific pending text and explicit button types on the form page", async () => {
+    let finish!: () => void;
+    api.rotate.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    await act(async () => root.render(<FeedbackFormPage form={form} submissions={[]} publicOrigin="https://example.test" />));
+    expect(button("Save form", container).getAttribute("type")).toBe("submit");
+    expect(button("Delete permanently", container).getAttribute("type")).toBe("button");
+    await click(button("Replace link", container));
+    await click(button("Replace link", dialog()));
+    expect(button("Replacing link…", container).disabled).toBe(true);
+    expect(button("Save form", container).disabled).toBe(true);
+    await act(async () => finish());
+    expect(button("Replace link", container).disabled).toBe(false);
   });
 });

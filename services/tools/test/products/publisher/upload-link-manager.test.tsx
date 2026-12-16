@@ -44,14 +44,14 @@ it("does not present an empty list when loading fails", async () => {
   const root = createRoot(host);
   try {
     await act(async () => root.render(<UploadLinkManager />));
-    expect(host.textContent).toContain("Network failed");
+    expect(host.textContent).toContain("Upload links could not be loaded. Check your connection and try again.");
     expect(host.textContent).not.toContain("No upload links yet");
     const create = [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Create link")!;
     expect(create.disabled).toBe(false);
     await act(async () => create.click());
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/upload-links?durationMs="), expect.objectContaining({ method: "POST" }));
     expect(host.textContent).toContain("https://example.test/upload/new");
-    expect(host.textContent).toContain("Network failed");
+    expect(host.textContent).toContain("Upload links could not be loaded. Check your connection and try again.");
   } finally { await act(async () => root.unmount()); host.remove(); delete (Element.prototype as Partial<Element>).scrollIntoView; }
 });
 
@@ -79,5 +79,40 @@ it("scrolls each newly created link into view after it appears", async () => {
       expect(host.textContent).toContain(`https://example.test/upload/${i}`);
       expect(scroll).toHaveBeenCalledTimes(i);
     }
+  } finally { await act(async () => root.unmount()); host.remove(); delete (Element.prototype as Partial<Element>).scrollIntoView; }
+});
+
+it("confirms a copied link and names the operation that is running", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Element.prototype.scrollIntoView = vi.fn();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  let finishCreate!: (response: Response) => void;
+  let finishOlder!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((path: string, options?: RequestInit) => {
+    if (options?.method === "POST") return new Promise<Response>((resolve) => { finishCreate = resolve; });
+    if (path.includes("cursor=")) return new Promise<Response>((resolve) => { finishOlder = resolve; });
+    return Promise.resolve(Response.json({ links: [link], nextCursor: "older" }));
+  }));
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === text);
+  try {
+    await act(async () => root.render(<UploadLinkManager />));
+    await act(async () => button("Load older links")!.click());
+    expect(button("Loading older links…")?.disabled).toBe(true);
+    expect(button("Create link")?.disabled).toBe(true);
+    await act(async () => finishOlder(Response.json({ links: [] })));
+
+    await act(async () => button("Create link")!.click());
+    expect(button("Creating…")?.disabled).toBe(true);
+    await act(async () => finishCreate(Response.json({ ...link, id: "new", expiresAt: "2999-01-01T00:00:00Z", url: "https://example.test/upload/new" })));
+    expect(host.textContent).toContain("Copy this link now. You won’t be able to see it again.");
+    expect(host.textContent).not.toContain("secret");
+
+    await act(async () => button("Copy link")!.click());
+    expect(writeText).toHaveBeenCalledWith("https://example.test/upload/new");
+    expect(button("Copied")).toBeDefined();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Link copied to the clipboard.");
   } finally { await act(async () => root.unmount()); host.remove(); delete (Element.prototype as Partial<Element>).scrollIntoView; }
 });

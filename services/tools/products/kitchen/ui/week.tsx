@@ -1,8 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckIcon, ChefHatIcon, ChevronLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon, RotateCcwIcon, ShoppingBasketIcon } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { addDays, formatAmount, type Ingredient, type Leftover, type Meal, MEALS, type PlanEntry, weekDays } from "../domain.js";
 import type { RecipeSummary } from "../server-functions.js";
@@ -16,11 +18,11 @@ const en = {
   nextWeek: "Next week",
   today: "Today",
   daysOfWeek: "Days of the week",
-  plannedFacts: (planned: number, cooked: number) => `${planned} ${planned === 1 ? "meal" : "meals"} planned, ${cooked} cooked`,
+  plannedFacts: (planned: number, cooked: number) => `${countLabel(planned, "meal")} planned, ${cooked} cooked`,
   nothingPlanned: "Nothing planned yet. Pick a day to start.",
   planAnother: (weekday: string, date: string) => `Plan another meal on ${weekday} ${date}`,
   planMeal: (weekday: string, date: string) => `Plan a meal on ${weekday} ${date}`,
-  servings: (count: number) => `${count} ${count === 1 ? "serving" : "servings"}`,
+  servings: (count: number) => countLabel(count, "serving"),
   kcalEach: (kcal: number) => `, ${kcal} kcal each`,
   minutes: (count: number) => `${count} min`,
   meals: { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" },
@@ -29,7 +31,7 @@ const en = {
   add: "Add",
   planAMeal: "Plan a meal",
   glance: "This week at a glance",
-  toBuy: (count: number) => (count === 1 ? "1 thing to buy" : `${count} things to buy`),
+  toBuy: (count: number) => `${countLabel(count, "thing")} to buy`,
   nothingToBuy: "Nothing to buy",
   notCookedYet: "for the meals not cooked yet",
   useFirst: "Use first",
@@ -55,7 +57,7 @@ const en = {
   planChanged: "Plan changed",
   saveChanges: "Save changes",
   markCooked: "Mark cooked",
-  cookedLeftover: (count: number) => `Cooked. ${count} ${count === 1 ? "serving" : "servings"} kept for later.`,
+  cookedLeftover: (count: number) => `Cooked. ${countLabel(count, "serving")} kept for later.`,
   cookedTaken: "Cooked. Ingredients taken from At home.",
   cookedSuffix: ". Cooked.",
   day: "Day",
@@ -146,6 +148,9 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     backToRecipe: "Diese Mahlzeit nutzt wieder das Rezept"
   }
 };
+
+/** A choice in a full-width row, such as the meal or the day. The chosen one takes the page color, as the main button does. */
+const PRIMARY_CHOICE = "h-9 justify-center px-1 text-sm data-[checked]:bg-primary data-[checked]:text-primary-foreground data-[checked]:shadow-none";
 
 type WeekData = Frame & { week: { start: string; entries: readonly PlanEntry[] }; recipes: readonly RecipeSummary[]; ingredients: readonly Ingredient[]; leftovers: readonly Leftover[]; toBuy: number; buySections: readonly string[] };
 
@@ -333,20 +338,8 @@ function PlanSheet({ day, onClose, data }: { day: string | undefined; onClose: (
       title={parts ? text.planTitle(parts.weekdayLong, parts.dayMonth) : text.planAMeal}
       footer={data.recipes.length ? (
         <div className="grid w-full gap-3">
-          <div className="grid grid-cols-4 gap-1 rounded-full bg-muted/60 p-1" role="radiogroup" aria-label={text.meal}>
-            {MEALS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="radio"
-                aria-checked={meal === option}
-                onClick={() => setMeal(option)}
-                className="h-9 rounded-full text-sm font-medium text-muted-foreground aria-checked:bg-primary aria-checked:text-primary-foreground aria-checked:shadow-sm"
-              >
-                {text.meals[option]}
-              </button>
-            ))}
-          </div>
+<Segmented label={text.meal} options={MEALS.map((option) => [option, text.meals[option]] as const)} value={meal} onValue={setMeal}
+            className="grid w-full grid-cols-4" itemClassName={PRIMARY_CHOICE} />
           <div className="flex items-center justify-between gap-3">
             <Stepper label={text.servingsLabel} value={servings} onValue={setServings} unit={text.servingUnit(servings)} />
             <SheetAction pending={pending} missing={recipeId ? undefined : text.chooseRecipe} onClick={plan}>{text.addToPlan}</SheetAction>
@@ -468,23 +461,16 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
             </div>
             <div className="grid gap-2">
               <Label>{text.day}</Label>
-              <div className="grid grid-cols-7 gap-1">
-                {days.map((option) => (
-                  <button key={option} type="button" aria-pressed={day === option} onClick={() => setDay(option)}
-                    className="flex h-12 flex-col items-center justify-center rounded-xl text-xs text-muted-foreground hover:bg-muted/60 aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+              <Segmented label={text.day} value={day} onValue={setDay} className="grid w-full grid-cols-7"
+                itemClassName={cn(PRIMARY_CHOICE, "h-12 flex-col gap-0 px-0 text-xs font-normal")}
+                options={days.map((option) => [option, (
+                  <>
                     <span>{dayParts(option, language).weekday}</span><span className="text-sm font-semibold tabular-nums">{dayParts(option, language).number}</span>
-                  </button>
-                ))}
-              </div>
+                  </>
+                )] as const)} />
             </div>
-            <div className="grid grid-cols-4 gap-1 rounded-full bg-muted/60 p-1" role="radiogroup" aria-label={text.meal}>
-              {MEALS.map((option) => (
-                <button key={option} type="button" role="radio" aria-checked={meal === option} onClick={() => setMeal(option)}
-                  className="h-9 rounded-full text-sm font-medium text-muted-foreground aria-checked:bg-primary aria-checked:text-primary-foreground aria-checked:shadow-sm">
-                  {text.meals[option]}
-                </button>
-              ))}
-            </div>
+<Segmented label={text.meal} options={MEALS.map((option) => [option, text.meals[option]] as const)} value={meal} onValue={setMeal}
+              className="grid w-full grid-cols-4" itemClassName={PRIMARY_CHOICE} />
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/50 p-3">
               <span className="text-sm">
                 <span className="block font-medium">{text.leftoverLabel}</span>

@@ -1,5 +1,6 @@
 import { documentRequest } from "./transport.js";
-import type { CheckpointSummary, CheckpointComparison } from "./types.js";
+import { ShareError, type CheckpointSummary, type CheckpointComparison } from "./types.js";
+import { countLabel } from "../../platform/ui/lib/count-label.js";
 import { diffLines } from "diff";
 import {
   useCallback,
@@ -51,12 +52,22 @@ export function buildDiffRows(older: string, newer: string): DiffRow[] {
   });
 }
 
-function checkpointLabel(checkpoint: CheckpointSummary): string {
-  const created = new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(checkpoint.createdAt);
-  return `${created} · ${checkpoint.createdBy} · ${checkpoint.charCount.toLocaleString()} chars`;
+/**
+ * Viewer-local, matching LocalTimestamp. Checkpoint labels render inside
+ * <option>, which only takes text, so the component itself cannot be used.
+ */
+const checkpointTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
+
+export function checkpointLabel(checkpoint: CheckpointSummary): string {
+  const created = checkpointTimeFormatter.format(checkpoint.createdAt);
+  return `${created} · ${checkpoint.createdBy} · ${countLabel(checkpoint.charCount, "character")}`;
 }
 
 /** Owns checkpoint creation, comparison selection, menus, dialog, and focus. */
@@ -94,7 +105,10 @@ export function useDocumentHistory({
     if (!isComparing || !olderId || !newerId || olderId === newerId) return;
     const abort = new AbortController();
     void documentRequest<CheckpointComparison>(token, `/checkpoints/compare?olderId=${encodeURIComponent(olderId)}&newerId=${encodeURIComponent(newerId)}`, undefined, abort.signal)
-      .then(setComparison).catch((error: Error) => { if (!abort.signal.aborted) setComparisonError(error.message); });
+      .then(setComparison).catch((error: unknown) => {
+        if (abort.signal.aborted) return;
+        setComparisonError(error instanceof ShareError ? error.message : "The changes could not be loaded. Close this and try again.");
+      });
     return () => abort.abort();
   }, [isComparing, olderId, newerId, token]);
 
@@ -159,7 +173,9 @@ export function useDocumentHistory({
       statusTimer.current = setTimeout(() => setCheckpointStatus("Save as checkpoint"), 1600);
     } catch (caught) {
       setCheckpointStatus(
-        caught instanceof Error ? "Couldn’t save" : "Save failed",
+        caught instanceof ShareError && caught.data.code === "CHECKPOINT_LIMIT_REACHED"
+          ? "Checkpoint limit reached"
+          : "Couldn’t save. Try again",
       );
     } finally {
       setIsSavingCheckpoint(false);
@@ -437,8 +453,8 @@ function CheckpointDiff({ comparison }: { comparison: CheckpointComparison }) {
   return (
     <div className="diff-shell">
       <div className="diff-summary">
-        <span className="diff-added">+{additions} lines</span>
-        <span className="diff-removed">−{removals} lines</span>
+        <span className="diff-added">+{countLabel(additions, "line")}</span>
+        <span className="diff-removed">−{countLabel(removals, "line")}</span>
       </div>
       <div className="diff-table" role="table" aria-label="Checkpoint changes">
         {rows.length === 0 ? (

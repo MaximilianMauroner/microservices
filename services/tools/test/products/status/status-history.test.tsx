@@ -33,6 +33,21 @@ describe("Status history", () => {
       expect(container.querySelector(".uptime-bar-scroll")?.hasAttribute("tabindex")).toBe(false);
       expect(container.textContent).toContain("Daily uptime");
       expect(container.textContent).toContain("50% uptime · 0s recorded downtime · 2 checks");
+      expect(container.textContent).toContain("Observed since 2 Oct 2026 (UTC) across 2 checks");
+      expect(container.textContent).toContain("Median response time");
+      const day = container.querySelector<HTMLElement>(".uptime-day--attention")!;
+      expect(day.getAttribute("aria-label")).toBe("2 Oct 2026 · 50% uptime · 0s recorded downtime · 2 checks");
+      expect(day.hasAttribute("tabindex")).toBe(false);
+      // The day detail opens in the shared portaled tooltip, outside the clipped service card.
+      await act(async () => {
+        day.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+        day.dispatchEvent(new MouseEvent("mouseenter"));
+        day.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      });
+      const popup = document.body.querySelector('[data-slot="tooltip-content"]');
+      expect(popup?.textContent).toContain("Partial outage");
+      expect(container.contains(popup)).toBe(false);
     } finally { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); }
   });
 

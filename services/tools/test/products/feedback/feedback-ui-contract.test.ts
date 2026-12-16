@@ -9,23 +9,20 @@ describe("feedback copy UI", () => {
     ]);
 
     expect(root).toContain("<Toaster />");
-    expect(feedbackUi).toContain('const primaryButton = buttonVariants({ size: "lg" });');
     expect(feedbackUi).toContain('copyFeedbackText(publicUrl, "Link copied")');
     expect(feedbackUi).toContain("<FeedbackQuestionEditor questions={questions} language={language} onChange={setQuestions} />");
   });
 
-  it("renders the action-first mobile overview", async () => {
+  it("uses the shared tabs, buttons, and labelled schema field on the form page", async () => {
     const feedbackUi = await readFile(new URL("../../../products/feedback/ui.tsx", import.meta.url), "utf8");
 
-    expect(feedbackUi).toContain('aria-label="Form overview"');
-    expect(feedbackUi).toContain("Preview form");
-    expect(feedbackUi).toContain("Total responses");
-    expect(feedbackUi).toContain("Recent responses");
-    expect(feedbackUi).toContain("Edit form");
+    expect(feedbackUi).toContain("<TabsList");
+    expect(feedbackUi).not.toContain('role="tablist"');
+    expect(feedbackUi).toContain("Form schema (JSON)");
+    expect(feedbackUi).not.toContain("emerald");
+    expect(feedbackUi).not.toContain("rounded-2xl");
+    expect(feedbackUi).not.toContain("Rotate link");
     expect(feedbackUi).toContain("More tools");
-    expect(feedbackUi).toContain('aria-controls="feedback-form-editor"');
-    expect(feedbackUi).toContain('activePanel === "edit" ? "block" : "hidden"');
-    expect(feedbackUi).toContain("Preview form");
     expect(feedbackUi).toContain("Additional context");
   });
 });

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, Scatter, Tooltip, XAxis, YAxis } from "recharts";
 import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { ChartContainer } from "../../../platform/ui/components/ui/chart.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import type { getBodyshopProgress } from "../server-functions.js";
 import { BodyshopPage, ChartTip, COLORS, dayLabel, fmt, MEAL_COLORS, Ring, shortDay, signed, tint } from "./kit.js";
 
@@ -114,7 +115,7 @@ export function ProgressPage({ data, children }: { data: Data; children?: ReactN
         <Readout label="Burned a day" color={COLORS.burn} value={s.tdeeMid === null ? "–" : fmt(s.tdeeMid)} unit="kcal"
           note={s.tdeeLow !== null && s.tdeeHigh !== null ? `Likely ${fmt(s.tdeeLow)} to ${fmt(s.tdeeHigh)}${data.steps.resting !== null ? `. At rest about ${fmt(data.steps.resting)}.` : "."}` : "Not enough data yet."} />
         <Readout label="Eaten a day, last 7 days" color={COLORS.energy} value={s.recentIntake === null ? "–" : fmt(s.recentIntake)} unit="kcal"
-          note={`Mean of ${s.recentCompleteDays} complete ${s.recentCompleteDays === 1 ? "day" : "days"}.`} />
+          note={`Mean of ${countLabel(s.recentCompleteDays, "complete day")}.`} />
         <Readout label="Balance" color={COLORS.good} value={s.balanceMid === null ? "–" : signed(s.balanceMid)} unit={s.balanceMid === null ? "" : "kcal"}
           note={s.weeklyChangeLow !== null && s.weeklyChangeHigh !== null ? `${signed(s.weeklyChangeLow, 2)} to ${signed(s.weeklyChangeHigh, 2)} kg a week.` : "Shows while the estimate is up to date."} />
       </dl>
@@ -122,7 +123,7 @@ export function ProgressPage({ data, children }: { data: Data; children?: ReactN
       <div className="mt-4 mb-3 grid max-w-[72ch] gap-2 px-1 text-sm leading-relaxed">
         <p>
           <span aria-hidden className="mr-2 inline-block size-2 -translate-y-px rounded-full" style={{ background: state.color }} />
-          {state.text} <span className="bs-quiet">The last {s.windowDays} days have {s.completeDays} complete logs and {s.weightDays} weigh-in days. Ranges are scenarios, not confidence intervals.</span>
+          {state.text} <span className="bs-quiet">The last {s.windowDays} days have {countLabel(s.completeDays, "complete log")} and {countLabel(s.weightDays, "weigh-in day")}. Ranges are scenarios, not confidence intervals.</span>
         </p>
         {data.energy.decision ? <p className="bs-quiet">{sentenceCase(data.energy.decision)}</p> : null}
       </div>
@@ -291,7 +292,7 @@ function FoodSection({ insights, uncertain }: { insights: Data["insights"]; unce
     <section aria-label="Food" className="bs-panel mt-3 p-4 sm:p-5">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="bs-title text-[1.25rem]">Food, last 4 weeks</h2>
-        <p className="bs-quiet text-sm">{fmt(insights.entries)} entries from {shortDay(insights.from)} to {shortDay(insights.to)}</p>
+        <p className="bs-quiet text-sm">{countLabel(insights.entries, "entry", "entries")} from {shortDay(insights.from)} to {shortDay(insights.to)}</p>
       </div>
       <div className="flex h-4 gap-1 overflow-hidden rounded-full" role="img" aria-label={meals.map((meal) => `${meal.meal} ${fmt(meal.share * 100)} %`).join(", ")}>
         {meals.map((meal) => <div key={meal.meal} style={{ width: `${meal.share * 100}%`, background: MEAL_COLORS[meal.meal] }} />)}
@@ -312,7 +313,7 @@ function FoodSection({ insights, uncertain }: { insights: Data["insights"]; unce
               <li key={food.food} className="grid grid-cols-1 gap-1.5">
                 <div className="flex items-baseline justify-between gap-3 text-sm">
                   <span className="min-w-0 truncate">{food.food}</span>
-                  <span className="bs-quiet shrink-0 text-xs"><span className="bs-figure text-[0.9375rem] text-foreground">{fmt(food.kcal)}</span> kcal in {food.occurrences} {food.occurrences === 1 ? "entry" : "entries"}</span>
+                  <span className="bs-quiet shrink-0 text-xs"><span className="bs-figure text-[0.9375rem] text-foreground">{fmt(food.kcal)}</span> kcal in {countLabel(food.occurrences, "entry", "entries")}</span>
                 </div>
                 <div className="h-2 rounded-full bg-(--bs-track)"><div className="h-full rounded-full" style={{ width: `${(food.kcal / most) * 100}%`, background: COLORS.energy }} /></div>
               </li>
@@ -327,7 +328,7 @@ function FoodSection({ insights, uncertain }: { insights: Data["insights"]; unce
               {uncertain.slice(0, 6).map((food) => (
                 <li key={food.food} className="flex items-baseline justify-between gap-3 py-2 text-sm">
                   <span className="min-w-0 truncate">{food.food}</span>
-                  <span className="bs-quiet shrink-0 text-xs">±<span className="bs-figure text-[0.9375rem] text-foreground">{fmt(food.halfRangeKcal)}</span> kcal in {food.entries} {food.entries === 1 ? "entry" : "entries"}</span>
+                  <span className="bs-quiet shrink-0 text-xs">±<span className="bs-figure text-[0.9375rem] text-foreground">{fmt(food.halfRangeKcal)}</span> kcal in {countLabel(food.entries, "entry", "entries")}</span>
                 </li>
               ))}
             </ol>

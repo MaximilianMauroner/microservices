@@ -12,6 +12,7 @@ import { Input } from "../../../platform/ui/components/ui/input.js";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../platform/ui/components/ui/dropdown-menu.js";
 import { useIsMobile } from "../../../platform/ui/components/ui/use-mobile.js";
 import { toast } from "../../../platform/ui/components/ui/toast.js";
+import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import type { KitchenAction } from "../actions.js";
 import { addDays, byGroupOrder, type Kitchen, UNSORTED_SECTION } from "../domain.js";
@@ -71,6 +72,7 @@ const en = {
   undo: "Undo",
   failed: "That did not work",
   refreshFailed: "Saved, but the page could not refresh",
+  errorFallback: "Check the connection, then try again.",
   retry: "Try again",
   close: "Close",
   saving: "Saving…",
@@ -102,6 +104,7 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     undo: "Rückgängig",
     failed: "Das hat nicht funktioniert",
     refreshFailed: "Gespeichert, aber die Seite konnte nicht aktualisiert werden",
+    errorFallback: "Prüfe die Verbindung und versuche es dann erneut.",
     retry: "Erneut versuchen",
     close: "Schließen",
     saving: "Wird gespeichert…",
@@ -327,7 +330,8 @@ const UNCHANGED_BY_ACTIONS = new Set<string>(["__root__", "/kitchen", "/kitchen/
 
 export function useKitchenAction(kitchenId: string) {
   const router = useRouter();
-  const text = useText(TEXT);
+  const language = useLanguage();
+  const text = TEXT[language];
   const [pending, setPending] = useState(false);
   const retryToast = useRef<string | undefined>(undefined);
   async function refresh() {
@@ -335,7 +339,7 @@ export function useKitchenAction(kitchenId: string) {
       await router.invalidate({ filter: (match) => !UNCHANGED_BY_ACTIONS.has(match.routeId) });
       preloadTabs(router, kitchenId);
     } catch (error) {
-      kitchenToast({ title: text.refreshFailed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
+      kitchenToast({ title: text.refreshFailed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
     }
   }
   async function run(action: KitchenAction, done?: { title: string; undo?: KitchenAction }): Promise<{ id?: string } | undefined> {
@@ -357,7 +361,7 @@ export function useKitchenAction(kitchenId: string) {
       }
       return result;
     } catch (error) {
-      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, done) } });
+      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, done) } });
       return undefined;
     } finally {
       setPending(false);
@@ -366,16 +370,9 @@ export function useKitchenAction(kitchenId: string) {
   return { run, pending };
 }
 
-/** The server's message for a failed change, or undefined when it has none. */
-export function messageOf(error: unknown): string | undefined {
-  if (error instanceof Error && error.message) {
-    try {
-      const parsed = JSON.parse(error.message) as unknown;
-      if (Array.isArray(parsed) && parsed[0] && typeof parsed[0].message === "string") return parsed[0].message;
-    } catch { /* plain message */ }
-    return error.message;
-  }
-  return undefined;
+/** The server's message for a failed change, or a hint in the reader's language when the message is technical. */
+export function messageOf(error: unknown, language: KitchenLanguage): string {
+  return safeErrorMessage(error, TEXT[language].errorFallback);
 }
 
 /** A form surface: a bottom sheet on phones, where thumbs reach it, and a dialog on larger screens. */

@@ -56,7 +56,7 @@ it("requests current criteria across the full library, appends compatible pages,
     expect(requests).toHaveLength(2);
     await act(async () => requests[1]!.finish({ uploads: [{ ...upload, filename: "outside-loaded-page.pdf", category: "pdf" }], nextCursor: "pdf-cursor" }));
     expect(host.textContent).toContain("outside-loaded-page.pdf");
-    expect(host.textContent).toContain("1 matches loaded");
+    expect(host.textContent).toContain("1 match loaded");
     expect(host.textContent).not.toContain("of 200 loaded");
     await act(async () => requests[0]!.finish({ uploads: [{ ...upload, filename: "stale.txt" }], nextCursor: "stale-cursor" }));
     expect(host.textContent).not.toContain("stale.txt");
@@ -143,7 +143,7 @@ it.each(["success", "failure"] as const)("refreshes the current criteria after a
       expect(host.textContent).toContain("current.pdf");
       expect(host.textContent).toContain("replaced the artifact without changing its URL");
     } else {
-      expect(host.textContent).toContain("Artifact inventory could not be loaded.");
+      expect(host.textContent).toContain("Published files could not be loaded.");
       expect(host.textContent).not.toContain("replaced the artifact without changing its URL");
     }
   } finally {

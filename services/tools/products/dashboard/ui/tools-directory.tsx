@@ -51,7 +51,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
       <PageHeader
         title="Dashboard"
         facts={`${dayFormatter.format(new Date(snapshot.generatedAt))} · ${needs.length ? `${countLabel(needs.length, "thing")} need${needs.length === 1 ? "s" : ""} you` : unavailable.length ? "some tools could not be checked" : "nothing needs you"}`}
-        actions={<span className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm text-muted-foreground"><span className={`size-2 rounded-full ${healthTone}`} aria-hidden="true" />{attention.servicesDown?.length ? `${countLabel(attention.servicesDown.length, "service")} down` : monitorIds.size - operational ? `${monitorIds.size - operational} checks need attention` : `${operational} of ${monitorIds.size} checks passing`}</span>}
+        actions={<span className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm text-muted-foreground"><span className={`size-2 rounded-full ${healthTone}`} aria-hidden="true" />{attention.servicesDown?.length ? `${countLabel(attention.servicesDown.length, "service")} down` : checksSummary(operational, monitorIds.size)}</span>}
       />
       <div className="grid grid-cols-1 gap-3">
         <section className="rounded-xl bg-card ring-1 ring-[color:var(--surface-border)]" aria-labelledby="needs-title">
@@ -99,7 +99,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
 
         {infrastructure.length > 0 ? (
           <details className="rounded-xl bg-card ring-1 ring-[color:var(--surface-border)]" aria-labelledby="infrastructure-title">
-            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{operational} of {monitorIds.size} checks passing</span></summary>
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{checksPassing(operational, monitorIds.size)}</span></summary>
             <ul className="grid grid-cols-1 gap-x-6 px-4 pb-2 pt-1 md:grid-cols-2" role="list">
               {infrastructure.map((product) => {
                 const status = product.monitorId ? statuses[product.monitorId] : undefined;
@@ -139,7 +139,7 @@ function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: D
   const strong = (value: ReactNode, tone = "") => <strong className={`font-semibold tabular-nums ${tone || "text-foreground"}`}>{value}</strong>;
   switch (id) {
     case "publisher":
-      return facts.artifacts === undefined ? <span>Publish plans and files</span> : <span>{strong(facts.artifacts.toLocaleString("en-GB"))} artifacts</span>;
+      return facts.artifacts === undefined ? <span>Publish plans and files</span> : <span>{strong(facts.artifacts.toLocaleString("en-GB"))} {facts.artifacts === 1 ? "artifact" : "artifacts"}</span>;
     case "money":
       return attention.moneyReview === undefined ? <span>Accounts, spending and plans</span> : attention.moneyReview ? <span>{strong(attention.moneyReview, "text-warning")} to review</span> : <span>Nothing to review</span>;
     case "feedback":
@@ -199,6 +199,16 @@ function infrastructureStatus(status: PublicMonitorStatus | undefined) {
   if (status?.status === "paused") return "Paused";
   if (status?.status === "checking") return "Checking";
   return "Not monitored";
+}
+
+/** "1 check needs attention", "3 checks need attention", or "4 of 4 checks passing". */
+export function checksSummary(operational: number, total: number) {
+  const failing = total - operational;
+  return failing ? `${countLabel(failing, "check")} ${failing === 1 ? "needs" : "need"} attention` : checksPassing(operational, total);
+}
+
+function checksPassing(operational: number, total: number) {
+  return `${operational.toLocaleString("en-GB")} of ${countLabel(total, "check")} passing`;
 }
 
 /** "Money", "Money and Forms", "Money, Forms, and Document Share". */

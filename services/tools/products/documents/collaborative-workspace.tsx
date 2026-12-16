@@ -4,7 +4,7 @@ import { documentRequest } from "./transport.js";
 import { useCopyToClipboard } from "../../platform/ui/lib/use-copy-to-clipboard.js";
 import { rememberRecentDocument } from "./recent-documents.js";
 import { documentSyncExtension } from "./sync-extension.js";
-import type { PublicDocument, DocumentSnapshot, PresenceEntry, SyncUpdate, CheckpointSummary } from "./types.js";
+import { ShareError, type PublicDocument, type DocumentSnapshot, type PresenceEntry, type SyncUpdate, type CheckpointSummary } from "./types.js";
 import {
   Fragment,
   useEffect,
@@ -34,6 +34,8 @@ import {
   markdownSourceLines,
 } from "./lib";
 import { useTheme } from "../../platform/ui/components/theme-provider.js";
+import { Segmented } from "../../platform/ui/components/segmented.js";
+import { THEME_OPTIONS } from "../../platform/ui/lib/theme-options.js";
 import {
   useLiveDocumentEditor,
   useSyncFailure,
@@ -241,7 +243,7 @@ function EditorWorkspace({
     try {
       onDocument(await documentRequest<PublicDocument>(document.token, "/pin", { pinned: !document.pinned }));
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not change the pin.");
+      setActionError(error instanceof ShareError ? error.message : "The pin could not be changed. Check your connection and try again.");
     } finally {
       setPinBusy(false);
     }
@@ -370,24 +372,15 @@ function EditorWorkspace({
                   disabled={pinBusy}
                   onClick={() => void togglePin()}
                 >
-                  {document.pinned
-                    ? "Unpin (back to 7-day expiry)"
-                    : "Pin for 30 days"}
+                  {pinBusy
+                    ? document.pinned ? "Unpinning…" : "Pinning…"
+                    : document.pinned
+                      ? "Unpin (back to 7-day expiry)"
+                      : "Pin for 30 days"}
                 </button>
                 <div className="theme-control">
                   <p>Theme</p>
-                  <div className="theme-options" role="group" aria-label="Color theme">
-                    {(["light", "dark", "system"] as const).map((choice) => (
-                      <button
-                        key={choice}
-                        type="button"
-                        aria-pressed={themeChoice === choice}
-                        onClick={() => setThemeChoice(choice)}
-                      >
-                        {choice.slice(0, 1).toUpperCase() + choice.slice(1)}
-                      </button>
-                    ))}
-                  </div>
+                  <Segmented label="Color theme" options={THEME_OPTIONS} value={themeChoice} onValue={setThemeChoice} />
                 </div>
                 <div className="display-settings">
                   <p>Display settings</p>

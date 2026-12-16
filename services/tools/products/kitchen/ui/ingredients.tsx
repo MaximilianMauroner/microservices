@@ -1,6 +1,8 @@
 import { ArrowDownIcon, ArrowUpIcon, ListOrderedIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { Segmented } from "../../../platform/ui/components/segmented.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
@@ -35,7 +37,7 @@ const en = {
   perOne: (unit: string) => `per ${unit}`,
   per100: (unit: string) => `per 100 ${unit}`,
   noNutrition: "No nutrition yet",
-  inRecipes: (count: number) => count === 1 ? "In 1 recipe" : `In ${count} recipes`,
+  inRecipes: (count: number) => `In ${countLabel(count, "recipe")}`,
   noMatch: (query: string) => `Nothing matches “${query}”`,
   noIngredients: "No ingredients yet",
   tryAnother: "Try another word.",
@@ -48,7 +50,7 @@ const en = {
   save: "Save",
   saved: (name: string) => `${name} saved`,
   added: (name: string) => `${name} added`,
-  inRecipesToo: (count: number) => count === 1 ? " and put in 1 recipe" : ` and put in ${count} recipes`,
+  inRecipesToo: (count: number) => ` and put in ${countLabel(count, "recipe")}`,
   recipes: "Recipes",
   alreadyIn: "Already in",
   findRecipe: "Add to a recipe",
@@ -58,7 +60,7 @@ const en = {
   amountsNeeded: "Enter how much each recipe needs.",
   removeRecipe: (recipe: string) => `Do not add to ${recipe}`,
   amountFor: (recipe: string) => `Amount for ${recipe}`,
-  forServings: (count: number) => count === 1 ? "for 1 serving" : `for ${count} servings`,
+  forServings: (count: number) => `for ${countLabel(count, "serving")}`,
   name: "Name",
   unit: "Unit",
   size: (item: string, other: string) => `1 ${item} is how many ${other}?`,
@@ -73,14 +75,19 @@ const en = {
   groupsHint: "The first group places it on the shopping list. All groups count in the meal balance.",
   nutritionPer: (per: string) => `Nutrition ${per}`,
   leaveEmpty: "Leave empty what you do not know.",
+  nutritionNumbers: "Enter each nutrition value as a number, or leave it empty.",
   notes: "Notes",
   notesPlaceholder: "Where to buy it, a brand, a source for the values",
   arrangeDescription: "Put the groups in the order you shop. The shopping list follows it.",
   saveOrder: "Save order",
+  saving: "Saving…",
   orderSaved: "Group order saved",
   moveUp: (group: string) => `Move ${group} up`,
   moveDown: (group: string) => `Move ${group} down`,
   fromProduct: "Fill in from a product",
+  searchingProducts: "Looking for matching products…",
+  productsFailed: "The product search did not answer.",
+  retryProducts: "Search again",
   catalogSource: "Product data from Billa and from Open Food Facts, under the Open Database License."
 };
 type KitText = typeof en;
@@ -145,14 +152,19 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     groupsHint: "Die erste Gruppe bestimmt den Platz auf der Einkaufsliste. Alle zählen für die Balance der Mahlzeit.",
     nutritionPer: (per: string) => `Nährwerte ${per}`,
     leaveEmpty: "Lass leer, was du nicht weißt.",
+    nutritionNumbers: "Gib jeden Nährwert als Zahl ein oder lass ihn leer.",
     notes: "Notizen",
     notesPlaceholder: "Wo du es kaufst, eine Marke, eine Quelle für die Werte",
     arrangeDescription: "Sortiere die Gruppen in der Reihenfolge, in der du einkaufst. Die Einkaufsliste folgt ihr.",
     saveOrder: "Reihenfolge speichern",
+    saving: "Wird gespeichert…",
     orderSaved: "Gruppenreihenfolge gespeichert",
     moveUp: (group: string) => `${group} nach oben`,
     moveDown: (group: string) => `${group} nach unten`,
     fromProduct: "Aus einem Produkt übernehmen",
+    searchingProducts: "Passende Produkte werden gesucht…",
+    productsFailed: "Die Produktsuche hat nicht geantwortet.",
+    retryProducts: "Erneut suchen",
     catalogSource: "Produktdaten von Billa und von Open Food Facts, unter der Open Database License."
   }
 };
@@ -288,8 +300,12 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
 
   const addToRecipes = [...uses].map(([recipeId, amount]) => ({ recipeId, amount: number(amount) ?? Number.NaN }));
   const amountsReady = addToRecipes.every((use) => Number.isFinite(use.amount) && use.amount > 0);
+  /** A typed value that is not a number of 0 or more. It blocks the save, so a typo is not sent as nutrition. */
+  const badNutrient = (key: (typeof NUTRIENTS)[number][0]) => { const value = number(values[key]); return value !== null && !(Number.isFinite(value) && value >= 0); };
+  const nutritionReady = NUTRIENTS.every(([key]) => !badNutrient(key));
 
   async function save() {
+    if (!name.trim() || !amountsReady || !nutritionReady) return;
     const [section = "", ...otherGroups] = withGroup(groups, typedGroup);
     const title = (existing ? text.saved(name.trim()) : text.added(name.trim())) + (addToRecipes.length ? text.inRecipesToo(addToRecipes.length) : "");
     const done = await run({
@@ -311,7 +327,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
               message={text.deleteConfirm(existing.name)} confirm={text.delete}
               onConfirm={() => void (async () => { if (await run({ type: "ingredient.delete", id: existing.id }, { title: text.deleted(existing.name) })) onClose(); })()} />
           ) : <span />}
-          <SheetAction pending={pending} missing={!name.trim() ? text.nameIngredient : !amountsReady ? text.amountsNeeded : undefined} onClick={save}>{text.save}</SheetAction>
+          <SheetAction pending={pending} missing={!name.trim() ? text.nameIngredient : !amountsReady ? text.amountsNeeded : !nutritionReady ? text.nutritionNumbers : undefined} onClick={save}>{text.save}</SheetAction>
         </div>
       )}
     >
@@ -324,14 +340,8 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
           </div>
           <div className="grid gap-1.5">
             <Label>{text.unit}</Label>
-            <div className="grid max-w-xs grid-cols-4 gap-1 rounded-full bg-muted/60 p-1" role="radiogroup" aria-label={text.unit}>
-              {INGREDIENT_UNITS.map((option) => (
-                <button key={option} type="button" role="radio" aria-checked={unit === option} onClick={() => chooseUnit(option)}
-                  className="h-8 rounded-full text-sm font-medium text-muted-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm">
-                  {unitName(option, language)}
-                </button>
-              ))}
-            </div>
+            <Segmented label={text.unit} options={INGREDIENT_UNITS.map((option) => [option, unitName(option, language)] as const)} value={unit} onValue={chooseUnit}
+              className="grid w-full max-w-xs grid-cols-4" itemClassName="h-9 justify-center text-sm" />
           </div>
           {changingUnit ? (
             <div className="grid gap-1.5">
@@ -350,7 +360,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
               <label key={key} className="grid gap-1 text-xs text-muted-foreground">
                 {nutrientLabel[key]}
                 <span className="relative">
-                  <Input className="h-10 pr-11 tabular-nums" inputMode="decimal" value={values[key]} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} placeholder="–" />
+                  <Input className="h-10 pr-11 tabular-nums" inputMode="decimal" aria-invalid={badNutrient(key) || undefined} value={values[key]} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} placeholder="–" />
                   <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">{suffix}</span>
                 </span>
               </label>
@@ -371,25 +381,41 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
 function CatalogProducts({ query, onPick }: { query: string; onPick: (product: CatalogProduct) => void }) {
   const language = useLanguage();
   const text = useText(TEXT);
-  const [products, setProducts] = useState<readonly CatalogProduct[]>([]);
+  const typed = query.trim();
+  /** The answer for one query. Matches show only while that query is still the typed one, so an old match cannot be picked. */
+  const [result, setResult] = useState<{ query: string; products: readonly CatalogProduct[] } | { query: string; failed: true }>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    const typed = query.trim();
+    if (typed.length < 2) return;
     let current = true;
     const timer = setTimeout(() => {
-      if (typed.length < 2) return setProducts([]);
-      searchKitchenCatalog({ data: { query: typed } }).then((found) => { if (current) setProducts(found); }, () => { if (current) setProducts([]); });
+      searchKitchenCatalog({ data: { query: typed } }).then(
+        (products) => { if (current) setResult({ query: typed, products }); },
+        () => { if (current) setResult({ query: typed, failed: true }); }
+      );
     }, 250);
     return () => { current = false; clearTimeout(timer); };
-  }, [query]);
-  if (!products.length) return null;
+  }, [typed, attempt]);
+  if (typed.length < 2) return null;
+  const answer = result?.query === typed ? result : undefined;
+  if (!answer) return <p className="pt-1 text-xs text-muted-foreground" aria-live="polite">{text.searchingProducts}</p>;
+  if ("failed" in answer) {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted-foreground">
+        {text.productsFailed}
+        <Button type="button" variant="outline" size="sm" onClick={() => { setResult(undefined); setAttempt((count) => count + 1); }}>{text.retryProducts}</Button>
+      </div>
+    );
+  }
+  if (!answer.products.length) return null;
 
   return (
     <div className="grid gap-1 pt-1">
       <p className="text-xs font-medium text-muted-foreground">{text.fromProduct}</p>
       <ul className="grid overflow-hidden rounded-xl border bg-background">
-        {products.map((product) => (
+        {answer.products.map((product) => (
           <li key={product.code} className="border-b last:border-b-0">
-            <button type="button" onClick={() => onPick(product)} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
+            <button type="button" onClick={() => onPick(product)} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
               <span className="text-sm font-medium">{product.name}</span>
               <span className="text-xs text-muted-foreground">
                 {[product.brand, product.quantity, product.nutrition.kcal !== null ? `${formatNumber(product.nutrition.kcal, language)} ${text.kcal} ${text.per100(product.unit)}` : "", CATALOG_SOURCE_NAMES[product.source]].filter(Boolean).join(" · ")}
@@ -531,7 +557,7 @@ function RecipeUses({ existing, unit, uses, onUses, data }: {
                 {matches.map((recipe) => (
                   <li key={recipe.id}>
                     <button type="button" onClick={() => pick(recipe.id)}
-                      className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
+                      className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
                       <PlusIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="min-w-0 flex-1 wrap-anywhere">{recipe.name}</span>
                     </button>
@@ -565,7 +591,7 @@ function GroupsSheet({ open, onClose, data }: { open: boolean; onClose: () => vo
   return (
     <KitchenSheet open={open} onOpenChange={(next) => { if (!next) onClose(); }} title={text.arrangeGroups}
       description={text.arrangeDescription}
-      footer={<Button size="lg" className="px-5" disabled={pending} onClick={async () => { if (await run({ type: "groups.set", groups: order }, { title: text.orderSaved })) onClose(); }}>{text.saveOrder}</Button>}>
+      footer={<Button size="lg" className="px-5" disabled={pending} onClick={async () => { if (await run({ type: "groups.set", groups: order }, { title: text.orderSaved })) onClose(); }}>{pending ? text.saving : text.saveOrder}</Button>}>
       <ol className="grid gap-1.5 pb-2">
         {order.map((group, index) => (
           <li key={group} className="flex items-center gap-3 rounded-xl border border-[color:var(--surface-border)] bg-card py-1.5 pr-1.5 pl-3">

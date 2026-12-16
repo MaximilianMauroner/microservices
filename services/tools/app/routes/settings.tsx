@@ -7,6 +7,7 @@ import { PeopleSettings } from "../../platform/access/people-settings.js";
 import { authClient } from "../../platform/auth/auth-client.js";
 import { formatDate } from "../../platform/ui/lib/format-date.js";
 import { useTheme, type ThemePreference } from "../../platform/ui/components/theme-provider.js";
+import { THEME_OPTIONS } from "../../platform/ui/lib/theme-options.js";
 import { AppShell } from "../../platform/ui/components/app-shell.js";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { Segmented } from "../../platform/ui/components/segmented.js";
@@ -24,7 +25,7 @@ export const Route = createFileRoute("/settings")({
   component: SettingsPage
 });
 
-const THEMES = [["light", "Light"], ["dark", "Dark"], ["system", "System"]] as const;
+const THEMES = THEME_OPTIONS;
 const SIDEBAR = [["open", "Open"], ["icons", "Icons only"]] as const;
 
 function SettingsPage() {

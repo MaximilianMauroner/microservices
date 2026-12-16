@@ -266,7 +266,7 @@ function RulePreview({ preview, error, categoryChosen, editing }: Readonly<{ pre
           </MoneyTable>
         </div>
       ) : null}
-      {preview.matchCount > shown.length && shown.length ? <p className="border-t px-3 py-2 text-xs text-muted-foreground">Showing {shown.length} rows. Rows that change come first, then the newest.</p> : null}
+      {preview.matchCount > shown.length && shown.length ? <p className="border-t px-3 py-2 text-xs text-muted-foreground">Showing {countLabel(shown.length, "row")}. Rows that change come first, then the newest.</p> : null}
     </div>
   );
 }

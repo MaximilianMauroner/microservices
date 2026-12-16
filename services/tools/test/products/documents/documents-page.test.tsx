@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DocumentsPage, filterDocuments } from "../../../products/dashboard/ui/documents-page.js";
+import { documentsFacts, DocumentsPage, filterDocuments } from "../../../products/dashboard/ui/documents-page.js";
 
 const now = Date.UTC(2026, 7, 4, 12);
 const documents = [
@@ -26,6 +26,14 @@ describe("DocumentsPage", () => {
     const html = renderToStaticMarkup(<DocumentsPage initial={{ actor: "operator@example.test", publicOrigin: "https://markdown.example.test", generatedAt: now, documents, truncated: true, nextCursor: "next-page" }} />);
     expect(html).toContain("Load more documents");
     expect(html).toContain("Search and filters apply to loaded documents.");
+  });
+
+  it("labels recent edits as a rolling 24 hours, not a calendar day", () => {
+    const html = renderToStaticMarkup(<DocumentsPage initial={{ actor: "operator@example.test", publicOrigin: "https://markdown.example.test", generatedAt: now, documents, truncated: false }} />);
+    expect(html).toContain("2 documents active · 2 edited in the last 24 hours · next expiry in 1h");
+    expect(html).not.toContain("edited today");
+    expect(documentsFacts({ loaded: 1, more: false, editedRecently: 0 })).toBe("1 document active · 0 edited in the last 24 hours · no expiry due");
+    expect(documentsFacts({ loaded: 50, more: true, editedRecently: 3, nextExpiryIn: "2d" })).toBe("50+ documents loaded · 3 edited in the last 24 hours among loaded · earliest loaded expiry in 2d");
   });
 
   it("filters checkpoints and expiry before sorting", () => {

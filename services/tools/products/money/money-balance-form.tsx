@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { parseEuroAmount } from "./money-amount-input.js";
@@ -30,6 +30,7 @@ export function BalanceForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [amountInvalid, setAmountInvalid] = useState(false);
+  const errorId = useId();
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -77,11 +78,16 @@ export function BalanceForm({
       </label>
       <label className="grid gap-1 text-xs text-muted-foreground">
         Amount in €
-        <Input name="value" required inputMode="decimal" autoFocus placeholder="0,00" aria-invalid={amountInvalid || undefined} defaultValue={value === undefined ? undefined : value.toFixed(2).replace(".", ",")} className="w-36 text-right tabular-nums" />
+        <Input name="value" required inputMode="decimal" autoFocus placeholder="0,00" aria-invalid={amountInvalid || undefined} aria-describedby={amountInvalid ? errorId : undefined} onChange={(event) => {
+          if (amountInvalid && parseEuroAmount(event.currentTarget.value) !== undefined) {
+            setAmountInvalid(false);
+            setError(undefined);
+          }
+        }} defaultValue={value === undefined ? undefined : value.toFixed(2).replace(".", ",")} className="w-36 text-right tabular-nums" />
       </label>
       <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving…" : "Save balance"}</Button>
       {onCancel ? <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button> : null}
-      {error ? <p className="w-full text-sm text-negative" role="alert">{error}</p> : null}
+      {error ? <p id={errorId} className="w-full text-sm text-negative" role="alert">{error}</p> : null}
     </form>
   );
 }

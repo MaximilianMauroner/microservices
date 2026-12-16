@@ -1,5 +1,5 @@
 import { DEFAULT_UPLOAD_LIST_CRITERIA, UPLOAD_CATEGORIES, isUploadCategory, serializeUploadListCriteria, uploadListPath, type UploadListCriteria } from "../upload-list.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { uploadDirectFile } from "./direct-upload.js";
 import type { RefObject } from "react";
 import { Link } from "@tanstack/react-router";
@@ -18,6 +18,7 @@ import {
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
 import { LocalTimestamp } from "../../../platform/ui/components/local-time.js";
 import { countLabel } from "../../../platform/ui/lib/count-label.js";
+import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { AppSelect } from "../../../platform/ui/components/form-controls.js";
 import {
@@ -83,7 +84,8 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
   const [expiry, setExpiry] = useState<ExpiryFilter>("all");
   const [sort, setSort] = useState<SortOrder>("newest");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ text: string; tone: "success" | "error" }>();
+  const [message, setMessage] = useState<{ text: ReactNode; tone: "success" | "error" }>();
+  const [readFailed, setReadFailed] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const replaceInput = useRef<HTMLInputElement>(null);
   const inspectorSheet = useRef<HTMLDivElement>(null);
@@ -93,6 +95,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
       ? { mode: "unassigned" } : { mode: "named", name: projectFilter }
   }), [searchQuery, kind, expiry, category, sort, projectFilter]);
   const criteriaKey = serializeUploadListCriteria(criteria);
+  const filtersActive = serializeUploadListCriteria({ ...criteria, sort: DEFAULT_UPLOAD_LIST_CRITERIA.sort }) !== serializeUploadListCriteria(DEFAULT_UPLOAD_LIST_CRITERIA);
   const criteriaRef = useRef(criteria);
   criteriaRef.current = criteria;
   const criteriaKeyRef = useRef(criteriaKey);
@@ -150,7 +153,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
         if (!response.ok) await readPayload(response, `${upload.filename} could not be revoked.`);
         revoked.push(upload.id);
       }
-      setMessage({ text: `${revoked.length} capability ${revoked.length === 1 ? "URL was" : "URLs were"} revoked and can no longer be used.`, tone: "success" });
+      setMessage({ text: `${countLabel(revoked.length, "share link")} revoked. ${revoked.length === 1 ? "It no longer works" : "They no longer work"}.`, tone: "success" });
     } catch (error) {
       setMessage({ text: `${revoked.length} revoked. ${errorMessage(error)}`, tone: "error" });
     } finally {
@@ -172,8 +175,9 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
       const response = await fetchPublisherRead(uploadListPath(requestCriteria, cursor), {
         credentials: "same-origin", signal: controller.signal
       });
-      const payload = await readPayload<ManagePageData>(response, "Artifact inventory could not be loaded.");
+      const payload = await readPayload<ManagePageData>(response, "Published files could not be loaded.");
       if (controller.signal.aborted || criteriaKeyRef.current !== requestKey) return;
+      setReadFailed(false);
       loadedCriteria.current = requestKey;
       setUploads((current) => cursor ? [...current, ...payload.uploads] : payload.uploads);
       setNextCursor(payload.nextCursor);
@@ -184,10 +188,13 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
         setSelectedIds((current) => new Set([...current].filter((id) => visibleIds.has(id))));
         setSelectionAnchor((current) => current && visibleIds.has(current) ? current : undefined);
       }
-      if (announce) setMessage({ text: "Artifact inventory refreshed.", tone: "success" });
+      if (announce) setMessage({ text: "Published files refreshed.", tone: "success" });
       return true;
     } catch (error) {
-      if (!controller.signal.aborted && criteriaKeyRef.current === requestKey) setMessage({ text: errorMessage(error), tone: "error" });
+      if (!controller.signal.aborted && criteriaKeyRef.current === requestKey) {
+        setReadFailed(true);
+        setMessage({ text: errorMessage(error), tone: "error" });
+      }
     } finally {
       if (readController.current === controller) setBusy(false);
     }
@@ -203,6 +210,15 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
   }
 
   function selectProject(value: string) { setProjectFilter(value); }
+
+  function clearFilters() {
+    setQuery("");
+    setSearchQuery("");
+    setKind("all");
+    setExpiry("all");
+    setCategory("all");
+    setProjectFilter(ALL_PROJECTS);
+  }
 
   async function replaceSelected(file: File) {
     if (!selected || selected.kind !== "html") return;
@@ -271,7 +287,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
       if (await refresh()) {
         setMessage({
           text: updated.expiresAt
-            ? `${selected.filename} now expires ${formatDateTime(updated.expiresAt)}.`
+            ? <>{selected.filename} now expires <LocalTimestamp value={updated.expiresAt} fallback={formatDateTime(updated.expiresAt)} />.</>
             : `${selected.filename} is now permanent and remains available until revoked.`,
           tone: "success"
         });
@@ -298,7 +314,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
       if (!response.ok) await readPayload(response, "Artifact could not be revoked.");
       setUploads((current) => current.filter((upload) => upload.id !== selected.id));
       if (await refresh()) {
-        setMessage({ text: `${selected.filename} was revoked. Its capability URL no longer works.`, tone: "success" });
+        setMessage({ text: `${selected.filename} was revoked. Its share link no longer works.`, tone: "success" });
       }
     } catch (error) {
       setMessage({ text: errorMessage(error), tone: "error" });
@@ -310,9 +326,9 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
   async function copyUrl(upload: UploadSummary) {
     try {
       await navigator.clipboard.writeText(upload.url);
-      setMessage({ text: "Capability URL copied.", tone: "success" });
+      setMessage({ text: "Share link copied.", tone: "success" });
     } catch {
-      setMessage({ text: "The URL could not be copied. Open the artifact to copy it manually.", tone: "error" });
+      setMessage({ text: "The link could not be copied. Open the artifact to copy it from the address bar.", tone: "error" });
     }
   }
   async function copySelectedUrl() { if (selected) await copyUrl(selected); }
@@ -332,25 +348,36 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
 
         {message ? <Alert className="mb-4" variant={message.tone === "error" ? "destructive" : "default"}>{message.text}</Alert> : null}
 
-        <section className="mb-3 flex flex-wrap items-center gap-2" aria-label="Artifact filters">
-          <label className="relative block w-full lg:max-w-md">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input className="pl-9" value={query} maxLength={200} onChange={(event) => { setQuery(event.currentTarget.value); }} placeholder="Search names, IDs, or projects" aria-label="Search artifacts" />
-          </label>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {([ ["all", "All"], ["html", "Plans"], ["file", "Files"] ] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={kind === value} className={`min-h-11 rounded-full border px-3 py-1.5 text-xs md:min-h-0 ${kind === value ? "border-primary bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-accent"}`} onClick={() => setKind(value)}>{label}{value === "all" ? <span className="ml-1 tabular-nums">{summary.total}</span> : null}</button>)}
-            {([ ["24h", "Expiring soon", summary.expiringSoon], ["7d", "Next 7 days", null], ["persistent", "Permanent", summary.permanent] ] as const).map(([value, label, count]) => <button key={value} type="button" aria-pressed={expiry === value} className={`min-h-11 rounded-full border px-3 py-1.5 text-xs md:min-h-0 ${expiry === value ? "border-primary bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-accent"}`} onClick={() => setExpiry(expiry === value ? "all" : value)}>{label}{count === null ? "" : ` ${count}`}</button>)}
+        <section className="mb-3 grid gap-2" aria-label="Artifact filters">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative block min-w-[16rem] flex-1">
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input className="pl-9" value={query} maxLength={200} onChange={(event) => { setQuery(event.currentTarget.value); }} placeholder="Search names, IDs, or projects" aria-label="Search artifacts" />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <NativeSelect aria-label="Project" className="w-44" value={projectFilter} onChange={(event) => selectProject(event.currentTarget.value)}><option value={ALL_PROJECTS}>All projects</option>{projects.find(([value]) => value === UNASSIGNED_PROJECT) ? <option value={UNASSIGNED_PROJECT}>Unassigned ({projects.find(([value]) => value === UNASSIGNED_PROJECT)?.[1]})</option> : null}{groupProjectsByUsage(projects).map((group) => <optgroup key={group.label} label={group.label}>{group.projects.map(([value, count]) => <option key={value} value={value}>{value} ({count})</option>)}</optgroup>)}</NativeSelect>
+              <NativeSelect aria-label="File category" className="w-36" value={category} onChange={(event) => { const value = event.currentTarget.value; if (value === "all" || isUploadCategory(value)) setCategory(value); }}><option value="all">All categories</option>{UPLOAD_CATEGORIES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</NativeSelect>
+              <AppSelect value={sort} onValueChange={(value) => { setSort(value as SortOrder); }} aria-label="Sort artifacts" className="w-40" options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "filename", label: "Filename" }, { value: "expiry", label: "Expiry" }, { value: "size", label: "Largest first" }]} />
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2 lg:ml-auto">
-            <NativeSelect aria-label="Project" className="w-44" value={projectFilter} onChange={(event) => selectProject(event.currentTarget.value)}><option value={ALL_PROJECTS}>All projects</option>{projects.find(([value]) => value === UNASSIGNED_PROJECT) ? <option value={UNASSIGNED_PROJECT}>Unassigned ({projects.find(([value]) => value === UNASSIGNED_PROJECT)?.[1]})</option> : null}{groupProjectsByUsage(projects).map((group) => <optgroup key={group.label} label={group.label}>{group.projects.map(([value, count]) => <option key={value} value={value}>{value} ({count})</option>)}</optgroup>)}</NativeSelect>
-            <NativeSelect aria-label="File category" className="w-36" value={category} onChange={(event) => { const value = event.currentTarget.value; if (value === "all" || isUploadCategory(value)) setCategory(value); }}><option value="all">All categories</option>{UPLOAD_CATEGORIES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</NativeSelect>
-            <AppSelect value={sort} onValueChange={(value) => { setSort(value as SortOrder); }} aria-label="Sort artifacts" className="w-40" options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "filename", label: "Filename" }, { value: "expiry", label: "Expiry" }, { value: "size", label: "Largest first" }]} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented<KindFilter> label="Artifact type" value={kind} onValue={setKind} options={[
+              ["all", <>Any type <FilterCount value={summary.total} /></>],
+              ["html", "Plans"],
+              ["file", "Files"]
+            ]} />
+            <Segmented<ExpiryFilter> label="Expiry" value={expiry} onValue={setExpiry} options={[
+              ["all", "Any expiry"],
+              ["24h", <>Expiring soon <FilterCount value={summary.expiringSoon} /></>],
+              ["7d", "Next 7 days"],
+              ["persistent", <>Permanent <FilterCount value={summary.permanent} /></>]
+            ]} />
           </div>
         </section>
 
-        {selectedIds.size ? <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong><Button size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setBulkConfirmOpen(true)}><Trash2 />Revoke selected…</Button><Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button></div> : null}
+        {selectedIds.size ? <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong><Button type="button" size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setBulkConfirmOpen(true)}><Trash2 />Revoke selected…</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear selection</Button></div> : null}
         <section className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]" aria-label="Artifact library">
-          <ArtifactTable uploads={visibleUploads} loaded={uploads.length} total={summary.total} filtered={criteriaKey !== serializeUploadListCriteria(DEFAULT_UPLOAD_LIST_CRITERIA)} selectedId={selectedId} selectedIds={selectedIds} onToggle={toggleSelection} onToggleAll={() => setSelectedIds((current) => toggleVisibleAll(current, visibleUploads.map((upload) => upload.id)))} onSelect={(id) => { setSelectedId(id); setMobileInspectorOpen(true); }} onCopy={copyUrl} hasMore={Boolean(nextCursor)} busy={busy} onLoadMore={loadOlder} />
+          <ArtifactTable uploads={visibleUploads} loaded={uploads.length} total={summary.total} filtered={filtersActive} readFailed={readFailed} onRetry={() => void refresh()} onClearFilters={clearFilters} selectedId={selectedId} selectedIds={selectedIds} onToggle={toggleSelection} onToggleAll={() => setSelectedIds((current) => toggleVisibleAll(current, visibleUploads.map((upload) => upload.id)))} onSelect={(id) => { setSelectedId(id); setMobileInspectorOpen(true); }} onCopy={copyUrl} hasMore={Boolean(nextCursor)} busy={busy} onLoadMore={loadOlder} />
           {!isMobile ? <ArtifactInspector
             key={selected?.id ?? "none"}
             upload={selected}
@@ -365,7 +392,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
           /> : null}
         </section>
         {isMobile ? <Sheet open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}><SheetContent ref={inspectorSheet} initialFocus={inspectorSheet} className="w-full overflow-y-auto"><SheetHeader className="border-b"><SheetTitle>Artifact details</SheetTitle><SheetDescription>Inspect and maintain one shared artifact.</SheetDescription></SheetHeader><div className="p-4 pt-0"><ArtifactInspector key={selected?.id ?? "none"} upload={selected} busy={busy} knownProjects={projects.map(([project]) => project)} replaceInput={replaceInput} onReplace={replaceSelected} onChangeProject={changeProject} onChangeExpiry={changeFileExpiry} onCopy={copySelectedUrl} onRevoke={revokeSelected} /></div></SheetContent></Sheet> : null}
-        <AlertDialog open={bulkConfirmOpen} onOpenChange={setBulkConfirmOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {selectedIds.size} selected {selectedIds.size === 1 ? "artifact" : "artifacts"}?</AlertDialogTitle><AlertDialogDescription>Their public capability URLs will stop working immediately. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void revokeSelection()}>Revoke permanently</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+        <AlertDialog open={bulkConfirmOpen} onOpenChange={setBulkConfirmOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {countLabel(selectedIds.size, "selected artifact")}?</AlertDialogTitle><AlertDialogDescription>{selectedIds.size === 1 ? "Its share link stops" : "Their share links stop"} working immediately. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void revokeSelection()}>Revoke permanently</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       </main>
     </>
   );
@@ -390,7 +417,7 @@ export function groupProjectsByUsage(projects: Array<[string, number]>): Project
     .filter((group) => group.projects.length > 0);
 }
 
-function ArtifactTable({ uploads, loaded, total, filtered, selectedId, selectedIds, onToggle, onToggleAll, onSelect, onCopy, hasMore, busy, onLoadMore }: { uploads: UploadSummary[]; loaded: number; total: number; filtered: boolean; selectedId?: string; selectedIds: Set<string>; onToggle: (id: string, shiftKey: boolean, additive?: boolean) => void; onToggleAll: () => void; onSelect: (id: string) => void; onCopy: (upload: UploadSummary) => Promise<void>; hasMore: boolean; busy: boolean; onLoadMore: () => Promise<void>; }) {
+function ArtifactTable({ uploads, loaded, total, filtered, readFailed, onRetry, onClearFilters, selectedId, selectedIds, onToggle, onToggleAll, onSelect, onCopy, hasMore, busy, onLoadMore }: { uploads: UploadSummary[]; loaded: number; total: number; filtered: boolean; readFailed: boolean; onRetry: () => void; onClearFilters: () => void; selectedId?: string; selectedIds: Set<string>; onToggle: (id: string, shiftKey: boolean, additive?: boolean) => void; onToggleAll: () => void; onSelect: (id: string) => void; onCopy: (upload: UploadSummary) => Promise<void>; hasMore: boolean; busy: boolean; onLoadMore: () => Promise<void>; }) {
   const isMobile = useIsMobile();
   const [mobileLimit, setMobileLimit] = useState(50);
   const shown = isMobile ? uploads.slice(0, mobileLimit) : uploads;
@@ -401,10 +428,34 @@ function ArtifactTable({ uploads, loaded, total, filtered, selectedId, selectedI
     onClick={(event) => { event.stopPropagation(); onToggle(upload.id, event.shiftKey); }}
   />;
   return <Card className="gap-0 overflow-hidden py-0">
-    <div className="flex items-center justify-between border-b px-4 py-3"><h2 className="font-semibold">Artifacts</h2><span className="text-xs text-muted-foreground">{filtered ? `${loaded} ${hasMore ? "matches loaded" : "matches"}` : `${loaded} of ${total} loaded`}</span></div>
-    {uploads.length === 0 ? <div className="grid min-h-72 place-items-center p-8 text-center"><div><h3 className="font-semibold">{busy ? "Loading artifacts…" : "No artifacts match"}</h3><p className="mt-1 text-sm text-muted-foreground">{busy ? "Please wait." : "Try another search, project, or lifecycle filter."}</p></div></div> : isMobile ? <div className="divide-y" role="list" aria-label="Artifacts">{shown.map((upload) => <article key={upload.id} role="listitem" className="flex items-center gap-2 px-3">{selectionBox(upload)}<button className={`grid min-h-16 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-2 text-left transition-colors hover:bg-muted${selectedId === upload.id ? " bg-secondary" : ""}`} type="button" aria-current={selectedId === upload.id ? "true" : undefined} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><span className="grid size-9 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="mt-1 block truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"} · {formatBytes(upload.bytes)} · {formatRelativeDate(upload.updatedAt)}</small></span><LifecycleBadge upload={upload} /></button></article>)}{shown.length < uploads.length ? <div className="p-3 text-center"><Button type="button" variant="outline" onClick={() => setMobileLimit((current) => current + 50)}>Show 50 more</Button></div> : null}</div> : <div className="overflow-x-auto"><Table className="a3-select-table"><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" className="size-4 accent-primary" aria-label="Select all visible artifacts" checked={allSelected} readOnly onClick={() => onToggleAll()} /></TableHead><TableHead>Artifact</TableHead><TableHead>Project</TableHead><TableHead>Lifecycle</TableHead><TableHead>Size</TableHead><TableHead>Updated</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{uploads.map((upload) => <TableRow key={upload.id} data-state={selectedId === upload.id ? "selected" : undefined} className={`cursor-pointer${selectedId === upload.id ? " shadow-[inset_2px_0_var(--primary)]" : ""}`} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><TableCell>{selectionBox(upload)}</TableCell><TableCell className="w-full max-w-0"><button className="flex w-full min-w-0 items-center gap-3 text-left" type="button" onClick={(event) => { event.stopPropagation(); if (event.shiftKey || event.ctrlKey || event.metaKey) onToggle(upload.id, event.shiftKey); else onSelect(upload.id); }}><span className="grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="block truncate font-mono text-xs text-muted-foreground">{shortUrl(upload.url)}</small></span></button></TableCell><TableCell className="max-w-36 truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"}</TableCell><TableCell><LifecycleBadge upload={upload} /></TableCell><TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatBytes(upload.bytes)}</TableCell><TableCell className="text-xs text-muted-foreground">{formatRelativeDate(upload.updatedAt)}</TableCell><TableCell><div className="flex gap-1"><Button size="icon-sm" variant="ghost" aria-label={`Copy link for ${upload.filename}`} onClick={(event) => { event.stopPropagation(); void onCopy(upload); }}><Copy /></Button><Button nativeButton={false} size="icon-sm" variant="ghost" aria-label={`Open ${upload.filename}`} render={<a href={upload.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} />}><ExternalLink /></Button></div></TableCell></TableRow>)}</TableBody></Table></div>}
-    {hasMore ? <div className="flex flex-wrap justify-center gap-2 border-t p-3"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void onLoadMore()}>Load more artifacts</Button></div> : null}
+    <div className="flex items-center justify-between border-b px-4 py-3"><h2 className="font-semibold">Artifacts</h2><span className="text-xs text-muted-foreground">{filtered ? `${countLabel(loaded, "match", "matches")}${hasMore ? " loaded" : ""}` : `${loaded.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")} loaded`}</span></div>
+    {uploads.length === 0 ? <EmptyLibrary busy={busy} readFailed={readFailed} filtered={filtered} total={total} onRetry={onRetry} onClearFilters={onClearFilters} /> : isMobile ? <div className="divide-y" role="list" aria-label="Artifacts">{shown.map((upload) => <article key={upload.id} role="listitem" className="flex items-center gap-2 px-3">{selectionBox(upload)}<button className={`grid min-h-16 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-2 text-left transition-colors hover:bg-muted${selectedId === upload.id ? " bg-secondary" : ""}`} type="button" aria-current={selectedId === upload.id ? "true" : undefined} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><span className="grid size-9 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="mt-1 block truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"} · {formatBytes(upload.bytes)} · {formatRelativeDate(upload.updatedAt)}</small></span><LifecycleBadge upload={upload} /></button></article>)}{shown.length < uploads.length ? <div className="p-3 text-center"><Button type="button" variant="outline" onClick={() => setMobileLimit((current) => current + 50)}>Show 50 more</Button></div> : null}</div> : <div className="overflow-x-auto"><Table className="a3-select-table"><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" className="size-4 accent-primary" aria-label="Select all visible artifacts" checked={allSelected} readOnly onClick={() => onToggleAll()} /></TableHead><TableHead>Artifact</TableHead><TableHead>Project</TableHead><TableHead>Lifecycle</TableHead><TableHead>Size</TableHead><TableHead>Updated</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{uploads.map((upload) => <TableRow key={upload.id} data-state={selectedId === upload.id ? "selected" : undefined} className={`cursor-pointer${selectedId === upload.id ? " shadow-[inset_2px_0_var(--primary)]" : ""}`} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><TableCell>{selectionBox(upload)}</TableCell><TableCell className="w-full max-w-0"><button className="flex w-full min-w-0 items-center gap-3 text-left" type="button" onClick={(event) => { event.stopPropagation(); if (event.shiftKey || event.ctrlKey || event.metaKey) onToggle(upload.id, event.shiftKey); else onSelect(upload.id); }}><span className="grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="block truncate font-mono text-xs text-muted-foreground">{shortUrl(upload.url)}</small></span></button></TableCell><TableCell className="max-w-36 truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"}</TableCell><TableCell><LifecycleBadge upload={upload} /></TableCell><TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatBytes(upload.bytes)}</TableCell><TableCell className="text-xs text-muted-foreground">{formatRelativeDate(upload.updatedAt)}</TableCell><TableCell><div className="flex gap-1"><Button size="icon-sm" variant="ghost" aria-label={`Copy link for ${upload.filename}`} onClick={(event) => { event.stopPropagation(); void onCopy(upload); }}><Copy /></Button><Button nativeButton={false} size="icon-sm" variant="ghost" aria-label={`Open ${upload.filename}`} render={<a href={upload.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} />}><ExternalLink /></Button></div></TableCell></TableRow>)}</TableBody></Table></div>}
+    {hasMore ? <div className="flex flex-wrap justify-center gap-2 border-t p-3"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void onLoadMore()}>{busy ? "Loading…" : "Load more artifacts"}</Button></div> : null}
   </Card>;
+}
+
+function FilterCount({ value }: { value: number }) {
+  return <span className="tabular-nums text-muted-foreground">{value.toLocaleString("en-GB")}</span>;
+}
+
+/** Tells apart loading, a failed read, a library with nothing in it yet, and filters that match nothing. */
+function EmptyLibrary({ busy, readFailed, filtered, total, onRetry, onClearFilters }: { busy: boolean; readFailed: boolean; filtered: boolean; total: number; onRetry: () => void; onClearFilters: () => void }) {
+  const state = busy ? "loading" : readFailed ? "failed" : filtered || total > 0 ? "no-match" : "first-use";
+  const copy = {
+    loading: { title: "Loading published files…", detail: "This takes a moment." },
+    failed: { title: "Published files could not be loaded", detail: "Your files are safe. Check your connection and try again." },
+    "no-match": { title: "No published files match", detail: "Try another search, project, or expiry filter, or clear the filters." },
+    "first-use": { title: "Nothing published yet", detail: "Plans and files you publish appear here with their share links." }
+  }[state];
+  return <div className="grid min-h-72 place-items-center p-8 text-center" role={state === "loading" ? "status" : undefined}>
+    <div>
+      <h3 className="font-semibold">{copy.title}</h3>
+      <p className="mt-1 text-sm text-muted-foreground">{copy.detail}</p>
+      {state === "failed" ? <Button type="button" variant="outline" size="sm" className="mt-4" onClick={onRetry}><RefreshCw /> Try again</Button> : null}
+      {state === "no-match" && filtered ? <Button type="button" variant="outline" size="sm" className="mt-4" onClick={onClearFilters}>Clear filters</Button> : null}
+      {state === "first-use" ? <Button nativeButton={false} size="sm" className="mt-4" render={<Link to="/publisher" preload="intent" />}><Upload /> Publish a file</Button> : null}
+    </div>
+  </div>;
 }
 
 function ArtifactInspector({ upload, busy, knownProjects, replaceInput, onReplace, onChangeProject, onChangeExpiry, onCopy, onRevoke }: { upload?: UploadSummary; busy: boolean; knownProjects: string[]; replaceInput: RefObject<HTMLInputElement | null>; onReplace: (file: File) => Promise<void>; onChangeProject: (project: string) => Promise<void>; onChangeExpiry: (expiresAt: string | null) => Promise<boolean>; onCopy: () => Promise<void>; onRevoke: () => Promise<void> }) {
@@ -414,11 +465,11 @@ function ArtifactInspector({ upload, busy, knownProjects, replaceInput, onReplac
   const canUpdate = upload.kind === "html";
   const projectChanged = project.trim() !== currentProject && project.trim().length > 0;
   return <Card key={upload.id} className="gap-0 py-0 lg:sticky lg:top-[4.5rem]">
-    <div className="border-b p-4"><LifecycleBadge upload={upload} /><h2 className="mt-3 break-words font-semibold">{upload.filename}</h2><p className="mt-1 text-xs text-muted-foreground">{formatBytes(upload.bytes)} · updated {formatDateTime(upload.updatedAt)}</p></div>
-    <dl className="grid gap-0"><InspectorDetail label="Capability URL" value={upload.url} mono /><InspectorDetail label="Content type" value={upload.contentType} /><InspectorDetail label="Identifier" value={upload.id} mono /></dl>
-    <div className="grid grid-cols-1 gap-2 border-t p-3 min-[22rem]:grid-cols-2"><Input ref={replaceInput} className="hidden" type="file" accept=".html,.htm,text/html,application/xhtml+xml" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void onReplace(file); }} aria-label="Choose replacement HTML file" tabIndex={-1} /><Button type="button" variant="outline" size="sm" disabled={!canUpdate || busy} onClick={() => replaceInput.current?.click()}><Upload /> Replace file</Button><Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.url} target="_blank" rel="noreferrer" />}><ExternalLink /> Open</Button>{upload.downloadUrl ? <Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.downloadUrl} />}><Download /> Download</Button> : null}<Button type="button" variant="outline" size="sm" onClick={() => void onCopy()}><Copy /> Copy URL</Button></div>
+    <div className="border-b p-4"><LifecycleBadge upload={upload} /><h2 className="mt-3 break-words font-semibold">{upload.filename}</h2><p className="mt-1 text-xs text-muted-foreground">{formatBytes(upload.bytes)} · updated <LocalTimestamp value={upload.updatedAt} fallback={formatDateTime(upload.updatedAt)} /></p></div>
+    <dl className="grid gap-0"><InspectorDetail label="Share link" value={upload.url} mono /><InspectorDetail label="Content type" value={upload.contentType} /><InspectorDetail label="Identifier" value={upload.id} mono /></dl>
+    <div className="grid grid-cols-1 gap-2 border-t p-3 min-[22rem]:grid-cols-2"><Input ref={replaceInput} className="hidden" type="file" accept=".html,.htm,text/html,application/xhtml+xml" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void onReplace(file); }} aria-label="Choose replacement HTML file" tabIndex={-1} /><Button type="button" variant="outline" size="sm" disabled={!canUpdate || busy} onClick={() => replaceInput.current?.click()}><Upload /> Replace file</Button><Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.url} target="_blank" rel="noreferrer" />}><ExternalLink /> Open</Button>{upload.downloadUrl ? <Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.downloadUrl} />}><Download /> Download</Button> : null}<Button type="button" variant="outline" size="sm" onClick={() => void onCopy()}><Copy /> Copy link</Button></div>
     {canUpdate ? <div className="border-t p-3"><label className="text-xs font-medium" htmlFor="artifact-project">Project</label><div className="mt-2 flex gap-2"><Input id="artifact-project" list="artifact-projects" value={project} onChange={(event) => setProject(event.currentTarget.value)} placeholder="Project name" /><datalist id="artifact-projects">{knownProjects.filter((value) => value !== UNASSIGNED_PROJECT).map((value) => <option key={value} value={value} />)}</datalist><Button type="button" variant="outline" size="sm" disabled={!projectChanged || busy} onClick={() => void onChangeProject(project.trim())}><Folder /> Save</Button></div></div> : <FileExpiryControl upload={upload} busy={busy} onChange={onChangeExpiry} />}
-    <div className="border-t border-destructive/30 p-3"><h3 className="text-xs font-semibold text-destructive">Revoke artifact</h3><p className="mt-1 text-xs text-muted-foreground">The capability URL will stop working immediately.</p><AlertDialog><AlertDialogTrigger className="mt-3" render={<Button type="button" variant="destructive-outline" size="sm" disabled={busy} />}><Trash2 /> Revoke…</AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {upload.filename}?</AlertDialogTitle><AlertDialogDescription>This permanently removes the stored artifact. Anyone using its capability URL will receive a not-found response.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void onRevoke()}>Revoke artifact</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>
+    <div className="border-t border-destructive/30 p-3"><h3 className="text-xs font-semibold text-destructive">Revoke artifact</h3><p className="mt-1 text-xs text-muted-foreground">Its share link will stop working immediately.</p><AlertDialog><AlertDialogTrigger className="mt-3" render={<Button type="button" variant="destructive-outline" size="sm" disabled={busy} />}><Trash2 /> Revoke…</AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {upload.filename}?</AlertDialogTitle><AlertDialogDescription>This permanently removes the stored artifact. Anyone who opens its share link will see a not-found page.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void onRevoke()}>Revoke artifact</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>
   </Card>;
 }
 
@@ -441,17 +492,17 @@ function FileExpiryControl({ upload, busy, onChange }: { upload: UploadSummary; 
 
   return <div className="border-t p-3">
     <div className="flex items-center justify-between gap-3">
-      <div><h3 className="text-xs font-medium">File expiry</h3><p className="mt-1 text-xs text-muted-foreground">{upload.expiresAt ? `${formatTimeRemaining(upload.expiresAt)} left · ${formatDateTime(upload.expiresAt)}` : "Permanent · available until revoked"}</p></div>
+      <div><h3 className="text-xs font-medium">File expiry</h3><p className="mt-1 text-xs text-muted-foreground">{upload.expiresAt ? <>{formatTimeRemaining(upload.expiresAt)} left · <LocalTimestamp value={upload.expiresAt} fallback={formatDateTime(upload.expiresAt)} /></> : "Permanent · available until revoked"}</p></div>
       <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setOpen(true)}><CalendarClock /> Change</Button>
     </div>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Change file expiry</DialogTitle><DialogDescription>{upload.filename} {upload.expiresAt ? `expires ${formatDateTime(upload.expiresAt)}.` : "is permanent."}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Change file expiry</DialogTitle><DialogDescription>{upload.filename} {upload.expiresAt ? <>expires <LocalTimestamp value={upload.expiresAt} fallback={formatDateTime(upload.expiresAt)} />.</> : "is permanent."}</DialogDescription></DialogHeader>
         <div className="flex items-center justify-between gap-4 rounded-lg border p-3"><div><label className="text-sm font-medium" htmlFor="file-permanent">Permanent</label><p className="mt-1 text-xs text-muted-foreground">Keep the file until you revoke it.</p></div><Switch id="file-permanent" checked={permanent} onCheckedChange={setPermanent} aria-label="Keep file permanently" /></div>
         <div className={permanent ? "pointer-events-none opacity-40" : ""} aria-disabled={permanent}>
           <p className="mb-2 text-xs font-medium">Keep from now</p>
-          <div className="grid grid-cols-3 gap-2">{[1, 3, 7, 14, 30].map((days) => <Button key={days} type="button" variant="outline" size="sm" disabled={permanent} onClick={() => selectDuration(days)}>{days} {days === 1 ? "day" : "days"}</Button>)}</div>
-          <label className="mt-4 block text-xs font-medium" htmlFor="file-expiry">Exact expiry</label>
+          <div className="grid grid-cols-3 gap-2">{[1, 3, 7, 14, 30].map((days) => <Button key={days} type="button" variant="outline" size="sm" disabled={permanent} onClick={() => selectDuration(days)}>{countLabel(days, "day")}</Button>)}</div>
+          <label className="mt-4 block text-xs font-medium" htmlFor="file-expiry">Exact expiry (your time)</label>
           <Input id="file-expiry" className="mt-2" type="datetime-local" value={expiry} min={formatDateTimeLocal(new Date())} onChange={(event) => { setPermanent(false); setExpiry(event.currentTarget.value); }} disabled={permanent} />
           <p className={`mt-2 text-xs ${validExpiry ? "text-muted-foreground" : "text-destructive"}`}>{validExpiry ? <>New expiry: <LocalTimestamp value={parsedExpiry.toISOString()} fallback={formatDateTime(parsedExpiry.toISOString())} /></> : "Choose a future date and time."}</p>
         </div>

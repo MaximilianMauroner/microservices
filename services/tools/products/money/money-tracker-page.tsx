@@ -242,7 +242,7 @@ function Overview(props: MoneyTrackerPageData) {
               <div>
                 <dt><i style={{ background: SERIES.tertiary }} aria-hidden="true" />Cash</dt>
                 <dd>{formatEuro(cashValue)}</dd>
-                <dd className="money-split-legend__detail">{carriedCount ? `${carriedCount} older ${carriedCount === 1 ? "balance" : "balances"} carried` : countLabel(coverage.observedCashAccountCount, "account")}</dd>
+                <dd className="money-split-legend__detail">{carriedCount ? `${countLabel(carriedCount, "older balance")} carried` : countLabel(coverage.observedCashAccountCount, "account")}</dd>
               </div>
               <div>
                 <dt><i style={{ background: SERIES.secondary }} aria-hidden="true" />Investments</dt>
@@ -280,7 +280,7 @@ function Overview(props: MoneyTrackerPageData) {
         <div className="money-callout" role="status">
           <CircleAlert className="money-callout__icon" aria-hidden="true" />
           <span className="min-w-52 flex-1">
-            <strong className="font-semibold">{open.map(([count, one, many]) => `${count.toLocaleString("en-GB")} ${count === 1 ? one : many}`).join(", ")}</strong>
+            <strong className="font-semibold">{open.map(([count, one, many]) => countLabel(count, one, many)).join(", ")}</strong>
             <span className="text-muted-foreground"> · totals leave these out until you review them.</span>
           </span>
           <Link to="/money" search={{ view: "review" }} className={buttonVariants({ variant: "outline", size: "sm" })}>
@@ -820,11 +820,11 @@ function Plan(props: MoneyTrackerPageData) {
           ) : null}
         </div>
         <StatStrip label="Projection summary" className="rounded-none border-t shadow-none">
-          <Stat label={`In ${years} year${years === 1 ? "" : "s"}`} value={formatEuro(final.estimate)} detail={`80% range ${formatCompact(final.range[0])} – ${formatCompact(final.range[1])} €`} />
+          <Stat label={`In ${countLabel(years, "year")}`} value={formatEuro(final.estimate)} detail={`80% range ${formatCompact(final.range[0])} – ${formatCompact(final.range[1])} €`} />
           <Stat label="You add" value={formatEuro(added)} detail={`${horizonMonths} × ${formatEuro(monthly)}`} />
           <Stat label="Growth, central" value={formatEuro(final.estimate - current - added, { signed: true })} tone={final.estimate - current - added} detail={`${formatRatio(prediction.annualGrowthRate)} per year`} />
           <Stat label="Inflation only" value={formatEuro(final.inflation)} detail={`${formatRatio(prediction.annualInflationRate)} per year, same contributions`} />
-          {planning.ready ? <Stat label="Median net flow" value={formatMinor(planning.medianMonthlyNetMinor, { signed: true })} tone={planning.medianMonthlyNetMinor} detail={`Per month, last ${planning.observedMonthCount} months`} /> : null}
+          {planning.ready ? <Stat label="Median net flow" value={formatMinor(planning.medianMonthlyNetMinor, { signed: true })} tone={planning.medianMonthlyNetMinor} detail={`Per month, last ${countLabel(planning.observedMonthCount, "month")}`} /> : null}
         </StatStrip>
       </Card>
       <MoneyPanel
@@ -878,7 +878,7 @@ function Plan(props: MoneyTrackerPageData) {
             </MoneyTableBody>
           </MoneyTable>
           <p className="px-4 py-2.5 text-xs text-muted-foreground">
-            The model compounds the portfolio&apos;s return after contributions, from {prediction.historyMonths} months of history, and keeps cash flat.
+            The model compounds the portfolio&apos;s return after contributions, from {countLabel(prediction.historyMonths, "month")} of history, and keeps cash flat.
             The range uses the spread of monthly returns. Deposits, withdrawals, and new market conditions can move the result outside it.
           </p>
         </TableTwin>

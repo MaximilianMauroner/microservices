@@ -1,6 +1,6 @@
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { AppleIcon, type LucideIcon, SlidersHorizontalIcon, SunIcon, TrendingDownIcon } from "lucide-react";
-import { createContext, type CSSProperties, type ReactNode, type ReactElement, useContext, useEffect, useState } from "react";
+import { cloneElement, createContext, type CSSProperties, type ReactNode, type ReactElement, useContext, useEffect, useId, useState } from "react";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "../../../platform/ui/components/ui/alert-dialog.js";
@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "../../../platform/ui/components/ui/drawer.js";
 import { toast } from "../../../platform/ui/components/ui/toast.js";
 import { useIsMobile } from "../../../platform/ui/components/ui/use-mobile.js";
+import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { type BodyshopAction, runBodyshopAction } from "../server-functions.js";
 
@@ -84,16 +85,9 @@ export function BodyshopPage({ title, facts, actions, children }: { title: React
   );
 }
 
-/** The server's message for a failed change. */
-export function messageOf(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    try {
-      const parsed = JSON.parse(error.message) as unknown;
-      if (Array.isArray(parsed) && parsed[0] && typeof parsed[0].message === "string") return parsed[0].message;
-    } catch { /* plain message */ }
-    return error.message;
-  }
-  return "Try again.";
+/** The server's message for a failed change, or a hint to retry when the message is technical. */
+export function messageOf(error: unknown, fallback = "Check the connection, then try again."): string {
+  return safeErrorMessage(error, fallback);
 }
 
 /** Runs one change, reloads the page data, and shows the result. */
@@ -356,15 +350,31 @@ export function ChartTip({ active, label, rows }: { active?: boolean; label?: st
   );
 }
 
-export function Field({ label, hint, error, children, className }: { label: string; hint?: ReactNode; error?: string; children: ReactNode; className?: string }) {
+/**
+ * A labelled form control. The hint or the error sits below it and describes the control, so a screen reader
+ * reads it with the label. With an error, the control is marked invalid.
+ */
+export function Field({ label, hint, error, children, className }: { label: string; hint?: ReactNode; error?: string; children: ReactElement<ControlProps>; className?: string }) {
+  const id = useId();
+  const note = error ?? hint;
+  const noteId = note ? `${id}-note` : undefined;
+  const own = children.props;
+  const control = cloneElement(children, {
+    "aria-describedby": [own["aria-describedby"], noteId].filter(Boolean).join(" ") || undefined,
+    "aria-invalid": error ? true : own["aria-invalid"]
+  });
   return (
-    <label className={cn("grid gap-1.5 text-sm", className)}>
-      <span className="font-medium">{label}</span>
-      {children}
-      {error ? <span className="text-xs text-destructive">{error}</span> : hint ? <span className="bs-quiet text-xs">{hint}</span> : null}
-    </label>
+    <div className={cn("grid gap-1.5 text-sm", className)}>
+      <label className="grid gap-1.5">
+        <span className="font-medium">{label}</span>
+        {control}
+      </label>
+      {error ? <p id={noteId} className="text-xs text-destructive">{error}</p> : hint ? <p id={noteId} className="bs-quiet text-xs">{hint}</p> : null}
+    </div>
   );
 }
+
+type ControlProps = { "aria-describedby"?: string; "aria-invalid"?: boolean | "true" | "false" };
 
 /** A number input value: empty is null, anything else must parse. */
 export function numberOrNull(text: string): number | null {
@@ -375,4 +385,14 @@ export function numberOrNull(text: string): number | null {
 /** True when a number field is blank or holds one number. Use it before saving so a typo is not stored as "empty". */
 export function isNumberText(text: string): boolean {
   return text.trim() === "" || numberOrNull(text) !== null;
+}
+
+/**
+ * The error for an optional number field, or undefined. Blank is fine. Text that is not a number, or a number
+ * that fails `check`, gets a message, so a typo blocks the save instead of being stored as "empty".
+ */
+export function optionalNumberError(text: string, check: (value: number) => boolean = (value) => value >= 0, message = "Enter 0 or more, or leave it empty."): string | undefined {
+  if (!isNumberText(text)) return "Enter a number or leave it empty.";
+  const value = numberOrNull(text);
+  return value !== null && !check(value) ? message : undefined;
 }

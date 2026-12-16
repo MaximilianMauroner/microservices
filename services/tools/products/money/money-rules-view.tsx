@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { countLabel } from "@/lib/count-label";
 
 type RulesViewProps = Pick<
   MoneyTrackerPageData,
@@ -113,7 +114,7 @@ function TransferRuleBuilder({ options, unresolved }: { options: MoneyTrackerPag
       }
       const result = await ruleRequest<{ affectedCount: number }>("/api/money/transfer-rules", { action, ...rule, expectedMatchCount: preview?.matchCount });
       setPreview(undefined);
-      setSuccess(`Rule saved. ${result.affectedCount} unresolved ${result.affectedCount === 1 ? "row was" : "rows were"} classified.`);
+      setSuccess(`Rule saved. ${countLabel(result.affectedCount, "unresolved row")} ${result.affectedCount === 1 ? "was" : "were"} classified.`);
       await router.invalidate();
     } catch (caught) {
       setError(ruleErrorMessage(caught));
@@ -132,9 +133,9 @@ function TransferRuleBuilder({ options, unresolved }: { options: MoneyTrackerPag
       <CardContent className="space-y-4 pt-4">
         {unresolved ? (
           <p className="text-sm">
-            <strong>{unresolved.toLocaleString("en-GB")}</strong> transfer rows are unresolved.{" "}
+            <strong>{countLabel(unresolved, "transfer row")}</strong> {unresolved === 1 ? "is" : "are"} unresolved.{" "}
             <Link className="underline underline-offset-4" to="/money" search={{ view: "transactions", review: true }}>
-              Review them
+              {unresolved === 1 ? "Review it" : "Review them"}
             </Link>
           </p>
         ) : null}
@@ -185,7 +186,7 @@ function TransferRuleBuilder({ options, unresolved }: { options: MoneyTrackerPag
         {preview ? (
           <div className="space-y-3 rounded-md border p-3 text-sm">
             <p>
-              <strong>{preview.matchCount}</strong> unresolved {preview.matchCount === 1 ? "transfer matches" : "transfers match"}. Future imports use the rule too.
+              <strong>{preview.matchCount.toLocaleString("en-GB")}</strong> unresolved {preview.matchCount === 1 ? "transfer matches" : "transfers match"}. Future imports use the rule too.
             </p>
             {preview.examples.length ? (
               <div className="max-h-64 divide-y overflow-auto">

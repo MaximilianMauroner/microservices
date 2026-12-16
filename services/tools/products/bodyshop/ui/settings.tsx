@@ -1,14 +1,16 @@
 import { useRouter } from "@tanstack/react-router";
 import { FileSpreadsheetIcon } from "lucide-react";
 import { useState } from "react";
+import { LocalTimestamp } from "../../../platform/ui/components/local-time.js";
 import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { toast } from "../../../platform/ui/components/ui/toast.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import type { getBodyshopSettings } from "../server-functions.js";
 import type { ImportPreview, ImportReceipt } from "../service.js";
 import type { SettingKey } from "../settings.js";
-import { BodyshopPage, ConfirmAction, Field, fmt, numberOrNull, tint, useBodyshopAction } from "./kit.js";
+import { BodyshopPage, ConfirmAction, Field, fmt, messageOf, numberOrNull, tint, useBodyshopAction } from "./kit.js";
 
 type Data = Awaited<ReturnType<typeof getBodyshopSettings>>;
 
@@ -42,11 +44,14 @@ function ProfileCard({ data }: { data: Data }) {
   const [sex, setSex] = useState<(typeof SEX_OPTIONS)[number][0]>(data.profile.sex ?? "");
   const [height, setHeight] = useState(String(data.settings.heightCm));
   const heightValue = numberOrNull(height);
+  // A typo in the height must block the save. Treating it as unchanged would save the birthday and quietly drop the height.
+  const heightError = heightValue === null || heightValue < 50 || heightValue > 260 ? "Enter your height in cm, between 50 and 260." : undefined;
   const profileChanged = birthday !== (data.profile.birthday ?? "") || sex !== (data.profile.sex ?? "");
   const heightChanged = heightValue !== null && heightValue !== data.settings.heightCm;
   const today = new Date().toISOString().slice(0, 10);
   const age = birthday ? Number(today.slice(0, 4)) - Number(birthday.slice(0, 4)) - (today.slice(5) < birthday.slice(5) ? 1 : 0) : null;
   async function save() {
+    if (heightError) return;
     if (profileChanged && !await run({ type: "profile.update", birthday: birthday || null, sex: sex || null }, heightChanged ? undefined : "Saved")) return;
     if (heightChanged) await run({ type: "settings.update", values: { heightCm: heightValue } as Record<SettingKey, number> }, "Saved");
   }
@@ -58,13 +63,16 @@ function ProfileCard({ data }: { data: Data }) {
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Birthday" hint={age !== null ? `${age} years old today.` : undefined}><Input type="date" value={birthday} max={today} onChange={(event) => setBirthday(event.target.value)} /></Field>
-        <Field label="Height in cm"><Input inputMode="decimal" value={height} onChange={(event) => setHeight(event.target.value)} /></Field>
+        <Field label="Height in cm" error={heightError}><Input inputMode="decimal" value={height} onChange={(event) => setHeight(event.target.value)} /></Field>
       </div>
       <div className="grid gap-1.5 text-sm">
         <span className="font-medium">Sex</span>
         <Segmented label="Sex" options={SEX_OPTIONS} value={sex} onValue={setSex} />
       </div>
-      <div><Button onClick={() => void save()} disabled={pending || !(profileChanged || heightChanged)}>{pending ? "Saving…" : "Save"}</Button></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button onClick={() => void save()} disabled={pending || Boolean(heightError) || !(profileChanged || heightChanged)}>{pending ? "Saving…" : "Save"}</Button>
+        {heightError && profileChanged ? <p className="bs-quiet text-sm" aria-live="polite">Fix the height to save.</p> : null}
+      </div>
     </section>
   );
 }
@@ -84,11 +92,11 @@ function SettingsForm({ data, keys, title, plain }: { data: Data; keys: readonly
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {keys.map((key) => (
           <Field key={key} label={data.labels[key]} error={invalid.includes(key) ? "Enter a number." : undefined} hint={data.rows.find((row) => row.label.toLowerCase() === data.labels[key].toLowerCase())?.unit}>
-            <Input inputMode="decimal" value={values[key]} aria-invalid={invalid.includes(key) || undefined} onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
+            <Input inputMode="decimal" value={values[key]} onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
           </Field>
         ))}
       </div>
-      <div><Button type="submit" disabled={pending || !changed.length || invalid.length > 0}>{pending ? "Saving…" : `Save ${changed.length ? `${changed.length} change${changed.length > 1 ? "s" : ""}` : ""}`}</Button></div>
+      <div><Button type="submit" disabled={pending || !changed.length || invalid.length > 0}>{pending ? "Saving…" : changed.length ? `Save ${countLabel(changed.length, "change")}` : "Save"}</Button></div>
     </form>
   );
   if (plain) return form;
@@ -100,10 +108,27 @@ function SettingsForm({ data, keys, title, plain }: { data: Data; keys: readonly
   );
 }
 
-async function send(path: string, form: FormData): Promise<unknown> {
-  const response = await fetch(path, { method: "POST", body: form, credentials: "same-origin" });
-  const body = await response.json().catch(() => ({})) as { message?: string };
-  if (!response.ok) throw new Error(body.message ?? "The workbook could not be read.");
+const READ_FAILED = "The workbook could not be read. Download it again as Microsoft Excel (.xlsx) and choose it here.";
+const IMPORT_FAILED = "The workbook could not be imported. Choose the file again to check it, then import.";
+
+/**
+ * Sends the workbook and returns the answer. Failures become sentences you can act on. The server's own
+ * workbook checks, such as a missing sheet, pass through; network and parser errors do not.
+ */
+export async function sendWorkbook(path: string, form: FormData, fallback = READ_FAILED): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(path, { method: "POST", body: form, credentials: "same-origin" });
+  } catch {
+    throw new Error("Bodyshop could not reach the server. Check the connection, then choose the file again.");
+  }
+  const body = await response.json().catch(() => undefined) as { message?: unknown } | undefined;
+  if (!response.ok) {
+    if (response.status === 401) throw new Error("Your session ended. Sign in again, then choose the file again.");
+    if (response.status === 403) throw new Error("Reload the page, then choose the file again.");
+    throw new Error(messageOf(typeof body?.message === "string" ? body.message : undefined, fallback));
+  }
+  if (body === undefined) throw new Error("The server's answer could not be read. Choose the file again.");
   return body;
 }
 
@@ -118,7 +143,7 @@ function ImportCard({ data }: { data: Data }) {
     setFile(chosen); setPreview(undefined); setError(undefined); setBusy(true);
     const form = new FormData();
     form.set("file", chosen);
-    try { setPreview(await send("/api/bodyshop/import/preview", form) as ImportPreview); } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); } finally { setBusy(false); }
+    try { setPreview(await sendWorkbook("/api/bodyshop/import/preview", form) as ImportPreview); } catch (failure) { setError(messageOf(failure, READ_FAILED)); } finally { setBusy(false); }
   }
   async function commit() {
     if (!file || !preview) return;
@@ -128,12 +153,12 @@ function ImportCard({ data }: { data: Data }) {
     form.set("expectedDigest", preview.digest);
     form.set("expectedChangeMark", preview.changeMark);
     try {
-      const result = await send("/api/bodyshop/import", form) as { receipt: ImportReceipt; replay: boolean };
-      toast.add({ title: result.replay ? "This file was imported before" : "Workbook imported", description: `${result.receipt.records.entry} food entries, ${result.receipt.records.weight} weights.`, type: "success" });
+      const result = await sendWorkbook("/api/bodyshop/import", form, IMPORT_FAILED) as { receipt: ImportReceipt; replay: boolean };
+      toast.add({ title: result.replay ? "This file was imported before" : "Workbook imported", description: `${countLabel(result.receipt.records.entry, "food entry", "food entries")}, ${countLabel(result.receipt.records.weight, "weight")}.`, type: "success" });
       setPreview(undefined); setFile(undefined);
       await router.invalidate();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(messageOf(failure, IMPORT_FAILED));
     } finally { setBusy(false); }
   }
 
@@ -184,12 +209,12 @@ function ImportCard({ data }: { data: Data }) {
             </details>
           ) : null}
           {preview.overlap.entries || preview.overlap.weights ? (
-            <p className="text-muted-foreground">You logged {preview.overlap.entries} foods and {preview.overlap.weights} weights in Bodyshop on days the workbook also covers. They stay, so check those days for doubles after the import.</p>
+            <p className="text-muted-foreground">You logged {countLabel(preview.overlap.entries, "food")} and {countLabel(preview.overlap.weights, "weight")} in Bodyshop on days the workbook also covers. They stay, so check those days for doubles after the import.</p>
           ) : null}
           {preview.replacedChanges ? (
-            <p role="alert" style={{ color: "var(--bs-flag)" }}>You corrected or removed {preview.replacedChanges} imported {preview.replacedChanges === 1 ? "record" : "records"} in Bodyshop. This import replaces them with the workbook's rows, so make the same changes in the sheet first.</p>
+            <p role="alert" style={{ color: "var(--bs-flag)" }}>You corrected or removed {countLabel(preview.replacedChanges, "imported record")} in Bodyshop. This import replaces them with the workbook's rows, so make the same changes in the sheet first.</p>
           ) : null}
-          {preview.previous ? <p className="text-muted-foreground">This replaces the import of {preview.previous.fileName} from {new Date(preview.previous.importedAt).toLocaleString("en-GB")}.</p> : null}
+          {preview.previous ? <p className="text-muted-foreground">This replaces the import of {preview.previous.fileName} from <LocalTimestamp value={preview.previous.importedAt} fallback={preview.previous.importedAt.slice(0, 10)} />.</p> : null}
           <div>{preview.previous ? <ConfirmAction trigger={<Button disabled={busy || preview.errors.length > 0}>{busy ? "Importing…" : `Import ${fmt(Object.values(preview.records).reduce((sum, count) => sum + count, 0))} records…`}</Button>} title="Replace the previous import?" description="This replaces earlier imported records, including corrections made in Bodyshop. Records logged in Bodyshop stay." action="Replace import" onConfirm={() => void commit()} /> : <Button onClick={() => void commit()} disabled={busy || preview.errors.length > 0}>{busy ? "Importing…" : `Import ${fmt(Object.values(preview.records).reduce((sum, count) => sum + count, 0))} records`}</Button>}</div>
         </div>
       ) : null}
@@ -197,7 +222,7 @@ function ImportCard({ data }: { data: Data }) {
         <div className="border-t border-(--surface-border) pt-3 text-sm">
           <p className="font-medium">Earlier imports</p>
           <ul className="mt-1 grid gap-1 text-muted-foreground">
-            {data.imports.map((one) => <li key={one.id}>{new Date(one.importedAt).toLocaleString("en-GB")}: {one.fileName}, {one.records.entry} foods, {one.matchingDays} of {one.days} days matched</li>)}
+            {data.imports.map((one) => <li key={one.id}><LocalTimestamp value={one.importedAt} fallback={one.importedAt.slice(0, 10)} />: {one.fileName}, {countLabel(one.records.entry, "food")}, {one.matchingDays} of {one.days} days matched</li>)}
           </ul>
         </div>
       ) : null}

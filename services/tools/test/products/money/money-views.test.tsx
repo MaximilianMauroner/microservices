@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { MoneyTrackerPageData } from "../../../platform/protected-data.js";
 import { MoneyTrackerPage } from "../../../products/money/money-tracker-page.js";
 import { MoneySpendingView } from "../../../products/money/money-spending-view.js";
-import { MoneyReviewView } from "../../../products/money/money-review-view.js";
+import { categorizeRemaining, MoneyReviewView } from "../../../products/money/money-review-view.js";
 import { preloadMoneyView } from "../../../products/money/money-view-loading.js";
 import { moneyReviewCounts } from "../../../products/money/money-tracker-navigation.js";
 import { FlowChart, flowToneClass, MonthBars, SparkBars } from "../../../products/money/money-ui.js";
@@ -432,6 +432,25 @@ describe("Money redesign views", () => {
     expect(html).toMatch(/Own-account transfer[\s\S]*Spending[\s\S]*Income[\s\S]*Refund[\s\S]*Leave out/);
     expect(html).toContain("Price from 13 Sep");
     expect(html).toMatch(/Tagesgeld[\s\S]*Last balance Jan 2026/);
+  });
+
+  it("counts remaining categorizations from refreshed data, not by subtracting every saved row again", () => {
+    const items = [{ id: "a" }, { id: "b" }];
+    // Saved "a", refresh pending: the server total still includes it.
+    expect(categorizeRemaining(5, items, [{ id: "a" }])).toBe(4);
+    // After the refresh the server total is 4 and "a" has left the items; nothing is subtracted twice.
+    expect(categorizeRemaining(4, [{ id: "b" }], [{ id: "a" }])).toBe(4);
+    expect(categorizeRemaining(0, [], [{ id: "a" }, { id: "b" }])).toBe(0);
+  });
+
+  it("uses singular row and group wording in Review", () => {
+    const item = { id: "t-1", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Revolut", description: "Bakery", amountMinor: -500, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false };
+    const html = renderToStaticMarkup(<MoneyReviewView {...pageData({
+      reviewCounts: { uncategorized: 1, transfers: 0, spendingRows: 10 },
+      reviewQueue: { items: [{ ...item, similarCount: 1, suggestions: ["groceries"] }], commonCategories: ["groceries"] },
+    })} tab="queue" />);
+    expect(html).toMatch(/Queue<[^>]*>1 row</);
+    expect(html).toContain("1 of 10 spending and refund rows needs a category (10.0%)");
   });
 
   it("reads review counts defensively", () => {

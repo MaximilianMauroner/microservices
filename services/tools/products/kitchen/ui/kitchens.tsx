@@ -153,7 +153,7 @@ export function KitchensPage(data: KitchensData) {
     try {
       await router.invalidate();
     } catch (error) {
-      kitchenToast({ title: text.refreshFailed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
+      kitchenToast({ title: text.refreshFailed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
     }
   }
 
@@ -171,7 +171,7 @@ export function KitchensPage(data: KitchensData) {
       kitchenToast({ title, type: "success" });
       return result;
     } catch (error) {
-      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, title) } });
+      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, title) } });
       return undefined;
     } finally {
       setPending(false);

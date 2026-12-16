@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PrivateSnapshotDocument, PublicSnapshotDocument } from "#domain";
 import { EXTERNAL_TOOLS, TOOLS_PRODUCTS } from "../../../platform/ui/components/tools-nav.js";
-import { ToolsDirectory } from "../../../products/dashboard/ui/tools-directory.js";
+import { checksSummary, ToolsDirectory } from "../../../products/dashboard/ui/tools-directory.js";
 import { ToolsStatus } from "../../../products/status/ui/tools-status.js";
 
 const snapshot: PublicSnapshotDocument = {
@@ -159,6 +159,13 @@ describe("TanStack Start public pages", () => {
     expect(html).toContain("5 checks need attention");
   });
 
+  it("agrees the check summary with its count", () => {
+    expect(checksSummary(3, 4)).toBe("1 check needs attention");
+    expect(checksSummary(1, 4)).toBe("3 checks need attention");
+    expect(checksSummary(1, 1)).toBe("1 of 1 check passing");
+    expect(checksSummary(4, 4)).toBe("4 of 4 checks passing");
+  });
+
   it("renders status semantics and the rolling availability window", () => {
     const html = renderToStaticMarkup(
       <ToolsStatus snapshot={snapshot} publicOrigin="https://tools.mauroner.net" />
@@ -172,6 +179,8 @@ describe("TanStack Start public pages", () => {
     expect(html).toContain("Checked every 30 minutes");
     expect(html).not.toContain("Five-minute checks");
     expect(html.match(/class="uptime-day /g)).toHaveLength(90);
+    expect(html).toContain("Median response time");
+    expect(html).not.toContain("Median latest latency");
   });
 
   it("includes public and private services in the authenticated status view", () => {

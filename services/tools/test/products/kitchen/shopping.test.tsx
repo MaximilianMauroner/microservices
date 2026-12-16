@@ -83,7 +83,7 @@ it("offers one retry after Undo fails and consumes that retry once", () => show(
   mocks.run.mockRejectedValueOnce(new Error("Connection lost"));
   await act(async () => button("Undo")!.click());
   expect(button("Undo")).toBeUndefined();
-  expect(document.body.textContent).toContain("Connection lost");
+  expect(document.body.textContent).toContain("Check the connection, then try again.");
   const retry = button("Try again")!;
   expect(retry).toBeDefined();
   await act(async () => { retry.click(); retry.click(); });
@@ -144,7 +144,7 @@ it("keeps a saved ingredient purchase checked when refreshing the list fails", (
   const buy = button("Bought Rice, 100 g")!;
   expect(buy).toBeDefined();
   await act(async () => buy.click());
-  expect(document.body.textContent).toContain("Refresh unavailable");
+  expect(document.body.textContent).toContain("Check the connection, then try again.");
   expect(buy.disabled).toBe(true);
   await act(async () => buy.click());
   expect(mocks.run).toHaveBeenCalledTimes(1);

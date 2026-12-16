@@ -1,8 +1,10 @@
 import { PlusIcon, Trash2Icon, UtensilsIcon } from "lucide-react";
 import { useState } from "react";
+import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { addDays, fieldNumber, formatAmount, type Ingredient, ingredientGroups, INGREDIENT_UNITS, type IngredientUnit, type Leftover, type StockItem, unitName } from "../domain.js";
 import { byGroup, GROUP_LIST, GroupDot, groupColor, GroupLabel, groupLabel, groupListStyle, ink, KitchenEmpty, KitchenPage, KitchenSheet, SearchField, SheetAction, Stepper, tint, useByLabel, useKitchenAction } from "./kit.js";
@@ -14,12 +16,12 @@ const en = {
   enterAmount: "Enter an amount.",
   nameLeftover: "Say what is left.",
   title: "At home",
-  inStock: (count: number) => `${count} ${count === 1 ? "ingredient" : "ingredients"} in stock`,
-  toUseFirst: (count: number) => `, ${count} ${count === 1 ? "leftover" : "leftovers"} to use first`,
+  inStock: (count: number) => `${countLabel(count, "ingredient")} in stock`,
+  toUseFirst: (count: number) => `, ${countLabel(count, "leftover")} to use first`,
   addLeftover: "Add leftover",
   addToStock: "Add to stock",
   useFirst: "Use first",
-  servings: (count: number) => `${count} ${count === 1 ? "serving" : "servings"}`,
+  servings: (count: number) => countLabel(count, "serving"),
   ate: (name: string) => `Ate ${name}`,
   eatOne: "Ate 1 serving",
   throwAway: "Throw away",
@@ -40,6 +42,7 @@ const en = {
   addNew: (name: string) => `Add “${name}” as a new ingredient`,
   newIngredient: "New ingredient. You can add nutrition later on the Ingredients page.",
   unit: "Unit",
+  ingredients: "Ingredients",
   added: (amount: string, name: string) => `${amount} ${name} added`,
   addIngredientsFirst: "No ingredients yet. Type a name above and select + to add one.",
   addLeftoverTitle: "Add a leftover",
@@ -86,6 +89,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     addNew: (name: string) => `„${name}“ als neue Zutat hinzufügen`,
     newIngredient: "Neue Zutat. Nährwerte kannst du später auf der Seite Zutaten ergänzen.",
     unit: "Einheit",
+    ingredients: "Zutaten",
     added: (amount: string, name: string) => `${amount} ${name} hinzugefügt`,
     addIngredientsFirst: "Noch keine Zutaten. Tippe oben einen Namen ein und dann auf +, um eine hinzuzufügen.",
     addLeftoverTitle: "Rest hinzufügen",
@@ -256,16 +260,18 @@ function AddStockSheet({ open, group, onClose, data }: { open: boolean; group?: 
       <div className="grid grid-cols-1 gap-4">
           <SearchField value={query} onValue={setQuery} label={text.findIngredient} inSheet
             add={isNew ? { label: text.addNew(typed), run: () => { setDraft({ name: typed, unit: draft?.unit ?? "g" }); setIngredientId(""); } } : undefined}>
-          <div className="flex flex-wrap gap-1.5">
-            {matches.map((one) => (
-              <button key={one.id} type="button" aria-pressed={!draft && one.id === ingredientId} onClick={() => { setIngredientId(one.id); setDraft(undefined); }}
-                className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-full border border-control-border bg-control px-3 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground">
-                <GroupDot groups={data.kitchen.groups} group={one.section} className="size-2 shrink-0" />
-                <span className="truncate">{one.name}</span>
-                {home.get(one.id) ? <span className="text-xs tabular-nums opacity-70">{formatAmount(home.get(one.id) ?? 0, one.unit, language)}</span> : null}
-              </button>
-            ))}
-          </div>
+          {matches.length ? (
+            <Segmented label={text.ingredients} value={draft ? "" : ingredientId} onValue={(id) => { setIngredientId(id); setDraft(undefined); }}
+              className="flex w-full flex-wrap gap-1.5 overflow-visible rounded-none border-0 bg-transparent p-0"
+              itemClassName="h-9 max-w-full gap-1.5 rounded-full border border-control-border bg-control px-3 text-sm text-foreground data-[checked]:border-primary data-[checked]:bg-primary data-[checked]:text-primary-foreground data-[checked]:shadow-none"
+              options={matches.map((one) => [one.id, (
+                <>
+                  <GroupDot groups={data.kitchen.groups} group={one.section} className="size-2 shrink-0" />
+                  <span className="truncate">{one.name}</span>
+                  {home.get(one.id) ? <span className="text-xs tabular-nums opacity-70">{formatAmount(home.get(one.id) ?? 0, one.unit, language)}</span> : null}
+                </>
+              )] as const)} />
+          ) : null}
           </SearchField>
           {selected ? (
             <div className="grid gap-1.5">
@@ -274,12 +280,8 @@ function AddStockSheet({ open, group, onClose, data }: { open: boolean; group?: 
               <div className="flex flex-wrap items-center gap-2">
                 <Input id="stock-amount" autoFocus className="h-10 w-32 tabular-nums" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
                 {draft ? (
-                  <div role="radiogroup" aria-label={text.unit} className="inline-flex rounded-full bg-muted p-1">
-                    {INGREDIENT_UNITS.map((unit) => (
-                      <button key={unit} type="button" role="radio" aria-checked={draft.unit === unit} onClick={() => setDraft({ ...draft, unit })}
-                        className="h-8 rounded-full px-3 text-sm text-muted-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm">{unitName(unit, language)}</button>
-                    ))}
-                  </div>
+                  <Segmented label={text.unit} options={INGREDIENT_UNITS.map((unit) => [unit, unitName(unit, language)] as const)} value={draft.unit}
+                    onValue={(unit) => setDraft({ ...draft, unit })} itemClassName="h-9 text-sm" />
                 ) : <span className="text-sm text-muted-foreground">{unitName(selected.unit, language)}</span>}
               </div>
             </div>

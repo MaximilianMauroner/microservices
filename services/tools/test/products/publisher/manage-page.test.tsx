@@ -53,7 +53,7 @@ describe("Manage artifact library", () => {
     expect(html).toContain("logs.txt");
     expect(html).toContain("Permanent");
     expect(html).toContain("Replace file");
-    expect(html).toContain("Copy URL");
+    expect(html).toContain("Copy link");
     expect(html).toContain("Revoke artifact");
     expect(html).toContain("142 artifacts in 2 projects");
     expect(html).toContain('aria-label="Select all visible artifacts"');

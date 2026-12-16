@@ -12,6 +12,9 @@ import type { FeedbackLanguage, FeedbackQuestion } from "./domain.js";
 
 type QuestionKind = FeedbackQuestion["kind"];
 
+/** The domain rejects forms with more questions than this. */
+export const FEEDBACK_QUESTION_LIMIT = 20;
+
 export function FeedbackQuestionEditor({
   questions,
   language,
@@ -21,13 +24,13 @@ export function FeedbackQuestionEditor({
   language: FeedbackLanguage;
   onChange: (questions: readonly FeedbackQuestion[]) => void;
 }) {
-  const canAdd = questions.length < 20;
+  const canAdd = questions.length < FEEDBACK_QUESTION_LIMIT;
   const missingFollowUpQuestions = ["follow_up", "follow_up_contact", "follow_up_context"].filter((id) => !questions.some((question) => question.id === id)).length;
   const questionOption = language === "de" ? "Eine Rückfrage" : "A follow-up question";
   const meetingOption = language === "de" ? "Ein Treffen" : "A meeting";
   const existingFollowUp = questions.find((question) => question.id === "follow_up");
   const missingOptions = existingFollowUp?.kind === "choice" ? [questionOption, meetingOption].filter((option) => !existingFollowUp.options?.includes(option)) : [];
-  const canAddFollowUp = questions.length + missingFollowUpQuestions <= 20
+  const canAddFollowUp = questions.length + missingFollowUpQuestions <= FEEDBACK_QUESTION_LIMIT
     && (!existingFollowUp || (existingFollowUp.kind === "choice" && (existingFollowUp.options?.length ?? 0) + missingOptions.length <= 12))
     && (missingFollowUpQuestions > 0 || missingOptions.length > 0);
   const add = (kind: QuestionKind) => onChange(addFeedbackQuestion(questions, kind));
@@ -40,7 +43,7 @@ export function FeedbackQuestionEditor({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 id="feedback-questions-title" className="text-sm font-semibold">Questions</h3>
-          <p className="mt-1 text-xs text-muted-foreground">{questions.length} of 20 questions</p>
+          <p className="mt-1 text-xs text-muted-foreground">{questions.length} of {FEEDBACK_QUESTION_LIMIT} questions{canAdd ? "" : ". Remove a question to add another."}</p>
         </div>
         {questions.length ? <QuestionKindButtons disabled={!canAdd} onAdd={add} /> : null}
       </div>
@@ -51,10 +54,7 @@ export function FeedbackQuestionEditor({
           {questions.map((question, index) => (
             <Card className="bg-background/45" key={question.id} size="sm">
               <CardHeader className="grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-                <div>
-                  <CardTitle>Question {index + 1}</CardTitle>
-                  <Badge className="mt-1 max-w-full font-mono text-xs" title={`Response key: ${question.id}`} variant="outline">Response key: {question.id}</Badge>
-                </div>
+                <CardTitle>Question {index + 1}</CardTitle>
                 <div className="flex items-center gap-1.5 self-end sm:self-auto">
                   <Button variant="outline" size="icon-sm" type="button" title="Move up" aria-label={`Move question ${index + 1} up`} disabled={index === 0} onClick={() => onChange(moveFeedbackQuestion(questions, index, -1))}><ArrowUpIcon /></Button>
                   <Button variant="outline" size="icon-sm" type="button" title="Move down" aria-label={`Move question ${index + 1} down`} disabled={index === questions.length - 1} onClick={() => onChange(moveFeedbackQuestion(questions, index, 1))}><ArrowDownIcon /></Button>
@@ -81,7 +81,7 @@ export function FeedbackQuestionEditor({
                 {question.kind === "choice" ? (
                   <div className="mt-1 border-t pt-4">
                     <div className="flex items-center justify-between gap-3">
-                      <Label>Choice options</Label>
+                      <h4 className="text-sm font-medium">Choice options</h4>
                       <Badge variant="secondary">{question.options?.length ?? 0} of 12</Badge>
                     </div>
                     <div className="mt-2 grid gap-2">
@@ -95,6 +95,11 @@ export function FeedbackQuestionEditor({
                     <Button className="mt-2" variant="outline" size="sm" type="button" disabled={(question.options?.length ?? 0) >= 12} onClick={() => update(question.id, (current) => ({ ...current, options: [...(current.options ?? []), ""] }))}><PlusIcon data-icon="inline-start" />Add option</Button>
                   </div>
                 ) : null}
+
+                <details className="mt-1 text-xs text-muted-foreground">
+                  <summary className="w-fit cursor-pointer select-none hover:text-foreground">Advanced</summary>
+                  <p className="mt-2">Answer ID <code className="rounded border bg-muted px-1 py-0.5 font-mono text-foreground">{question.id}</code>. The JSON schema and stored answers use it. It stays the same when you edit or move the question.</p>
+                </details>
               </CardContent>
             </Card>
           ))}
@@ -128,7 +133,7 @@ export function addFeedbackFollowUpQuestions(questions: readonly FeedbackQuestio
     ...(!ids.has("follow_up_contact") ? [{ id: "follow_up_contact", kind: "short_text" as const, prompt: de ? "Wie kann ich dich dafür erreichen?" : "How can I reach you for that?" }] : []),
     ...(!ids.has("follow_up_context") ? [{ id: "follow_up_context", kind: "long_text" as const, prompt: de ? "Welche Frage oder weitere Information möchtest du vor einem Treffen mitteilen?" : "What question or other information would you like to share before a meeting?" }] : []),
   ];
-  if (questions.length + additions.length > 20) return questions;
+  if (questions.length + additions.length > FEEDBACK_QUESTION_LIMIT) return questions;
   const expanded = questions.map((question) => question.id === "follow_up" && question.kind === "choice" && missingOptions.length
     ? { ...question, options: [...(question.options ?? []), ...missingOptions] }
     : question);
@@ -147,12 +152,28 @@ function QuestionKindButtons({ disabled, onAdd }: { disabled: boolean; onAdd: (k
 }
 
 export function addFeedbackQuestion(questions: readonly FeedbackQuestion[], kind: QuestionKind): readonly FeedbackQuestion[] {
-  if (questions.length >= 20) return questions;
+  if (questions.length >= FEEDBACK_QUESTION_LIMIT) return questions;
   const id = nextQuestionId(questions);
   const question: FeedbackQuestion = kind === "choice"
     ? { id, kind, prompt: "", options: ["", ""] }
     : { id, kind, prompt: "" };
   return [...questions, question];
+}
+
+export function feedbackIdentityQuestion(language: FeedbackLanguage): FeedbackQuestion {
+  return { id: "identity", kind: "short_text", prompt: language === "de" ? "Dein Name oder deine Kontaktdaten" : "Your name or contact details" };
+}
+
+/** The identity question can be added only while the form has a free question slot. */
+export function canAddFeedbackIdentityQuestion(questions: readonly FeedbackQuestion[]) {
+  return questions.some((question) => question.id === "identity") || questions.length < FEEDBACK_QUESTION_LIMIT;
+}
+
+export function setFeedbackIdentityQuestion(questions: readonly FeedbackQuestion[], enabled: boolean, language: FeedbackLanguage): readonly FeedbackQuestion[] {
+  if (!enabled) return questions.filter((question) => question.id !== "identity");
+  const identity = feedbackIdentityQuestion(language);
+  if (questions.some((question) => question.id === "identity")) return questions.map((question) => question.id === "identity" ? identity : question);
+  return questions.length < FEEDBACK_QUESTION_LIMIT ? [...questions, identity] : questions;
 }
 
 export function changeFeedbackQuestionKind(question: FeedbackQuestion, kind: QuestionKind): FeedbackQuestion {

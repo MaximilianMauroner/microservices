@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useIsMobile } from "@/components/ui/use-mobile";
+import { countLabel } from "@/lib/count-label";
 
 type Activity = MoneyTrackerPageData["activity"][number];
 
@@ -57,7 +58,7 @@ export function MoneyActivityView({
   const [loading, setLoading] = useState(false);
   const [hasMore, setHasMore] = useState(activity.length < transactionCount);
   const [resultTotal, setResultTotal] = useState(transactionCount);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Readonly<{ title: string; message: string }>>();
   const [loadError, setLoadError] = useState<{ message: string; append: boolean }>();
   const [ruleOffer, setRuleOffer] = useState<Readonly<{ item: Activity; category: MoneyCategory }>>();
   const [notice, setNotice] = useState<string>();
@@ -112,22 +113,36 @@ export function MoneyActivityView({
     setSaving(items.length === 1 ? items[0]!.id : "bulk");
     setError(undefined);
     setNotice(undefined);
-    try {
-      let affected = 0;
-      for (const item of items) {
+    let affected = 0;
+    const changed = new Set<string>();
+    let failure: unknown;
+    for (const item of items) {
+      try {
         const result = await moneyJson<{ ok: true; affectedCount: number }>("/api/money/categories", { transactionId: item.id, category: next, createRule });
         affected += result.affectedCount;
+        changed.add(item.id);
+      } catch (caught) {
+        failure = caught;
+        break;
       }
-      const changed = new Set(items.map((item) => item.id));
-      setRows((current) => current.map((row) => (changed.has(row.id) ? { ...row, category: next, categoryOrigin: "manual" } : row)));
+    }
+    // Rows saved before a failure are real changes; show them and keep only the unsaved rows selected.
+    if (changed.size) setRows((current) => current.map((row) => (changed.has(row.id) ? { ...row, category: next, categoryOrigin: "manual" } : row)));
+    if (failure === undefined) {
       const single = items.length === 1 ? items[0]! : undefined;
       setRuleOffer(!createRule && single && isRuleCategorized(single) ? { item: single, category: next } : undefined);
-      setNotice(createRule ? `Rule saved. ${affected.toLocaleString("en-GB")} row${affected === 1 ? "" : "s"} now use ${moneyCategoryLabel(next)}.` : items.length > 1 ? `${items.length} rows now use ${moneyCategoryLabel(next)}.` : undefined);
+      setNotice(createRule ? `Rule saved. ${countLabel(affected, "row")} now ${affected === 1 ? "uses" : "use"} ${moneyCategoryLabel(next)}.` : items.length > 1 ? `${countLabel(items.length, "row")} now ${items.length === 1 ? "uses" : "use"} ${moneyCategoryLabel(next)}.` : undefined);
       setSelectedRows(new Set());
-      await router.invalidate();
-      if (createRule) await loadActivity();
+    } else {
+      setRuleOffer(undefined);
+      setError({ title: changed.size ? "Some changes not saved" : "Change not saved", message: partialSaveMessage(changed.size, items.length, next, message(failure)) });
+      setSelectedRows(new Set(items.filter((item) => !changed.has(item.id)).map((item) => item.id)));
+    }
+    try {
+      if (changed.size) await router.invalidate();
+      if (createRule && changed.size) await loadActivity();
     } catch (caught) {
-      setError(message(caught));
+      if (failure === undefined) setError({ title: "Saved, but the page did not refresh", message: message(caught) });
     } finally {
       setSaving(undefined);
     }
@@ -154,8 +169,8 @@ export function MoneyActivityView({
     <div className="money-stack">
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>Change not saved</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertTitle>{error.title}</AlertTitle>
+          <AlertDescription>{error.message}</AlertDescription>
         </Alert>
       ) : null}
       {loadError ? (
@@ -191,7 +206,7 @@ export function MoneyActivityView({
             </NativeSelect>
           ) : null}
           <span className="ml-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
-            {!resultsCurrent ? (loadError ? "" : "Searching…") : loading ? "Loading…" : `${resultTotal.toLocaleString("en-GB")} rows`}
+            {!resultsCurrent ? (loadError ? "" : "Searching…") : loading ? "Loading…" : countLabel(resultTotal, "row")}
           </span>
         </div>
         {notice || ruleOffer ? (
@@ -298,6 +313,13 @@ export function MoneyActivityView({
 
 function needsTransferTreatment(item: Activity) {
   return item.needsTransferReview;
+}
+
+/** Says how far a multi-row save got, so saved rows are not hidden behind the failure. */
+export function partialSaveMessage(saved: number, requested: number, category: MoneyCategory, reason: string) {
+  if (requested <= 1 || saved === 0) return reason;
+  const left = requested - saved;
+  return `${countLabel(saved, "row")} now ${saved === 1 ? "uses" : "use"} ${moneyCategoryLabel(category)}. ${countLabel(left, "row")} ${left === 1 ? "was" : "were"} not saved and ${left === 1 ? "stays" : "stay"} selected: ${reason}`;
 }
 
 function message(error: unknown) {

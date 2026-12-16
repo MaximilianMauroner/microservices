@@ -107,7 +107,9 @@ describe("document history", () => {
 
     expect(host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(host.textContent).toContain("Compare checkpoints");
-    expect(host.textContent).toContain("+1 lines");
+    expect(host.textContent).toContain("+1 line−1 line");
+    expect(host.textContent).toContain("5 characters");
+    expect(host.textContent).not.toContain("chars");
     expect(mocks.comparisonArgs).toContain("/checkpoints/compare?olderId=checkpoint-older&newerId=checkpoint-newer");
   });
 });

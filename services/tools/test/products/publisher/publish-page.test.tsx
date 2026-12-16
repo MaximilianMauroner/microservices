@@ -50,8 +50,8 @@ describe("Publisher upload page", () => {
     expect(html).toContain("Uploaded files (2)");
     expect(html).toContain("notes.txt");
     expect(html).toContain("report.pdf");
-    expect(html).toContain("Copy all URLs");
-    expect(html.match(/Copy URL/g)).toHaveLength(2);
+    expect(html).toContain("Copy all links");
+    expect(html.match(/Copy link/g)).toHaveLength(2);
   });
 
   it("formats all capability URLs as newline-separated clipboard text", () => {

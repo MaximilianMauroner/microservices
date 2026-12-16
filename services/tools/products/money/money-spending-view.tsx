@@ -8,6 +8,7 @@ import type { MoneyCategory } from "./money-enums.js";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { CategoryValue, moneyCategoryLabel } from "./money-category-picker.js";
 import { Segmented } from "@/components/segmented";
+import { countLabel } from "@/lib/count-label";
 import {
   EmptyState,
   FlowChart,
@@ -254,7 +255,7 @@ function CategoryDetail({
   return (
     <MoneyPanel
       title={moneyCategoryLabel(category)}
-      description={selectedMonth ? `${formatMinor(total)} in ${formatMonth(selectedMonth)}` : `${formatMinor(total)} in ${labels.length} months · ${formatMinor(average)} per month`}
+      description={selectedMonth ? `${formatMinor(total)} in ${formatMonth(selectedMonth)}` : `${formatMinor(total)} in ${countLabel(labels.length, "month")} · ${formatMinor(average)} per month`}
       actions={
         <Link to="/money" search={{ view: "transactions", category, fromMonth: selectedMonth ?? labels[0], toMonth: selectedMonth ?? labels.at(-1) }} className={buttonVariants({ variant: "ghost", size: "sm" })}>
           Transactions
