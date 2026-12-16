@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FeedbackForm, FeedbackSubmission } from "../../../products/feedback/domain.js";
+import type { FeedbackInboxForm, FeedbackSubmission } from "../../../products/feedback/domain.js";
 
 const api = vi.hoisted(() => ({ deleteForm: vi.fn(), deleteResponse: vi.fn(), updateResponse: vi.fn(), rotate: vi.fn(), navigate: vi.fn(), invalidate: vi.fn(), blocker: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useRouter: () => ({ invalidate: api.invalidate }), useNavigate: () => api.navigate, useBlocker: api.blocker }));
@@ -10,7 +10,7 @@ vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () =>
 vi.mock("../../../products/feedback/server-functions.js", () => ({ createFeedbackForm: vi.fn(), deleteFeedbackForm: api.deleteForm, deleteFeedbackSubmission: api.deleteResponse, rotateFeedbackToken: api.rotate, setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn(), updateFeedbackSubmission: api.updateResponse }));
 import { FeedbackFormPage, FeedbackHome, FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
 
-const form: FeedbackForm = { id: "form-1", publicToken: "token", language: "en", title: "Workshop", introduction: "Intro", questions: [], status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T08:00:00.000Z", responseCount: 2, unreadCount: 2 };
+const form: FeedbackInboxForm = { followUpCount: 0, id: "form-1", publicToken: "token", language: "en", title: "Workshop", introduction: "Intro", questions: [], status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T08:00:00.000Z", responseCount: 2, unreadCount: 2 };
 const response: FeedbackSubmission = { id: "response-1", formId: form.id, formTitle: form.title, questionSnapshot: [], answers: { identity: "Alice" }, submittedAt: "2026-09-27T08:00:00.000Z", reviewState: "unread", followUpState: "none" };
 const secondResponse = { ...response, id: "response-2", answers: { identity: "Bob" } };
 const secondForm = { ...form, id: "form-2", title: "Other", responseCount: 3 };

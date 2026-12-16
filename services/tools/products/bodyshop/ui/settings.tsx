@@ -73,19 +73,22 @@ function SettingsForm({ data, keys, title, plain }: { data: Data; keys: readonly
   const { run, pending } = useBodyshopAction();
   const [values, setValues] = useState(() => Object.fromEntries(keys.map((key) => [key, String(data.settings[key])])) as Record<SettingKey, string>);
   const changed = keys.filter((key) => numberOrNull(values[key]) !== null && numberOrNull(values[key]) !== data.settings[key]);
+  // Every setting needs a number. Saving the valid edits while silently dropping a typo would report a false success.
+  const invalid = keys.filter((key) => numberOrNull(values[key]) === null);
   const form = (
     <form className="grid gap-3" onSubmit={(event) => {
       event.preventDefault();
+      if (invalid.length) return;
       void run({ type: "settings.update", values: Object.fromEntries(changed.map((key) => [key, numberOrNull(values[key])!])) as Record<SettingKey, number> }, "Settings saved");
     }}>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {keys.map((key) => (
-          <Field key={key} label={data.labels[key]} hint={data.rows.find((row) => row.label.toLowerCase() === data.labels[key].toLowerCase())?.unit}>
-            <Input inputMode="decimal" value={values[key]} onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
+          <Field key={key} label={data.labels[key]} error={invalid.includes(key) ? "Enter a number." : undefined} hint={data.rows.find((row) => row.label.toLowerCase() === data.labels[key].toLowerCase())?.unit}>
+            <Input inputMode="decimal" value={values[key]} aria-invalid={invalid.includes(key) || undefined} onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
           </Field>
         ))}
       </div>
-      <div><Button type="submit" disabled={pending || !changed.length}>{pending ? "Saving…" : `Save ${changed.length ? `${changed.length} change${changed.length > 1 ? "s" : ""}` : ""}`}</Button></div>
+      <div><Button type="submit" disabled={pending || !changed.length || invalid.length > 0}>{pending ? "Saving…" : `Save ${changed.length ? `${changed.length} change${changed.length > 1 ? "s" : ""}` : ""}`}</Button></div>
     </form>
   );
   if (plain) return form;

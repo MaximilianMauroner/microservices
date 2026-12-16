@@ -22,7 +22,7 @@ describe("money check-in bridge", () => {
     const html = renderToStaticMarkup(<MoneyCheckInBridge checkIn={checkIn([])} overview={overview({ otherMinor: -12_300 })} accountLabels={{}} />);
 
     expect(html).toContain("Other");
-    expect(html).toContain("-123");
+    expect(html).toContain("−123");
     expect(html).toContain("Nothing recorded since the check-in.");
   });
 });

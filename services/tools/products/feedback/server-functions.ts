@@ -1,4 +1,5 @@
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
+import { z } from "zod";
 import { requireProductAccess } from "../../platform/auth/middleware.js";
 import { assertFeedbackFollowUpState, assertFeedbackFormStatus, assertFeedbackLanguage, assertFeedbackReviewState, assertFeedbackText, localizeFeedbackForm, validateFeedbackQuestions, type FeedbackFollowUpState, type FeedbackFormStatus, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState } from "./domain.js";
 
@@ -16,9 +17,19 @@ export const getFeedbackForms = createServerFn({ method: "GET" })
 
 export const getFeedbackInbox = createServerFn({ method: "GET" })
   .middleware([feedbackSession])
-  .handler(async ({ context }) => {
-    const [forms, submissions] = await Promise.all([mine(context).listForms(), mine(context).listRecentSubmissions(200)]);
-    return { forms, submissions };
+  .validator(z.object({
+    filter: z.enum(["unread", "follow-up", "all", "archived"]),
+    formId: z.uuid().optional(),
+    before: z.object({ submittedAt: z.iso.datetime(), id: z.uuid() }).optional()
+  }).optional())
+  .handler(async ({ context, data }) => {
+    const owner = mine(context);
+    const pageSize = 50;
+    const [forms, rows] = await Promise.all([
+      owner.listForms(),
+      owner.listRecentSubmissions(pageSize + 1, data ?? { filter: "unread" })
+    ]);
+    return { forms, submissions: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
   });
 
 export const getFeedbackFormPage = createServerFn({ method: "GET" })

@@ -17,8 +17,16 @@ export function FamilyQrPage({ initial }: { initial: UploadSummary | null }) {
   const [message, setMessage] = useState("");
   const operation = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  // The picked screenshot waits here so it can be checked before it replaces what everyone with the link sees.
+  const [pending, setPending] = useState<{ file: File; preview: string }>();
 
   useEffect(() => () => operation.current?.abort(), []);
+  useEffect(() => () => { if (pending) URL.revokeObjectURL(pending.preview); }, [pending]);
+
+  function choose(file: File | undefined) {
+    setMessage("");
+    setPending(file ? { file, preview: URL.createObjectURL(file) } : undefined);
+  }
 
   async function upload(image: File) {
     if (operation.current) return;
@@ -36,13 +44,13 @@ export function FamilyQrPage({ initial }: { initial: UploadSummary | null }) {
         signal: controller.signal
       }, { kind: "html", project: FAMILY_QR_PROJECT, ...(shared ? { replaceId: shared.id } : {}) });
       setShared(result);
+      setPending(undefined);
       setMessage("Screenshot published. Your family can use the share link below.");
     } catch (error) {
       if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Upload failed. Try again.");
     } finally {
       operation.current = null;
       setBusy(false);
-      if (input.current) input.current.value = "";
     }
   }
 
@@ -63,11 +71,19 @@ export function FamilyQrPage({ initial }: { initial: UploadSummary | null }) {
       <Card className="max-w-2xl gap-4 p-6">
         <p>Open the family verification QR in Spotify. Take a screenshot and upload it here. Each upload replaces the image at your existing share link.</p>
         <Alert>Spotify changes its code every few seconds. A screenshot may expire before someone scans it. Uploading does not extend its life.</Alert>
+        <p className="text-sm text-muted-foreground">Anyone with the link can see the screenshot. Crop out private information first. PNG, JPEG, or WebP, up to 4 MB.</p>
         <label htmlFor="family-qr-image" className="text-sm font-medium">QR screenshot</label>
         <Input id="family-qr-image" ref={input} type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
-          onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void upload(file); }} />
-        <p className="text-sm text-muted-foreground">PNG, JPEG, or WebP. Maximum 4 MB. Crop out private information before uploading. Anyone with the link can see the screenshot.</p>
-        <p role="status" aria-live="polite">{busy ? "Publishing screenshot..." : message}</p>
+          onChange={event => choose(event.currentTarget.files?.[0])} />
+        {pending ? <div className="grid gap-3 rounded-lg border p-3">
+          <img src={pending.preview} alt="Screenshot to publish" className="max-h-72 w-auto justify-self-start rounded-md object-contain" />
+          <p className="text-sm text-muted-foreground">{shared ? "Publishing replaces the image at your existing link." : "Publishing creates your permanent share link."}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={busy} onClick={() => void upload(pending.file)}>{busy ? "Publishing…" : "Publish screenshot"}</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => { choose(undefined); if (input.current) input.current.value = ""; }}>Choose another</Button>
+          </div>
+        </div> : null}
+        <p role="status" aria-live="polite">{busy ? "Publishing screenshot…" : message}</p>
         {shared ? <section className="grid gap-3" aria-label="Permanent share link">
           <label htmlFor="family-qr-link" className="text-sm font-medium">Permanent share link</label>
           <Input id="family-qr-link" readOnly value={shared.url} onFocus={event => event.currentTarget.select()} />

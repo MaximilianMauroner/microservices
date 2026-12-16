@@ -16,6 +16,8 @@ import {
   Upload
 } from "lucide-react";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
+import { LocalTimestamp } from "../../../platform/ui/components/local-time.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { AppSelect } from "../../../platform/ui/components/form-controls.js";
 import {
@@ -319,7 +321,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
     <>
       <AppShell product="Publisher" accent="violet" icon={favicons.publisher} />
       <main id="main" className="tools-page">
-        <PageHeader title="Library" facts={`${summary.total} artifacts in ${summary.projects.length} projects · ${formatBytes(summary.activeBytes)} active storage`} actions={<>
+        <PageHeader title="Library" facts={`${countLabel(summary.total, "artifact")} in ${countLabel(summary.projects.length, "project")} · ${formatBytes(summary.activeBytes)} active storage`} actions={<>
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refresh({ announce: true })}>
               <RefreshCw /> Refresh
             </Button>
@@ -451,7 +453,7 @@ function FileExpiryControl({ upload, busy, onChange }: { upload: UploadSummary; 
           <div className="grid grid-cols-3 gap-2">{[1, 3, 7, 14, 30].map((days) => <Button key={days} type="button" variant="outline" size="sm" disabled={permanent} onClick={() => selectDuration(days)}>{days} {days === 1 ? "day" : "days"}</Button>)}</div>
           <label className="mt-4 block text-xs font-medium" htmlFor="file-expiry">Exact expiry</label>
           <Input id="file-expiry" className="mt-2" type="datetime-local" value={expiry} min={formatDateTimeLocal(new Date())} onChange={(event) => { setPermanent(false); setExpiry(event.currentTarget.value); }} disabled={permanent} />
-          <p className={`mt-2 text-xs ${validExpiry ? "text-muted-foreground" : "text-destructive"}`}>{validExpiry ? `New expiry: ${formatDateTime(parsedExpiry.toISOString())}` : "Choose a future date and time."}</p>
+          <p className={`mt-2 text-xs ${validExpiry ? "text-muted-foreground" : "text-destructive"}`}>{validExpiry ? <>New expiry: <LocalTimestamp value={parsedExpiry.toISOString()} fallback={formatDateTime(parsedExpiry.toISOString())} /></> : "Choose a future date and time."}</p>
         </div>
         <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="button" disabled={busy || (!permanent && !validExpiry)} onClick={() => void save()}>{busy ? "Saving…" : "Change expiry"}</Button></DialogFooter>
       </DialogContent>
@@ -464,7 +466,7 @@ function InspectorDetail({ label, value, mono = false }: { label: string; value:
 }
 
 function LifecycleBadge({ upload }: { upload: UploadSummary }) {
-  if (upload.kind === "html") return <Badge variant="secondary">Persistent</Badge>;
+  if (upload.kind === "html") return <Badge variant="secondary">Permanent</Badge>;
   if (!upload.expiresAt) return <Badge variant="secondary">Permanent</Badge>;
   const soon = expiresWithin(upload, 24 * 60 * 60 * 1000);
   return <Badge variant={soon ? "warning" : "outline"}>{formatTimeRemaining(upload.expiresAt)} left</Badge>;

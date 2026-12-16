@@ -1,12 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { FeedbackForm, FeedbackSubmission } from "../../../products/feedback/domain.js";
+import type { FeedbackInboxForm, FeedbackSubmission } from "../../../products/feedback/domain.js";
 import { FeedbackHome, FeedbackInbox } from "../../../products/feedback/ui.js";
 
-const form: FeedbackForm = {
+const form: FeedbackInboxForm = {
   id: "form-1", publicToken: "token", language: "en", title: "Workshop", introduction: "Tell us what worked.",
   questions: [{ id: "comfort", kind: "choice", prompt: "How was it?", options: ["Good", "Mixed"] }],
-  status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T09:00:00.000Z", responseCount: 1, unreadCount: 1
+  status: "active", createdAt: "2026-09-27T08:00:00.000Z", updatedAt: "2026-09-27T09:00:00.000Z", responseCount: 1, unreadCount: 1, followUpCount: 1
 };
 const response: FeedbackSubmission = {
   id: "response-1", formId: form.id, formTitle: form.title, questionSnapshot: form.questions,

@@ -8,7 +8,7 @@ import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { type DayStatus, MEALS, type Meal } from "../domain.js";
 import type { getBodyshopDay } from "../server-functions.js";
-import { BodyshopPage, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, numberOrNull, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
+import { BodyshopPage, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, isNumberText, numberOrNull, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
 
 type Data = Awaited<ReturnType<typeof getBodyshopDay>>;
 type Entry = Data["entries"][number];
@@ -93,7 +93,7 @@ function MealList({ entries, meals, onAdd, onEdit }: { entries: readonly Entry[]
               <div className="flex items-center gap-2.5">
                 {own.length ? <span className="bs-figure text-[1.25rem]">{fmt(kcal)}</span> : <span className="bs-quiet text-sm">Nothing yet</span>}
                 <button type="button" aria-label={`Add to ${meal.toLowerCase()}`} onClick={() => onAdd(meal)} style={{ background: MEAL_COLORS[meal] }}
-                  className="grid size-9 place-items-center rounded-full text-(--bs-on-hue) hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"><PlusIcon className="size-5" strokeWidth={2.5} /></button>
+                  className="grid size-11 place-items-center rounded-full text-(--bs-on-hue) md:size-9 hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"><PlusIcon className="size-5" strokeWidth={2.5} /></button>
               </div>
             </header>
             {own.length ? (
@@ -286,8 +286,12 @@ function EditSheet({ entry, foods, onClose }: { entry: Entry; foods: readonly Fo
   const [meal, setMeal] = useState<Meal>(entry.meal);
   const [notes, setNotes] = useState(entry.notes);
   const saved = foods.some((food) => food.name === entry.food);
+  const parsedAmount = numberOrNull(amount);
+  // An entry that had an amount needs a positive one; a blank or typo must not save as "corrected".
+  const amountError = amount.trim() === "" ? (entry.amount === null ? undefined : "Enter an amount.") : parsedAmount === null || parsedAmount <= 0 ? "Enter a number above 0." : undefined;
   async function save() {
-    const value = numberOrNull(amount);
+    if (amountError) return;
+    const value = parsedAmount;
     const result = await run({ type: "entry.correct", id: entry.id, meal, notes, ...(value !== null && value !== entry.amount ? { amount: value } : {}) }, "Entry corrected");
     if (result) onClose();
   }
@@ -297,9 +301,9 @@ function EditSheet({ entry, foods, onClose }: { entry: Entry; foods: readonly Fo
   return (
     <Sheet open onOpenChange={(open) => { if (!open) onClose(); }} title={entry.food}
       description={`${entry.source}${entry.reference ? ` · ${fmt(entry.reference.nutrients.kcal)} kcal per ${fmt(entry.reference.amount, entry.reference.amount % 1 ? 1 : 0)} ${entry.reference.unit}` : ""}`}
-      footer={<><ConfirmAction trigger={<Button variant="destructive-outline" disabled={pending}>Remove…</Button>} title={`Remove ${entry.food}?`} description="This removes the entry from your food log." action="Remove entry" onConfirm={() => void remove()} /><Button onClick={() => void save()} disabled={pending}>{pending ? "Saving…" : "Save"}</Button></>}>
+      footer={<><ConfirmAction trigger={<Button variant="destructive-outline" disabled={pending}>Remove…</Button>} title={`Remove ${entry.food}?`} description="This removes the entry from your food log." action="Remove entry" onConfirm={() => void remove()} /><Button onClick={() => void save()} disabled={pending || Boolean(amountError)}>{pending ? "Saving…" : "Save"}</Button></>}>
       <div className="grid gap-4">
-        <Field label={`Amount in ${entry.unit}`}><Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} className="h-11 text-lg" /></Field>
+        <Field label={`Amount in ${entry.unit}`} error={amountError}><Input inputMode="decimal" value={amount} aria-invalid={amountError ? true : undefined} onChange={(event) => setAmount(event.target.value)} className="h-11 text-lg" /></Field>
         <Segmented label="Meal" options={MEALS.map((one) => [one, one] as const)} value={meal} onValue={setMeal} />
         <dl className="grid grid-cols-3 gap-2 text-sm">
           {([["Calories", entry.nutrients.kcal, ""], ["Protein", entry.nutrients.protein, " g"], ["Carbs", entry.nutrients.carbs, " g"], ["Fat", entry.nutrients.fat, " g"], ["Fiber", entry.nutrients.fiber, " g"], ["Range", null, ""]] as const).map(([label, value, unit]) => (
@@ -374,7 +378,10 @@ function CheckInSheet({ open, data, onClose }: { open: boolean; data: Data; onCl
     hunger: current?.hunger ?? null, fatigue: current?.fatigue ?? null, recovery: current?.recovery ?? null,
     sleep: current?.sleep === null || current?.sleep === undefined ? "" : String(current.sleep), notes: current?.notes ?? ""
   });
+  const stepsInvalid = !isNumberText(form.steps);
+  const sleepInvalid = !isNumberText(form.sleep);
   async function save() {
+    if (stepsInvalid || sleepInvalid) return;
     const steps = numberOrNull(form.steps);
     const result = await run({
       type: "day.update", day: data.day, training: form.training, trainingNotes: form.trainingNotes, steps: steps === null ? null : Math.round(steps),
@@ -391,12 +398,12 @@ function CheckInSheet({ open, data, onClose }: { open: boolean; data: Data; onCl
   );
   return (
     <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }} title={`Check-in, ${dayLabel(data.day, data.today).toLowerCase()}`}
-      footer={<Button onClick={() => void save()} disabled={pending}>{pending ? "Saving…" : "Save check-in"}</Button>}>
+      footer={<Button onClick={() => void save()} disabled={pending || stepsInvalid || sleepInvalid}>{pending ? "Saving…" : "Save check-in"}</Button>}>
       <div className="grid gap-4">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Training"><Input value={form.training} placeholder="Rest, gym, run" onChange={(event) => setForm({ ...form, training: event.target.value })} /></Field>
-          <Field label="Steps"><Input inputMode="numeric" value={form.steps} onChange={(event) => setForm({ ...form, steps: event.target.value })} /></Field>
-          <Field label="Sleep (h)"><Input inputMode="decimal" value={form.sleep} onChange={(event) => setForm({ ...form, sleep: event.target.value })} /></Field>
+          <Field label="Steps" error={stepsInvalid ? "Enter a number or leave it empty." : undefined}><Input inputMode="numeric" value={form.steps} aria-invalid={stepsInvalid || undefined} onChange={(event) => setForm({ ...form, steps: event.target.value })} /></Field>
+          <Field label="Sleep (h)" error={sleepInvalid ? "Enter hours, for example 7,5, or leave it empty." : undefined}><Input inputMode="decimal" value={form.sleep} aria-invalid={sleepInvalid || undefined} onChange={(event) => setForm({ ...form, sleep: event.target.value })} /></Field>
         </div>
         <Field label="Training notes"><Input value={form.trainingNotes} onChange={(event) => setForm({ ...form, trainingNotes: event.target.value })} /></Field>
         {scale("Hunger (1 low, 5 high)", "hunger")}

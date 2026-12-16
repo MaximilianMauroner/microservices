@@ -222,7 +222,7 @@
 
 .recent-documents-heading span {
   color: var(--markdown-share-muted);
-  font: 500 0.64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 500 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   text-transform: none;
 }
@@ -268,7 +268,7 @@
 .recent-documents li span,
 .recent-documents-empty {
   color: var(--markdown-share-muted);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
 }
 
 .recent-documents li button {
@@ -278,7 +278,7 @@
   border-left: 1px solid var(--markdown-share-line);
   color: var(--markdown-share-muted);
   background: transparent;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
@@ -317,7 +317,7 @@
   border-bottom: 1px solid var(--markdown-share-error-border);
   color: var(--markdown-share-error-ink);
   background: var(--markdown-share-error-wash);
-  font: 600 0.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: center;
 }
 
@@ -367,7 +367,7 @@
 .wordmark-icon {
   width: 28px;
   height: 28px;
-  font-size: 0.64rem;
+  font-size: 0.75rem;
 }
 
 .document-identity {
@@ -391,7 +391,7 @@
 .document-identity span,
 .presence-label {
   color: var(--markdown-share-muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .document-identity span {
@@ -405,7 +405,7 @@
   border: 1px solid var(--markdown-share-accent);
   border-radius: 999px;
   color: var(--markdown-share-accent);
-  font: 600 0.62rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   text-transform: none;
   white-space: nowrap;
@@ -430,7 +430,7 @@
   border: 1px solid var(--markdown-share-input-border);
   background: var(--markdown-share-paper);
   color: var(--markdown-share-ink);
-  font: 600 0.66rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: center;
 }
 
@@ -474,7 +474,7 @@
   gap: 5px;
   min-width: 0;
   color: var(--markdown-share-muted);
-  font: 600 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
 }
 
@@ -517,7 +517,7 @@
   border-radius: 50%;
   color: #fff;
   background: var(--markdown-share-green);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 800;
 }
 
@@ -555,7 +555,7 @@
   border-radius: 8px;
   color: var(--markdown-share-ink);
   background: var(--markdown-share-menu-bg);
-  font: 600 0.64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
 }
 
@@ -592,7 +592,7 @@
   margin: 0;
   padding: 8px 9px 6px;
   color: var(--markdown-share-muted);
-  font: 600 0.6rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   text-transform: none;
 }
@@ -603,7 +603,7 @@
   border: 0;
   color: var(--markdown-share-ink);
   background: transparent;
-  font: 600 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: left;
   white-space: nowrap;
 }
@@ -642,7 +642,7 @@
   display: grid;
   gap: 6px;
   color: var(--markdown-share-ink);
-  font: 600 0.66rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .display-settings label > span {
@@ -665,7 +665,7 @@
   min-height: 30px;
   padding: 0;
   color: var(--markdown-share-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .action-menu .display-settings-reset:hover,
@@ -711,7 +711,7 @@
   padding: 6px 8px;
   color: var(--markdown-share-pane-label-ink);
   background: var(--markdown-share-pane-label-bg);
-  font: 600 0.6rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   pointer-events: none;
   text-transform: none;
@@ -795,7 +795,7 @@
   border-radius: 8px;
   color: var(--markdown-share-paper);
   background: var(--markdown-share-backdrop);
-  font: 600 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .preview-mode-exit:hover,
@@ -811,7 +811,7 @@
   border-radius: 8px;
   color: var(--markdown-share-ink);
   background: transparent;
-  font: 600 0.62rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0;
   text-transform: none;
   white-space: nowrap;
@@ -880,7 +880,7 @@
   display: grid;
   gap: 5px;
   color: var(--markdown-share-muted);
-  font: 600 0.64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0.07em;
   text-transform: none;
 }
@@ -914,7 +914,7 @@
   gap: 14px;
   padding: 8px 20px;
   border-bottom: 1px solid var(--markdown-share-line);
-  font: 600 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .diff-added {
@@ -1239,7 +1239,7 @@
   .sync-error-banner {
     padding: 8px max(12px, env(safe-area-inset-right)) 8px
       max(12px, env(safe-area-inset-left));
-    font-size: 0.66rem;
+    font-size: 0.75rem;
     text-align: left;
   }
 
@@ -1272,7 +1272,7 @@
   }
 
   .document-identity span {
-    font-size: 0.62rem;
+    font-size: 0.75rem;
   }
 
   .topbar-actions {
@@ -1281,7 +1281,7 @@
 
   .save-status {
     gap: 4px;
-    font-size: 0.62rem;
+    font-size: 0.75rem;
   }
 
   .save-status-dot {
@@ -1305,7 +1305,7 @@
 
   .presence-label {
     margin-left: 5px;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
   }
 
   .viewer-dot {
@@ -1321,7 +1321,7 @@
       color: var(--markdown-share-green);
       background: transparent;
       box-shadow: none;
-      font-size: 0.68rem;
+      font-size: 0.75rem;
       font-weight: 800;
     }
 
@@ -1415,7 +1415,7 @@
     border-radius: 4px;
     color: var(--markdown-share-muted);
     background: transparent;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     font-weight: 700;
   }
 
@@ -1440,7 +1440,7 @@
     padding: 0 9px;
     border-width: 0 0 0 1px;
     background: transparent;
-    font-size: 0.62rem;
+    font-size: 0.75rem;
   }
 
   .history-control-mobile .history-menu {
@@ -1729,9 +1729,30 @@
   margin-bottom: 8px;
   font-weight: 600;
 }
+/* Each format is a whole bordered target, not only the 13px native radio. */
 .create-form .document-format label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--markdown-share-input-border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.create-form .document-format label:has(input:checked) {
+  border-color: var(--markdown-share-accent);
+  box-shadow: inset 0 0 0 1px var(--markdown-share-accent);
+}
+.create-form .document-format input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--markdown-share-accent);
+}
+
+/* Theme choices are touch targets on phones. */
+@media (max-width: 767px) {
+  .theme-control .theme-options button { min-height: 44px; }
 }

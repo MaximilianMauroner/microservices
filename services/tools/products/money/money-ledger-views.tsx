@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useMemo, useRef, useState } from "react";
+import { countLabel } from "@/lib/count-label";
 import { Link, useRouter } from "@tanstack/react-router";
 import { moneyForm, moneyJson, moneyDelete } from "./money-requests.js";
 import {
@@ -537,7 +538,7 @@ export function MoneyInvestmentsView({
     <div className="money-stack">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          {marketData.positions.length.toLocaleString("en-GB")} positions{priceDate ? ` · prices from ${formatDay(priceDate)}` : ""}
+          {countLabel(marketData.positions.length, "position")}{priceDate ? ` · prices from ${formatDay(priceDate)}` : ""}
           {needsPrice ? <span className="text-warning"> · {needsPrice} without a current price</span> : null}
         </p>
         <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
@@ -1129,7 +1130,7 @@ function InvestmentActivityHistory({
           )}
         </div>
       </TableTwin>
-      <TableTwin label={`Trade totals by asset · ${positions.length.toLocaleString("en-GB")} assets · ${formatMinor(totals.feesMinor + totals.taxesMinor)} fees and taxes`}>
+      <TableTwin label={`Trade totals by asset · ${countLabel(positions.length, "asset")} · ${formatMinor(totals.feesMinor + totals.taxesMinor)} fees and taxes`}>
         <div className="overflow-x-auto">
           {positions.length ? (
             <MoneyTable aria-label="Trade-derived investment quantities table">

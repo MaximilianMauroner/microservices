@@ -156,10 +156,14 @@ export function addFeedbackQuestion(questions: readonly FeedbackQuestion[], kind
 }
 
 export function changeFeedbackQuestionKind(question: FeedbackQuestion, kind: QuestionKind): FeedbackQuestion {
-  if (kind === "choice") {
-    return { id: question.id, kind, prompt: question.prompt, options: question.kind === "choice" ? question.options ?? ["", ""] : ["", ""] };
-  }
-  return { id: question.id, kind, prompt: question.prompt };
+  return kind === "choice" ? { ...question, kind, options: question.options ?? ["", ""] } : { ...question, kind };
+}
+
+// Keep hidden options in the editor only, including when comparing the draft with the saved form.
+export function feedbackQuestionsForSave(questions: readonly FeedbackQuestion[]): readonly FeedbackQuestion[] {
+  return questions.map((question) => question.kind === "choice" || !question.options
+    ? question
+    : { id: question.id, kind: question.kind, prompt: question.prompt });
 }
 
 export function moveFeedbackQuestion(questions: readonly FeedbackQuestion[], index: number, offset: -1 | 1): readonly FeedbackQuestion[] {

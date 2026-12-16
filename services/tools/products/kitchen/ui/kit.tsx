@@ -1,4 +1,5 @@
 import { favicons } from "../../../platform/ui/favicons.js";
+import { scrollBehavior } from "../../../platform/ui/lib/scroll-motion.js";
 import { Link, useHydrated, useRouter, useRouterState } from "@tanstack/react-router";
 import { BookOpenIcon, CalendarDaysIcon, CheckIcon, ChevronDownIcon, LanguagesIcon, LayoutGridIcon, LeafIcon, PlusIcon, RefrigeratorIcon, SearchIcon, ShoppingBasketIcon, XIcon } from "lucide-react";
 import { createContext, type CSSProperties, type ReactElement, type ReactNode, useContext, useEffect, useRef, useState } from "react";
@@ -144,22 +145,21 @@ export function KitchenLayout({ frame, children }: { frame: Frame; children: Rea
       <main id="main" lang={language} style={hueStyle(open)} className="tools-page kitchen-page kitchen-hue pb-28 md:pb-12">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <KitchenSwitcher frame={frame} />
-          <div className="flex items-center gap-2">
-            <nav aria-label={text.pages} className="hidden md:block">
-              <ul className="flex gap-1">
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <nav aria-label={text.pages} className="hidden min-w-0 md:block">
+              {/* Labels stay visible on tablets; the row scrolls sideways instead of hiding them behind hover titles. */}
+              <ul className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
               {TABS.map((tab) => (
                 <li key={tab.path}>
                   <Link
                     to={`${base}${tab.path}`}
                     activeOptions={{ exact: tab.path === "" }}
                     preload="intent"
-                    title={text.tabs[tab.key][0]}
                     style={hueStyle(tab)}
                     className="inline-flex h-9 items-center gap-1.5 px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-md focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:text-foreground aria-[current=page]:shadow-[inset_0_-3px_0_var(--kitchen-hue-ink)] lg:px-2.5"
                   >
                     <tab.icon className="size-4 text-(--kitchen-hue-ink)" aria-hidden />
-                    {/* With the sidebar open, a tablet has no room for five labels. */}
-                    <span className="sr-only lg:not-sr-only">{text.tabs[tab.key][0]}</span>
+                    <span className="whitespace-nowrap">{text.tabs[tab.key][0]}</span>
                   </Link>
                 </li>
               ))}
@@ -179,7 +179,7 @@ export function KitchenLayout({ frame, children }: { frame: Frame; children: Rea
                 activeOptions={{ exact: tab.path === "" }}
                 preload="intent"
                 style={hueStyle(tab)}
-                className="group flex h-16 flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium text-muted-foreground aria-[current=page]:text-foreground"
+                className="group flex h-16 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground aria-[current=page]:text-foreground"
               >
                 <span className="grid h-7 w-12 place-items-center rounded-full text-(--kitchen-hue-ink) transition-colors group-aria-[current=page]:bg-[color-mix(in_srgb,var(--kitchen-hue-ink)_18%,transparent)]">
                   <tab.icon className="size-[1.15rem]" aria-hidden />
@@ -211,7 +211,7 @@ export function KitchenPage({ title, facts, actions, back, children }: { title: 
       {back ? <div className="-mt-2 mb-1">{back}</div> : null}
       <header className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 className="font-kitchen font-semibold tracking-tight text-[2rem] leading-[1.05] wrap-anywhere sm:text-[2.5rem]">{title}</h1>
+          <h1 className="font-kitchen font-semibold tracking-tight text-[1.75rem] leading-[1.1] wrap-anywhere sm:text-[2rem]">{title}</h1>
           {facts ? <p className="mt-1.5 text-sm text-muted-foreground">{facts}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -499,7 +499,18 @@ export function SearchField({ value, onValue, label, inSheet = false, add, child
   }, [value]);
   const adding = add && value.trim() && settled === value ? add : undefined;
   // The keyboard opens after the focus, so the field moves up once it is there.
-  const toTop = () => setTimeout(() => field.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 300);
+  const lift = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(lift.current), []);
+  // Only lift the field if it is still focused and sits low on the screen, where the keyboard would cover it.
+  const toTop = () => {
+    clearTimeout(lift.current);
+    lift.current = setTimeout(() => {
+      const node = field.current;
+      if (!node || !node.contains(document.activeElement)) return;
+      if (node.getBoundingClientRect().top < window.innerHeight * 0.35) return;
+      node.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    }, 300);
+  };
   return (
     <div data-kitchen-search className="grid grid-cols-1 gap-3">
       <div ref={field} className={cn("relative z-10 max-md:sticky max-md:-mx-3 max-md:px-3 max-md:py-2",
@@ -510,7 +521,7 @@ export function SearchField({ value, onValue, label, inSheet = false, add, child
           onKeyDown={(event) => { if (event.key === "Enter") input.current?.blur(); }}
           onFocus={() => { clearTimeout(leave.current); setActive(true); if (mobile) toTop(); }}
           // A tap on a result blurs the field first. The room stays a moment so the tap lands where it was aimed.
-          onBlur={() => { leave.current = setTimeout(() => setActive(false), 400); }} />
+          onBlur={() => { clearTimeout(lift.current); leave.current = setTimeout(() => setActive(false), 400); }} />
         {value ? (
           <button type="button" aria-label={text.clearSearch} onClick={() => { onValue(""); input.current?.focus(); }}
             className={cn("absolute top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:text-foreground", adding ? "right-10 max-md:right-13" : "right-1 max-md:right-4")}>

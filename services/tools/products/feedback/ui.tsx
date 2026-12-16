@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Trash2 } from "lucide-react";
 import { AppShell } from "../../platform/ui/components/app-shell.js";
 import { favicons } from "../../platform/ui/favicons.js";
-import { feedbackChoiceDetailsKey, localizeFeedbackForm, type FeedbackForm, type FeedbackFollowUpState, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState, type FeedbackSubmission } from "./domain.js";
+import { feedbackChoiceDetailsKey, localizeFeedbackForm, type FeedbackForm, type FeedbackInboxForm, type FeedbackInboxQuery, type FeedbackFollowUpState, type FeedbackLanguage, type FeedbackQuestion, type FeedbackReviewState, type FeedbackSubmission } from "./domain.js";
 import { PublicFeedbackPage } from "./public-page.js";
 import { buttonVariants } from "../../platform/ui/components/ui/button.js";
 import { NativeSelect } from "../../platform/ui/components/ui/native-select.js";
@@ -17,6 +17,7 @@ import {
   createFeedbackForm,
   deleteFeedbackForm,
   deleteFeedbackSubmission,
+  getFeedbackInbox,
   rotateFeedbackToken,
   setFeedbackFormStatus,
   updateFeedbackForm,
@@ -24,40 +25,91 @@ import {
 } from "./server-functions.js";
 import { feedbackSchemaJson, feedbackSchemaPrompt, parseFeedbackSchemaJson } from "./schema-exchange.js";
 import { copyFeedbackText } from "./clipboard.js";
-import { FeedbackQuestionEditor } from "./question-editor.js";
+import { FeedbackQuestionEditor, feedbackQuestionsForSave } from "./question-editor.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
+import { countLabel } from "../../platform/ui/lib/count-label.js";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { toggleVisibleAll, toggleVisibleRange } from "../../platform/ui/lib/range-selection.js";
 import { Button } from "../../platform/ui/components/ui/button.js";
+import { Segmented } from "../../platform/ui/components/segmented.js";
 
 const button = buttonVariants({ variant: "outline", size: "lg" });
 const primaryButton = buttonVariants({ size: "lg" });
 const dangerButton = buttonVariants({ variant: "destructive-outline", size: "lg" });
 const tab = (active: boolean) => buttonVariants({ variant: active ? "secondary" : "ghost", size: "lg" });
 const input = "w-full rounded-lg border border-input bg-transparent px-3 py-2.5 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-field";
-const card = "rounded-2xl border bg-card/80 shadow-[0_20px_60px_rgba(0,0,0,0.22)]";
+const card = "rounded-xl border bg-card";
 function editableTarget(target: EventTarget | null) { return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable); }
 
-export function FeedbackInbox({ forms, submissions }: { forms: readonly FeedbackForm[]; submissions: readonly FeedbackSubmission[] }) {
+type InboxFilter = FeedbackInboxQuery["filter"];
+type InboxPage = { forms: readonly FeedbackInboxForm[]; submissions: readonly FeedbackSubmission[]; hasMore?: boolean };
+
+function pendingFollowUp(item?: FeedbackSubmission) {
+  return item?.followUpState === "wanted" && item.reviewState !== "archived";
+}
+
+function inView(item: FeedbackSubmission, filter: InboxFilter) {
+  if (filter === "follow-up") return pendingFollowUp(item);
+  if (filter === "all") return item.reviewState !== "archived";
+  return item.reviewState === filter;
+}
+
+export function FeedbackInbox({ forms: initialForms, submissions, hasMore: initialHasMore = false }: InboxPage) {
   const router = useRouter();
-  const [responses, setResponses] = useState(submissions);
-  const [filter, setFilter] = useState<"unread" | "follow-up" | "all" | "archived">("unread");
+  const [{ forms, submissions: visible, hasMore }, setPage] = useState<InboxPage>({ forms: initialForms, submissions, hasMore: initialHasMore });
+  const [expanded, setExpanded] = useState(false);
+  const [filter, setFilter] = useState<InboxFilter>("unread");
   const [formId, setFormId] = useState("");
-  const [activeId, setActiveId] = useState<string | undefined>(submissions.find((submission) => submission.reviewState === "unread")?.id ?? submissions[0]?.id);
+  const [activeId, setActiveId] = useState<string>();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [anchor, setAnchor] = useState<string>();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [reading, setReading] = useState(false);
-  const unread = forms.reduce((sum, form) => sum + form.unreadCount, 0);
-  const followUp = responses.filter((submission) => submission.followUpState === "wanted" && submission.reviewState !== "archived").length;
-  const visible = responses.filter((submission) => (!formId || submission.formId === formId) && (filter === "all" ? submission.reviewState !== "archived" : filter === "unread" ? submission.reviewState === "unread" : filter === "follow-up" ? submission.followUpState === "wanted" && submission.reviewState !== "archived" : submission.reviewState === "archived"));
+  const scopedForms = formId ? forms.filter((form) => form.id === formId) : forms;
+  const unread = scopedForms.reduce((sum, form) => sum + form.unreadCount, 0);
+  const followUp = scopedForms.reduce((sum, form) => sum + form.followUpCount, 0);
+  const unreadForms = scopedForms.filter((form) => form.unreadCount > 0).length;
   const selectedVisible = visible.filter((submission) => selectedIds.has(submission.id));
   const active = visible.find((submission) => submission.id === activeId) ?? visible[0];
-  useEffect(() => setResponses(submissions), [submissions]);
-  useEffect(() => { setSelectedIds(new Set()); setAnchor(undefined); }, [filter, formId]);
+  // Route invalidation always reloads the first unread page. Keep a custom view or expanded list intact.
+  useEffect(() => {
+    if (filter === "unread" && !formId && !expanded) {
+      setPage({ forms: initialForms, submissions, hasMore: initialHasMore });
+    }
+  }, [initialForms, submissions, initialHasMore]);
   useEffect(() => { const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Delete" && selectedVisible.length && !busy && !confirmOpen && !editableTarget(event.target)) { event.preventDefault(); setConfirmOpen(true); } }; window.addEventListener("keydown", onKeyDown); return () => window.removeEventListener("keydown", onKeyDown); }, [selectedVisible.length, busy, confirmOpen]);
+  async function load(nextFilter: InboxFilter, nextFormId: string, append = false) {
+    if (busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      const last = append ? visible.at(-1) : undefined;
+      const page = await getFeedbackInbox({ data: {
+        filter: nextFilter, formId: nextFormId || undefined,
+        before: last && { submittedAt: last.submittedAt, id: last.id }
+      } });
+      setPage({ ...page, submissions: append ? [...visible, ...page.submissions] : page.submissions });
+      setExpanded(append);
+      if (!append) {
+        setFilter(nextFilter); setFormId(nextFormId); setActiveId(undefined);
+        setReading(false); setSelectedIds(new Set()); setAnchor(undefined);
+      }
+    } catch (caught) { setError(message(caught)); }
+    finally { setBusy(false); }
+  }
+  function applyChange(previous: FeedbackSubmission, next?: FeedbackSubmission) {
+    setPage((page) => ({
+      ...page,
+      submissions: page.submissions.flatMap((item) => item.id !== previous.id ? [item] : next && inView(next, filter) ? [next] : []),
+      forms: page.forms.map((form) => form.id !== previous.formId ? form : {
+        ...form,
+        responseCount: form.responseCount - (next ? 0 : 1),
+        unreadCount: form.unreadCount + Number(next?.reviewState === "unread") - Number(previous.reviewState === "unread"),
+        followUpCount: form.followUpCount + Number(pendingFollowUp(next)) - Number(pendingFollowUp(previous))
+      })
+    }));
+  }
   function toggle(id: string, shiftKey: boolean) {
     setSelectedIds((current) => toggleVisibleRange(current, visible.map((submission) => submission.id), anchor, id, shiftKey));
     if (!shiftKey) setAnchor(id);
@@ -66,7 +118,7 @@ export function FeedbackInbox({ forms, submissions }: { forms: readonly Feedback
     setBusy(true); setError(undefined);
     try {
       await updateFeedbackSubmission({ data: { submissionId: submission.id, reviewState, followUpState } });
-      setResponses((current) => current.map((item) => item.id === submission.id ? { ...item, reviewState, followUpState } : item));
+      applyChange(submission, { ...submission, reviewState, followUpState });
       void router.invalidate();
     } catch (caught) { setError(message(caught)); }
     finally { setBusy(false); }
@@ -75,25 +127,33 @@ export function FeedbackInbox({ forms, submissions }: { forms: readonly Feedback
     const ids = selectedVisible;
     if (!ids.length || busy) return;
     setBusy(true); setError(undefined);
-    const deleted: string[] = [];
+    let deleted = 0;
     try {
-      for (const submission of ids) { await deleteFeedbackSubmission({ data: { submissionId: submission.id } }); deleted.push(submission.id); }
-      void router.invalidate();
-    } catch (caught) { setError(`${deleted.length} deleted. ${message(caught)}`); }
-    finally { setResponses((current) => current.filter((item) => !deleted.includes(item.id))); setSelectedIds(new Set()); setBusy(false); }
+      for (const submission of ids) {
+        await deleteFeedbackSubmission({ data: { submissionId: submission.id } });
+        deleted++;
+        applyChange(submission);
+      }
+    } catch (caught) { setError(`${deleted} deleted. ${message(caught)}`); }
+    finally {
+      if (deleted) void router.invalidate();
+      setSelectedIds(new Set()); setBusy(false);
+    }
   }
   return <>
     <AppShell product="Forms" icon={favicons.feedback} accent="rose" />
     <main id="main" className="tools-page">
-      <PageHeader title="Responses" facts={`${unread} unread in ${forms.filter((form) => form.unreadCount > 0).length} ${forms.filter((form) => form.unreadCount > 0).length === 1 ? "form" : "forms"}`} actions={<NativeSelect className="w-44" aria-label="Form" value={formId} onChange={(event) => setFormId(event.target.value)}><option value="">All forms</option>{forms.map((form) => <option key={form.id} value={form.id}>{form.title || "Untitled form"}</option>)}</NativeSelect>} />
-      <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Response filters">{([["unread", `Unread ${unread}`], ["follow-up", `Follow-up ${followUp}`], ["all", "All"], ["archived", "Archived"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); setReading(false); }} className={`rounded-full border px-3 py-1.5 text-xs ${filter === value ? "border-primary bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-accent"}`}>{label}</button>)}{visible.length ? <button type="button" className="ml-auto rounded-full border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent" onClick={() => setSelectedIds((current) => toggleVisibleAll(current, visible.map((submission) => submission.id)))}>{visible.every((submission) => selectedIds.has(submission.id)) ? "Clear visible" : "Select visible"}</button> : null}</div>
+      <PageHeader title="Responses" facts={formId ? `${unread} unread in this form` : `${unread} unread in ${countLabel(unreadForms, "form")}`} actions={<NativeSelect className="w-44" aria-label="Form" disabled={busy} value={formId} onChange={(event) => void load(filter, event.target.value)}><option value="">All forms</option>{forms.map((form) => <option key={form.id} value={form.id}>{form.title || "Untitled form"}</option>)}</NativeSelect>} />
+      <div className="mb-3 flex flex-wrap items-center gap-1.5"><Segmented label="Response filters" disabled={busy} value={filter} onValue={(value) => void load(value, formId)} options={[["unread", `Unread ${unread}`], ["follow-up", `Follow-up ${followUp}`], ["all", "All"], ["archived", "Archived"]] as const} />{visible.length ? <button type="button" className="ml-auto rounded-full border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent" onClick={() => setSelectedIds((current) => toggleVisibleAll(current, visible.map((submission) => submission.id)))}>{visible.every((submission) => selectedIds.has(submission.id)) ? "Clear visible" : "Select visible"}</button> : null}</div>
       {error ? <p className="mb-3 text-sm text-destructive" role="alert">{error}</p> : null}
       {selectedVisible.length ? <div className="mb-2 flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedVisible.length} selected</strong><Button size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setConfirmOpen(true)}><Trash2 />Delete selected…</Button><Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button></div> : null}
       <section className="grid min-h-[27rem] overflow-hidden rounded-xl border bg-card lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]" aria-label="Response inbox">
-        <div className={`max-h-[70vh] overflow-y-auto border-r ${reading ? "hidden lg:block" : "block"}`}>{visible.length ? visible.map((submission) => <div key={submission.id} className={`flex items-start gap-2 border-b px-3 py-3 ${active?.id === submission.id ? "bg-accent" : ""}`}><input type="checkbox" className="mt-1 size-4 accent-primary" aria-label={`Select response from ${submission.answers.identity || "Anonymous"}`} checked={selectedIds.has(submission.id)} readOnly onClick={(event) => toggle(submission.id, event.shiftKey)} /><button type="button" className="min-w-0 flex-1 text-left" aria-current={active?.id === submission.id ? "true" : undefined} onClick={(event) => { if (event.shiftKey || event.ctrlKey || event.metaKey) toggle(submission.id, event.shiftKey); else { setActiveId(submission.id); setReading(true); } }}><span className="flex items-center justify-between gap-2"><strong className="truncate text-sm">{submission.answers.identity || "Anonymous"}{submission.followUpState === "wanted" ? " ⚑" : ""}</strong><time className="shrink-0 text-xs text-muted-foreground">{formatDateTime(submission.submittedAt)}</time></span><span className="mt-1 block truncate text-xs text-muted-foreground">{submission.formTitle} · {submission.answers.comfort || "Response"}</span></button>{submission.reviewState === "unread" ? <span className="mt-1 size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" /> : null}</div>) : <p className="p-5 text-sm text-muted-foreground">No responses in this view.</p>}</div>
-        <div className={`${reading ? "block" : "hidden lg:block"} min-w-0 p-4`}>{reading ? <div className="mb-3 flex items-center justify-between gap-2 lg:hidden"><Button variant="ghost" size="sm" onClick={() => setReading(false)}>← Responses</Button></div> : null}{active ? <><div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-semibold">{active.answers.identity || "Anonymous response"}</h2><p className="text-xs text-muted-foreground">{active.formTitle} · {formatDateTime(active.submittedAt)}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize text-muted-foreground">{active.reviewState}</span></div><div className="mt-4 grid gap-3">{active.questionSnapshot.map((question) => <div key={question.id} className="border-b pb-3"><h3 className="text-xs text-muted-foreground">{question.prompt}</h3><p className="mt-1 whitespace-pre-wrap text-sm">{displayAnswer(question, active.answers[question.id]) || <span className="text-muted-foreground">No answer</span>}</p>{question.kind === "choice" && active.answers[feedbackChoiceDetailsKey(question.id)] ? <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{active.answers[feedbackChoiceDetailsKey(question.id)]}</p> : null}</div>)}</div><div className="mt-4 flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void update(active, "reviewed", active.followUpState)}><Check />Mark reviewed</Button>{active.followUpState !== "none" ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void update(active, active.reviewState, active.followUpState === "done" ? "wanted" : "done")}>{active.followUpState === "done" ? "Reopen follow-up" : "Follow-up done"}</Button> : null}<Button size="sm" variant="ghost" disabled={busy} onClick={() => void update(active, active.reviewState === "archived" ? "reviewed" : "archived", active.followUpState)}>{active.reviewState === "archived" ? "Unarchive" : "Archive"}</Button></div></> : <p className="text-sm text-muted-foreground">Select a response to read it.</p>}</div>
+        <div key={`${filter}:${formId}`} className={`max-h-[70vh] overflow-y-auto border-r ${reading ? "hidden lg:block" : "block"}`}>{visible.length ? visible.map((submission) => <div key={submission.id} className={`flex items-start gap-2 border-b px-3 py-3 ${active?.id === submission.id ? "bg-accent" : ""}`}><input type="checkbox" className="mt-1 size-4 accent-primary" aria-label={`Select response from ${submission.answers.identity || "Anonymous"}`} checked={selectedIds.has(submission.id)} readOnly onClick={(event) => toggle(submission.id, event.shiftKey)} /><button type="button" className="min-w-0 flex-1 text-left" aria-current={active?.id === submission.id ? "true" : undefined} onClick={(event) => { if (event.shiftKey || event.ctrlKey || event.metaKey) toggle(submission.id, event.shiftKey); else { setActiveId(submission.id); setReading(true); } }}><span className="flex items-center justify-between gap-2"><strong className="truncate text-sm">{submission.answers.identity || "Anonymous"}{submission.followUpState === "wanted" ? " ⚑" : ""}</strong><time className="shrink-0 text-xs text-muted-foreground">{formatDateTime(submission.submittedAt)}</time></span><span className="mt-1 block truncate text-xs text-muted-foreground">{submission.formTitle} · {submission.answers.comfort || "Response"}</span></button>{submission.reviewState === "unread" ? <span className="mt-1 size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" /> : null}</div>) : hasMore ? null : forms.length ? <p className="p-5 text-sm text-muted-foreground">No responses in this view.</p> : <div className="grid gap-3 p-5 text-sm"><p className="font-medium">No forms yet</p><p className="text-muted-foreground">Responses appear here once a published form receives answers.</p><Link to="/feedback/forms" className={cn(buttonVariants({ size: "sm" }), "w-fit")}>Create a form</Link></div>}
+          {hasMore ? <div className="p-3"><Button size="sm" className="w-full" variant="outline" disabled={busy} onClick={() => void load(filter, formId, true)}>Load older responses</Button></div> : null}
+        </div>
+        <div className={`${reading ? "block" : "hidden lg:block"} min-w-0 p-4`}>{reading ? <div className="mb-3 flex items-center justify-between gap-2 lg:hidden"><Button variant="ghost" size="sm" onClick={() => setReading(false)}>← Responses</Button></div> : null}{active ? <><div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-semibold">{active.answers.identity || "Anonymous response"}</h2><p className="text-xs text-muted-foreground">{active.formTitle} · {formatDateTime(active.submittedAt)}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize text-muted-foreground">{active.reviewState}</span></div><div className="mt-4 grid gap-3">{active.questionSnapshot.map((question) => <div key={question.id} className="border-b pb-3"><h3 className="text-xs text-muted-foreground">{question.prompt}</h3><p className="mt-1 whitespace-pre-wrap text-sm">{displayAnswer(question, active.answers[question.id]) || <span className="text-muted-foreground">No answer</span>}</p>{question.kind === "choice" && active.answers[feedbackChoiceDetailsKey(question.id)] ? <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{active.answers[feedbackChoiceDetailsKey(question.id)]}</p> : null}</div>)}</div><div className="mt-4 flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void update(active, "reviewed", active.followUpState)}><Check />Mark reviewed</Button>{active.followUpState !== "none" ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void update(active, active.reviewState, active.followUpState === "done" ? "wanted" : "done")}>{active.followUpState === "done" ? "Reopen follow-up" : "Follow-up done"}</Button> : null}<Button size="sm" variant="ghost" disabled={busy} onClick={() => void update(active, active.reviewState === "archived" ? "reviewed" : "archived", active.followUpState)}>{active.reviewState === "archived" ? "Unarchive" : "Archive"}</Button></div></> : <p className="text-sm text-muted-foreground">{hasMore ? "Load older responses to keep reading." : forms.length ? "Nothing to read in this view." : "Create and share a form to collect responses."}</p>}</div>
       </section>
-      <p className="mt-2 text-xs text-muted-foreground">Showing the 200 most recent responses. Responses remain encrypted at rest.</p>
+      <p className="mt-2 text-xs text-muted-foreground">Showing {countLabel(visible.length, "response")}. Responses remain encrypted at rest.</p>
       <ConfirmAction open={confirmOpen} onOpenChange={setConfirmOpen} title={`Delete ${selectedVisible.length} selected ${selectedVisible.length === 1 ? "response" : "responses"}?`} description="The selected responses will be permanently deleted. This cannot be undone." action="Delete responses" onConfirm={() => void removeSelected()} />
     </main>
   </>;
@@ -155,16 +215,16 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
   const [previewOpen, setPreviewOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"delete" | "rotate">();
   const allowLeave = useRef(false);
-  const unsaved = language !== form.language || title !== form.title || introduction !== form.introduction || JSON.stringify(questions) !== JSON.stringify(form.questions);
+  const editableContent = { language, title, introduction, questions: feedbackQuestionsForSave(questions) };
+  const unsaved = language !== form.language || title !== form.title || introduction !== form.introduction || JSON.stringify(editableContent.questions) !== JSON.stringify(form.questions);
   useBlocker({ disabled: !unsaved, enableBeforeUnload: unsaved, shouldBlockFn: () => !allowLeave.current && !window.confirm("Discard unsaved form changes?") });
   const publicUrl = `${publicOrigin}/feedback/f/${form.publicToken}`;
   async function run(action: () => Promise<unknown>) { setBusy(true); setError(undefined); try { await action(); await router.invalidate(); } catch (caught) { setError(message(caught)); } finally { setBusy(false); } }
-  async function save(event: FormEvent) { event.preventDefault(); await run(() => updateFeedbackForm({ data: { formId: form.id, language, title, introduction, questions } })); }
+  async function save(event: FormEvent) { event.preventDefault(); await run(() => updateFeedbackForm({ data: { formId: form.id, ...editableContent } })); }
   function setIdentityQuestion(enabled: boolean) {
     const identity = identityQuestion(language);
     setQuestions((current) => enabled ? current.some((question) => question.id === "identity") ? current.map((question) => question.id === "identity" ? identity : question) : [...current, identity] : current.filter((question) => question.id !== "identity"));
   }
-  const editableContent = { language, title, introduction, questions };
   async function copySchema(kind: "json" | "prompt") {
     const text = kind === "json" ? feedbackSchemaJson(editableContent) : feedbackSchemaPrompt(editableContent);
     setSchemaText(text);
@@ -182,8 +242,10 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
   return <>
     <AppShell product="Forms" icon={favicons.feedback} accent="rose" />
     <main id="main" className="tools-page">
-      <PageHeader parent={{ label: "Forms", to: "/feedback/forms" }} title={<>{form.title || "Untitled form"} <span className="rounded-full border px-2 py-0.5 text-xs font-medium capitalize text-muted-foreground">{form.status}</span></>} facts={`${form.responseCount} responses · ${form.unreadCount} unread · ${language === "de" ? "German" : "English"}`} actions={<Button variant="ghost" size="sm" onClick={() => setPreviewOpen(true)}>Preview</Button>} />
+      <PageHeader parent={{ label: "Forms", to: "/feedback/forms" }} title={<>{form.title || "Untitled form"} <span className="rounded-full border px-2 py-0.5 text-xs font-medium capitalize text-muted-foreground">{form.status}</span></>} facts={`${countLabel(form.responseCount, "response")} · ${form.unreadCount} unread · ${language === "de" ? "German" : "English"}`} actions={<Button variant="ghost" size="sm" onClick={() => setPreviewOpen(true)}>Preview</Button>} />
       <div className="mb-3 flex min-w-0 items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs"><span className="shrink-0 font-medium">Public link</span><code className="min-w-0 flex-1 truncate text-muted-foreground">{publicUrl}</code><Button size="sm" onClick={() => void copyFeedbackText(publicUrl, "Link copied")}>Copy</Button></div>
+      {/* Status changes, link rotation, deletion, and saving can all fail; the message must show on every tab. */}
+      {error ? <p role="alert" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
       <div className="mt-6 flex gap-2" role="tablist" aria-label="Feedback form sections"><button type="button" role="tab" aria-selected={activePanel === "responses"} aria-controls="feedback-responses" className={tab(activePanel === "responses")} onClick={() => setActivePanel("responses")}>Responses ({submissions.length})</button><button type="button" role="tab" aria-selected={activePanel === "edit"} aria-controls="feedback-form-editor" className={tab(activePanel === "edit")} onClick={() => setActivePanel("edit")}>Edit form{unsaved ? " · Unsaved" : ""}</button></div>
       <section className={`mt-5 ${activePanel === "responses" ? "lg:hidden" : "hidden"}`} aria-label="Form overview">
         <div className="grid grid-cols-[1.2fr_1fr] gap-2"><button className={primaryButton} type="button" onClick={() => setPreviewOpen(true)}>Preview form</button><button className={button} type="button" onClick={() => void copyFeedbackText(publicUrl, "Link copied")}>Copy link</button></div>
@@ -200,7 +262,7 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
             <label className="mt-4 grid gap-1.5 text-sm font-medium">Introduction<textarea className={`${input} min-h-28`} maxLength={2000} placeholder="Explain what this feedback is for" value={introduction} onChange={(event) => setIntroduction(event.target.value)} /></label>
             <label className="mt-4 flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={questions.some((question) => question.id === "identity")} onChange={(event) => setIdentityQuestion(event.target.checked)} />{language === "de" ? "Name oder Kontaktdaten abfragen" : "Include name or contact details"}</label>
             <FeedbackQuestionEditor questions={questions} language={language} onChange={setQuestions} />
-            {error ? <p className="mt-4 text-sm text-destructive">{error}</p> : null}{unsaved ? <p className="mt-4 text-sm text-warning" role="status">Unsaved changes</p> : null}<button className={cn(primaryButton, "mt-5 w-full")} disabled={busy}>Save form</button>
+            {unsaved ? <p className="mt-4 text-sm text-warning" role="status">Unsaved changes</p> : null}<button className={cn(primaryButton, "mt-5 w-full")} disabled={busy}>Save form</button>
           </form>
           <section id="feedback-responses" className={activePanel === "responses" ? "hidden lg:block" : "hidden"}><h2 className="text-lg font-semibold">Responses</h2><div className="mt-3 grid gap-2">{submissions.length ? submissions.map((submission) => <SubmissionLink key={submission.id} submission={submission} />) : <p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">No responses yet.</p>}</div></section>
         </div>
@@ -208,14 +270,14 @@ export function FeedbackFormPage({ form, submissions, publicOrigin }: { form: Fe
           <section className="hidden rounded-xl border bg-card p-4 lg:block" aria-label="Live preview"><div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Preview</h2><span className="text-xs text-muted-foreground">What people see</span></div><div className="mx-auto mt-3 max-w-xs rounded-[1.5rem] border bg-background p-4"><h3 className="text-sm font-semibold">{title || "Untitled form"}</h3><p className="mt-2 line-clamp-3 text-xs text-muted-foreground">{introduction || "Add an introduction to explain this form."}</p>{questions.filter((question) => question.id !== "identity").slice(0, 2).map((question) => <div key={question.id} className="mt-4 border-t pt-3"><strong className="text-xs">{question.prompt || "Untitled question"}</strong><div className="mt-2 text-xs text-muted-foreground">{question.kind === "choice" ? question.options?.slice(0, 3).map((option) => <div key={option} className="mt-1 rounded border px-2 py-1">○ {option}</div>) : <div className="h-9 rounded border" />}</div></div>)}<div className="mt-4 rounded-md bg-primary px-3 py-2 text-center text-xs text-primary-foreground">Send feedback</div></div></section>
           <button className="rounded-2xl border bg-card/80 p-5 text-left font-semibold lg:hidden" type="button" aria-expanded={mobileToolsOpen} aria-controls="feedback-more-tools" onClick={() => setMobileToolsOpen((open) => !open)}>More tools <span className="mt-1 block text-xs font-normal text-muted-foreground">Link settings, schema, export, and deletion</span></button>
           <div id="feedback-more-tools" className={`${mobileToolsOpen ? "grid" : "hidden"} gap-4 lg:grid`}>
-          <details className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.05] p-5" open><summary className="cursor-pointer font-semibold">Schema prompt <span className="ml-2 rounded-full border border-emerald-500/25 px-2 py-0.5 text-xs font-medium text-positive">Version 2</span></summary><p className="mt-3 text-sm text-muted-foreground">The prompt collects the form topic, audience, goals, constraints, language, and tone before generating it.</p><div className="mt-3 rounded-xl border border-emerald-500/20 bg-background/70 p-3 font-mono text-xs leading-5 text-positive">Ask before writing JSON:<br />language · topic · audience · goals · constraints · tone</div><div className="mt-3 grid grid-cols-2 gap-2"><button className={button} type="button" onClick={() => copySchema("json")}>Copy JSON</button><button className={primaryButton} type="button" onClick={() => copySchema("prompt")}>Copy prompt</button></div><textarea className={`${input} mt-3 min-h-48 font-mono text-xs`} placeholder="Paste Feedback schema JSON here" value={schemaText} onChange={(event) => setSchemaText(event.target.value)} /><button className={cn(button, "mt-2 w-full")} type="button" disabled={!schemaText.trim()} onClick={applySchema}>Apply pasted JSON</button>{schemaNotice ? <p className="mt-2 text-xs text-muted-foreground" role="status">{schemaNotice}</p> : null}</details>
+          <details className={`${card} p-5`} open><summary className="cursor-pointer font-semibold">Schema prompt <span className="ml-2 rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">Version 2</span></summary><p className="mt-3 text-sm text-muted-foreground">The prompt collects the form topic, audience, goals, constraints, language, and tone before generating it.</p><div className="mt-3 rounded-xl border border-emerald-500/20 bg-background/70 p-3 font-mono text-xs leading-5 text-positive">Ask before writing JSON:<br />language · topic · audience · goals · constraints · tone</div><div className="mt-3 grid grid-cols-2 gap-2"><button className={button} type="button" onClick={() => copySchema("json")}>Copy JSON</button><button className={primaryButton} type="button" onClick={() => copySchema("prompt")}>Copy prompt</button></div><textarea className={`${input} mt-3 min-h-48 font-mono text-xs`} placeholder="Paste Feedback schema JSON here" value={schemaText} onChange={(event) => setSchemaText(event.target.value)} /><button className={cn(button, "mt-2 w-full")} type="button" disabled={!schemaText.trim()} onClick={applySchema}>Apply pasted JSON</button>{schemaNotice ? <p className="mt-2 text-xs text-muted-foreground" role="status">{schemaNotice}</p> : null}</details>
           <section className={`${card} p-5`}><h2 className="font-semibold">Public link</h2><p className="mt-1 break-all text-xs text-muted-foreground">{publicUrl}</p><div className="mt-3 grid grid-cols-2 gap-2"><button className={button} type="button" onClick={() => void copyFeedbackText(publicUrl, "Link copied")}>Copy link</button><button className={button} type="button" onClick={() => setPreviewOpen(true)}>Preview form</button></div><div className="mt-2 grid grid-cols-2 gap-2"><button className={button} disabled={busy} onClick={() => run(() => setFeedbackFormStatus({ data: { formId: form.id, status: form.status === "active" ? "closed" : "active" } }))}>{form.status === "active" ? "Close" : "Activate"}</button><button className={button} disabled={busy} onClick={() => setConfirmAction("rotate")}>Rotate link</button></div><a className={cn(button, "mt-2 w-full")} href={`/api/feedback/forms/${form.id}/export`}>Export CSV</a></section>
           <section className="rounded-2xl border border-destructive/35 p-5"><h2 className="font-semibold text-destructive">Delete form</h2><p className="mt-1 text-sm text-muted-foreground">This permanently deletes every response.</p><button className={cn(dangerButton, "mt-3 w-full")} disabled={busy} onClick={() => setConfirmAction("delete")}>Delete permanently</button></section>
           </div>
         </aside>
       </div>
       <ConfirmAction open={confirmAction !== undefined} onOpenChange={(open) => { if (!open) setConfirmAction(undefined); }} title={confirmAction === "rotate" ? "Rotate this link?" : `Delete ${form.title || "this form"}?`} description={confirmAction === "rotate" ? "The current public link will stop working. Share the new link with respondents." : `This permanently deletes the form and all ${form.responseCount} responses. This cannot be undone.`} action={confirmAction === "rotate" ? "Rotate link" : "Delete form"} onConfirm={() => { if (confirmAction === "rotate") void run(() => rotateFeedbackToken({ data: { formId: form.id } })); else void remove(); }} />
-      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="max-h-[90vh] w-[min(760px,calc(100vw_-_2rem))] overflow-y-auto"><DialogHeader><DialogTitle>Form preview</DialogTitle><DialogDescription>Shows your current editor changes. Preview answers are never submitted.</DialogDescription></DialogHeader><PublicFeedbackPage form={localizeFeedbackForm({ ...form, language, title, introduction, questions })} submitted={false} preview /></DialogContent></Dialog>
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="max-h-[90vh] w-[min(760px,calc(100vw_-_2rem))] overflow-y-auto"><DialogHeader><DialogTitle>Form preview</DialogTitle><DialogDescription>Shows your current editor changes. Preview answers are never submitted.</DialogDescription></DialogHeader><PublicFeedbackPage form={localizeFeedbackForm({ ...form, ...editableContent })} submitted={false} preview /></DialogContent></Dialog>
     </main>
   </>;
 }
@@ -235,4 +297,4 @@ function ConfirmAction({ open, onOpenChange, title, description, action, onConfi
 function message(error: unknown) { return error instanceof Error ? error.message : "The feedback action failed."; }
 function identityQuestion(language: FeedbackLanguage): FeedbackQuestion { return { id: "identity", kind: "short_text", prompt: language === "de" ? "Dein Name oder deine Kontaktdaten" : "Your name or contact details" }; }
 function displayAnswer(question: FeedbackQuestion, answer: string | undefined) { if (!answer || question.kind !== "choice") return answer; const index = question.options?.indexOf(answer) ?? -1; return index >= 0 ? question.optionLabels?.[index] ?? answer : answer; }
-function SubmissionLink({ submission }: { submission: FeedbackSubmission }) { return <Link to="/feedback/responses/$submissionId" params={{ submissionId: submission.id }} className="rounded-xl border bg-card/80 p-4 transition-colors hover:bg-accent"><div className="flex justify-between gap-4"><span className="font-medium">{submission.answers.identity || "Anonymous response"}</span><time className="shrink-0 text-xs text-muted-foreground">{formatDateTime(submission.submittedAt)}</time></div><p className="mt-1 text-sm text-muted-foreground">{submission.answers.comfort || "No comfort rating"} · {submission.reviewState}</p></Link>; }
+function SubmissionLink({ submission }: { submission: FeedbackSubmission }) { return <Link to="/feedback/responses/$submissionId" params={{ submissionId: submission.id }} className="rounded-xl border bg-card/80 p-4 transition-colors hover:bg-accent"><div className="flex justify-between gap-4"><span className="font-medium">{submission.answers.identity || "Anonymous response"}</span><time className="shrink-0 text-xs text-muted-foreground">{formatDateTime(submission.submittedAt)}</time></div><p className="mt-1 text-sm text-muted-foreground">{submission.answers.comfort ? `${submission.answers.comfort} · ` : null}{submission.reviewState}</p></Link>; }

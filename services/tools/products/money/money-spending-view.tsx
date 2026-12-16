@@ -123,7 +123,7 @@ export function MoneySpendingView({
         <Stat
           label="Uncategorized"
           value={formatMinor(uncategorized)}
-          detail={reviewCounts.uncategorized ? <Button variant="outline" size="sm" render={<Link to="/money" search={{ view: "review" }} />}>Review {reviewCounts.uncategorized.toLocaleString("en-GB")}</Button> : "None"}
+          detail={reviewCounts.uncategorized ? <Button nativeButton={false} variant="outline" size="sm" render={<Link to="/money" search={{ view: "review" }} />}>Review {reviewCounts.uncategorized.toLocaleString("en-GB")}</Button> : "None"}
         />
       </StatStrip>
 

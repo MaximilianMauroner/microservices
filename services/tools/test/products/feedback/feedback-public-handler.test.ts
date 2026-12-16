@@ -23,6 +23,18 @@ describe("public feedback submission", () => {
     expect(createSubmission).toHaveBeenCalledWith(form, { comfort: "Mixed" }, expect.any(Array), 7);
   });
 
+  it.each([
+    ["comfort", "Invalid", "invalid_choice"],
+    ["details:comfort", "a".repeat(4001), "answer_too_long"],
+  ])("identifies %s in a validation error without echoing the answer", async (field, value, error) => {
+    const createSubmission = vi.fn();
+    const request = new Request("https://tools.example.test/feedback/f/token", { method: "POST", headers: { accept: "application/json" }, body: new URLSearchParams({ [field]: value }) });
+    const response = await submitPublicFeedback(input(request, { getPublicForm: vi.fn().mockResolvedValue(form), createSubmission }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error, field });
+    expect(createSubmission).not.toHaveBeenCalled();
+  });
+
   it("returns an inline error for fetch submissions without losing form state", async () => {
     const request = new Request("https://tools.example.test/feedback/f/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: "comfort=Mixed" });
     const response = await submitPublicFeedback(input(request, { getPublicForm: vi.fn().mockResolvedValue(form), createSubmission: vi.fn().mockRejectedValue(new Error("database unavailable")) }));

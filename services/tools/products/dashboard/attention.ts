@@ -22,6 +22,8 @@ export type DashboardData = Readonly<{
   snapshot: PrivateSnapshotDocument;
   attention: AttentionSummary;
   facts: Readonly<{ artifacts?: number; activeForms?: number; documents?: number; documentsTruncated?: boolean; nextDocumentExpiry?: number }>;
+  /** Tools whose data could not be read, so an empty "Needs you" list is not mistaken for an all-clear. */
+  unavailable?: readonly string[];
 }>;
 
 type PlatformContext = ReturnType<typeof internalPlatformRequest>["context"];
@@ -60,6 +62,7 @@ export const getDashboardData = createServerFn({ method: "GET" })
       publicOrigin: context.runtime.publicOrigin,
       snapshot,
       attention: attentionFrom({ money, forms, documents, snapshot }, now),
+      unavailable: ([["Money", money], ["Forms", forms], ["Document Share", documents]] as const).flatMap(([name, value]) => value === undefined ? [name] : []),
       facts: {
         ...(uploads ? { artifacts: uploads.total } : {}),
         ...(forms ? { activeForms: forms.filter((form) => form.status === "active").length } : {}),

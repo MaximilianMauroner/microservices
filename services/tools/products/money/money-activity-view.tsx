@@ -14,7 +14,7 @@ import {
   EmptyState,
   formatDay,
   formatMinor,
-  toneClass,
+  flowToneClass,
   TransactionDescription,
   MoneyPanel,
   MoneyTable,
@@ -218,7 +218,7 @@ export function MoneyActivityView({
                       <TransactionDescription className="text-sm font-medium" description={item.description} sourceType={item.sourceType} />
                       <p className="truncate text-xs text-muted-foreground">{formatDay(item.occurredAt)} · {item.accountName}</p>
                     </div>
-                    <strong className={`text-right text-sm font-semibold tabular-nums ${toneClass(item.amountMinor)}`}>{formatMinor(item.amountMinor, { precise: true, signed: true })}</strong>
+                    <strong className={`text-right text-sm font-semibold tabular-nums ${flowToneClass(item.amountMinor)}`}>{formatMinor(item.amountMinor, { precise: true, signed: true })}</strong>
                     <div className="col-span-2 flex items-center justify-between gap-2">
                       <label className="inline-flex min-h-11 items-center gap-2 text-sm">
                         <Checkbox aria-label={`Select ${item.description}`} checked={selectedRows.has(item.id)} disabled={needsTransferTreatment(item)} onCheckedChange={() => toggleRow(item.id)} />
@@ -263,7 +263,7 @@ export function MoneyActivityView({
                         </MoneyTableCell>
                         <MoneyTableCell className="truncate text-muted-foreground" title={item.accountName}>{item.accountName}</MoneyTableCell>
                         <MoneyTableCell>{chip(item)}</MoneyTableCell>
-                        <MoneyTableCell className={`num font-semibold ${toneClass(item.amountMinor)}`}>{formatMinor(item.amountMinor, { precise: true, signed: true })}</MoneyTableCell>
+                        <MoneyTableCell className={`num font-semibold ${flowToneClass(item.amountMinor)}`}>{formatMinor(item.amountMinor, { precise: true, signed: true })}</MoneyTableCell>
                       </MoneyTableRow>
                     ))}
                   </MoneyTableBody>

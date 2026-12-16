@@ -37,6 +37,7 @@ function RootDocument() {
       <body>
         <ThemeProvider>{hasWorkspaceSidebar ? (
           <SidebarProvider style={{ "--sidebar-width": "15rem" } as CSSProperties}>
+            <a className="suite-skip skip-link" href="#main">Skip to content</a>
             <ToolsSidebar />
             <div className="relative flex w-full min-w-0 flex-1 flex-col bg-background">
               <Outlet />

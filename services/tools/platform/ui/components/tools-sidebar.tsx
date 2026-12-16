@@ -55,10 +55,16 @@ export function ToolsSidebar() {
   const contentRef = useRef<HTMLDivElement>(null);
   const { setOpenMobile } = useSidebar();
 
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
-    setOpenMobile(false);
   }, [pathname]);
+
+  // Money pages differ only by query string, so close the phone drawer on any navigation, not only a new path.
+  useEffect(() => {
+    setOpenMobile(false);
+  }, [pathname, searchStr]);
 
   const counts: Partial<Record<ToolsProduct["id"], ReactNode>> = {
     money: countBadge(moneyRouteReview ? moneyReviewCount(moneyRouteReview) : attention?.moneyReview, "transaction rows to review"),
@@ -79,6 +85,7 @@ export function ToolsSidebar() {
         </div>
       </SidebarHeader>
       <SidebarContent ref={contentRef} className="px-2 py-1">
+        <nav aria-label="Products" className="contents">
         <SidebarGroup className="p-1">
           <SidebarGroupLabel className="sr-only">Tools</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -136,6 +143,7 @@ export function ToolsSidebar() {
             </SidebarGroupContent>
           </SidebarGroup>
         ) : null}
+        </nav>
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border p-2">
         {isAdmin ? <SidebarMenu>

@@ -9,7 +9,7 @@ export const Route = createFileRoute("/kitchen")({
   beforeLoad: ({ location, cause }) => (cause === "enter" ? requireProductSession(location.href, "kitchen") : undefined),
   loader: () => getKitchenLanguage(),
   staleTime: Infinity,
-  head: () => ({ meta: [{ title: "Kitchen | Mauroner Tools" }, { name: "robots", content: "noindex, nofollow" }], links: [faviconLink(favicons.kitchen)] }),
+  head: () => ({ meta: [{ title: "Kitchen — Mauroner Tools" }, { name: "robots", content: "noindex, nofollow" }], links: [faviconLink(favicons.kitchen)] }),
   component: KitchenLayout
 });
 

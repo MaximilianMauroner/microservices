@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import type { SavedFood } from "../domain.js";
 import { BodyshopPage, ConfirmAction, Field, fmt, numberOrNull, percent, Sheet, useBodyshopAction } from "./kit.js";
 
@@ -14,7 +15,7 @@ export function FoodsPage({ foods }: { foods: readonly SavedFood[] }) {
     return foods.filter((food) => words.every((word) => `${food.name} ${food.brand}`.toLowerCase().includes(word)));
   }, [foods, query]);
   return (
-    <BodyshopPage title="Saved foods" facts={`${foods.length} foods. An entry keeps the nutrition it was logged with, so a change here does not change past days.`}
+    <BodyshopPage title="Saved foods" facts={`${countLabel(foods.length, "food")}. An entry keeps the nutrition it was logged with, so a change here does not change past days.`}
       actions={<Button onClick={() => setEditing("new")}><PlusIcon aria-hidden />New food</Button>}>
       <div className="relative mb-4">
         <SearchIcon className="bs-quiet pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2" aria-hidden />
@@ -23,7 +24,7 @@ export function FoodsPage({ foods }: { foods: readonly SavedFood[] }) {
       <ul className="bs-panel divide-y divide-(--bs-line) overflow-hidden">
         {shown.map((food) => (
           <li key={food.id}>
-            <button type="button" onClick={() => setEditing(food)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
+            <button type="button" onClick={() => setEditing(food)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
               <span className="min-w-0">
                 <span className="block truncate text-[0.9375rem]">{food.name}</span>
                 <span className="bs-quiet block truncate text-[0.8125rem]">{[food.brand, food.fullSize ? `1 ${food.container || "package"} is ${fmt(food.fullSize.amount)} ${food.fullSize.unit}` : ""].filter(Boolean).join(", ") || `${percent(food.range)} range`}</span>
@@ -35,7 +36,7 @@ export function FoodsPage({ foods }: { foods: readonly SavedFood[] }) {
             </button>
           </li>
         ))}
-        {!shown.length ? <li className="bs-quiet px-4 py-8 text-center text-sm">No saved food matches. Use New food to save it.</li> : null}
+        {!shown.length ? <li className="bs-quiet px-4 py-8 text-center text-sm">{foods.length ? "No saved food matches. Use New food to save it." : "No saved foods yet. Use New food to save one you eat often."}</li> : null}
       </ul>
       {editing ? <FoodSheet key={editing === "new" ? "new" : editing.id} food={editing === "new" ? undefined : editing} initialName={editing === "new" ? query : ""} onClose={() => setEditing(undefined)} /> : null}
     </BodyshopPage>

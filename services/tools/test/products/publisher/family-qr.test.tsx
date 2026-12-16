@@ -46,14 +46,20 @@ it.each([null, shared])("creates or restores a share link, then keeps it through
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:preview"), revokeObjectURL: vi.fn() }));
   const choose = () => {
     const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, "files", { configurable: true, value: [screenshot()] });
     input.dispatchEvent(new Event("change", { bubbles: true }));
   };
+  const publish = () => [...host.querySelectorAll("button")].find((button) => button.textContent === "Publish screenshot")!.click();
   const waitForUpload = async (calls: number) => {
+    await act(async () => choose());
+    // Picking a file only previews it; nothing is published until the person confirms.
+    expect(uploadDirectFile).toHaveBeenCalledTimes(calls - 1);
+    expect(host.querySelector<HTMLImageElement>('img[alt="Screenshot to publish"]')?.src).toBe("blob:preview");
     await act(async () => {
-      choose();
+      publish();
       await vi.waitFor(() => expect(uploadDirectFile).toHaveBeenCalledTimes(calls));
     });
   };

@@ -10,7 +10,7 @@ import { MoneySpendingView } from "../../../products/money/money-spending-view.j
 import { MoneyReviewView } from "../../../products/money/money-review-view.js";
 import { preloadMoneyView } from "../../../products/money/money-view-loading.js";
 import { moneyReviewCounts } from "../../../products/money/money-tracker-navigation.js";
-import { FlowChart, MonthBars, SparkBars } from "../../../products/money/money-ui.js";
+import { FlowChart, flowToneClass, MonthBars, SparkBars } from "../../../products/money/money-ui.js";
 
 vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => false }));
 
@@ -75,9 +75,8 @@ const spending: MoneyTrackerPageData["spending"] = {
 describe("Money redesign views", () => {
   it("opens Overview with net worth, the parts, and one review line", () => {
     const html = renderToStaticMarkup(<MoneyTrackerPage {...pageData({ reviewCounts: { uncategorized: 4, transfers: 2 }, spending })} view="overview" />);
-    expect(html).toContain("Known net worth");
+    expect(html).toContain(">Net worth<");
     expect(html).toContain("1.700 €");
-    expect(html).toContain("Review needed.");
     expect(html).toContain("4 uncategorized rows");
     expect(html).toContain("2 transfers to classify");
     expect(html).toContain("1 old balance");
@@ -86,6 +85,24 @@ describe("Money redesign views", () => {
     expect(html).toContain("Jul 2026 by category");
     expect(html).toContain("30 € is uncategorized");
     expect(html).toContain("No check-in yet");
+    // The hero compares net worth with the last month end and shows what it is made of.
+    expect(html).toContain("since end of Jan");
+    expect(html).toMatch(/aria-label="Cash [\d.]+%, investments [\d.]+% of net worth"/);
+    // The month card reads income and spending against their average, then the savings rate.
+    expect(html).toContain("Jul 2026");
+    expect(html).toContain("of income");
+    expect(html).toMatch(/vs .* average/);
+  });
+
+  it("marks only money coming in, so a ledger of spending does not read as a wall of losses", () => {
+    expect(flowToneClass(-1_000)).toBe("");
+    expect(flowToneClass(0)).toBe("");
+    expect(flowToneClass(1_000)).toBe("text-positive");
+  });
+
+  it("right-aligns numeric headers over their values despite the primitive's text-left utility", () => {
+    const html = renderToStaticMarkup(<MoneyTrackerPage {...pageData()} view="accounts" />);
+    expect(html).toMatch(/<th[^>]*class="[^"]*\[&amp;\.num\]:text-right[^"]*num[^"]*"[^>]*>Balance<\/th>/);
   });
 
   it("shows the cached price date, not the snapshot time, in the freshness line", () => {
@@ -96,11 +113,11 @@ describe("Money redesign views", () => {
         positions: [{ canonicalKey: "asml", name: "ASML", assetClass: "equity", quantity: "1", costBasisMinor: 70_000, state: "stale", priceDate: "2026-08-01" }],
       },
     })} view="overview" />);
-    expect(html).toContain("prices 1 Aug");
+    expect(html).toContain("prices from 1 Aug");
     expect(html).not.toContain("prices 10 Aug");
   });
 
-  it("plots combined, market, and cash history together", () => {
+  it("plots net worth, investments, and cash history together", () => {
     const base = pageData();
     const html = renderToStaticMarkup(<MoneyTrackerPage {...pageData({
       marketData: {
@@ -111,11 +128,11 @@ describe("Money redesign views", () => {
         ],
       },
     })} view="overview" />);
-    expect(html).toMatch(/Combined<\/span>.*Market<\/span>.*Cash<\/span>/s);
-    expect(html).toContain("Combined net worth, market, and cash from");
+    expect(html).toMatch(/Net worth<\/span>.*Investments<\/span>.*Cash<\/span>/s);
+    expect(html).toContain("Net worth, investments, and cash from");
     expect(html.match(/class="money-series"/g)).toHaveLength(3);
     expect(html).toContain("View net worth as a table");
-    expect(html).not.toContain('<th class="num">Combined</th>');
+    expect(html).not.toContain('<th class="num">Net worth</th>');
   });
 
   it("marks old balances in Accounts and offers the update in the row", () => {
@@ -148,7 +165,7 @@ describe("Money redesign views", () => {
     expect(overview).not.toContain("1 balance carried");
     expect(overview).toContain("1.700 €");
     expect(original).toContain("1.700 €");
-    expect(overview).toContain("Combined net worth, market, and cash from");
+    expect(overview).toContain("Net worth, investments, and cash from");
     expect(renderToStaticMarkup(<MoneyReviewView {...data} tab="queue" />)).not.toContain("Tagesgeld");
     expect(accounts).toContain("Monthly snapshots (2)");
   });

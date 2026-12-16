@@ -51,7 +51,7 @@ describe("Manage artifact library", () => {
     expect(html).toContain("Unassigned");
     expect(html).toContain("plan.html");
     expect(html).toContain("logs.txt");
-    expect(html).toContain("Persistent");
+    expect(html).toContain("Permanent");
     expect(html).toContain("Replace file");
     expect(html).toContain("Copy URL");
     expect(html).toContain("Revoke artifact");

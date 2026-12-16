@@ -51,7 +51,7 @@ export function BodyshopLayout({ children }: { children: ReactNode }) {
           {PAGES.map((page) => (
             <li key={page.to}>
               <Link to={page.to} activeOptions={{ exact: page.to === "/bodyshop", includeSearch: false }} preload="intent" style={hue(page)}
-                className="group flex h-16 flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium text-muted-foreground aria-[current=page]:text-foreground">
+                className="group flex h-16 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground aria-[current=page]:text-foreground">
                 <span className="grid h-7 w-12 place-items-center rounded-full text-(--bs-hue) transition-colors group-aria-[current=page]:bg-[color-mix(in_srgb,var(--bs-hue)_18%,transparent)]">
                   <page.icon className="size-[1.15rem]" aria-hidden />
                 </span>
@@ -73,7 +73,7 @@ export function BodyshopPage({ title, facts, actions, children }: { title: React
         <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden className="grid size-10 shrink-0 place-items-center self-start rounded-[0.875rem] bg-(--bs-hue) text-(--bs-on-hue)"><open.icon className="size-5" /></span>
           <div className="min-w-0">
-            <h1 className="bs-title text-[1.875rem] leading-[1.05]">{title}</h1>
+            <h1 className="bs-title text-[1.75rem] leading-[1.1] sm:text-[2rem]">{title}</h1>
             {facts ? <p className="bs-quiet mt-1 max-w-[60ch] text-sm">{facts}</p> : null}
           </div>
         </div>
@@ -356,12 +356,12 @@ export function ChartTip({ active, label, rows }: { active?: boolean; label?: st
   );
 }
 
-export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
+export function Field({ label, hint, error, children, className }: { label: string; hint?: ReactNode; error?: string; children: ReactNode; className?: string }) {
   return (
     <label className={cn("grid gap-1.5 text-sm", className)}>
       <span className="font-medium">{label}</span>
       {children}
-      {hint ? <span className="bs-quiet text-xs">{hint}</span> : null}
+      {error ? <span className="text-xs text-destructive">{error}</span> : hint ? <span className="bs-quiet text-xs">{hint}</span> : null}
     </label>
   );
 }
@@ -370,4 +370,9 @@ export function Field({ label, hint, children, className }: { label: string; hin
 export function numberOrNull(text: string): number | null {
   const value = Number(text.replace(",", "."));
   return text.trim() === "" || !Number.isFinite(value) ? null : value;
+}
+
+/** True when a number field is blank or holds one number. Use it before saving so a typo is not stored as "empty". */
+export function isNumberText(text: string): boolean {
+  return text.trim() === "" || numberOrNull(text) !== null;
 }

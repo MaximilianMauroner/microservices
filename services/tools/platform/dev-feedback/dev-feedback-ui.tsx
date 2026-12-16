@@ -125,8 +125,11 @@ export function ReportsInbox({ items, reportsUrl }: { items: readonly DevFeedbac
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 gap-1 pl-7 sm:pl-0">
-            {item.state === "open" ? <a className={buttonVariants({ size: "sm", variant: "outline" })} href={githubIssueUrl(item, reportsUrl)} target="_blank" rel="noreferrer" onClick={() => void move(item, "tracked")}><ExternalLinkIcon />Open issue</a> : null}
+          <div className="flex flex-wrap gap-1 pl-7 sm:flex-col sm:pl-0 lg:flex-row">
+            {item.state === "open" ? <>
+              <a className={buttonVariants({ size: "sm", variant: "outline" })} href={githubIssueUrl(item, reportsUrl)} target="_blank" rel="noreferrer"><ExternalLinkIcon />Draft GitHub issue</a>
+              <Button size="sm" variant="outline" disabled={busyId === item.id} onClick={() => void move(item, "tracked")}>Mark as on GitHub</Button>
+            </> : null}
             {item.state === "done"
               ? <Button size="sm" variant="ghost" disabled={busyId === item.id} onClick={() => void move(item, "open")}><RotateCcwIcon />Reopen</Button>
               : <Button size="sm" variant="ghost" disabled={busyId === item.id} onClick={() => void move(item, "done")}><CheckIcon />Done</Button>}

@@ -35,6 +35,13 @@ export type FeedbackForm = Readonly<{
   unreadCount: number;
 }>;
 
+export type FeedbackInboxForm = FeedbackForm & { readonly followUpCount: number };
+export type FeedbackInboxQuery = {
+  filter: "unread" | "follow-up" | "all" | "archived";
+  formId?: string;
+  before?: { submittedAt: string; id: string };
+};
+
 export type FeedbackSubmission = Readonly<{
   id: string;
   formId: string;
@@ -84,6 +91,13 @@ export function localizeFeedbackForm(form: FeedbackForm) {
 export type LocalizedFeedbackForm = ReturnType<typeof localizeFeedbackForm>;
 
 export function validateFeedbackAnswers(questions: readonly FeedbackQuestion[], input: Record<string, FormDataEntryValue>): Record<string, string> {
+  const { answers, errors } = checkFeedbackAnswers(questions, input);
+  if (errors.length) throw errors[0];
+  return answers;
+}
+
+export function checkFeedbackAnswers(questions: readonly FeedbackQuestion[], input: Record<string, FormDataEntryValue>) {
+  const errors: FeedbackValidationError[] = [];
   const allowed = new Map(questions.map((question) => [question.id, question]));
   const choiceDetails = new Map(questions.filter((question) => question.kind === "choice").map((question) => [feedbackChoiceDetailsKey(question.id), question]));
   const answers: Record<string, string> = {};
@@ -91,19 +105,28 @@ export function validateFeedbackAnswers(questions: readonly FeedbackQuestion[], 
     if (key === "website") continue;
     const question = allowed.get(key);
     const detailQuestion = choiceDetails.get(key);
-    if ((!question && !detailQuestion) || typeof raw !== "string") throw new FeedbackValidationError("invalid_answer", "The response contains an unknown answer.");
+    if ((!question && !detailQuestion) || typeof raw !== "string") {
+      errors.push(new FeedbackValidationError("invalid_answer", "The response contains an unknown answer.", key));
+      continue;
+    }
     const value = raw.trim();
     if (!value) continue;
     const maximum = detailQuestion || question?.kind === "long_text" ? 4_000 : 300;
-    if (value.length > maximum) throw new FeedbackValidationError("answer_too_long", `An answer exceeds ${maximum} characters.`);
-    if (question?.kind === "choice" && !question.options?.includes(value)) throw new FeedbackValidationError("invalid_choice", "A selected answer is not available.");
+    if (value.length > maximum) {
+      errors.push(new FeedbackValidationError("answer_too_long", `An answer exceeds ${maximum} characters.`, key));
+      continue;
+    }
+    if (question?.kind === "choice" && !question.options?.includes(value)) {
+      errors.push(new FeedbackValidationError("invalid_choice", "A selected answer is not available.", key));
+      continue;
+    }
     answers[key] = value;
   }
-  if (Object.keys(answers).length === 0) throw new FeedbackValidationError("empty_submission", "Write or select at least one answer before submitting.");
+  if (!errors.length && !Object.keys(answers).length) errors.push(new FeedbackValidationError("empty_submission", "Write or select at least one answer before submitting."));
   if (wantsFeedbackFollowUp(questions, answers) && questions.some((question) => question.id === "follow_up_contact") && !answers.follow_up_contact && !answers.identity) {
-    throw new FeedbackValidationError("follow_up_contact_required", "Add a way to contact you for a follow-up or meeting.");
+    errors.push(new FeedbackValidationError("follow_up_contact_required", "Add a way to contact you for a follow-up or meeting.", "follow_up_contact"));
   }
-  return answers;
+  return { answers, errors };
 }
 
 export function assertFeedbackText(value: string, field: "title" | "introduction") {
@@ -139,7 +162,7 @@ export function validateFeedbackQuestions(value: unknown): readonly FeedbackQues
 function looksLikeMachineKey(value: string) { return /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(value); }
 
 export class FeedbackValidationError extends Error {
-  constructor(readonly code: string, message: string) {
+  constructor(readonly code: string, message: string, readonly field?: string) {
     super(message);
     this.name = "FeedbackValidationError";
   }

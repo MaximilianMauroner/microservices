@@ -6,6 +6,7 @@ import {
   addFeedbackQuestion,
   changeFeedbackQuestionKind,
   moveFeedbackQuestion,
+  feedbackQuestionsForSave,
 } from "../../../products/feedback/question-editor.js";
 import type { FeedbackQuestion } from "../../../products/feedback/domain.js";
 
@@ -62,6 +63,14 @@ describe("manual feedback question editor", () => {
       prompt: "What happened?",
       options: ["", ""],
     });
+  });
+
+  it("restores choice options after editing both text kinds without saving them as text options", () => {
+    const choice = { id: "color", kind: "choice", prompt: "Color?", options: ["Red", "Green", "Blue"] } satisfies FeedbackQuestion;
+    const short = changeFeedbackQuestionKind(choice, "short_text");
+    const long = changeFeedbackQuestionKind({ ...short, prompt: "Favorite color?" }, "long_text");
+    expect(feedbackQuestionsForSave([long])).toEqual([{ id: "color", kind: "long_text", prompt: "Favorite color?" }]);
+    expect(changeFeedbackQuestionKind(long, "choice")).toEqual({ ...choice, prompt: "Favorite color?" });
   });
 
   it("reorders questions without changing their IDs", () => {

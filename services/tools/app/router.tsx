@@ -4,6 +4,7 @@ import { routeTree } from "./routeTree.gen";
 import { routerSsrOptions } from "./router-options.js";
 import { parseRouterSearch, stringifyRouterSearch } from "./router-search.js";
 import { RoutePendingPage } from "../platform/ui/components/route-pending-page.js";
+import { RouteErrorPage } from "../platform/ui/components/route-error-page.js";
 
 export function createRouter(nonce?: string) {
   return createTanStackRouter({
@@ -12,6 +13,7 @@ export function createRouter(nonce?: string) {
     stringifySearch: stringifyRouterSearch,
     defaultPreload: "intent",
     defaultPendingComponent: RoutePendingPage,
+    defaultErrorComponent: RouteErrorPage,
     defaultPendingMs: 0,
     defaultPendingMinMs: 250,
     scrollRestoration: true,

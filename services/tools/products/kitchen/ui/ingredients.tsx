@@ -7,7 +7,7 @@ import { Label } from "../../../platform/ui/components/ui/label.js";
 import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
 import { type RecipeChoice, searchKitchenCatalog } from "../server-functions.js";
 import { CATALOG_SOURCE_NAMES, type CatalogProduct, convertNutrition, fieldNumber, formatNumber, type Ingredient, ingredientGroups, INGREDIENT_UNITS, isCountedUnit, type IngredientUnit, unitName, UNSORTED_SECTION } from "../domain.js";
-import { byGroup, type Frame, GROUP_LIST, GroupDot, groupColor, GroupLabel, groupLabel, groupListStyle, KitchenEmpty, KitchenPage, KitchenSheet, SearchField, SheetAction, useKitchenAction } from "./kit.js";
+import { byGroup, type Frame, GROUP_LIST, GroupDot, groupColor, GroupLabel, groupLabel, groupListStyle, KitchenConfirm, KitchenEmpty, KitchenPage, KitchenSheet, SearchField, SheetAction, useKitchenAction } from "./kit.js";
 import { type KitchenLanguage, useLanguage, useText } from "./language.js";
 
 export type IngredientsData = Frame & { ingredients: readonly Ingredient[]; recipes: readonly RecipeChoice[] };
@@ -44,6 +44,7 @@ const en = {
   usedInRecipes: "Used in recipes, so it cannot be deleted.",
   recipesUsingIt: "Recipes with this ingredient",
   deleted: (name: string) => `${name} deleted`,
+  deleteConfirm: (name: string) => `Delete ${name}? Its saved amounts and nutrition are removed.`,
   save: "Save",
   saved: (name: string) => `${name} saved`,
   added: (name: string) => `${name} added`,
@@ -115,6 +116,7 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     usedInRecipes: "In Rezepten verwendet, darum nicht löschbar.",
     recipesUsingIt: "Rezepte mit dieser Zutat",
     deleted: (name: string) => `${name} gelöscht`,
+    deleteConfirm: (name: string) => `${name} löschen? Gespeicherte Mengen und Nährwerte werden entfernt.`,
     save: "Speichern",
     saved: (name: string) => `${name} gespeichert`,
     added: (name: string) => `${name} hinzugefügt`,
@@ -305,10 +307,9 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
       footer={(
         <div className="flex w-full items-center justify-between gap-2">
           {existing && existing.recipeCount > 0 ? <p className="max-w-48 text-xs text-muted-foreground">{text.usedInRecipes}</p> : existing ? (
-            <Button variant="destructive-outline" disabled={pending}
-              onClick={async () => { if (await run({ type: "ingredient.delete", id: existing.id }, { title: text.deleted(existing.name) })) onClose(); }}>
-              {text.delete}
-            </Button>
+            <KitchenConfirm trigger={<Button variant="destructive-outline" disabled={pending}>{text.delete}…</Button>}
+              message={text.deleteConfirm(existing.name)} confirm={text.delete}
+              onConfirm={() => void (async () => { if (await run({ type: "ingredient.delete", id: existing.id }, { title: text.deleted(existing.name) })) onClose(); })()} />
           ) : <span />}
           <SheetAction pending={pending} missing={!name.trim() ? text.nameIngredient : !amountsReady ? text.amountsNeeded : undefined} onClick={save}>{text.save}</SheetAction>
         </div>

@@ -6,6 +6,8 @@ import {
   type FeedbackFollowUpState,
   type FeedbackForm,
   type FeedbackLanguage,
+  type FeedbackInboxForm,
+  type FeedbackInboxQuery,
   type FeedbackFormStatus,
   type FeedbackQuestion,
   type FeedbackReviewState,
@@ -31,7 +33,7 @@ export interface FeedbackRepository {
 }
 
 export interface FeedbackOwnerRepository {
-  listForms(): Promise<readonly FeedbackForm[]>;
+  listForms(): Promise<readonly FeedbackInboxForm[]>;
   createForm(input: { language: FeedbackLanguage }): Promise<FeedbackForm>;
   getForm(id: string): Promise<FeedbackForm | undefined>;
   updateForm(id: string, input: { language: FeedbackLanguage; title: string; introduction: string; questions: readonly FeedbackQuestion[] }): Promise<FeedbackForm | undefined>;
@@ -39,7 +41,7 @@ export interface FeedbackOwnerRepository {
   rotateToken(id: string): Promise<FeedbackForm | undefined>;
   deleteForm(id: string): Promise<boolean>;
   listSubmissions(formId: string): Promise<readonly FeedbackSubmission[]>;
-  listRecentSubmissions(limit: number): Promise<readonly FeedbackSubmission[]>;
+  listRecentSubmissions(limit: number, query?: FeedbackInboxQuery): Promise<readonly FeedbackSubmission[]>;
   getSubmission(id: string): Promise<FeedbackSubmission | undefined>;
   updateSubmission(id: string, input: { reviewState: FeedbackReviewState; followUpState: FeedbackFollowUpState }): Promise<FeedbackSubmission | undefined>;
   deleteSubmission(id: string): Promise<boolean>;
@@ -51,9 +53,10 @@ export function createPostgresFeedbackRepository(databaseUrl: string, options: {
 
 export function feedbackRepository(sql: Sql, key: Buffer): FeedbackRepository {
   const encryption = createFeedbackEncryption(key);
-  const formSelect = sql`select f.id, f.public_token, f.language, f.title, f.introduction, f.questions, f.status, f.created_at, f.updated_at,
-    count(s.id)::int as response_count, count(s.id) filter (where s.review_state = 'unread')::int as unread_count
-    from tools.feedback_forms f left join tools.feedback_submissions s on s.form_id = f.id`;
+  const formColumns = sql`select f.id, f.public_token, f.language, f.title, f.introduction, f.questions, f.status, f.created_at, f.updated_at,
+    count(s.id)::int as response_count, count(s.id) filter (where s.review_state = 'unread')::int as unread_count`;
+  const formTables = sql`from tools.feedback_forms f left join tools.feedback_submissions s on s.form_id = f.id`;
+  const formSelect = sql`${formColumns} ${formTables}`;
   const submissionSelect = sql`select s.id, s.form_id, f.title as form_title, s.question_snapshot, s.answers, s.submitted_at, s.review_state, s.follow_up_state
     from tools.feedback_submissions s join tools.feedback_forms f on f.id = s.form_id`;
   return {
@@ -61,8 +64,10 @@ export function feedbackRepository(sql: Sql, key: Buffer): FeedbackRepository {
       const ownedForms = sql`select id from tools.feedback_forms where owner_subject = ${owner}`;
       return {
         async listForms() {
-          const rows = await sql<FormRow[]>`${formSelect} where f.owner_subject = ${owner} group by f.id order by f.updated_at desc`;
-          return rows.map(formFromRow);
+          const rows = await sql<(FormRow & { follow_up_count: number })[]>`${formColumns},
+            count(s.id) filter (where s.follow_up_state = 'wanted' and s.review_state <> 'archived')::int as follow_up_count
+            ${formTables} where f.owner_subject = ${owner} group by f.id order by f.updated_at desc`;
+          return rows.map((row) => ({ ...formFromRow(row), followUpCount: row.follow_up_count }));
         },
         async createForm(input) {
           const now = new Date();
@@ -95,8 +100,20 @@ export function feedbackRepository(sql: Sql, key: Buffer): FeedbackRepository {
           const rows = await sql<SubmissionRow[]>`${submissionSelect} where s.form_id = ${formId} and f.owner_subject = ${owner} order by s.submitted_at desc`;
           return rows.map((row) => submissionFromRow(row, encryption));
         },
-        async listRecentSubmissions(limit) {
-          const rows = await sql<SubmissionRow[]>`${submissionSelect} where f.owner_subject = ${owner} order by s.submitted_at desc limit ${Math.max(1, Math.min(200, limit))}`;
+        async listRecentSubmissions(limit, query) {
+          const filters = {
+            unread: sql`and s.review_state = 'unread'`,
+            "follow-up": sql`and s.follow_up_state = 'wanted' and s.review_state <> 'archived'`,
+            all: sql`and s.review_state <> 'archived'`,
+            archived: sql`and s.review_state = 'archived'`
+          };
+          const before = query?.before;
+          const rows = await sql<SubmissionRow[]>`${submissionSelect}
+            where f.owner_subject = ${owner}
+              ${query ? filters[query.filter] : sql``}
+              ${query?.formId ? sql`and s.form_id = ${query.formId}` : sql``}
+              ${before ? sql`and (s.submitted_at, s.id) < (${before.submittedAt}, ${before.id})` : sql``}
+            order by s.submitted_at desc, s.id desc limit ${Math.max(1, Math.min(200, limit))}`;
           return rows.map((row) => submissionFromRow(row, encryption));
         },
         async getSubmission(id) {

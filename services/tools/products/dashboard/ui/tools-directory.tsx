@@ -3,7 +3,7 @@
 import type { CatalogEntry, PrivateSnapshotDocument, PublicMonitorStatus, PublicSnapshotDocument } from "#domain";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, type ReactElement, type ReactNode } from "react";
-import { ArrowUpRight, CheckCircle2, ChevronRight } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, ChevronRight, CircleAlert } from "lucide-react";
 import type { AttentionSummary, DashboardData } from "../attention.js";
 import { MONEY_VIEWS, moneyViewTitle } from "../../money/money-tracker-navigation.js";
 import { EXTERNAL_TOOLS, TOOLS_PRODUCTS } from "../../../platform/ui/components/tools-nav.js";
@@ -23,7 +23,7 @@ type Snapshot = PublicSnapshotDocument | PrivateSnapshotDocument;
 type CatalogProduct = Pick<ProductDefinition, "id" | "name" | "description" | "href" | "monitorId">;
 type NeedsItem = { key: string; icon: string; text: string; tool: string; link: ReactNode; urgent: boolean };
 
-export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snapshot: Snapshot; publicOrigin: string; attention?: AttentionSummary; facts?: DashboardData["facts"] }) {
+export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailable = [] }: { snapshot: Snapshot; publicOrigin: string; attention?: AttentionSummary; facts?: DashboardData["facts"]; unavailable?: readonly string[] }) {
   const router = useRouter();
   useEffect(() => {
     const refresh = () => {
@@ -50,7 +50,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snaps
     <main id="main" className="tools-page">
       <PageHeader
         title="Dashboard"
-        facts={`${dayFormatter.format(new Date(snapshot.generatedAt))} · ${needs.length ? `${countLabel(needs.length, "thing")} need${needs.length === 1 ? "s" : ""} you` : "nothing needs you"}`}
+        facts={`${dayFormatter.format(new Date(snapshot.generatedAt))} · ${needs.length ? `${countLabel(needs.length, "thing")} need${needs.length === 1 ? "s" : ""} you` : unavailable.length ? "some tools could not be checked" : "nothing needs you"}`}
         actions={<span className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm text-muted-foreground"><span className={`size-2 rounded-full ${healthTone}`} aria-hidden="true" />{attention.servicesDown?.length ? `${countLabel(attention.servicesDown.length, "service")} down` : monitorIds.size - operational ? `${monitorIds.size - operational} checks need attention` : `${operational} of ${monitorIds.size} checks passing`}</span>}
       />
       <div className="grid grid-cols-1 gap-3">
@@ -62,7 +62,8 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snaps
               <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{item.text}</span><span className="block truncate text-xs text-muted-foreground">{item.tool}</span></span>
               {item.link}
             </li>)}
-          </ul></div> : null)}</div> : <p className="flex items-center gap-2 px-4 pb-4 pt-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 text-positive" aria-hidden="true" />Nothing needs you right now.</p>}
+          </ul></div> : null)}</div> : unavailable.length ? null : <p className="flex items-center gap-2 px-4 pb-4 pt-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 text-positive" aria-hidden="true" />Nothing needs you right now.</p>}
+          {unavailable.length ? <p role="status" className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-3 text-sm text-muted-foreground"><CircleAlert className="size-4 shrink-0 text-warning" aria-hidden="true" /><span className="min-w-0 flex-1">Could not check {listNames(unavailable)}, so this list may be incomplete.</span><Button type="button" variant="outline" size="sm" onClick={() => void router.invalidate()}>Try again</Button></p> : null}
         </section>
 
         <section aria-labelledby="workspace-title"><h2 id="workspace-title" className="mb-2 text-sm font-semibold">Your tools</h2><div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
@@ -198,4 +199,9 @@ function infrastructureStatus(status: PublicMonitorStatus | undefined) {
   if (status?.status === "paused") return "Paused";
   if (status?.status === "checking") return "Checking";
   return "Not monitored";
+}
+
+/** "Money", "Money and Forms", "Money, Forms, and Document Share". */
+function listNames(names: readonly string[]) {
+  return names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }

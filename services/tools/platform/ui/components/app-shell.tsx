@@ -17,7 +17,8 @@ export function AppShell({ product, accent, icon }: { product: string; accent?: 
   const pages = currentProduct(pathname)?.pages?.filter((page) => !page.external);
   return (
     <>
-      <a className="suite-skip skip-link" href="#main">Skip to content</a>
+      {/* With the workspace sidebar, the root layout puts the skip link before the sidebar so it is the first stop. */}
+      {sidebar ? null : <a className="suite-skip skip-link" href="#main">Skip to content</a>}
       <header className="sticky top-0 z-40 border-b bg-sidebar md:hidden" data-suite-shell="orbit" data-suite-accent={accent} data-ui-build={PLATFORM_UI_BUILD}>
         <div className="flex h-13 items-center gap-2 px-2">
           {sidebar ? <Button variant="ghost" size="icon" onClick={sidebar.toggleSidebar} aria-label="Open navigation"><MenuIcon /></Button> : null}

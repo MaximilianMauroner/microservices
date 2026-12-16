@@ -135,6 +135,16 @@ describe("TanStack Start public pages", () => {
     expect(html).toMatch(/142<\/strong> artifacts/);
   });
 
+  it("does not claim an all-clear when a tool could not be checked", () => {
+    const html = renderToStaticMarkup(
+      <ToolsDirectory snapshot={snapshot} publicOrigin="https://tools.mauroner.net" unavailable={["Money", "Forms"]} />
+    );
+
+    expect(html).not.toContain("Nothing needs you right now");
+    expect(html).toContain("some tools could not be checked");
+    expect(html).toContain("Could not check Money and Forms, so this list may be incomplete.");
+  });
+
   it("adds monitored non-standard products from the authenticated catalog", () => {
     const html = renderToStaticMarkup(
       <ToolsDirectory snapshot={privateSnapshot} publicOrigin="https://tools.mauroner.net" />

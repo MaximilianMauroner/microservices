@@ -35,7 +35,7 @@ export const Route = createFileRoute("/sign-in")({
   },
   head: () => ({
     meta: [
-      { title: "Sign in · Mauroner Tools" },
+      { title: "Sign in — Mauroner Tools" },
       { name: "robots", content: "noindex, nofollow" },
       { name: "theme-color", content: "#000000" }
     ]
@@ -52,15 +52,27 @@ function SignInRoute() {
     search.error?.toLowerCase().includes("unable_to_get_user_info");
   const expired = search.reason === "session_expired";
 
+  const [failed, setFailed] = useState(false);
+
   async function signIn() {
     setSubmitting(true);
+    setFailed(false);
     const { callbackURL, errorCallbackURL } = signInFlow(searchStr);
-    const result = await authClient.signIn.social({
-      provider: "google",
-      callbackURL,
-      errorCallbackURL
-    });
-    if (result.error) setSubmitting(false);
+    // A returned error and a network failure both leave the person on this page, so both say so and re-enable the button.
+    try {
+      const result = await authClient.signIn.social({
+        provider: "google",
+        callbackURL,
+        errorCallbackURL
+      });
+      if (result.error) {
+        setFailed(true);
+        setSubmitting(false);
+      }
+    } catch {
+      setFailed(true);
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -68,6 +80,7 @@ function SignInRoute() {
       <SignInPanel
         state={unauthorized ? "unauthorized" : expired ? "expired" : "sign-in"}
         submitting={submitting}
+        failed={failed}
         onSignIn={() => void signIn()}
         onReviewEntry={() => window.location.assign(`/app-review${searchStr}`)}
       />
@@ -78,18 +91,20 @@ function SignInRoute() {
 export function SignInPanel({
   state,
   submitting = false,
+  failed = false,
   onSignIn,
   onReviewEntry
 }: {
   state: "sign-in" | "unauthorized" | "expired";
   submitting?: boolean;
+  failed?: boolean;
   onSignIn?: () => void;
   onReviewEntry?: () => void;
 }) {
   const reviewTaps = useRef(0);
   return (
     <section className="grid w-full max-w-[22.5rem] gap-3.5 rounded-2xl border bg-card px-6 py-7 text-center" aria-labelledby="sign-in-title">
-      <button type="button" className="mx-auto rounded-xl" aria-label="Mauroner Tools" disabled={submitting} onClick={() => {
+      <button type="button" className="mx-auto rounded-xl" aria-label="Mauroner Tools" tabIndex={-1} disabled={submitting} onClick={() => {
         reviewTaps.current += 1;
         if (reviewTaps.current === 5) {
           reviewTaps.current = 0;
@@ -112,6 +127,7 @@ export function SignInPanel({
         <GoogleMark />
         {submitting ? "Signing in…" : state === "unauthorized" ? "Use another Google account" : "Continue with Google"}
       </Button>
+      {failed ? <p role="alert" className="text-sm text-destructive">Google sign-in could not start. Check your connection and try again.</p> : null}
       <p className="text-xs text-muted-foreground">The session lasts 7 days on this device.</p>
     </section>
   );
