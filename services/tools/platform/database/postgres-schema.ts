@@ -759,6 +759,21 @@ export const devFeedback = toolsSchema.table("dev_feedback", {
   index("dev_feedback_created_idx").on(table.createdAt),
 ]);
 
+/** Short links under `/s/:slug`. Only the admin manages them; anyone with the address follows them. */
+export const shortLinks = toolsSchema.table("short_links", {
+  slug: text("slug").primaryKey(),
+  targetUrl: text("target_url").notNull(),
+  note: text("note").notNull().default(""),
+  enabled: boolean("enabled").notNull().default(true),
+  clicks: integer("clicks").notNull().default(0),
+  lastClickedAt: timestamp("last_clicked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+}, (table) => [
+  check("short_links_slug_check", sql`${table.slug} ~ '^[a-z0-9][a-z0-9_-]{0,62}$'`),
+  check("short_links_target_check", sql`${table.targetUrl} ~ '^https?://'`),
+]);
+
 export const objects = artifactsSchema.table("objects", {
   id: text("id").primaryKey(),
   ownerSubject: text("owner_subject").notNull(),

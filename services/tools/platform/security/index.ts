@@ -98,6 +98,10 @@ export function classifyRoute(pathname: string, method: string): RouteAccess {
     return { kind: "public" };
   }
 
+  if (/^\/s\/[^/]+\/?$/i.test(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
+    return { kind: "public" };
+  }
+
   if (/^\/drop\/[^/]+\/?$/.test(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
     return { kind: "public" };
   }

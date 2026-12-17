@@ -4,7 +4,7 @@ Each direct child of `services/` is one deployment.
 
 | Service | Path | Runtime | Purpose |
 | --- | --- | --- | --- |
-| Tools | `services/tools` | Railway, Node.js | Authenticated product monolith: Dashboard, Status, Publisher, Money, Forms, Document Share, Kitchen, and Bodyshop. |
+| Tools | `services/tools` | Railway, Node.js | Authenticated product monolith: Dashboard, Status, Publisher, Money, Forms, Document Share, Kitchen, Bodyshop, and Short links. |
 | Pantrino | `services/pantrino` | iOS and Android, Expo EAS | App for Kitchen and Bodyshop. It syncs with Tools through its own bearer-token API. |
 
 ## Commands

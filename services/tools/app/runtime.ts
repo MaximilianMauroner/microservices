@@ -28,6 +28,7 @@ import { createPostgresDevFeedbackRepository, type DevFeedbackRepository } from 
 import { createPostgresKitchenCatalog, type KitchenCatalog } from "../products/kitchen/catalog.js";
 import { createPostgresKitchenStore, type KitchenStore } from "../products/kitchen/repository.js";
 import { type BodyshopStore, createPostgresBodyshopStore } from "../products/bodyshop/repository.js";
+import { createPostgresShortLinkRepository, type ShortLinkRepository } from "../products/links/repository.js";
 import { createPlatformIdentity, type PlatformIdentity } from "../platform/auth/auth.js";
 
 export type PlatformRuntime = {
@@ -52,6 +53,7 @@ export type PlatformRuntime = {
   bodyshop: BodyshopStore;
   documentShare: ReturnType<typeof createDocumentShare>;
   watch: ReturnType<typeof createWatchTogether>;
+  shortLinks: ShortLinkRepository;
   stop: () => Promise<void>;
 };
 
@@ -106,6 +108,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
   const kitchenCatalog = createPostgresKitchenCatalog(config.databaseUrl, { readOnly: config.readOnly });
   const bodyshop = createPostgresBodyshopStore(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.bodyshopEncryptionKey });
   const devFeedback = createPostgresDevFeedbackRepository(config.databaseUrl, { readOnly: config.readOnly });
+  const shortLinks = createPostgresShortLinkRepository(config.databaseUrl, { readOnly: config.readOnly });
   try {
     const tools = createToolsApp({
       storage: toolsStorage,
@@ -167,6 +170,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
         bodyshop.close(),
         documentShare.close(),
         watch.close(),
+        shortLinks.close(),
         identity.close()
       ]);
     };
@@ -199,6 +203,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       bodyshop,
       documentShare,
       watch,
+      shortLinks,
       health: async () => {
         await checkReadiness(services.publisher.readiness, [
           identity.readiness(),
@@ -210,7 +215,8 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
           kitchenCatalog.readiness(),
           bodyshop.readiness(),
           documentShare.readiness(),
-          watch.readiness()
+          watch.readiness(),
+          shortLinks.readiness()
         ]);
       },
       stop
@@ -227,6 +233,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     await bodyshop.close();
     await documentShare.close();
     await watch.close();
+    await shortLinks.close();
     await identity.close();
     throw error;
   }

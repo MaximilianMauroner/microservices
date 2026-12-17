@@ -20,6 +20,7 @@ import { Route as FaviconDotsvgRouteImport } from './routes/favicon[.]svg'
 import { Route as FeedbackRouteImport } from './routes/feedback'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as KitchenRouteImport } from './routes/kitchen'
+import { Route as LinksRouteImport } from './routes/links'
 import { Route as LiveRouteImport } from './routes/live'
 import { Route as MarkdownRouteImport } from './routes/markdown'
 import { Route as MoneyRouteImport } from './routes/money'
@@ -55,6 +56,7 @@ import { Route as PublisherIndexRouteImport } from './routes/publisher/index'
 import { Route as PublisherArtifactsRouteImport } from './routes/publisher/artifacts'
 import { Route as PublisherQrRouteImport } from './routes/publisher/qr'
 import { Route as PublisherReceiveRouteImport } from './routes/publisher/receive'
+import { Route as SSlugRouteImport } from './routes/s/$slug'
 import { Route as ShareIndexRouteImport } from './routes/share/index'
 import { Route as WatchIndexRouteImport } from './routes/watch/index'
 import { Route as WatchManifestDotwebmanifestRouteImport } from './routes/watch/manifest[.]webmanifest'
@@ -159,6 +161,11 @@ const HealthRoute = HealthRouteImport.update({
 const KitchenRoute = KitchenRouteImport.update({
   id: '/kitchen',
   path: '/kitchen',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LinksRoute = LinksRouteImport.update({
+  id: '/links',
+  path: '/links',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LiveRoute = LiveRouteImport.update({
@@ -335,6 +342,11 @@ const PublisherReceiveRoute = PublisherReceiveRouteImport.update({
   id: '/receive',
   path: '/receive',
   getParentRoute: () => PublisherRoute,
+} as any)
+const SSlugRoute = SSlugRouteImport.update({
+  id: '/s/$slug',
+  path: '/s/$slug',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ShareIndexRoute = ShareIndexRouteImport.update({
   id: '/',
@@ -608,6 +620,7 @@ export interface FileRoutesByFullPath {
   '/feedback': typeof FeedbackRouteWithChildren
   '/health': typeof HealthRouteWithChildren
   '/kitchen': typeof KitchenRouteWithChildren
+  '/links': typeof LinksRoute
   '/live': typeof LiveRoute
   '/markdown': typeof MarkdownRouteWithChildren
   '/money': typeof MoneyRoute
@@ -638,6 +651,7 @@ export interface FileRoutesByFullPath {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/s/$slug': typeof SSlugRoute
   '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop/': typeof BodyshopIndexRoute
   '/feedback/': typeof FeedbackIndexRoute
@@ -703,6 +717,7 @@ export interface FileRoutesByTo {
   '/favicon.ico': typeof FaviconDoticoRoute
   '/favicon.svg': typeof FaviconDotsvgRoute
   '/health': typeof HealthRouteWithChildren
+  '/links': typeof LinksRoute
   '/live': typeof LiveRoute
   '/money': typeof MoneyRoute
   '/reports': typeof ReportsRoute
@@ -728,6 +743,7 @@ export interface FileRoutesByTo {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/s/$slug': typeof SSlugRoute
   '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop': typeof BodyshopIndexRoute
   '/feedback': typeof FeedbackIndexRoute
@@ -797,6 +813,7 @@ export interface FileRoutesById {
   '/feedback': typeof FeedbackRouteWithChildren
   '/health': typeof HealthRouteWithChildren
   '/kitchen': typeof KitchenRouteWithChildren
+  '/links': typeof LinksRoute
   '/live': typeof LiveRoute
   '/markdown': typeof MarkdownRouteWithChildren
   '/money': typeof MoneyRoute
@@ -827,6 +844,7 @@ export interface FileRoutesById {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/s/$slug': typeof SSlugRoute
   '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop/': typeof BodyshopIndexRoute
   '/feedback/': typeof FeedbackIndexRoute
@@ -897,6 +915,7 @@ export interface FileRouteTypes {
     | '/feedback'
     | '/health'
     | '/kitchen'
+    | '/links'
     | '/live'
     | '/markdown'
     | '/money'
@@ -927,6 +946,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/s/$slug'
     | '/watch/manifest.webmanifest'
     | '/bodyshop/'
     | '/feedback/'
@@ -992,6 +1012,7 @@ export interface FileRouteTypes {
     | '/favicon.ico'
     | '/favicon.svg'
     | '/health'
+    | '/links'
     | '/live'
     | '/money'
     | '/reports'
@@ -1017,6 +1038,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/s/$slug'
     | '/watch/manifest.webmanifest'
     | '/bodyshop'
     | '/feedback'
@@ -1085,6 +1107,7 @@ export interface FileRouteTypes {
     | '/feedback'
     | '/health'
     | '/kitchen'
+    | '/links'
     | '/live'
     | '/markdown'
     | '/money'
@@ -1115,6 +1138,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/s/$slug'
     | '/watch/manifest.webmanifest'
     | '/bodyshop/'
     | '/feedback/'
@@ -1184,6 +1208,7 @@ export interface RootRouteChildren {
   FeedbackRoute: typeof FeedbackRouteWithChildren
   HealthRoute: typeof HealthRouteWithChildren
   KitchenRoute: typeof KitchenRouteWithChildren
+  LinksRoute: typeof LinksRoute
   LiveRoute: typeof LiveRoute
   MarkdownRoute: typeof MarkdownRouteWithChildren
   MoneyRoute: typeof MoneyRoute
@@ -1205,6 +1230,7 @@ export interface RootRouteChildren {
   AssetsSplatRoute: typeof AssetsSplatRoute
   DropSplatRoute: typeof DropSplatRoute
   FilesIdRoute: typeof FilesIdRouteWithChildren
+  SSlugRoute: typeof SSlugRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBodyshopImportRoute: typeof ApiBodyshopImportRouteWithChildren
   ApiDropSplatRoute: typeof ApiDropSplatRoute
@@ -1307,6 +1333,13 @@ declare module '@tanstack/react-router' {
       path: '/kitchen'
       fullPath: '/kitchen'
       preLoaderRoute: typeof KitchenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/links': {
+      id: '/links'
+      path: '/links'
+      fullPath: '/links'
+      preLoaderRoute: typeof LinksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/live': {
@@ -1553,6 +1586,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/publisher/receive'
       preLoaderRoute: typeof PublisherReceiveRouteImport
       parentRoute: typeof PublisherRoute
+    }
+    '/s/$slug': {
+      id: '/s/$slug'
+      path: '/s/$slug'
+      fullPath: '/s/$slug'
+      preLoaderRoute: typeof SSlugRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/share/': {
       id: '/share/'
@@ -2162,6 +2202,7 @@ const rootRouteChildren: RootRouteChildren = {
   FeedbackRoute: FeedbackRouteWithChildren,
   HealthRoute: HealthRouteWithChildren,
   KitchenRoute: KitchenRouteWithChildren,
+  LinksRoute: LinksRoute,
   LiveRoute: LiveRoute,
   MarkdownRoute: MarkdownRouteWithChildren,
   MoneyRoute: MoneyRoute,
@@ -2183,6 +2224,7 @@ const rootRouteChildren: RootRouteChildren = {
   AssetsSplatRoute: AssetsSplatRoute,
   DropSplatRoute: DropSplatRoute,
   FilesIdRoute: FilesIdRouteWithChildren,
+  SSlugRoute: SSlugRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBodyshopImportRoute: ApiBodyshopImportRouteWithChildren,
   ApiDropSplatRoute: ApiDropSplatRoute,
