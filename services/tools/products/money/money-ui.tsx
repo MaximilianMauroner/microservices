@@ -55,10 +55,11 @@ export function formatRatio(ratio: number | undefined, signed = false) {
 }
 
 /** "2026-08" or "2026-08-01" becomes "Aug 2026"; `short` gives "Aug 26". */
+/** "2026-12" becomes "Dec 2026", or "Dec ’26" when short. A bare "Dec 26" would read as the 26th of December. */
 export function formatMonth(value: string, short = false) {
   const [year, month] = value.split("-");
   const name = MONTHS[Number(month) - 1] ?? month;
-  return short ? `${name} ${year?.slice(2)}` : `${name} ${year}`;
+  return short ? `${name} ’${year?.slice(2)}` : `${name} ${year}`;
 }
 
 /** "2026-09-24" becomes "24 Sep", with the year when it is not the current year. */

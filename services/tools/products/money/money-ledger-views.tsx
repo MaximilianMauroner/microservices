@@ -554,7 +554,7 @@ export function MoneyInvestmentsView({
         </Alert>
       ) : null}
       <StatStrip label="Portfolio summary">
-        <Stat label="Market value" value={formatMinor(marketData.totals.knownMarketValueMinor)} detail={marketData.totals.complete ? "All positions priced" : "Priced positions only"} />
+        <Stat label="Market value" value={formatMinor(marketData.totals.knownMarketValueMinor)} detail={!marketData.positions.length ? "No positions" : marketData.totals.complete ? "All positions priced" : "Priced positions only"} />
         <Stat label="Cost basis" value={formatMinor(marketData.totals.costBasisMinor)} detail="FIFO, with fees" />
         <Stat label="Unrealized" value={formatMinor(marketData.totals.knownUnrealizedGainMinor, { signed: true })} tone={marketData.totals.knownUnrealizedGainMinor} detail={gainPercent(marketData.totals.knownUnrealizedGainMinor, marketData.totals.costBasisMinor)} />
         <Stat label="Realized" value={formatMinor(realized.gainMinor, { signed: true })} tone={realized.gainMinor} detail={countLabel(realized.saleCount, "matched sale")} />

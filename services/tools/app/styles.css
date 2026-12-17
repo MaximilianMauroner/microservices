@@ -682,6 +682,17 @@ html[data-theme="light"]:has([data-suite-accent]) {
     .money-table:has(td.hide-sm[data-label]) td, .money-table:has(td.hide-sm[data-label]) td.hide-sm { display: flow-root; width: auto; max-width: none; padding: .5rem 1rem; text-align: right; white-space: normal; }
     .money-table:has(td.hide-sm[data-label]) td[data-label]::before { content: attr(data-label); float: left; margin-right: 1rem; color: var(--muted-foreground); text-align: left; }
     .money-table:has(td.hide-sm[data-label]) tbody th { display: block; }
+    /* Spending categories: two lines per category (name and total, then share and monthly figure) instead of a
+       five-line card, so the list can be compared at a glance on a phone. */
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .3rem .75rem; padding: .6rem 1rem; }
+    /* The cells carry Tailwind padding and width utilities, which sit in a later layer, hence !important. */
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) :is(td, td.hide-sm) { display: block; width: auto !important; padding: 0 !important; border: 0; text-align: left; }
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) td[data-label]::before { content: none; }
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) td:nth-child(2) { text-align: right; font-weight: 600; }
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) td:nth-child(4) { text-align: right; font-size: .75rem; }
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) td:nth-child(4):not([class*="text-"]) { color: var(--muted-foreground); }
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) td:nth-child(4)::after { content: " " attr(data-suffix); }
+    .money-table.money-table--rows:has(td.hide-sm[data-label]) td:nth-child(5) { display: none; }
   }
   .eyebrow { color: var(--primary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
 

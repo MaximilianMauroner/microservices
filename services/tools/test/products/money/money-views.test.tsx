@@ -139,7 +139,7 @@ describe("Money redesign views", () => {
     const html = renderToStaticMarkup(<MoneyTrackerPage {...pageData()} view="accounts" />);
     expect(html).toContain("Girokonto");
     expect(html).toContain("1 balance is older");
-    expect(html).toMatch(/Tagesgeld[\s\S]*text-warning[^>]*>Jan 26/);
+    expect(html).toMatch(/Tagesgeld[\s\S]*text-warning[^>]*>Jan ’26/);
     expect(html.match(/>Update</g)).toHaveLength(2);
     expect(html).toContain("Monthly snapshots (2)");
     expect(html).not.toContain("1 carried");
@@ -366,7 +366,7 @@ describe("Money redesign views", () => {
   it("does not categorize a transaction when a digit is pressed", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
-    const item = { id: "t-1", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Account", description: "Coffee", amountMinor: -300, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false, similarCount: 0, suggestions: ["dining" as const] };
+    const item = { id: "t-1", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Account", description: "Coffee", amountMinor: -300, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false, similarCount: 0, groupTotalMinor: -300, firstOccurredAt: "2026-09-24T10:00:00.000Z", suggestions: ["dining" as const] };
     const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
     try {
       await act(async () => root.render(<MoneyReviewView {...pageData({ reviewCounts: { uncategorized: 1, transfers: 0 }, reviewQueue: { items: [item], commonCategories: [] } })} tab="queue" />));
@@ -415,18 +415,24 @@ describe("Money redesign views", () => {
     const item = { id: "t-1", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Revolut", description: "SQ *MARKT STAND", amountMinor: -2_340, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false };
     const html = renderToStaticMarkup(<MoneyReviewView {...pageData({
       reviewCounts: { uncategorized: 41, transfers: 2, spendingRows: 2_000, otherRows: 37 },
-      reviewQueue: { items: [{ ...item, similarCount: 3, suggestions: ["groceries"] }], commonCategories: ["groceries", "dining", "shopping"] },
+      reviewQueue: { items: [{ ...item, similarCount: 3, groupTotalMinor: -9_360, firstOccurredAt: "2026-07-02T10:00:00.000Z", suggestions: ["groceries"] }], commonCategories: ["groceries", "dining", "shopping"] },
       transferReviewGroups: [{ representativeId: "g-1", accountName: "Sparkasse", description: "Revolut card funding", sourceType: "Transfer", direction: "outflow", currency: "EUR", count: 2, totalMinor: -50_000, items: [{ ...item, id: "g-1", description: "Revolut card funding", flowKind: "transfer", category: "transfer", amountMinor: -25_000, needsTransferReview: true }, { ...item, id: "g-2", description: "Revolut card funding", flowKind: "transfer", category: "transfer", amountMinor: -25_000, needsTransferReview: true }] }],
       marketData: { ...pageData().marketData, positions: [{ canonicalKey: "asml", name: "ASML", assetClass: "equity", quantity: "1", costBasisMinor: 70_000, state: "stale", priceDate: "2026-09-13" }] },
     })} tab="queue" />);
     expect(html).toContain("Drop statements here");
     expect(html).toMatch(/Groceries[\s\S]*Dining[\s\S]*Shopping/);
-    expect(html).toContain("This transaction");
-    expect(html).toContain("This merchant description in Revolut: 3 other rows and future imports");
-    expect(html).toContain("41 of 2,000 spending and refund rows need a category (2.1%)");
+    // One entry per merchant: the group's total, its date range, and a choice that covers every row by default.
+    expect(html).toContain("Revolut · 4 rows · 2 Jul – 24 Sep");
+    expect(html).toMatch(/−93,60 €[\s\S]*latest −23,40 €/);
+    expect(html).toContain("All 4 rows and future imports");
+    expect(html).toContain("Only the latest, 24 Sep");
+    const radioBefore = (labelFor: string) => html.slice(0, html.indexOf(`for="${labelFor}"`)).split('role="radio"').at(-1)!;
+    expect(radioBefore("scope-t-1-merchant")).toContain('aria-checked="true"');
+    expect(radioBefore("scope-t-1-transaction")).toContain('aria-checked="false"');
+    expect(html).toContain("41 rows of 2,000 spending and refund rows. Grouped by merchant, largest first.");
     expect(html).toContain("37 spending and refund rows got the broad category Other from a rule");
     expect(html).toContain("Write a rule");
-    expect(html).toContain("Showing the newest 1 of 41.");
+    expect(html).toContain("These groups cover 4 of 41 rows.");
     expect(html).toContain("Apply to 2 rows");
     expect(html).toMatch(/Queue<[^>]*>43 rows/);
     expect(html).toMatch(/Own-account transfer[\s\S]*Spending[\s\S]*Income[\s\S]*Refund[\s\S]*Leave out/);
@@ -443,14 +449,37 @@ describe("Money redesign views", () => {
     expect(categorizeRemaining(0, [], [{ id: "a" }, { id: "b" }])).toBe(0);
   });
 
+  it("explains the first check-in instead of a bridge of zeros", () => {
+    const overview = { cash: [], bridge: { baselineNetWorthMinor: 100, marketMinor: 0, incomeMinor: 0, spendingMinor: 0, otherMinor: 0, currentNetWorthMinor: 100 }, spending: { currentTotalMinor: 0, previousTotalMinor: 0, categories: [] } };
+    const render = (days: readonly string[]) => renderToStaticMarkup(<MoneyTrackerPage {...pageData({ checkIn: { days, baseline: days.at(-2) ?? days[0]!, positions: [], unpricedNames: [], overview } })} view="overview" />);
+    const first = render(["2026-09-17"]);
+    expect(first).toContain("First check-in 17 Sep");
+    expect(first).not.toContain("Net worth now");
+    expect(render(["2026-08-17", "2026-09-17"])).toContain("Net worth now");
+  });
+
+  it("highlights only a category the merchant had before, not a common fallback", () => {
+    const item = { id: "t-9", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Revolut", description: "OMV", amountMinor: -5_000, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false, similarCount: 9, groupTotalMinor: -50_000, firstOccurredAt: "2026-01-02T10:00:00.000Z" };
+    const render = (suggestions: readonly ("dining" | "transport")[]) => renderToStaticMarkup(<MoneyReviewView {...pageData({
+      reviewCounts: { uncategorized: 10, transfers: 0 },
+      reviewQueue: { items: [{ ...item, suggestions }], commonCategories: ["dining"] },
+    })} tab="queue" />);
+    const buttonFor = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0] ?? "";
+    const secondary = /bg-secondary/;
+    expect(buttonFor(render([]), "Dining")).not.toMatch(secondary);
+    expect(buttonFor(render(["transport"]), "Transport")).toMatch(secondary);
+  });
+
   it("uses singular row and group wording in Review", () => {
     const item = { id: "t-1", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Revolut", description: "Bakery", amountMinor: -500, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false };
     const html = renderToStaticMarkup(<MoneyReviewView {...pageData({
       reviewCounts: { uncategorized: 1, transfers: 0, spendingRows: 10 },
-      reviewQueue: { items: [{ ...item, similarCount: 1, suggestions: ["groceries"] }], commonCategories: ["groceries"] },
+      reviewQueue: { items: [{ ...item, similarCount: 0, groupTotalMinor: -500, firstOccurredAt: item.occurredAt, suggestions: ["groceries"] }], commonCategories: ["groceries"] },
     })} tab="queue" />);
     expect(html).toMatch(/Queue<[^>]*>1 row</);
-    expect(html).toContain("1 of 10 spending and refund rows needs a category (10.0%)");
+    expect(html).toContain("1 row of 10 spending and refund rows.");
+    expect(html).toContain("This row and future imports");
+    expect(html).toContain("Only this row");
   });
 
   it("reads review counts defensively", () => {

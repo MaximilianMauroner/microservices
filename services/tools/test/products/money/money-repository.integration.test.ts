@@ -906,11 +906,14 @@ it.skipIf(!repository || !admin)("queues uncategorized spending with suggestions
 
   const { reviewCounts, reviewQueue } = await repository!.readLedgerSnapshot("review");
   expect(reviewCounts.uncategorized).toBe(3);
+  // One entry per merchant: the newest row stands for the group, which comes first because it is larger.
   const stall = reviewQueue.items.filter((item) => item.description === "Stall 7");
-  expect(stall).toHaveLength(2);
-  expect(stall.map((item) => item.similarCount)).toEqual([1, 1]);
-  expect(stall[0]!.suggestions).toEqual(["groceries"]);
-  expect(reviewQueue.items.find((item) => item.description === "Kiosk 12")).toMatchObject({ similarCount: 0, suggestions: [] });
+  expect(stall).toHaveLength(1);
+  expect(stall[0]).toMatchObject({ similarCount: 1, groupTotalMinor: -2_000, amountMinor: -800, suggestions: ["groceries"] });
+  expect(stall[0]!.firstOccurredAt.slice(0, 10)).toBe("2026-07-02");
+  const order = reviewQueue.items.map((item) => item.description);
+  expect(order.indexOf("Stall 7")).toBeLessThan(order.indexOf("Kiosk 12"));
+  expect(reviewQueue.items.find((item) => item.description === "Kiosk 12")).toMatchObject({ similarCount: 0, groupTotalMinor: -500, suggestions: [] });
 
   const review = await repository!.readActivityPage({ query: "", reviewOnly: true, offset: 0, limit: 10 });
   expect(review.items.map((item) => item.description).sort()).toEqual(["Kiosk 12", "Stall 7", "Stall 7"]);
@@ -924,7 +927,7 @@ it.skipIf(!repository || !admin)("categorizes transfers reviewed as spending and
   const stored = async () => admin!<{ category: string; category_origin: string }[]>`select category, category_origin
     from tools.money_transactions where description = 'To Landlord' order by local_date`;
   const { reviewQueue } = await repository!.readLedgerSnapshot("review");
-  expect(reviewQueue.items.filter((item) => item.description === "To Landlord").map((item) => item.similarCount)).toEqual([1, 1]);
+  expect(reviewQueue.items.filter((item) => item.description === "To Landlord").map((item) => item.similarCount)).toEqual([1]);
 
   const rent = { matchField: "description", matchOperator: "equals", matchValue: "to landlord", category: "housing" } as const;
   expect(await repository!.previewCategoryRule(rent)).toMatchObject({ matchCount: 2, changeCount: 2 });

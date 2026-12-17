@@ -103,6 +103,10 @@ function QueueTitle({ title, count }: { title: string; count: number }) {
   );
 }
 
+/**
+ * Uncategorized spending, one entry per merchant description and account. A group with more rows defaults to
+ * categorizing all of them plus future imports, so the queue is worked through merchant by merchant, not row by row.
+ */
 function CategorizeQueue({ items, common, total, spendingRows }: { items: readonly MoneyReviewCategoryItem[]; common: readonly MoneyCategory[]; total: number; spendingRows?: number }) {
   const router = useRouter();
   const [done, setDone] = useState<readonly Readonly<{ id: string; description: string; category: MoneyCategory; affected: number }>[]>([]);
@@ -111,12 +115,14 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
   const [error, setError] = useState<string>();
   const open = items.filter((item) => !done.some((entry) => entry.id === item.id));
   const remaining = categorizeRemaining(total, items, done);
+  const shownRows = open.reduce((sum, item) => sum + item.similarCount + 1, 0);
   const picks = (item: MoneyReviewCategoryItem) => [...new Set([...item.suggestions, ...common])].slice(0, 3);
+  const scopeOf = (item: MoneyReviewCategoryItem) => scope[item.id] ?? (isRuleCategorized(item) && item.similarCount ? "merchant" : "transaction");
   const apply = async (item: MoneyReviewCategoryItem, category: MoneyCategory) => {
     setSaving(item.id);
     setError(undefined);
     try {
-      const createRule = isRuleCategorized(item) && scope[item.id] === "merchant";
+      const createRule = isRuleCategorized(item) && scopeOf(item) === "merchant";
       const response = await fetch("/api/money/categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -133,59 +139,17 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
     }
   };
   return (
-    <MoneyPanel title={<QueueTitle title="Categorize" count={remaining} />}>
+    <MoneyPanel
+      title={<QueueTitle title="Categorize" count={remaining} />}
+      description={spendingRows && remaining < spendingRows
+        ? `${countLabel(remaining, "row")} of ${spendingRows.toLocaleString("en-GB")} spending and refund rows. Grouped by merchant, largest first.`
+        : "Grouped by merchant, largest first."}
+    >
       {error ? <p className="px-4 pt-2 text-sm text-negative" role="alert">{error}</p> : null}
-      {spendingRows ? <p className="px-4 pt-2 text-xs text-muted-foreground">{remaining.toLocaleString("en-GB")} of {countLabel(spendingRows, "spending and refund row", "spending and refund rows")} {remaining === 1 ? "needs" : "need"} a category ({((remaining / spendingRows) * 100).toFixed(1)}%).</p> : null}
       <ul className="mt-2 divide-y border-t">
-        {open.map((item) => {
-          const options = picks(item);
-          const rule = isRuleCategorized(item);
-          return (
-            <li key={item.id} className="grid gap-2 px-4 py-3">
-              <div className="flex items-baseline justify-between gap-3">
-                <div className="min-w-0">
-                  <TransactionDescription className="text-sm font-semibold" description={item.description} sourceType={item.sourceType} />
-                  <p className="truncate text-xs text-muted-foreground">{item.accountName} · {formatDay(item.occurredAt)}</p>
-                </div>
-                <strong className="shrink-0 font-semibold tabular-nums">{formatMinor(item.amountMinor, { precise: true })}</strong>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {options.map((category, index) => (
-                  <Button key={category} type="button" size="sm" variant={index === 0 ? "secondary" : "outline"} disabled={saving !== undefined} onClick={() => void apply(item, category)}>
-                    {moneyCategoryLabel(category)}
-                  </Button>
-                ))}
-                <MoneyCategoryPicker compact value="uncategorized" disabled={saving !== undefined} ariaLabel={`Choose another category for ${item.description}`} onValue={(category) => void apply(item, category)} />
-              </div>
-              {rule ? (
-                <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <legend className="sr-only">Apply category to {item.description}</legend>
-                  <RadioGroup
-                    className="flex flex-wrap items-center gap-x-4 gap-y-1"
-                    value={scope[item.id] ?? "transaction"}
-                    onValueChange={(value) => setScope((current) => ({ ...current, [item.id]: value as "transaction" | "merchant" }))}
-                  >
-                    <div className="inline-flex items-center gap-1.5">
-                      <RadioGroupItem id={`scope-${item.id}-transaction`} value="transaction" />
-                      <label htmlFor={`scope-${item.id}-transaction`}>This transaction</label>
-                    </div>
-                    <div className="inline-flex items-center gap-1.5">
-                      <RadioGroupItem id={`scope-${item.id}-merchant`} value="merchant" />
-                      <label htmlFor={`scope-${item.id}-merchant`}>
-                        {item.similarCount
-                          ? `This merchant description in ${item.accountName}: ${countLabel(item.similarCount, "other row")} and future imports`
-                          : `This merchant description in ${item.accountName}, including future imports`}
-                      </label>
-                    </div>
-                  </RadioGroup>
-                  <Link to="/money" search={{ view: "review", tab: "rules", rule: item.description }} className="money-inline-link">Write a rule</Link>
-                </fieldset>
-              ) : null}
-            </li>
-          );
-        })}
-        {done.map((entry) => (
-          <li key={entry.id} className="flex items-center gap-2 px-4 py-2.5 text-sm text-muted-foreground" role="status">
+        {/* Newest first and above the queue, so the confirmation is where the person just clicked. */}
+        {[...done].reverse().map((entry) => (
+          <li key={entry.id} className="flex items-center gap-2 bg-positive/5 px-4 py-2.5 text-sm text-muted-foreground" role="status">
             <Check className="size-4 text-positive" aria-hidden="true" />
             <span>
               {entry.description} → <strong className="font-medium text-foreground">{moneyCategoryLabel(entry.category)}</strong>
@@ -193,10 +157,63 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
             </span>
           </li>
         ))}
+        {open.map((item) => {
+          const options = picks(item);
+          const rule = isRuleCategorized(item);
+          const rows = item.similarCount + 1;
+          const busy = saving === item.id;
+          return (
+            <li key={item.id} className="grid gap-2 px-4 py-3" aria-busy={busy || undefined}>
+              <div className="flex items-baseline justify-between gap-3">
+                <div className="min-w-0">
+                  <TransactionDescription className="text-sm font-semibold" description={item.description} sourceType={item.sourceType} />
+                  <p className="truncate text-xs text-muted-foreground">
+                    {item.accountName} · {rows > 1 ? `${countLabel(rows, "row")} · ${formatDay(item.firstOccurredAt)} – ${formatDay(item.occurredAt)}` : formatDay(item.occurredAt)}
+                  </p>
+                </div>
+                <span className="shrink-0 text-right">
+                  <strong className="block font-semibold tabular-nums">{formatMinor(rows > 1 ? item.groupTotalMinor : item.amountMinor, { precise: true })}</strong>
+                  {rows > 1 ? <span className="block text-xs text-muted-foreground tabular-nums">latest {formatMinor(item.amountMinor, { precise: true })}</span> : null}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {options.map((category, index) => (
+                  // Only a category this merchant had before is highlighted. Common categories are offered quietly,
+                  // because one click here can categorize every row of the group.
+                  <Button key={category} type="button" size="sm" variant={index === 0 && item.suggestions.includes(category) ? "secondary" : "outline"} disabled={saving !== undefined} onClick={() => void apply(item, category)}>
+                    {moneyCategoryLabel(category)}
+                  </Button>
+                ))}
+                <MoneyCategoryPicker compact value="uncategorized" disabled={saving !== undefined} ariaLabel={`Choose a category for ${item.description}`} onValue={(category) => void apply(item, category)} />
+                {busy ? <span className="text-xs text-muted-foreground" role="status">Saving…</span> : null}
+                {rule ? <Link to="/money" search={{ view: "review", tab: "rules", rule: item.description }} className="money-inline-link ml-auto text-xs">Write a rule</Link> : null}
+              </div>
+              {rule ? (
+                <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <legend className="sr-only">Which rows get the category for {item.description}</legend>
+                  <RadioGroup
+                    className="flex flex-wrap items-center gap-x-4 gap-y-1"
+                    value={scopeOf(item)}
+                    onValueChange={(value) => setScope((current) => ({ ...current, [item.id]: value as "transaction" | "merchant" }))}
+                  >
+                    <div className="inline-flex items-center gap-1.5">
+                      <RadioGroupItem id={`scope-${item.id}-merchant`} value="merchant" />
+                      <label htmlFor={`scope-${item.id}-merchant`}>{rows > 1 ? `All ${rows.toLocaleString("en-GB")} rows and future imports` : "This row and future imports"}</label>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5">
+                      <RadioGroupItem id={`scope-${item.id}-transaction`} value="transaction" />
+                      <label htmlFor={`scope-${item.id}-transaction`}>{rows > 1 ? `Only the latest, ${formatDay(item.occurredAt)}` : "Only this row"}</label>
+                    </div>
+                  </RadioGroup>
+                </fieldset>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
-      {total > items.length ? (
+      {remaining > shownRows ? (
         <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-          Showing the newest {items.length.toLocaleString("en-GB")} of {total.toLocaleString("en-GB")}.{" "}
+          These groups cover {shownRows.toLocaleString("en-GB")} of {remaining.toLocaleString("en-GB")} rows. Smaller groups appear as you finish these.{" "}
           <Link to="/money" search={{ view: "transactions", review: true }} className="money-inline-link">Open all in Transactions</Link>
         </p>
       ) : null}

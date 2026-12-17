@@ -235,8 +235,9 @@ function Overview(props: MoneyTrackerPageData) {
           </div>
           <div className="money-hero__split">
             <div className="money-split-bar" role="img" aria-label={`Cash ${formatRatio(cashShare)}, investments ${formatRatio(1 - cashShare)} of net worth`}>
-              <span style={{ width: `${cashShare * 100}%`, background: SERIES.tertiary }} />
-              <span style={{ width: `${(1 - cashShare) * 100}%`, background: SERIES.secondary }} />
+              {/* An empty share draws nothing; a 0 % segment still showed as a sliver at the end of the bar. */}
+              {cashShare > 0 ? <span style={{ width: `${cashShare * 100}%`, background: SERIES.tertiary }} /> : null}
+              {cashShare < 1 ? <span style={{ width: `${(1 - cashShare) * 100}%`, background: SERIES.secondary }} /> : null}
             </div>
             <dl className="money-split-legend">
               <div>
@@ -289,7 +290,7 @@ function Overview(props: MoneyTrackerPageData) {
         </div>
       ) : null}
 
-      <div className="money-grid money-grid--main">
+      <div className="money-grid money-grid--main items-stretch">
         <MoneyPanel
           title="Net worth over time"
           description="Cash and investments at the end of each month"
@@ -368,11 +369,19 @@ function Overview(props: MoneyTrackerPageData) {
             </MoneyTable>
           </TableTwin> : null}
         </MoneyPanel>
-        {props.checkIn?.overview ? (
+        {props.checkIn?.overview && props.checkIn.days.length < 2 ? (
+          // With a single import day the bridge compares today with today and shows only zeros.
+          <MoneyPanel title="Since check-in">
+            <EmptyState className="my-auto" title={`First check-in ${formatDay(props.checkIn.baseline)}`} icon={<CalendarCheck />}>
+              After your next import this shows what moved your net worth since then: markets, income, and spending.
+            </EmptyState>
+          </MoneyPanel>
+        ) : props.checkIn?.overview ? (
           <MoneyCheckInBridge checkIn={props.checkIn} overview={props.checkIn.overview} accountLabels={props.accountLabels} />
         ) : (
           <MoneyPanel title="Since check-in">
             <EmptyState
+              className="my-auto"
               title="No check-in yet"
               icon={<CalendarCheck />}
               action={<Link to="/money" search={{ view: "review", tab: "imports" }} className={buttonVariants({ variant: "default", size: "sm" })}>Import a statement</Link>}
@@ -383,7 +392,8 @@ function Overview(props: MoneyTrackerPageData) {
         )}
       </div>
 
-      <div className="money-grid money-grid--two">
+      {/* Same columns as the rows above, so the card edges line up down the page. */}
+      <div className="money-grid money-grid--main items-stretch">
         <MoneyPanel
           title="Cash flow"
           description="Last 6 complete months"

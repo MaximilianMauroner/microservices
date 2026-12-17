@@ -180,7 +180,7 @@ export function MoneySpendingView({
         <MoneyPanel title="Categories" description="Select a month in the chart or table to filter. Select a category to see its details.">
           <div className="mt-2 overflow-x-auto">
             {shown.length ? (
-              <MoneyTable aria-label="Spending categories">
+              <MoneyTable aria-label="Spending categories" className="money-table--rows">
                 <MoneyTableHeader>
                   <MoneyTableRow>
                     <MoneyTableHead>Category</MoneyTableHead>
@@ -210,7 +210,7 @@ export function MoneySpendingView({
                             <span className="w-11 text-right text-xs text-muted-foreground tabular-nums">{formatRatio(categoryTotal ? row.value / categoryTotal : 0)}</span>
                           </span>
                         </MoneyTableCell>
-                        <MoneyTableCell data-label={month ? "vs average" : "Per month"} className={`num hide-sm ${month ? toneClass(-delta) : ""}`}>{month ? formatMinor(delta, { signed: true }) : formatMinor(row.average)}</MoneyTableCell>
+                        <MoneyTableCell data-label={month ? "vs average" : "Per month"} data-suffix={month ? "vs average" : "a month"} className={`num hide-sm ${month ? toneClass(-delta) : ""}`}>{month ? formatMinor(delta, { signed: true }) : formatMinor(row.average)}</MoneyTableCell>
                         <MoneyTableCell data-label="Trend" className="num"><SparkBars values={row.values.slice(-12)} highlight={selectedIndex === undefined ? undefined : selectedIndex - Math.max(0, row.values.length - 12)} /></MoneyTableCell>
                       </MoneyTableRow>
                     );
