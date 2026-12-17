@@ -9,7 +9,7 @@ export const Route = createFileRoute("/documents")({
   loader: () => getDocumentsPageData(),
   head: () => ({
     meta: [
-      { title: "Documents — Mauroner Tools" },
+      { title: "Document Share — Mauroner Tools" },
       { name: "description", content: "Protected Document Share document inventory." },
       { name: "robots", content: "noindex, nofollow" }
     ],

@@ -27,7 +27,10 @@ export async function submitPublicFeedback({ request, context, params }: Platfor
     const created = await context.runtime.feedback.createSubmission(form, answers, shareDays);
     return submissionResult(params.token, true, undefined, created.shareToken, created.shareExpiresAt, wantsJson, form.language);
   } catch (error) {
-    if (error instanceof FeedbackValidationError) return submissionResult(params.token, false, error.code, undefined, undefined, wantsJson);
+    if (error instanceof FeedbackValidationError) {
+      if (wantsJson) return json({ error: error.code, field: error.field }, 400);
+      return submissionResult(params.token, false, error.code);
+    }
     if (error instanceof RequestBodyTooLargeError) return json({ error: "request_too_large" }, 413);
     return submissionResult(params.token, false, "submission_failed", undefined, undefined, wantsJson);
   }

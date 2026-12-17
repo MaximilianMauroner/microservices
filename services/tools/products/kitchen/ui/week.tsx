@@ -1,8 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckIcon, ChefHatIcon, ChevronLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon, RotateCcwIcon, ShoppingBasketIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from "react";
+import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { addDays, defaultMeal, formatAmount, type Ingredient, type Leftover, type Meal, MEALS, type PlanEntry, weekDays } from "../domain.js";
 import type { RecipeSummary } from "../server-functions.js";
@@ -17,11 +19,11 @@ const en = {
   nextWeek: "Next week",
   today: "Today",
   daysOfWeek: "Days of the week",
-  plannedFacts: (planned: number, cooked: number) => `${planned} ${planned === 1 ? "meal" : "meals"} planned, ${cooked} cooked`,
+  plannedFacts: (planned: number, cooked: number) => `${countLabel(planned, "meal")} planned, ${cooked} cooked`,
   nothingPlanned: "Nothing planned yet. Pick a day to start.",
   planAnother: (weekday: string, date: string) => `Plan another meal on ${weekday} ${date}`,
   planMeal: (weekday: string, date: string) => `Plan a meal on ${weekday} ${date}`,
-  servings: (count: number) => `${count} ${count === 1 ? "serving" : "servings"}`,
+  servings: (count: number) => countLabel(count, "serving"),
   kcalEach: (kcal: number) => `, ${kcal} kcal each`,
   minutes: (count: number) => `${count} min`,
   meals: { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" },
@@ -30,7 +32,7 @@ const en = {
   add: "Add",
   planAMeal: "Plan a meal",
   glance: "This week at a glance",
-  toBuy: (count: number) => (count === 1 ? "1 thing to buy" : `${count} things to buy`),
+  toBuy: (count: number) => `${countLabel(count, "thing")} to buy`,
   nothingToBuy: "Nothing to buy",
   notCookedYet: "for the meals not cooked yet",
   useFirst: "Use first",
@@ -56,7 +58,7 @@ const en = {
   planChanged: "Plan changed",
   saveChanges: "Save changes",
   markCooked: "Mark cooked",
-  cookedLeftover: (count: number) => `Cooked. ${count} ${count === 1 ? "serving" : "servings"} kept for later.`,
+  cookedLeftover: (count: number) => `Cooked. ${countLabel(count, "serving")} kept for later.`,
   cookedTaken: "Cooked. No servings left.",
   cookedSuffix: ". Cooked.",
   day: "Day",
@@ -149,6 +151,9 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     backToRecipe: "Diese Mahlzeit nutzt wieder das Rezept"
   }
 };
+
+/** A choice in a full-width row, such as the meal or the day. The chosen one takes the page color, as the main button does. */
+const PRIMARY_CHOICE = "h-9 justify-center px-1 text-sm data-[checked]:bg-primary data-[checked]:text-primary-foreground data-[checked]:shadow-none";
 
 type WeekData = Frame & { week: { start: string; entries: readonly PlanEntry[] }; recipes: readonly RecipeSummary[]; ingredients: readonly Ingredient[]; leftovers: readonly Leftover[]; toBuy: number; buySections: readonly string[] };
 
@@ -288,6 +293,57 @@ function groupBy(entries: readonly PlanEntry[]) {
   return map;
 }
 
+/** Keys that move focus within the recipe list, and where each one goes from option `at` of `count`. */
+const LIST_KEYS: Record<string, (at: number, count: number) => number> = {
+  ArrowDown: (at, count) => Math.min(at + 1, count - 1),
+  ArrowUp: (at) => Math.max(at - 1, 0),
+  Home: () => 0,
+  End: (_, count) => count - 1
+};
+
+/**
+ * A single-choice list of recipes. One option is in the tab order: the focused one while focus is in the
+ * list, else the chosen one, else the first. Arrow keys, Home, and End move focus, and Enter or Space chooses the focused recipe.
+ */
+function RecipeListbox({ label, recipes, value, onValue, option }: {
+  label: string; recipes: readonly RecipeSummary[]; value: string | undefined; onValue: (recipe: RecipeSummary) => void; option: (recipe: RecipeSummary) => ReactNode;
+}) {
+  const [active, setActive] = useState<string | undefined>();
+  const list = useRef<HTMLUListElement>(null);
+  const tabStop = [active, value].find((id) => recipes.some((recipe) => recipe.id === id)) ?? recipes[0]?.id;
+  function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
+    const move = LIST_KEYS[event.key];
+    if (!move || !recipes.length) return;
+    event.preventDefault();
+    const at = recipes.findIndex((recipe) => recipe.id === tabStop);
+    const next = recipes[move(Math.max(at, 0), recipes.length)]!;
+    setActive(next.id);
+    list.current?.querySelector<HTMLElement>(`[data-recipe-id="${CSS.escape(next.id)}"]`)?.focus();
+  }
+  if (!recipes.length) return null;
+  return (
+    <ul ref={list} className="grid gap-1" role="listbox" aria-label={label} onKeyDown={onKeyDown}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setActive(undefined); }}>
+      {recipes.map((recipe) => (
+        <li key={recipe.id} role="presentation">
+          <button
+            type="button"
+            role="option"
+            data-recipe-id={recipe.id}
+            aria-selected={value === recipe.id}
+            tabIndex={recipe.id === tabStop ? 0 : -1}
+            onFocus={() => setActive(recipe.id)}
+            onClick={() => onValue(recipe)}
+            className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 aria-selected:border-primary aria-selected:bg-[color-mix(in_srgb,var(--kitchen-hue)_12%,transparent)]"
+          >
+            {option(recipe)}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function PlanSheet({ day, onClose, data }: { day: string | undefined; onClose: () => void; data: WeekData }) {
   const { run, pending } = useKitchenAction(data.kitchen.id);
   const language = useLanguage();
@@ -331,20 +387,8 @@ function PlanSheet({ day, onClose, data }: { day: string | undefined; onClose: (
       title={parts ? text.planTitle(parts.weekdayLong, parts.dayMonth) : text.planAMeal}
       footer={data.recipes.length ? (
         <div className="grid w-full gap-3">
-          <div className="grid grid-cols-4 gap-1 rounded-full bg-muted/60 p-1" role="radiogroup" aria-label={text.meal}>
-            {MEALS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="radio"
-                aria-checked={meal === option}
-                onClick={() => setMeal(option)}
-                className="h-9 rounded-full text-sm font-medium text-muted-foreground aria-checked:bg-primary aria-checked:text-primary-foreground aria-checked:shadow-sm"
-              >
-                {text.meals[option]}
-              </button>
-            ))}
-          </div>
+<Segmented label={text.meal} options={MEALS.map((option) => [option, text.meals[option]] as const)} value={meal} onValue={setMeal}
+            className="grid w-full grid-cols-4" itemClassName={PRIMARY_CHOICE} />
           <div className="flex items-center justify-between gap-3">
             <Stepper label={text.servingsLabel} value={servings} onValue={setServings} unit={text.servingUnit(servings)} />
             <SheetAction pending={pending} missing={recipeId ? undefined : text.chooseRecipe} onClick={plan}>{text.addToPlan}</SheetAction>
@@ -354,28 +398,19 @@ function PlanSheet({ day, onClose, data }: { day: string | undefined; onClose: (
     >
       {data.recipes.length ? (
         <SearchField value={query} onValue={setQuery} label={text.findRecipe} inSheet add={isNew ? { label: text.addIdea(typed), run: () => void addIdea() } : undefined}>
-          <ul className="grid gap-1" role="listbox" aria-label={text.recipes}>
-            {matches.map((recipe) => (
-              <li key={recipe.id}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={recipeId === recipe.id}
-                  onClick={() => { setRecipeId(recipe.id); setServings(recipe.servings); }}
-                  className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left hover:bg-muted/60 aria-selected:border-primary aria-selected:bg-[color-mix(in_srgb,var(--kitchen-hue)_12%,transparent)]"
-                >
-                  <PlateRing groups={data.kitchen.groups} sections={recipe.sections} size={26} />
-                  <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
-                    <span className="min-w-0 font-kitchen font-medium text-base leading-snug wrap-anywhere">{recipe.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {recipe.ingredientCount ? [recipe.minutes ? text.minutes(recipe.minutes) : "", recipe.kcal ? `${recipe.kcal} kcal` : ""].filter(Boolean).join(", ") : text.idea}
-                    </span>
+          <RecipeListbox label={text.recipes} recipes={matches} value={recipeId} onValue={(recipe) => { setRecipeId(recipe.id); setServings(recipe.servings); }}
+            option={(recipe) => (
+              <>
+                <PlateRing groups={data.kitchen.groups} sections={recipe.sections} size={26} />
+                <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
+                  <span className="min-w-0 font-kitchen font-medium text-base leading-snug wrap-anywhere">{recipe.name}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {recipe.ingredientCount ? [recipe.minutes ? text.minutes(recipe.minutes) : "", recipe.kcal ? `${recipe.kcal} kcal` : ""].filter(Boolean).join(", ") : text.idea}
                   </span>
-                </button>
-              </li>
-            ))}
-            {!matches.length ? <li className="px-3 py-6 text-center text-sm text-muted-foreground">{text.noRecipeMatch(query)}</li> : null}
-          </ul>
+                </span>
+              </>
+            )} />
+          {!matches.length ? <p className="px-3 py-6 text-center text-sm text-muted-foreground">{text.noRecipeMatch(query)}</p> : null}
         </SearchField>
       ) : (
         <div className="grid justify-items-start gap-3 pb-2">
@@ -468,23 +503,16 @@ function EntrySheet({ entry, onClose, data }: { entry: PlanEntry | undefined; on
             </div>
             <div className="grid gap-2">
               <Label>{text.day}</Label>
-              <div className="grid grid-cols-7 gap-1">
-                {days.map((option) => (
-                  <button key={option} type="button" aria-pressed={day === option} onClick={() => setDay(option)}
-                    className="flex h-12 flex-col items-center justify-center rounded-xl text-xs text-muted-foreground hover:bg-muted/60 aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+              <Segmented label={text.day} value={day} onValue={setDay} className="grid w-full grid-cols-7"
+                itemClassName={cn(PRIMARY_CHOICE, "h-12 flex-col gap-0 px-0 text-xs font-normal")}
+                options={days.map((option) => [option, (
+                  <>
                     <span>{dayParts(option, language).weekday}</span><span className="text-sm font-semibold tabular-nums">{dayParts(option, language).number}</span>
-                  </button>
-                ))}
-              </div>
+                  </>
+                )] as const)} />
             </div>
-            <div className="grid grid-cols-4 gap-1 rounded-full bg-muted/60 p-1" role="radiogroup" aria-label={text.meal}>
-              {MEALS.map((option) => (
-                <button key={option} type="button" role="radio" aria-checked={meal === option} onClick={() => setMeal(option)}
-                  className="h-9 rounded-full text-sm font-medium text-muted-foreground aria-checked:bg-primary aria-checked:text-primary-foreground aria-checked:shadow-sm">
-                  {text.meals[option]}
-                </button>
-              ))}
-            </div>
+<Segmented label={text.meal} options={MEALS.map((option) => [option, text.meals[option]] as const)} value={meal} onValue={setMeal}
+              className="grid w-full grid-cols-4" itemClassName={PRIMARY_CHOICE} />
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/50 p-3">
               <span className="text-sm">
                 <span className="block font-medium">{text.leftoverLabel}</span>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { Link } from "@tanstack/react-router";
-import { Check, Copy, ExternalLink, FolderOpen, RotateCcw, Upload, X } from "lucide-react";
+import { Check, ChevronRight, Copy, ExternalLink, FolderOpen, RotateCcw, Upload, X } from "lucide-react";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { Alert } from "../../../platform/ui/components/ui/alert.js";
@@ -11,10 +11,14 @@ import { Card } from "../../../platform/ui/components/ui/card.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import type { UploadSummary } from "../../../platform/protected-data.js";
 import { fetchPublisherRead, waitForPublisher } from "./publisher-request.js";
-import { UploadCancelledError } from "./upload-errors.js";
+import { UploadCancelledError, uploadErrorFallback } from "./upload-errors.js";
 import { uploadDirectFile } from "./direct-upload.js";
 import { PageHeader } from "../../../platform/ui/components/page-header.js";
+import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { formatDateTime } from "../../../platform/ui/lib/format-date.js";
+import { LocalTimestamp } from "../../../platform/ui/components/local-time.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
+import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 import { useCopyToClipboard } from "../../../platform/ui/lib/use-copy-to-clipboard.js";
 
 type ItemStatus = "queued" | "checking" | "uploading" | "processing" | "done" | "error" | "cancelled";
@@ -59,6 +63,8 @@ export function PublishPage() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [results, setResults] = useState<UploadSummary[]>([]);
+  // Uploads whose chosen expiry failed; they keep the server default, so they must not look fully done.
+  const [expiryMissed, setExpiryMissed] = useState<ReadonlySet<string>>(() => new Set());
   const [items, setItems] = useState<UploadItem[]>([]);
   const [message, setMessage] = useState<{ text: string; tone: "success" | "error" }>();
   const [fileExpiry, setFileExpiry] = useState<"1" | "3" | "7" | "30" | "permanent">("3");
@@ -92,8 +98,8 @@ export function PublishPage() {
         updateItem(key, { status: "cancelled", note: "Cancelled before upload started." });
         return { outcome: "cancelled" as const };
       }
-      const reason = error instanceof Error ? error.message : "Publisher check failed.";
-      updateItem(key, { status: "error", error: reason, note: "Publisher check failed." });
+      const reason = safeErrorMessage(error, "Publisher is not responding. Check your connection, then retry.");
+      updateItem(key, { status: "error", error: reason, note: "Could not reach Publisher." });
       return { outcome: "error" as const, reason };
     }
 
@@ -134,6 +140,8 @@ export function PublishPage() {
         } catch {
           expiryWarning.current = true;
           expiryApplied = false;
+          const missedId = payload.id;
+          setExpiryMissed((current) => new Set(current).add(missedId));
           updateItem(key, { note: "Uploaded, but the selected expiry was not applied. Check Library." });
         }
       }
@@ -145,7 +153,7 @@ export function PublishPage() {
         updateItem(key, { status: "cancelled", note: "Cancelled." });
         return { outcome: "cancelled" as const };
       }
-      const reason = error instanceof Error ? error.message : "The upload failed.";
+      const reason = safeErrorMessage(error, uploadErrorFallback(error));
       updateItem(key, { status: "error", error: reason, note: "Failed." });
       return { outcome: "error" as const, reason };
     }
@@ -200,6 +208,7 @@ export function PublishPage() {
     });
     setBusy(true);
     setResults([]);
+    setExpiryMissed(new Set());
     setItems(nextItems);
     setMessage(undefined);
 
@@ -215,7 +224,7 @@ export function PublishPage() {
         }
         const file = fileByKey.current.get(item.key);
         if (!file) {
-          updateItem(item.key, { status: "error", error: "File reference lost.", note: "Failed." });
+          updateItem(item.key, { status: "error", error: "This file is no longer available. Choose it again.", note: "Failed." });
           failed += 1;
           continue;
         }
@@ -271,6 +280,11 @@ export function PublishPage() {
         else if (result.outcome === "error") failed += 1;
         else cancelled += 1;
       }
+      if (expiryWarning.current) {
+        expiryWarning.current = false;
+        setMessage({ text: "Some files uploaded, but their selected expiry could not be applied. Check and correct them in Library.", tone: "error" });
+        return;
+      }
       setItems((current) => {
         const done = current.filter((item) => item.status === "done").length;
         const errors = current.filter((item) => item.status === "error").length;
@@ -321,9 +335,9 @@ export function PublishPage() {
     if (selected.length === 0) return;
     try {
       await navigator.clipboard.writeText(capabilityUrlText(selected));
-      setMessage({ text: selected.length === 1 ? "Capability URL copied." : `${selected.length} capability URLs copied.`, tone: "success" });
+      setMessage({ text: selected.length === 1 ? "Share link copied." : `${countLabel(selected.length, "share link")} copied.`, tone: "success" });
     } catch {
-      setMessage({ text: "The URLs could not be copied. Open the uploads to copy them manually.", tone: "error" });
+      setMessage({ text: selected.length === 1 ? "The link could not be copied. Select it below and copy it manually." : "The links could not be copied. Select them below and copy them manually.", tone: "error" });
     }
   }
 
@@ -350,8 +364,8 @@ export function PublishPage() {
     <>
       <AppShell product="Publisher" accent="violet" icon={favicons.publisher} />
       <main id="main" className="tools-page">
-        <PageHeader title="Publish" facts="Drop a file to get an unlisted link. HTML plans stay until revoked; other files expire." actions={<Button nativeButton={false} variant="outline" size="sm" render={<Link to="/publisher/artifacts" preload="intent" />}>
-            <FolderOpen /> Manage artifacts
+        <PageHeader title="Publish" facts="Drop a file to get an unlisted link. HTML pages are permanent until revoked. Other files expire after 3 days unless you choose otherwise." actions={<Button nativeButton={false} variant="outline" size="sm" render={<Link to="/publisher/artifacts" preload="intent" />}>
+            <FolderOpen /> Manage files
           </Button>} />
 
         {message ? <Alert className="mb-4" variant={message.tone === "error" ? "destructive" : "default"}>{message.text}</Alert> : null}
@@ -363,7 +377,7 @@ export function PublishPage() {
               <div className="max-w-md p-6">
                 <div className="mx-auto mb-4 grid size-11 place-items-center rounded-full border text-muted-foreground" aria-hidden="true"><Upload /></div>
                 <strong className="text-lg">Drop files here</strong>
-                <p className="mt-2 text-sm text-muted-foreground">HTML plans stay until revoked. Other files use the expiry selected below. Anyone with the link can open it.</p>
+                <p className="mt-2 text-sm text-muted-foreground">HTML pages stay until revoked. Other files use the expiry selected below. Anyone with the link can open it.</p>
                 <Input className="hidden" ref={fileInput} type="file" multiple onChange={chooseFile} aria-label="Choose files to upload" tabIndex={-1} />
                 <Button className="mt-5" type="button" size="sm" onClick={() => fileInput.current?.click()} disabled={busy}>
                   {busy ? "Working…" : "Choose files"}
@@ -375,7 +389,7 @@ export function PublishPage() {
                   <div className="min-w-0">
                     <strong className="text-lg">{title}</strong>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {completedCount} of {items.length} files finished · {formatBytes(loadedBytes)} of {formatBytes(totalBytes)} · {overallPercent}%
+                      {completedCount} of {countLabel(items.length, "file")} finished · {formatBytes(loadedBytes)} of {formatBytes(totalBytes)} · {overallPercent}%
                     </p>
                   </div>
                   <div className="grid size-11 shrink-0 place-items-center rounded-full border text-muted-foreground" aria-hidden="true"><Upload /></div>
@@ -449,16 +463,16 @@ export function PublishPage() {
                     </Button>
                   ) : null}
                 </div>
-                <p className="mt-3 text-xs text-muted-foreground">The exact file expiry and capability URL appear after upload.</p>
+                <p className="mt-3 text-xs text-muted-foreground">The exact file expiry and share link appear after upload.</p>
               </div>
             )}
           </Card>
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 text-xs"><span className="font-medium">File expiry</span><div className="flex flex-wrap gap-1" role="group" aria-label="File expiry">{([ ["1", "1 day"], ["3", "3 days"], ["7", "7 days"], ["30", "30 days"], ["permanent", "Permanent"] ] as const).map(([value, label]) => <button key={value} type="button" disabled={busy} aria-pressed={fileExpiry === value} className={`min-h-11 rounded-md border px-2 py-1 md:min-h-0 ${fileExpiry === value ? "border-primary bg-primary/10" : "text-muted-foreground hover:bg-accent"}`} onClick={() => setFileExpiry(value)}>{label}</button>)}</div><label className="flex items-center gap-2">HTML project <Input className="h-8 w-40" value={htmlProject} maxLength={120} onChange={(event) => setHtmlProject(event.target.value)} disabled={busy} placeholder="Optional" /></label></div>
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 text-xs"><span className="font-medium">File expiry</span><Segmented label="File expiry" disabled={busy} value={fileExpiry} onValue={setFileExpiry} options={[["1", "1 day"], ["3", "3 days"], ["7", "7 days"], ["30", "30 days"], ["permanent", "Permanent"]] as const} /><label className="flex items-center gap-2">HTML project <Input className="h-8 w-40" value={htmlProject} maxLength={120} onChange={(event) => setHtmlProject(event.target.value)} disabled={busy} placeholder="Optional" /></label></div>
           </div>
           <RecentArtifacts refreshKey={results.length} />
         </section>
 
-        <UploadResultsList results={results} onCopyAll={() => void copyResultUrls(results)} onCopy={(result) => void copyResultUrls([result])} />
+        <UploadResultsList results={results} expiryMissed={expiryMissed} onCopyAll={() => void copyResultUrls(results)} onCopy={(result) => void copyResultUrls([result])} />
         {failures.length > 0 ? (
           <UploadIssuesList
             issues={failures}
@@ -473,15 +487,19 @@ export function PublishPage() {
 
 export function RecentArtifacts({ refreshKey }: { refreshKey: number }) {
   const [recent, setRecent] = useState<UploadSummary[]>([]);
+  const [readFailed, setReadFailed] = useState(false);
   const { copy, copied, failed: copyError } = useCopyToClipboard();
   useEffect(() => {
     let current = true;
     void fetchPublisherRead("/api/external-uploads?limit=6&sort=newest", { credentials: "same-origin" })
-      .then(async (response) => response.ok ? response.json() as Promise<{ uploads: UploadSummary[] }> : { uploads: [] })
-      .then((payload) => { if (current) setRecent(payload.uploads); }, () => undefined);
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Recent uploads could not be loaded.");
+        return response.json() as Promise<{ uploads: UploadSummary[] }>;
+      })
+      .then((payload) => { if (current) { setRecent(payload.uploads); setReadFailed(false); } }, () => { if (current) setReadFailed(true); });
     return () => { current = false; };
   }, [refreshKey]);
-  return <aside className="self-start overflow-hidden rounded-xl border bg-card" aria-labelledby="recent-artifacts-title"><div className="flex items-center justify-between border-b px-4 py-3"><h2 id="recent-artifacts-title" className="text-sm font-semibold">Recent</h2><Link className="text-xs text-muted-foreground hover:text-foreground" to="/publisher/artifacts" preload="intent">Library ›</Link></div>{recent.length ? <ul className="divide-y">{recent.map((upload) => <li key={upload.id} className="flex min-w-0 items-center gap-2 px-4 py-2.5"><span className="min-w-0 flex-1"><strong className="block truncate text-xs font-medium">{upload.filename}</strong><span className="block truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"} · {formatDateTime(upload.updatedAt)}</span></span><Badge variant={upload.expiresAt ? "outline" : "secondary"}>{upload.expiresAt ? "Temporary" : "Persistent"}</Badge><Button size="icon-sm" variant="ghost" aria-label={`Copy link for ${upload.filename}`} onClick={() => void copy(upload.url, upload.id)}>{copied(upload.id) ? <Check /> : <Copy />}</Button></li>)}</ul> : <p className="px-4 py-5 text-xs text-muted-foreground">Published artifacts will appear here.</p>}{copyError ? <p className="border-t px-4 py-2 text-xs text-destructive" role="alert">Could not copy the link. Open Library to select it manually.</p> : null}</aside>;
+  return <aside className="self-start overflow-hidden rounded-xl border bg-card" aria-labelledby="recent-artifacts-title"><div className="flex items-center justify-between border-b px-4 py-3"><h2 id="recent-artifacts-title" className="text-sm font-semibold">Recent</h2><Link className="-mr-2 inline-flex min-h-8 items-center gap-0.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground" to="/publisher/artifacts" preload="intent">Library<ChevronRight aria-hidden="true" className="size-4" /></Link></div>{recent.length ? <ul className="divide-y">{recent.map((upload) => <li key={upload.id} className="flex min-w-0 items-center gap-2 px-4 py-2.5"><span className="min-w-0 flex-1"><strong className="block truncate text-xs font-medium">{upload.filename}</strong><span className="block truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"} · <LocalTimestamp value={upload.updatedAt} fallback={formatDateTime(upload.updatedAt)} /></span></span><Badge variant={upload.expiresAt ? "outline" : "secondary"}>{upload.expiresAt ? "Temporary" : "Permanent"}</Badge><Button size="icon-sm" variant="ghost" aria-label={`Copy link for ${upload.filename}`} onClick={() => void copy(upload.url, upload.id)}>{copied(upload.id) ? <Check /> : <Copy />}</Button></li>)}</ul> : readFailed ? <p className="px-4 py-5 text-xs text-muted-foreground">Recent files could not be loaded. Open Library to see everything you have published.</p> : <p className="px-4 py-5 text-xs text-muted-foreground">Files you publish will appear here.</p>}{copyError ? <p className="border-t px-4 py-2 text-xs text-destructive" role="alert">Could not copy the link. Open Library to select it manually.</p> : null}</aside>;
 }
 
 export function UploadIssuesList({ issues, onRetryAll, onRetry }: { issues: UploadItem[]; onRetryAll: () => void; onRetry: (key: string) => void }) {
@@ -513,16 +531,16 @@ export function UploadIssuesList({ issues, onRetryAll, onRetry }: { issues: Uplo
   );
 }
 
-export function UploadResultsList({ results, onCopyAll, onCopy }: { results: UploadSummary[]; onCopyAll: () => void; onCopy: (result: UploadSummary) => void }) {
+export function UploadResultsList({ results, expiryMissed, onCopyAll, onCopy }: { results: UploadSummary[]; expiryMissed?: ReadonlySet<string>; onCopyAll: () => void; onCopy: (result: UploadSummary) => void }) {
   if (results.length === 0) return null;
   return (
     <section className="mt-4" aria-labelledby="uploaded-files-title">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 id="uploaded-files-title" className="font-semibold">Uploaded files ({results.length})</h2>
-        {results.length > 1 ? <Button type="button" variant="outline" size="sm" onClick={onCopyAll}><Copy /> Copy all URLs</Button> : null}
+        {results.length > 1 ? <Button type="button" variant="outline" size="sm" onClick={onCopyAll}><Copy /> Copy all links</Button> : null}
       </div>
       <div className="grid gap-3">
-        {results.map((result) => <Card key={result.id} className="gap-0 py-0"><div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><Badge variant="positive">Ready</Badge><h3 className="mt-3 truncate font-semibold">{result.filename}</h3><p className="mt-1 truncate font-mono text-xs text-muted-foreground">{result.url}</p><p className="mt-2 text-xs text-muted-foreground">{formatBytes(result.bytes)}{result.expiresAt ? ` · expires ${formatDateTime(result.expiresAt)}` : ""}</p></div><div className="flex shrink-0 gap-2"><Button type="button" variant="outline" size="sm" onClick={() => onCopy(result)}><Copy /> Copy URL</Button><Button nativeButton={false} variant="outline" size="sm" render={<a href={result.url} target="_blank" rel="noreferrer" />}><ExternalLink /> Open</Button></div></div></Card>)}
+        {results.map((result) => <Card key={result.id} className="gap-0 py-0"><div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0">{expiryMissed?.has(result.id) ? <Badge variant="warning">Expiry needs attention</Badge> : <Badge variant="positive">Ready</Badge>}<h3 className="mt-3 truncate font-semibold">{result.filename}</h3><p className="mt-1 truncate font-mono text-xs text-muted-foreground">{result.url}</p><p className="mt-2 text-xs text-muted-foreground">{formatBytes(result.bytes)}{result.expiresAt ? <> · expires <LocalTimestamp value={result.expiresAt} fallback={formatDateTime(result.expiresAt)} /></> : null}</p>{expiryMissed?.has(result.id) ? <p className="mt-1 text-xs text-warning">The expiry you chose was not applied. <Link className="underline underline-offset-2" to="/publisher/artifacts" preload="intent">Set it in Library</Link>.</p> : null}</div><div className="flex shrink-0 gap-2"><Button type="button" variant="outline" size="sm" onClick={() => onCopy(result)}><Copy /> Copy link</Button><Button nativeButton={false} variant="outline" size="sm" render={<a href={result.url} target="_blank" rel="noreferrer" />}><ExternalLink /> Open</Button></div></div></Card>)}
       </div>
     </section>
   );

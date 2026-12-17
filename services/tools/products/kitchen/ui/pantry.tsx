@@ -1,8 +1,10 @@
 import { PlusIcon, Trash2Icon, UtensilsIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { addDays, fieldNumber, formatAmount, type Ingredient, ingredientGroups, INGREDIENT_UNITS, type IngredientUnit, type Leftover, type StockItem, unitName } from "../domain.js";
 import { byGroup, GROUP_LIST, GroupDot, groupColor, GroupLabel, groupLabel, groupListStyle, ink, KitchenEmpty, KitchenPage, KitchenSheet, SearchField, SheetAction, Stepper, tint, useByLabel, useKitchenAction } from "./kit.js";
@@ -14,12 +16,12 @@ const en = {
   enterAmount: "Enter an amount.",
   nameLeftover: "Say what is left.",
   title: "At home",
-  inStock: (count: number) => `${count} ${count === 1 ? "ingredient" : "ingredients"} in stock`,
-  toUseFirst: (count: number) => `, ${count} ${count === 1 ? "leftover" : "leftovers"} to use first`,
+  inStock: (count: number) => `${countLabel(count, "ingredient")} in stock`,
+  toUseFirst: (count: number) => `, ${countLabel(count, "leftover")} to use first`,
   addLeftover: "Add leftover",
   addToStock: "Add to stock",
   useFirst: "Use first",
-  servings: (count: number) => `${count} ${count === 1 ? "serving" : "servings"}`,
+  servings: (count: number) => countLabel(count, "serving"),
   ate: (name: string) => `Ate ${name}`,
   eatOne: "Ate 1 serving",
   throwAway: "Throw away",
@@ -29,6 +31,9 @@ const en = {
   nothingInStock: "Nothing in stock",
   checkItems: "Check items off the shopping list, or add what is already in your cupboards.",
   amountOf: (name: string) => `Amount of ${name}`,
+  amountMissing: "Enter an amount, or press Escape to keep the old one.",
+  amountInvalid: "Enter a number of 0 or more, such as 250 or 1.5.",
+  amountTooLarge: "Enter at most 1,000,000.",
   showIngredient: (name: string) => `Show ${name}`,
   usedUpAria: (name: string) => `${name} is used up`,
   usedUpToast: (name: string) => `${name} used up`,
@@ -40,6 +45,7 @@ const en = {
   addNew: (name: string) => `Add “${name}” as a new ingredient`,
   newIngredient: "New ingredient. You can add nutrition later on the Ingredients page.",
   unit: "Unit",
+  ingredients: "Ingredients",
   added: (amount: string, name: string) => `${amount} ${name} added`,
   addIngredientsFirst: "No ingredients yet. Type a name above and select + to add one.",
   addLeftoverTitle: "Add a leftover",
@@ -75,6 +81,9 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     nothingInStock: "Nichts im Vorrat",
     checkItems: "Hake Artikel auf der Einkaufsliste ab oder füge hinzu, was schon in deinen Schränken liegt.",
     amountOf: (name: string) => `Menge von ${name}`,
+    amountMissing: "Gib eine Menge ein oder drücke Escape, um die alte zu behalten.",
+    amountInvalid: "Gib eine Zahl ab 0 ein, zum Beispiel 250 oder 1,5.",
+    amountTooLarge: "Gib höchstens 1.000.000 ein.",
     showIngredient: (name: string) => `${name} anzeigen`,
     usedUpAria: (name: string) => `${name} ist aufgebraucht`,
     usedUpToast: (name: string) => `${name} aufgebraucht`,
@@ -86,6 +95,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     addNew: (name: string) => `„${name}“ als neue Zutat hinzufügen`,
     newIngredient: "Neue Zutat. Nährwerte kannst du später auf der Seite Zutaten ergänzen.",
     unit: "Einheit",
+    ingredients: "Zutaten",
     added: (amount: string, name: string) => `${amount} ${name} hinzugefügt`,
     addIngredientsFirst: "Noch keine Zutaten. Tippe oben einen Namen ein und dann auf +, um eine hinzuzufügen.",
     addLeftoverTitle: "Rest hinzufügen",
@@ -191,33 +201,65 @@ export function KitchenPantryPage(data: PantryData) {
   );
 }
 
+/** The largest stock amount the server accepts. */
+const MAX_AMOUNT = 1_000_000;
+
+/** Reads a typed stock amount, with a dot or a comma as the decimal mark, or says why it is not one. */
+function parseAmount(value: string): { amount: number } | { problem: "amountMissing" | "amountInvalid" | "amountTooLarge" } {
+  const typed = value.trim();
+  if (!typed) return { problem: "amountMissing" };
+  if (!/^\d+(?:[.,]\d+)?$|^[.,]\d+$/.test(typed)) return { problem: "amountInvalid" };
+  const amount = Number(typed.replace(",", "."));
+  return amount > MAX_AMOUNT ? { problem: "amountTooLarge" } : { amount };
+}
+
 function StockRow({ item, run, pending, onOpen }: { item: StockItem; run: ReturnType<typeof useKitchenAction>["run"]; pending: boolean; onOpen: () => void }) {
   const language = useLanguage();
   const text = useText(TEXT);
+  const errorId = useId();
   const [value, setValue] = useState(fieldNumber(item.amount, language));
+  /** Why the typed amount was not saved. The typed text stays until it is corrected or Escape restores the saved amount. */
+  const [problem, setProblem] = useState<"amountMissing" | "amountInvalid" | "amountTooLarge">();
   const [last, setLast] = useState(item.amount);
-  if (item.amount !== last) { setLast(item.amount); setValue(fieldNumber(item.amount, language)); }
+  if (item.amount !== last) { setLast(item.amount); setValue(fieldNumber(item.amount, language)); setProblem(undefined); }
+  const restore = () => { setValue(fieldNumber(item.amount, language)); setProblem(undefined); };
   const commit = async () => {
-    const amount = Number(value.replace(",", "."));
-    if (!value.trim() || !Number.isFinite(amount) || amount < 0) return setValue(fieldNumber(item.amount, language));
+    const parsed = parseAmount(value);
+    if ("problem" in parsed) return setProblem(parsed.problem);
+    setProblem(undefined);
+    const { amount } = parsed;
     if (amount !== item.amount && !await run({ type: "stock.set", ingredientId: item.ingredientId, amount }, { title: text.updated(item.ingredient), undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount } })) {
       setValue(fieldNumber(item.amount, language));
     }
   };
+  const onChange = (next: string) => {
+    setValue(next);
+    if (problem) { const parsed = parseAmount(next); setProblem("problem" in parsed ? parsed.problem : undefined); }
+  };
   return (
-    <li className="flex min-h-14 items-center gap-3 px-3 py-2 sm:px-4">
+    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 sm:px-4">
       <button type="button" onClick={onOpen} aria-label={text.showIngredient(item.ingredient)}
         className="min-w-0 flex-1 self-stretch text-left font-medium wrap-anywhere underline-offset-4 hover:underline focus-visible:rounded-md focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">{item.ingredient}</button>
       <label className="flex items-center gap-1.5">
         <span className="sr-only">{text.amountOf(item.ingredient)}</span>
-        <Input className="h-9 w-20 text-right tabular-nums" inputMode="decimal" value={value} disabled={pending} onChange={(event) => setValue(event.target.value)}
-          onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); }} />
+        <Input className="h-9 w-20 text-right tabular-nums" inputMode="decimal" value={value} disabled={pending} onChange={(event) => onChange(event.target.value)}
+          aria-invalid={problem ? true : undefined} aria-describedby={problem ? errorId : undefined}
+          onBlur={commit} onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              // A wrong amount keeps focus here with its message, so a keyboard user can fix it in place.
+              const parsed = parseAmount(value);
+              if ("problem" in parsed) setProblem(parsed.problem);
+              else (event.target as HTMLInputElement).blur();
+            }
+            if (event.key === "Escape" && (problem || value !== fieldNumber(item.amount, language))) { event.preventDefault(); event.stopPropagation(); restore(); }
+          }} />
         <span className="w-12 text-sm text-muted-foreground">{unitName(item.unit, language, item.amount)}</span>
       </label>
       <Button size="icon-sm" variant="ghost" className="size-11 md:size-8" aria-label={text.usedUpAria(item.ingredient)} disabled={pending}
         onClick={() => run({ type: "stock.set", ingredientId: item.ingredientId, amount: 0 }, { title: text.usedUpToast(item.ingredient), undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount } })}>
         <Trash2Icon />
       </Button>
+      {problem ? <p id={errorId} className="basis-full text-right text-xs text-destructive">{text[problem]}</p> : null}
     </li>
   );
 }
@@ -256,16 +298,18 @@ function AddStockSheet({ open, group, onClose, data }: { open: boolean; group?: 
       <div className="grid grid-cols-1 gap-4">
           <SearchField value={query} onValue={setQuery} label={text.findIngredient} inSheet
             add={isNew ? { label: text.addNew(typed), run: () => { setDraft({ name: typed, unit: draft?.unit ?? "g" }); setIngredientId(""); } } : undefined}>
-          <div className="flex flex-wrap gap-1.5">
-            {matches.map((one) => (
-              <button key={one.id} type="button" aria-pressed={!draft && one.id === ingredientId} onClick={() => { setIngredientId(one.id); setDraft(undefined); }}
-                className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-full border border-control-border bg-control px-3 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground">
-                <GroupDot groups={data.kitchen.groups} group={one.section} className="size-2 shrink-0" />
-                <span className="truncate">{one.name}</span>
-                {home.get(one.id) ? <span className="text-xs tabular-nums opacity-70">{formatAmount(home.get(one.id) ?? 0, one.unit, language)}</span> : null}
-              </button>
-            ))}
-          </div>
+          {matches.length ? (
+            <Segmented label={text.ingredients} value={draft ? "" : ingredientId} onValue={(id) => { setIngredientId(id); setDraft(undefined); }}
+              className="flex w-full flex-wrap gap-1.5 overflow-visible rounded-none border-0 bg-transparent p-0"
+              itemClassName="h-9 max-w-full gap-1.5 rounded-full border border-control-border bg-control px-3 text-sm text-foreground data-[checked]:border-primary data-[checked]:bg-primary data-[checked]:text-primary-foreground data-[checked]:shadow-none"
+              options={matches.map((one) => [one.id, (
+                <>
+                  <GroupDot groups={data.kitchen.groups} group={one.section} className="size-2 shrink-0" />
+                  <span className="truncate">{one.name}</span>
+                  {home.get(one.id) ? <span className="text-xs tabular-nums opacity-70">{formatAmount(home.get(one.id) ?? 0, one.unit, language)}</span> : null}
+                </>
+              )] as const)} />
+          ) : null}
           </SearchField>
           {selected ? (
             <div className="grid gap-1.5">
@@ -274,12 +318,8 @@ function AddStockSheet({ open, group, onClose, data }: { open: boolean; group?: 
               <div className="flex flex-wrap items-center gap-2">
                 <Input id="stock-amount" autoFocus className="h-10 w-32 tabular-nums" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
                 {draft ? (
-                  <div role="radiogroup" aria-label={text.unit} className="inline-flex rounded-full bg-muted p-1">
-                    {INGREDIENT_UNITS.map((unit) => (
-                      <button key={unit} type="button" role="radio" aria-checked={draft.unit === unit} onClick={() => setDraft({ ...draft, unit })}
-                        className="h-8 rounded-full px-3 text-sm text-muted-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm">{unitName(unit, language)}</button>
-                    ))}
-                  </div>
+                  <Segmented label={text.unit} options={INGREDIENT_UNITS.map((unit) => [unit, unitName(unit, language)] as const)} value={draft.unit}
+                    onValue={(unit) => setDraft({ ...draft, unit })} itemClassName="h-9 text-sm" />
                 ) : <span className="text-sm text-muted-foreground">{unitName(selected.unit, language)}</span>}
               </div>
             </div>

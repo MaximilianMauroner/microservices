@@ -1,4 +1,5 @@
 "use client";
+import { displayFeedbackAnswer } from "./answer-display.js";
 
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
@@ -9,13 +10,14 @@ import { Button } from "../../platform/ui/components/ui/button.js";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../platform/ui/components/ui/dropdown-menu.js";
 import { NativeSelect } from "../../platform/ui/components/ui/native-select.js";
 import { favicons } from "../../platform/ui/favicons.js";
+import { LocalTimestamp } from "../../platform/ui/components/local-time.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
 import { toggleVisibleAll, toggleVisibleRange } from "../../platform/ui/lib/range-selection.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { useResponsePages } from "./response-pages.js";
 import { feedbackChoiceDetailsKey, type SubmissionPage, type FeedbackFollowUpState, type FeedbackForm, type FeedbackLanguage, type FeedbackReviewState, type FeedbackSubmission, type PersonalFeedbackForm } from "./domain.js";
 import { createFeedbackForm, deleteFeedbackForm, deleteFeedbackSubmission, duplicateFeedbackForm, updateFeedbackSubmission } from "./server-functions.js";
-import { ConfirmAction, StatusBadge, displayAnswer, editableTarget, message, responderName, responseSnippet, untitled } from "./ui-parts.js";
+import { ConfirmAction, StatusBadge, editableTarget, message, responderName, responseSnippet, untitled } from "./ui-parts.js";
 
 const touchButtonHeight = "max-sm:h-11";
 const reviewLabel: Record<FeedbackReviewState, string> = { unread: "Unread", reviewed: "Reviewed", archived: "Archived" };
@@ -125,7 +127,7 @@ export function FeedbackInbox({ forms: initialForms, ...page }: { forms: readonl
                     {isUnread ? <span className="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" /> : null}
                     <span className={cn("truncate text-sm", isUnread ? "font-semibold" : "font-medium")}>{responderName(submission)}</span>
                     {submission.followUpState === "wanted" ? <Flag className="size-3.5 shrink-0 text-warning" aria-label="Follow-up wanted" /> : null}
-                    <time className="ml-auto shrink-0 text-xs text-muted-foreground">{formatDateTime(submission.submittedAt)}</time>
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground"><LocalTimestamp value={submission.submittedAt} fallback={formatDateTime(submission.submittedAt)} /></span>
                   </span>
                   <span className="mt-1 block truncate text-sm text-muted-foreground">{responseSnippet(submission)}</span>
                   {formId ? null : <span className="mt-0.5 block truncate text-xs text-muted-foreground">{submission.formTitle || "Untitled form"}</span>}
@@ -139,7 +141,7 @@ export function FeedbackInbox({ forms: initialForms, ...page }: { forms: readonl
           {reading ? <Button variant="ghost" className="-ml-2 mb-3 h-11 lg:hidden" onClick={() => setReading(false)}><ChevronLeft />All responses</Button> : null}
           {active ? <>
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0"><h2 className="text-lg font-semibold">{responderName(active)}</h2><p className="text-sm text-muted-foreground">{active.formTitle || "Untitled form"} · {formatDateTime(active.submittedAt)}</p></div>
+              <div className="min-w-0"><h2 className="text-lg font-semibold">{responderName(active)}</h2><p className="text-sm text-muted-foreground">{active.formTitle || "Untitled form"} · <LocalTimestamp value={active.submittedAt} fallback={formatDateTime(active.submittedAt)} /></p></div>
               <span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">{reviewLabel[active.reviewState]}</span>
             </div>
             <Answers submission={active} />
@@ -152,7 +154,7 @@ export function FeedbackInbox({ forms: initialForms, ...page }: { forms: readonl
           </> : <p className="text-sm text-muted-foreground">Select a response to read it.</p>}
         </div>
       </section>
-      <p className="mt-2 text-xs text-muted-foreground">Shows the 200 most recent responses. Responses are encrypted at rest.</p>
+      <p className="mt-2 text-xs text-muted-foreground">Newest responses first; load older ones at the end of the list. Responses are encrypted at rest.</p>
       <ConfirmAction open={confirmOpen} onOpenChange={setConfirmOpen} title={`Delete ${selectedVisible.length} selected ${selectedVisible.length === 1 ? "response" : "responses"}?`} description="The selected responses will be permanently deleted. This cannot be undone." action="Delete responses" onConfirm={() => void removeSelected()} />
     </main>
   </>;
@@ -163,7 +165,7 @@ function Answers({ submission, large = false }: { submission: FeedbackSubmission
   if (!questions.length) return <p className="mt-4 text-sm text-muted-foreground">This response has no answers.</p>;
   return <dl className={cn("mt-4 grid", large ? "gap-3" : "divide-y")}>{questions.map((question) => {
     const details = question.kind === "choice" ? submission.answers[feedbackChoiceDetailsKey(question.id)] : undefined;
-    const answer = displayAnswer(question, submission.answers[question.id]);
+    const answer = displayFeedbackAnswer(question, submission.answers[question.id]);
     return <div key={question.id} className={large ? "rounded-xl border bg-card p-4 sm:p-5" : "py-3"}>
       <dt className="text-sm text-muted-foreground">{question.prompt}</dt>
       <dd className={cn("mt-1 whitespace-pre-wrap", large ? "text-base" : "text-sm")}>{answer || <span className="text-muted-foreground">No answer</span>}</dd>
@@ -225,7 +227,7 @@ export function FeedbackHome({ forms }: { forms: readonly PersonalFeedbackForm[]
           <Link to="/feedback/forms/$formId" params={{ formId: form.id }} preload="intent" className="flex min-h-16 min-w-0 flex-1 items-center gap-4 py-3 pr-4 transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50">
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{untitled(form)}</span>
-              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{form.language === "de" ? "German" : "English"} · {form.questions.length} {form.questions.length === 1 ? "question" : "questions"}{form.access === "shared" ? " · Shared with you" : form.sharedWith.length ? ` · Shared with ${form.sharedWith.length}` : ""}<span className="hidden lg:inline"> · Updated {formatDateTime(form.updatedAt)}</span></span>
+              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{form.language === "de" ? "German" : "English"} · {form.questions.length} {form.questions.length === 1 ? "question" : "questions"}{form.access === "shared" ? " · Shared with you" : form.sharedWith.length ? ` · Shared with ${form.sharedWith.length}` : ""}<span className="hidden lg:inline"> · Updated <LocalTimestamp value={form.updatedAt} fallback={formatDateTime(form.updatedAt)} /></span></span>
               <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">{form.responseCount} {form.responseCount === 1 ? "response" : "responses"}{form.unreadCount ? <span className="font-medium text-primary"> · {form.unreadCount} new</span> : null}</span>
             </span>
             <span className="hidden shrink-0 text-right text-sm tabular-nums sm:block">{form.responseCount} {form.responseCount === 1 ? "response" : "responses"}{form.unreadCount ? <span className="block text-xs font-medium text-primary">{form.unreadCount} new</span> : null}</span>
@@ -260,7 +262,7 @@ export function FeedbackResponsePage({ submission }: { submission: FeedbackSubmi
     <AppShell product="Forms" icon={favicons.feedback} accent="rose" />
     <main id="main" className="tools-page max-w-3xl">
       <PageHeader parent={{ label: submission.formTitle || "Untitled form", to: `/feedback/forms/${submission.formId}` }} title={responderName(submission)}
-        facts={<>{formatDateTime(submission.submittedAt)} · {reviewLabel[submission.reviewState]}{submission.followUpState === "wanted" ? " · Follow-up wanted" : ""}</>} />
+        facts={<><LocalTimestamp value={submission.submittedAt} fallback={formatDateTime(submission.submittedAt)} /> · {reviewLabel[submission.reviewState]}{submission.followUpState === "wanted" ? " · Follow-up wanted" : ""}</>} />
       <Answers submission={submission} large />
       {error ? <p className="mt-5 text-sm text-destructive" role="alert">{error}</p> : null}
       <div className="mt-6 flex flex-wrap gap-2">

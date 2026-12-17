@@ -3,7 +3,7 @@
 import type { CatalogEntry, PrivateSnapshotDocument, PublicMonitorStatus } from "#domain";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, type ReactElement, type ReactNode } from "react";
-import { ArrowUpRight, CheckCircle2, ChevronRight } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, ChevronRight, CircleAlert } from "lucide-react";
 import type { AttentionSummary, DashboardData } from "../attention.js";
 import { MONEY_VIEWS, moneyViewTitle } from "../../money/money-tracker-navigation.js";
 import { EXTERNAL_TOOLS, TOOLS_PRODUCTS } from "../../../platform/ui/components/tools-nav.js";
@@ -23,7 +23,7 @@ type DirectoryStatus = Pick<PublicMonitorStatus, "status" | "latencyMs">;
 type CatalogProduct = Pick<ProductDefinition, "id" | "name" | "description" | "href" | "monitorId">;
 type NeedsItem = { key: string; icon: string; text: string; tool: string; link: ReactNode; urgent: boolean };
 
-export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snapshot: PrivateSnapshotDocument; attention?: AttentionSummary; facts?: DashboardData["facts"] }) {
+export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailable = [] }: { snapshot: PrivateSnapshotDocument; attention?: AttentionSummary; facts?: DashboardData["facts"]; unavailable?: readonly string[] }) {
   const router = useRouter();
   useEffect(() => {
     const refresh = () => {
@@ -50,8 +50,8 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snaps
     <main id="main" className="tools-page">
       <PageHeader
         title="Dashboard"
-        facts={`${dayFormatter.format(new Date(snapshot.generatedAt))} · ${needs.length ? `${countLabel(needs.length, "thing")} need${needs.length === 1 ? "s" : ""} you` : "nothing needs you"}`}
-        actions={<span className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm text-muted-foreground"><span className={`size-2 rounded-full ${healthTone}`} aria-hidden="true" />{attention.servicesDown?.length ? `${countLabel(attention.servicesDown.length, "service")} down` : monitorIds.size - operational ? `${monitorIds.size - operational} checks need attention` : `${operational} of ${monitorIds.size} checks passing`}</span>}
+        facts={`${dayFormatter.format(new Date(snapshot.generatedAt))} · ${needs.length ? `${countLabel(needs.length, "thing")} need${needs.length === 1 ? "s" : ""} you` : unavailable.length ? "some tools could not be checked" : "nothing needs you"}`}
+        actions={<span className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm text-muted-foreground"><span className={`size-2 rounded-full ${healthTone}`} aria-hidden="true" />{attention.servicesDown?.length ? `${countLabel(attention.servicesDown.length, "service")} down` : checksSummary(operational, monitorIds.size)}</span>}
       />
       <div className="grid grid-cols-1 gap-3">
         <section className="rounded-xl bg-card ring-1 ring-[color:var(--surface-border)]" aria-labelledby="needs-title">
@@ -62,7 +62,8 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snaps
               <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{item.text}</span><span className="block truncate text-xs text-muted-foreground">{item.tool}</span></span>
               {item.link}
             </li>)}
-          </ul></div> : null)}</div> : <p className="flex items-center gap-2 px-4 pb-4 pt-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 text-positive" aria-hidden="true" />Nothing needs you right now.</p>}
+          </ul></div> : null)}</div> : unavailable.length ? null : <p className="flex items-center gap-2 px-4 pb-4 pt-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 text-positive" aria-hidden="true" />Nothing needs you right now.</p>}
+          {unavailable.length ? <p role="status" className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-3 text-sm text-muted-foreground"><CircleAlert className="size-4 shrink-0 text-warning" aria-hidden="true" /><span className="min-w-0 flex-1">Could not check {listNames(unavailable)}, so this list may be incomplete.</span><Button type="button" variant="outline" size="sm" onClick={() => void router.invalidate()}>Try again</Button></p> : null}
         </section>
 
         <section aria-labelledby="workspace-title"><h2 id="workspace-title" className="mb-2 text-sm font-semibold">Your tools</h2><div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
@@ -98,7 +99,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {} }: { snaps
 
         {infrastructure.length > 0 ? (
           <details className="rounded-xl bg-card ring-1 ring-[color:var(--surface-border)]" aria-labelledby="infrastructure-title">
-            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{operational} of {monitorIds.size} checks passing</span></summary>
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{checksPassing(operational, monitorIds.size)}</span></summary>
             <ul className="grid grid-cols-1 gap-x-6 px-4 pb-2 pt-1 md:grid-cols-2" role="list">
               {infrastructure.map((product) => {
                 const status = product.monitorId ? statuses[product.monitorId] : undefined;
@@ -138,7 +139,7 @@ function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: D
   const strong = (value: ReactNode, tone = "") => <strong className={`font-semibold tabular-nums ${tone || "text-foreground"}`}>{value}</strong>;
   switch (id) {
     case "publisher":
-      return facts.artifacts === undefined ? <span>Publish plans and files</span> : <span>{strong(facts.artifacts.toLocaleString("en-GB"))} artifacts</span>;
+      return facts.artifacts === undefined ? <span>Publish pages and files</span> : <span>{strong(facts.artifacts.toLocaleString("en-GB"))} published {facts.artifacts === 1 ? "file" : "files"}</span>;
     case "money":
       return attention.moneyReview === undefined ? <span>Accounts, spending and plans</span> : attention.moneyReview ? <span>{strong(attention.moneyReview, "text-warning")} to review</span> : <span>Nothing to review</span>;
     case "feedback":
@@ -191,4 +192,19 @@ function infrastructureStatus(status: DirectoryStatus | undefined) {
   if (status?.status === "paused") return "Paused";
   if (status?.status === "checking") return "Checking";
   return "Not monitored";
+}
+
+/** "1 check needs attention", "3 checks need attention", or "4 of 4 checks passing". */
+export function checksSummary(operational: number, total: number) {
+  const failing = total - operational;
+  return failing ? `${countLabel(failing, "check")} ${failing === 1 ? "needs" : "need"} attention` : checksPassing(operational, total);
+}
+
+function checksPassing(operational: number, total: number) {
+  return `${operational.toLocaleString("en-GB")} of ${countLabel(total, "check")} passing`;
+}
+
+/** "Money", "Money and Forms", "Money, Forms, and Document Share". */
+function listNames(names: readonly string[]) {
+  return names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }

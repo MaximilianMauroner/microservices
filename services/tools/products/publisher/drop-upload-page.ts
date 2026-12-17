@@ -26,7 +26,7 @@ const DROP_UPLOAD_STYLES = `
 const DROP_UPLOAD_SCRIPT = DIRECT_UPLOAD_SCRIPT + `
 const form=document.getElementById('form'),input=document.getElementById('files'),button=document.getElementById('submit'),message=document.getElementById('message'),results=document.getElementById('results'),drop=document.getElementById('drop'),selection=document.getElementById('selection');
 let uploading=false;
-document.getElementById('expiry').textContent=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(document.getElementById('expiry').dateTime));
+document.getElementById('expiry').textContent=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'short'}).format(new Date(document.getElementById('expiry').dateTime));
 function updateSelection(){const files=Array.from(input.files||[]);selection.textContent=files.length===0?'No files selected':files.length===1?files[0].name:files.length+' files selected';drop.classList.toggle('has-files',files.length>0);button.disabled=uploading||files.length===0}
 input.addEventListener('change',updateSelection);
 for(const name of ['dragenter','dragover'])drop.addEventListener(name,e=>{e.preventDefault();drop.classList.add('is-over')});

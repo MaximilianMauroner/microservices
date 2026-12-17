@@ -153,7 +153,7 @@ export function KitchensPage(data: KitchensData) {
     try {
       await router.invalidate();
     } catch (error) {
-      kitchenToast({ title: text.refreshFailed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
+      kitchenToast({ title: text.refreshFailed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
     }
   }
 
@@ -171,7 +171,7 @@ export function KitchensPage(data: KitchensData) {
       kitchenToast({ title, type: "success" });
       return result;
     } catch (error) {
-      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, title) } });
+      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, title) } });
       return undefined;
     } finally {
       setPending(false);
@@ -184,7 +184,7 @@ export function KitchensPage(data: KitchensData) {
       <main id="main" lang={language} className="tools-page kitchen-page kitchen-hue" style={{ "--kitchen-hue": "var(--kitchen-week)", "--kitchen-hue-ink": "var(--kitchen-week-ink)" } as CSSProperties}>
         <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="font-kitchen font-semibold tracking-tight text-[2rem] leading-[1.05] sm:text-[2.5rem]">{text.title}</h1>
+            <h1 className="font-kitchen font-semibold tracking-tight text-[1.75rem] leading-[1.1] sm:text-[2rem]">{text.title}</h1>
             <p className="mt-1 text-sm text-muted-foreground">
               {data.isAdmin ? text.introAdmin : text.introMember}
             </p>

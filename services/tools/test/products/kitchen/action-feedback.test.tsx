@@ -47,7 +47,7 @@ it("retries only the refresh when an action saved but refreshing the page failed
   mocks.invalidate.mockRejectedValueOnce(new Error("Refresh unavailable"));
   await act(async () => button("Add rice")!.click());
   expect(document.body.textContent).toContain("Rice added");
-  expect(document.body.textContent).toContain("Refresh unavailable");
+  expect(document.body.textContent).toContain("Check the connection, then try again.");
   await act(async () => button("Try again")!.click());
   expect(mocks.run).toHaveBeenCalledTimes(1);
   expect(mocks.invalidate).toHaveBeenCalledTimes(2);

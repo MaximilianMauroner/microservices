@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Switch } from "../../../platform/ui/components/ui/switch.js";
+import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { addDays, type ExtraItem, formatAmount, type Ingredient, type ShoppingLine } from "../domain.js";
 import { byGroup, type Frame, GROUP_LIST, GroupDot, groupColor, GroupLabel, groupLabel, groupListStyle, ink, KitchenEmpty, KitchenPage, KitchenSheet, PlateRing, tint, useKitchenAction, weekLabel } from "./kit.js";
@@ -14,9 +15,9 @@ const en = {
   previousWeek: "Previous week",
   nextWeek: "Next week",
   addItem: "Add item",
-  toBuy: (count: number) => (count === 1 ? "1 thing to buy" : `${count} things to buy`),
+  toBuy: (count: number) => `${countLabel(count, "thing")} to buy`,
   nothingToBuy: "Nothing to buy",
-  plannedFor: (count: number) => (count === 1 ? "for 1 planned meal" : `for ${count} planned meals`),
+  plannedFor: (count: number) => `for ${countLabel(count, "planned meal")}`,
   groupsOnList: "Groups on the list",
   emptyTitle: "Your list is empty",
   emptyBody: "Plan meals for this week, and their ingredients show up here. Add anything else with Add item.",
@@ -33,7 +34,7 @@ const en = {
   addedToHome: (amount: string, name: string) => `${amount} ${name} added to At home`,
   forRecipes: (recipes: string) => `For ${recipes}`,
   inStock: (amount: string) => `${amount} at home`,
-  alreadyAtHome: (count: number) => (count === 1 ? "Already at home: 1 ingredient" : `Already at home: ${count} ingredients`),
+  alreadyAtHome: (count: number) => `Already at home: ${countLabel(count, "ingredient")}`,
   needs: (amount: string) => `needs ${amount}`,
   boughtAria: (name: string, amount?: string) => `Bought ${name}${amount ? `, ${amount}` : ""}`,
   addTitle: "Add to the shopping list",

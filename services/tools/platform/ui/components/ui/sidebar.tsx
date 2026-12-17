@@ -55,6 +55,14 @@ function useSidebar() {
   return context
 }
 
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? React.useEffect : React.useLayoutEffect
+
+/** The saved expanded/collapsed choice, or undefined when none was saved. */
+export function readSidebarCookie(cookie = typeof document === "undefined" ? "" : document.cookie): boolean | undefined {
+  const value = cookie.split(/;\s*/).find((part) => part.startsWith(`${SIDEBAR_COOKIE_NAME}=`))?.slice(SIDEBAR_COOKIE_NAME.length + 1)
+  return value === "true" ? true : value === "false" ? false : undefined
+}
+
 function SidebarProvider({
   defaultOpen = true,
   open: openProp,
@@ -75,6 +83,12 @@ function SidebarProvider({
   // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = React.useState(defaultOpen)
   const open = openProp ?? _open
+
+  // Restore the choice saved in the cookie (Settings → Sidebar) before the first paint, so it survives a reload.
+  useIsomorphicLayoutEffect(() => {
+    const saved = readSidebarCookie()
+    if (saved !== undefined && openProp === undefined) _setOpen(saved)
+  }, [])
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === "function" ? value(open) : value

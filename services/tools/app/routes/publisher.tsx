@@ -6,8 +6,8 @@ export const Route = createFileRoute("/publisher")({
   beforeLoad: ({ location }) => requireProductSession(location.href, "publisher"),
   head: () => ({
     meta: [
-      { title: "Publisher — Tools" },
-      { name: "description", content: "Publish and maintain shared artifacts." },
+      { title: "Publisher — Mauroner Tools" },
+      { name: "description", content: "Publish and manage shared files." },
       { name: "robots", content: "noindex, nofollow" }
     ],
     links: [faviconLink(favicons.publisher)]

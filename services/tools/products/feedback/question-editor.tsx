@@ -12,6 +12,9 @@ import type { FeedbackLanguage, FeedbackQuestion } from "./domain.js";
 
 type QuestionKind = FeedbackQuestion["kind"];
 
+/** The domain rejects forms with more questions than this. */
+export const FEEDBACK_QUESTION_LIMIT = 20;
+
 export function FeedbackQuestionEditor({
   questions,
   language,
@@ -21,13 +24,13 @@ export function FeedbackQuestionEditor({
   language: FeedbackLanguage;
   onChange: (questions: readonly FeedbackQuestion[]) => void;
 }) {
-  const canAdd = questions.length < 20;
+  const canAdd = questions.length < FEEDBACK_QUESTION_LIMIT;
   const missingFollowUpQuestions = ["follow_up", "follow_up_contact", "follow_up_context"].filter((id) => !questions.some((question) => question.id === id)).length;
   const questionOption = language === "de" ? "Eine Rückfrage" : "A follow-up question";
   const meetingOption = language === "de" ? "Ein Treffen" : "A meeting";
   const existingFollowUp = questions.find((question) => question.id === "follow_up");
   const missingOptions = existingFollowUp?.kind === "choice" ? [questionOption, meetingOption].filter((option) => !existingFollowUp.options?.includes(option)) : [];
-  const canAddFollowUp = questions.length + missingFollowUpQuestions <= 20
+  const canAddFollowUp = questions.length + missingFollowUpQuestions <= FEEDBACK_QUESTION_LIMIT
     && (!existingFollowUp || (existingFollowUp.kind === "choice" && (existingFollowUp.options?.length ?? 0) + missingOptions.length <= 12))
     && (missingFollowUpQuestions > 0 || missingOptions.length > 0);
   const add = (kind: QuestionKind) => onChange(addFeedbackQuestion(questions, kind));
@@ -40,7 +43,7 @@ export function FeedbackQuestionEditor({
     <section className="grid grid-cols-1 gap-3" aria-labelledby="feedback-questions-title">
       <div className="flex items-baseline justify-between gap-3 px-1">
         <h2 id="feedback-questions-title" className="font-semibold">Questions</h2>
-        <p className="text-sm tabular-nums text-muted-foreground">{questions.length} of 20</p>
+        <p className="text-sm tabular-nums text-muted-foreground">{questions.length} of {FEEDBACK_QUESTION_LIMIT}{canAdd ? "" : ". Remove a question to add another."}</p>
       </div>
 
       {questions.length ? questions.map((question, index) => (
@@ -93,7 +96,7 @@ export function FeedbackQuestionEditor({
       )}
 
       <div className="grid grid-cols-1 gap-2 rounded-xl border border-dashed p-3 sm:p-4">
-        <p className="text-sm font-medium">{canAdd ? "Add a question" : "This form has the maximum of 20 questions"}</p>
+        <p className="text-sm font-medium">{canAdd ? "Add a question" : `This form has the maximum of ${FEEDBACK_QUESTION_LIMIT} questions`}</p>
         <QuestionKindButtons disabled={!canAdd} onAdd={add} />
         <Button className="justify-self-start max-sm:h-11" variant="ghost" type="button" disabled={!canAddFollowUp} onClick={() => onChange(addFeedbackFollowUpQuestions(questions, language))}><PlusIcon data-icon="inline-start" />Offer a follow-up or meeting</Button>
       </div>
@@ -114,7 +117,7 @@ export function addFeedbackFollowUpQuestions(questions: readonly FeedbackQuestio
     ...(!ids.has("follow_up_contact") ? [{ id: "follow_up_contact", kind: "short_text" as const, prompt: de ? "Wie kann ich dich dafür erreichen?" : "How can I reach you for that?" }] : []),
     ...(!ids.has("follow_up_context") ? [{ id: "follow_up_context", kind: "long_text" as const, prompt: de ? "Welche Frage oder weitere Information möchtest du vor einem Treffen mitteilen?" : "What question or other information would you like to share before a meeting?" }] : []),
   ];
-  if (questions.length + additions.length > 20) return questions;
+  if (questions.length + additions.length > FEEDBACK_QUESTION_LIMIT) return questions;
   const expanded = questions.map((question) => question.id === "follow_up" && question.kind === "choice" && missingOptions.length
     ? { ...question, options: [...(question.options ?? []), ...missingOptions] }
     : question);
@@ -133,7 +136,7 @@ function QuestionKindButtons({ disabled, onAdd }: { disabled: boolean; onAdd: (k
 }
 
 export function addFeedbackQuestion(questions: readonly FeedbackQuestion[], kind: QuestionKind): readonly FeedbackQuestion[] {
-  if (questions.length >= 20) return questions;
+  if (questions.length >= FEEDBACK_QUESTION_LIMIT) return questions;
   const id = nextQuestionId(questions);
   const question: FeedbackQuestion = kind === "choice"
     ? { id, kind, prompt: "", options: ["", ""] }
@@ -141,11 +144,31 @@ export function addFeedbackQuestion(questions: readonly FeedbackQuestion[], kind
   return [...questions, question];
 }
 
+export function feedbackIdentityQuestion(language: FeedbackLanguage): FeedbackQuestion {
+  return { id: "identity", kind: "short_text", prompt: language === "de" ? "Dein Name oder deine Kontaktdaten" : "Your name or contact details" };
+}
+
+/** The identity question can be added only while the form has a free question slot. */
+export function canAddFeedbackIdentityQuestion(questions: readonly FeedbackQuestion[]) {
+  return questions.some((question) => question.id === "identity") || questions.length < FEEDBACK_QUESTION_LIMIT;
+}
+
+export function setFeedbackIdentityQuestion(questions: readonly FeedbackQuestion[], enabled: boolean, language: FeedbackLanguage): readonly FeedbackQuestion[] {
+  if (!enabled) return questions.filter((question) => question.id !== "identity");
+  const identity = feedbackIdentityQuestion(language);
+  if (questions.some((question) => question.id === "identity")) return questions.map((question) => question.id === "identity" ? identity : question);
+  return questions.length < FEEDBACK_QUESTION_LIMIT ? [...questions, identity] : questions;
+}
+
 export function changeFeedbackQuestionKind(question: FeedbackQuestion, kind: QuestionKind): FeedbackQuestion {
-  if (kind === "choice") {
-    return { id: question.id, kind, prompt: question.prompt, options: question.kind === "choice" ? question.options ?? ["", ""] : ["", ""] };
-  }
-  return { id: question.id, kind, prompt: question.prompt };
+  return kind === "choice" ? { ...question, kind, options: question.options ?? ["", ""] } : { ...question, kind };
+}
+
+// Keep hidden options in the editor only, including when comparing the draft with the saved form.
+export function feedbackQuestionsForSave(questions: readonly FeedbackQuestion[]): readonly FeedbackQuestion[] {
+  return questions.map((question) => question.kind === "choice" || !question.options
+    ? question
+    : { id: question.id, kind: question.kind, prompt: question.prompt });
 }
 
 export function moveFeedbackQuestion(questions: readonly FeedbackQuestion[], index: number, offset: -1 | 1): readonly FeedbackQuestion[] {

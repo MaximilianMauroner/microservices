@@ -222,7 +222,7 @@
 
 .recent-documents-heading span {
   color: var(--markdown-share-muted);
-  font: 500 0.64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 500 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   text-transform: none;
 }
@@ -268,7 +268,7 @@
 .recent-documents li span,
 .recent-documents-empty {
   color: var(--markdown-share-muted);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
 }
 
 .recent-documents li button {
@@ -278,7 +278,7 @@
   border-left: 1px solid var(--markdown-share-line);
   color: var(--markdown-share-muted);
   background: transparent;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
@@ -317,7 +317,7 @@
   border-bottom: 1px solid var(--markdown-share-error-border);
   color: var(--markdown-share-error-ink);
   background: var(--markdown-share-error-wash);
-  font: 600 0.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: center;
 }
 
@@ -383,7 +383,7 @@
 .wordmark-icon {
   width: 28px;
   height: 28px;
-  font-size: 0.64rem;
+  font-size: 0.75rem;
 }
 
 .document-identity {
@@ -407,7 +407,7 @@
 .document-identity span,
 .presence-label {
   color: var(--markdown-share-muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .document-identity span {
@@ -421,7 +421,7 @@
   border: 1px solid var(--markdown-share-accent);
   border-radius: 999px;
   color: var(--markdown-share-accent);
-  font: 600 0.62rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   text-transform: none;
   white-space: nowrap;
@@ -435,29 +435,41 @@
   border-top: 1px solid var(--markdown-share-line);
 }
 
-.theme-control .theme-options {
+/* The shared Segmented control, sized for the documents menu and landing card. */
+.theme-control .segmented {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
 }
 
-.theme-control .theme-options button {
+.theme-control .segmented button,
+.action-menu .theme-control .segmented button {
+  justify-content: center;
   min-height: 32px;
-  border: 1px solid var(--markdown-share-input-border);
-  background: var(--markdown-share-paper);
-  color: var(--markdown-share-ink);
-  font: 600 0.66rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 0 0.5rem;
+  border-radius: 6px;
+  color: var(--markdown-share-muted);
+  background: transparent;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: center;
 }
 
-.theme-control .theme-options button:hover,
-.theme-control .theme-options button:focus-visible {
-  border-color: var(--markdown-share-ink);
+.theme-control .segmented button:hover,
+.action-menu .theme-control .segmented button:hover {
+  color: var(--markdown-share-ink);
+  background: transparent;
 }
 
-.theme-control .theme-options button[aria-pressed="true"] {
-  border-color: var(--markdown-share-accent);
-  color: var(--markdown-share-accent);
+.theme-control .segmented button:focus-visible,
+.action-menu .theme-control .segmented button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.theme-control .segmented button[data-checked],
+.action-menu .theme-control .segmented button[data-checked] {
+  color: var(--markdown-share-ink);
+  background: var(--control);
+  box-shadow: 0 0 0 1px var(--control-border);
 }
 
 .landing-theme {
@@ -490,7 +502,7 @@
   gap: 5px;
   min-width: 0;
   color: var(--markdown-share-muted);
-  font: 600 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
 }
 
@@ -531,9 +543,9 @@
   margin-left: -7px;
   border: 2px solid var(--markdown-share-paper);
   border-radius: 50%;
-  color: #fff;
+  color: var(--background);
   background: var(--markdown-share-green);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 800;
 }
 
@@ -571,7 +583,7 @@
   border-radius: 8px;
   color: var(--markdown-share-ink);
   background: var(--markdown-share-menu-bg);
-  font: 600 0.64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
 }
 
@@ -608,7 +620,7 @@
   margin: 0;
   padding: 8px 9px 6px;
   color: var(--markdown-share-muted);
-  font: 600 0.6rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   text-transform: none;
 }
@@ -619,15 +631,21 @@
   border: 0;
   color: var(--markdown-share-ink);
   background: transparent;
-  font: 600 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: left;
   white-space: nowrap;
 }
 
 .action-menu button:hover,
 .action-menu button:focus-visible {
-  outline: none;
   background: var(--markdown-share-hover-wash);
+}
+
+/* Every menu control keeps the shared ring, matching the theme control and source pane. */
+.action-menu button:focus-visible,
+.action-menu input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .action-menu button:disabled {
@@ -658,7 +676,7 @@
   display: grid;
   gap: 6px;
   color: var(--markdown-share-ink);
-  font: 600 0.66rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .display-settings label > span {
@@ -681,7 +699,7 @@
   min-height: 30px;
   padding: 0;
   color: var(--markdown-share-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .action-menu .display-settings-reset:hover,
@@ -727,7 +745,7 @@
   padding: 6px 8px;
   color: var(--markdown-share-pane-label-ink);
   background: var(--markdown-share-pane-label-bg);
-  font: 600 0.6rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: normal;
   pointer-events: none;
   text-transform: none;
@@ -811,7 +829,7 @@
   border-radius: 8px;
   color: var(--markdown-share-paper);
   background: var(--markdown-share-backdrop);
-  font: 600 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .preview-mode-exit:hover,
@@ -827,7 +845,7 @@
   border-radius: 8px;
   color: var(--markdown-share-ink);
   background: transparent;
-  font: 600 0.62rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0;
   text-transform: none;
   white-space: nowrap;
@@ -896,7 +914,7 @@
   display: grid;
   gap: 5px;
   color: var(--markdown-share-muted);
-  font: 600 0.64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0.07em;
   text-transform: none;
 }
@@ -930,7 +948,7 @@
   gap: 14px;
   padding: 8px 20px;
   border-bottom: 1px solid var(--markdown-share-line);
-  font: 600 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .diff-added {
@@ -1089,6 +1107,12 @@
   min-height: 100%;
 }
 
+/* Tiptap drops its own outline, so the source pane shows where typing goes. */
+.source-panel .editor-scroll:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .tiptap {
   min-height: 100%;
   min-width: 0;
@@ -1184,8 +1208,7 @@
 .markdown-body :is(sup, sub) { font-size: 0.75em; }
 .markdown-body .footnotes { margin-top: 2em; padding-top: 1em; border-top: 1px solid var(--markdown-share-line); font-size: 0.875em; color: var(--markdown-share-preview-muted); }
 
-.status-card,
-.configuration-error {
+.status-card {
   width: min(580px, 100%);
   padding: 42px;
   border: 1px solid var(--markdown-share-line);
@@ -1194,23 +1217,42 @@
   box-shadow: 0 4px 20px var(--markdown-share-overlay-shadow);
 }
 
-.status-card h1,
-.configuration-error h1 {
+.status-card h1 {
   margin: 24px 0 12px;
   font: 600 1.5rem/1.3 ui-sans-serif, system-ui, sans-serif;
 }
 
-.status-card p,
-.configuration-error p {
+.status-card p {
   color: var(--markdown-share-muted);
   line-height: 1.6;
 }
 
+.status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+}
+
 .status-card a {
   display: inline-block;
-  margin-top: 16px;
   color: var(--markdown-share-ink);
   font-weight: 700;
+}
+
+.status-actions button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--markdown-share-accent);
+  border-radius: 8px;
+  color: var(--primary-foreground);
+  background: var(--markdown-share-accent);
+  font-weight: 700;
+}
+
+.status-actions button:hover {
+  background: var(--markdown-share-accent-hover);
 }
 
 .share-heading { display: flex; align-items: center; gap: 12px; margin-top: 28px; }
@@ -1221,8 +1263,7 @@
 .recent-documents li, .recent-documents-empty { border-radius: 8px; overflow: hidden; }
 .landing-theme { display: flex; justify-content: space-between; align-items: center; padding: 16px 0 0; }
 .landing-theme > p { font-size: 0.8125rem; color: var(--markdown-share-muted); }
-.landing-theme .theme-options { width: min(240px, 70%); }
-.theme-options button { border-radius: 6px; }
+.landing-theme .segmented { width: min(240px, 70%); }
 @media (max-width: 600px) { .create-form { padding: 18px; } }
 
 @media (max-width: 920px) {
@@ -1255,7 +1296,7 @@
   .sync-error-banner {
     padding: 8px max(12px, env(safe-area-inset-right)) 8px
       max(12px, env(safe-area-inset-left));
-    font-size: 0.66rem;
+    font-size: 0.75rem;
     text-align: left;
   }
 
@@ -1288,7 +1329,7 @@
   }
 
   .document-identity span {
-    font-size: 0.62rem;
+    font-size: 0.75rem;
   }
 
   .topbar-actions {
@@ -1297,7 +1338,7 @@
 
   .save-status {
     gap: 4px;
-    font-size: 0.62rem;
+    font-size: 0.75rem;
   }
 
   .save-status-dot {
@@ -1321,7 +1362,7 @@
 
   .presence-label {
     margin-left: 5px;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
   }
 
   .viewer-dot {
@@ -1337,7 +1378,7 @@
       color: var(--markdown-share-green);
       background: transparent;
       box-shadow: none;
-      font-size: 0.68rem;
+      font-size: 0.75rem;
       font-weight: 800;
     }
 
@@ -1431,7 +1472,7 @@
     border-radius: 4px;
     color: var(--markdown-share-muted);
     background: transparent;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     font-weight: 700;
   }
 
@@ -1456,7 +1497,7 @@
     padding: 0 9px;
     border-width: 0 0 0 1px;
     background: transparent;
-    font-size: 0.62rem;
+    font-size: 0.75rem;
   }
 
   .history-control-mobile .history-menu {
@@ -1745,9 +1786,31 @@
   margin-bottom: 8px;
   font-weight: 600;
 }
+/* Each format is a whole bordered target, not only the 13px native radio. */
 .create-form .document-format label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--markdown-share-input-border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.create-form .document-format label:has(input:checked) {
+  border-color: var(--markdown-share-accent);
+  box-shadow: inset 0 0 0 1px var(--markdown-share-accent);
+}
+.create-form .document-format input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--markdown-share-accent);
+}
+
+/* Theme choices are touch targets on phones. */
+@media (max-width: 767px) {
+  .theme-control .segmented button,
+  .action-menu .theme-control .segmented button { min-height: 44px; }
 }

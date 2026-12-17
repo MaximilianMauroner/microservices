@@ -36,7 +36,7 @@ export const Route = createFileRoute("/money")({
   pendingMs: 150,
   pendingMinMs: 0,
   head: () => ({
-    meta: [{ title: "Money dashboard | Mauroner Tools" }, { name: "robots", content: "noindex, nofollow" }],
+    meta: [{ title: "Money — Mauroner Tools" }, { name: "robots", content: "noindex, nofollow" }],
     links: [faviconLink(favicons.money)]
   }),
   component: MoneyTrackerRoute

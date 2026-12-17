@@ -8,6 +8,7 @@ import type { MoneyCategory } from "./money-enums.js";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { CategoryValue, moneyCategoryLabel } from "./money-category-picker.js";
 import { Segmented } from "@/components/segmented";
+import { countLabel } from "@/lib/count-label";
 import {
   EmptyState,
   FlowChart,
@@ -123,7 +124,7 @@ export function MoneySpendingView({
         <Stat
           label="Uncategorized"
           value={formatMinor(uncategorized)}
-          detail={reviewCounts.uncategorized ? <Button variant="outline" size="sm" render={<Link to="/money" search={{ view: "review" }} />}>Review {reviewCounts.uncategorized.toLocaleString("en-GB")}</Button> : "None"}
+          detail={reviewCounts.uncategorized ? <Button nativeButton={false} variant="outline" size="sm" render={<Link to="/money" search={{ view: "review" }} />}>Review {reviewCounts.uncategorized.toLocaleString("en-GB")}</Button> : "None"}
         />
       </StatStrip>
 
@@ -179,7 +180,7 @@ export function MoneySpendingView({
         <MoneyPanel title="Categories" description="Select a month in the chart or table to filter. Select a category to see its details.">
           <div className="mt-2 overflow-x-auto">
             {shown.length ? (
-              <MoneyTable aria-label="Spending categories">
+              <MoneyTable aria-label="Spending categories" className="money-table--rows">
                 <MoneyTableHeader>
                   <MoneyTableRow>
                     <MoneyTableHead>Category</MoneyTableHead>
@@ -209,7 +210,7 @@ export function MoneySpendingView({
                             <span className="w-11 text-right text-xs text-muted-foreground tabular-nums">{formatRatio(categoryTotal ? row.value / categoryTotal : 0)}</span>
                           </span>
                         </MoneyTableCell>
-                        <MoneyTableCell data-label={month ? "vs average" : "Per month"} className={`num hide-sm ${month ? toneClass(-delta) : ""}`}>{month ? formatMinor(delta, { signed: true }) : formatMinor(row.average)}</MoneyTableCell>
+                        <MoneyTableCell data-label={month ? "vs average" : "Per month"} data-suffix={month ? "vs average" : "a month"} className={`num hide-sm ${month ? toneClass(-delta) : ""}`}>{month ? formatMinor(delta, { signed: true }) : formatMinor(row.average)}</MoneyTableCell>
                         <MoneyTableCell data-label="Trend" className="num"><SparkBars values={row.values.slice(-12)} highlight={selectedIndex === undefined ? undefined : selectedIndex - Math.max(0, row.values.length - 12)} /></MoneyTableCell>
                       </MoneyTableRow>
                     );
@@ -254,7 +255,7 @@ function CategoryDetail({
   return (
     <MoneyPanel
       title={moneyCategoryLabel(category)}
-      description={selectedMonth ? `${formatMinor(total)} in ${formatMonth(selectedMonth)}` : `${formatMinor(total)} in ${labels.length} months · ${formatMinor(average)} per month`}
+      description={selectedMonth ? `${formatMinor(total)} in ${formatMonth(selectedMonth)}` : `${formatMinor(total)} in ${countLabel(labels.length, "month")} · ${formatMinor(average)} per month`}
       actions={
         <Link to="/money" search={{ view: "transactions", category, fromMonth: selectedMonth ?? labels[0], toMonth: selectedMonth ?? labels.at(-1) }} className={buttonVariants({ variant: "ghost", size: "sm" })}>
           Transactions

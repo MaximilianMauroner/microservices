@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useMemo, useRef, useState } from "react";
+import { countLabel } from "@/lib/count-label";
 import { useRouter } from "@tanstack/react-router";
 import { moneyForm, moneyJson, moneyDelete } from "./money-requests.js";
 import {
@@ -194,6 +195,7 @@ export function MoneyImportDrop({ lastImport }: { lastImport?: string }) {
         className="sr-only"
         tabIndex={-1}
         type="file"
+        aria-label="Choose statement files"
         multiple
         accept=".xlsx,.tsv,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/tab-separated-values,text/csv"
         disabled={busy !== undefined}
@@ -208,7 +210,7 @@ export function MoneyImportDrop({ lastImport }: { lastImport?: string }) {
       >
         <FileSpreadsheet className="size-5 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-56 flex-1 text-sm">
-          <p className="font-medium">{files.length ? `${files.length} file${files.length === 1 ? "" : "s"} selected` : dragging ? "Drop files to preview" : "Drop statements here"}</p>
+          <p className="font-medium">{files.length ? `${countLabel(files.length, "file")} selected` : dragging ? "Drop files to preview" : "Drop statements here"}</p>
           <p className="text-muted-foreground">
             {files.length ? formatBytes(files.reduce((total, item) => total + item.file.size, 0)) : `CSV, TSV, or Excel for Revolut cash, savings and trading, Sparkasse, portfolio, and balances. Up to 10 MB each.${lastImport ? ` Last import ${lastImport}.` : ""}`}
           </p>
@@ -302,7 +304,7 @@ export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "impo
       ) : null}
       {reimportResult ? (
         <p className="mx-4 mt-3 text-sm text-positive" role="status">
-          Rebuilt {reimportResult.transactionCount.toLocaleString("en-GB")} transactions from {reimportResult.importCount.toLocaleString("en-GB")} imports. {reimportResult.linkedPairCount.toLocaleString("en-GB")} transfer pairs linked.
+          Rebuilt {countLabel(reimportResult.transactionCount, "transaction")} from {countLabel(reimportResult.importCount, "import")}. {countLabel(reimportResult.linkedPairCount, "transfer pair")} linked.
         </p>
       ) : null}
       <div className="mt-2 overflow-x-auto">
@@ -331,7 +333,7 @@ export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "impo
                           <AlertDialogHeader>
                             <AlertDialogTitle>Delete {item.filename}?</AlertDialogTitle>
                             <AlertDialogDescription>
-                              This cannot be undone. The raw file is already discarded. {item.insertedCount.toLocaleString("en-GB")} transaction{item.insertedCount === 1 ? "" : "s"} and all derived investment events,
+                              This cannot be undone. The raw file is already discarded. {countLabel(item.insertedCount, "transaction")} and all derived investment events,
                               balance snapshots, and analytics owned by this import will be removed. Data from other imports will stay.
                             </AlertDialogDescription>
                           </AlertDialogHeader>
@@ -538,7 +540,7 @@ export function MoneyInvestmentsView({
     <div className="money-stack">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          {marketData.positions.length.toLocaleString("en-GB")} positions{priceDate ? ` · prices from ${formatDay(priceDate)}` : ""}
+          {countLabel(marketData.positions.length, "position")}{priceDate ? ` · prices from ${formatDay(priceDate)}` : ""}
           {needsPrice ? <span className="text-warning"> · {needsPrice} without a current price</span> : null}
         </p>
         <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
@@ -553,10 +555,10 @@ export function MoneyInvestmentsView({
         </Alert>
       ) : null}
       <StatStrip label="Portfolio summary">
-        <Stat label="Market value" value={formatMinor(marketData.totals.knownMarketValueMinor)} detail={marketData.totals.complete ? "All positions priced" : "Priced positions only"} />
+        <Stat label="Market value" value={formatMinor(marketData.totals.knownMarketValueMinor)} detail={!marketData.positions.length ? "No positions" : marketData.totals.complete ? "All positions priced" : "Priced positions only"} />
         <Stat label="Cost basis" value={formatMinor(marketData.totals.costBasisMinor)} detail="FIFO, with fees" />
         <Stat label="Unrealized" value={formatMinor(marketData.totals.knownUnrealizedGainMinor, { signed: true })} tone={marketData.totals.knownUnrealizedGainMinor} detail={gainPercent(marketData.totals.knownUnrealizedGainMinor, marketData.totals.costBasisMinor)} />
-        <Stat label="Realized" value={formatMinor(realized.gainMinor, { signed: true })} tone={realized.gainMinor} detail={`${realized.saleCount.toLocaleString("en-GB")} matched sale${realized.saleCount === 1 ? "" : "s"}`} />
+        <Stat label="Realized" value={formatMinor(realized.gainMinor, { signed: true })} tone={realized.gainMinor} detail={countLabel(realized.saleCount, "matched sale")} />
         <Stat label="Above inflation" value={aboveInflationMinor === undefined ? "—" : formatMinor(aboveInflationMinor, { signed: true })} tone={aboveInflationMinor} detail={aboveInflationMinor === undefined ? "Refresh to load euro-area inflation" : "Against the same deposits"} />
         <Stat label="Against 7% target" value={versusTargetMinor === undefined ? "—" : formatMinor(versusTargetMinor, { signed: true })} tone={versusTargetMinor} detail="Your planning target" />
       </StatStrip>
@@ -1090,10 +1092,10 @@ function InvestmentActivityHistory({
     );
   return (
     <>
-      <TableTwin label={`Realized gains · ${realized.totals.saleCount.toLocaleString("en-GB")} matched sale${realized.totals.saleCount === 1 ? "" : "s"} · ${formatMinor(realized.totals.gainMinor, { signed: true })}`}>
+      <TableTwin label={`Realized gains · ${countLabel(realized.totals.saleCount, "matched sale")} · ${formatMinor(realized.totals.gainMinor, { signed: true })}`}>
         {realized.totals.unmatchedSaleCount ? (
           <p className="px-4 pb-2 text-sm text-warning" role="note">
-            {realized.totals.unmatchedSaleCount.toLocaleString("en-GB")} sale{realized.totals.unmatchedSaleCount === 1 ? "" : "s"} could not be matched to an earlier purchase. Their proceeds are left out.
+            {countLabel(realized.totals.unmatchedSaleCount, "sale")} could not be matched to an earlier purchase. {realized.totals.unmatchedSaleCount === 1 ? "Its proceeds are" : "Their proceeds are"} left out.
           </p>
         ) : null}
         <div className="overflow-x-auto">
@@ -1130,7 +1132,7 @@ function InvestmentActivityHistory({
           )}
         </div>
       </TableTwin>
-      <TableTwin label={`Trade totals by asset · ${positions.length.toLocaleString("en-GB")} assets · ${formatMinor(totals.feesMinor + totals.taxesMinor)} fees and taxes`}>
+      <TableTwin label={`Trade totals by asset · ${countLabel(positions.length, "asset")} · ${formatMinor(totals.feesMinor + totals.taxesMinor)} fees and taxes`}>
         <div className="overflow-x-auto">
           {positions.length ? (
             <MoneyTable aria-label="Trade-derived investment quantities table">
@@ -1233,7 +1235,7 @@ function BatchImportPanel({
                   <p className="mt-1 text-xs text-muted-foreground">
                     {formatBytes(item.file.size)}
                     {preview
-                      ? ` · ${formatLabel(preview.format)} · ${preview.dateRange.from} to ${preview.dateRange.to} · ${preview.rowCount.toLocaleString("en-GB")} rows · ${preview.duplicateCount.toLocaleString("en-GB")} known duplicates${preview.investmentEventCount ? ` · ${preview.investmentEventCount.toLocaleString("en-GB")} investment events` : ""}`
+                      ? ` · ${formatLabel(preview.format)} · ${preview.dateRange.from} to ${preview.dateRange.to} · ${countLabel(preview.rowCount, "row")} · ${countLabel(preview.duplicateCount, "known duplicate")}${preview.investmentEventCount ? ` · ${countLabel(preview.investmentEventCount, "investment event")}` : ""}`
                       : ""}
                   </p>
                 </div>
@@ -1270,7 +1272,7 @@ function BatchImportPanel({
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {account.rowCount.toLocaleString("en-GB")} rows ·{" "}
+                        {countLabel(account.rowCount, "row")} ·{" "}
                         {account.revertedCount} reverted ·{" "}
                         {reconciliationLabel(
                           preview,
@@ -1294,10 +1296,8 @@ function BatchImportPanel({
               ) : null}
               {item.receipt ? (
                 <p className="text-xs text-muted-foreground">
-                  {item.receipt.insertedCount.toLocaleString("en-GB")} rows
-                  inserted and{" "}
-                  {item.receipt.duplicateCount.toLocaleString("en-GB")}{" "}
-                  duplicates skipped.
+                  {countLabel(item.receipt.insertedCount, "row")} inserted and{" "}
+                  {countLabel(item.receipt.duplicateCount, "duplicate")} skipped.
                 </p>
               ) : null}
             </div>
@@ -1316,10 +1316,10 @@ function BatchImportPanel({
             : busy === "commit"
               ? `Importing ${operationPosition} of ${operationTotal}…`
               : readyCount
-                ? `Import ${readyCount} file${readyCount === 1 ? "" : "s"}`
+                ? `Import ${countLabel(readyCount, "file")}`
                 : complete
                   ? "Import complete"
-                  : `Preview ${files.length - completedCount} file${files.length - completedCount === 1 ? "" : "s"}`}
+                  : `Preview ${countLabel(files.length - completedCount, "file")}`}
         </Button>
         <Button
           type="button"
@@ -1331,7 +1331,7 @@ function BatchImportPanel({
         </Button>
         {completedCount ? (
           <span className="text-xs text-muted-foreground" role="status">
-            {completedCount} of {files.length} files imported
+            {completedCount} of {countLabel(files.length, "file")} imported
           </span>
         ) : null}
       </div>
@@ -1396,6 +1396,6 @@ function reconciliationLabel(
     preview.format !== SPARKASSE_CASH_FORMAT
     ? "no running balance to reconcile"
     : mismatchCount
-      ? `${mismatchCount} mismatches`
+      ? countLabel(mismatchCount, "mismatch", "mismatches")
       : "running balances reconciled";
 }

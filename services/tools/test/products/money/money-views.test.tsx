@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import * as Router from "@tanstack/react-router";
 
@@ -7,6 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { MoneyTrackerPageData } from "../../../platform/protected-data.js";
 import { MoneyTrackerPage } from "../../../products/money/money-tracker-page.js";
 import { MoneySpendingView } from "../../../products/money/money-spending-view.js";
+import { MoneyReviewView } from "../../../products/money/money-review-view.js";
+import { formatMonth } from "../../../products/money/money-ui.js";
 
 vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => false }));
 
@@ -165,5 +168,47 @@ describe("Money redesign views", () => {
       expect(month.getAttribute("aria-pressed")).toBe("false");
       expect(host.textContent?.replaceAll("\u00a0", " ")).toContain("1.200 €");
     } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  });
+
+  it("lists one Review entry per merchant and categorizes the whole group by default", () => {
+    const item = { id: "t-1", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Revolut", description: "SQ *MARKT STAND", amountMinor: -2_340, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false };
+    const html = renderToStaticMarkup(<MoneyReviewView {...pageData({
+      reviewCounts: { uncategorized: 41, transfers: 0, spendingRows: 2_000 },
+      reviewQueue: { items: [{ ...item, similarCount: 3, groupTotalMinor: -9_360, firstOccurredAt: "2026-07-02T10:00:00.000Z", suggestions: ["groceries"] }], commonCategories: ["groceries", "dining", "shopping"] },
+    })} tab="queue" />);
+    expect(html).toContain("Revolut · 4 rows · 2 Jul – 24 Sep");
+    expect(html).toMatch(/−93,60\s€[\s\S]*latest\s−23,40\s€/);
+    expect(html).toContain("All 4 rows and future imports");
+    expect(html).toContain("Only the latest, 24 Sep");
+    const radioBefore = (labelFor: string) => html.slice(0, html.indexOf(`for="${labelFor}"`)).split('role="radio"').at(-1)!;
+    expect(radioBefore("scope-t-1-merchant")).toContain('aria-checked="true"');
+    expect(radioBefore("scope-t-1-transaction")).toContain('aria-checked="false"');
+    expect(html).toContain("41 rows of 2,000 spending and refund rows. Grouped by merchant, largest first.");
+    expect(html).toContain("These groups cover 4 of 41 rows.");
+  });
+
+  it("highlights only a category the merchant had before, not a common fallback", () => {
+    const item = { id: "t-9", occurredAt: "2026-09-24T10:00:00.000Z", accountName: "Revolut", description: "OMV", amountMinor: -5_000, feeMinor: 0, taxMinor: 0, currency: "EUR", status: "completed" as const, sourceType: "Card Payment", flowKind: "spend" as const, category: "uncategorized" as const, categoryOrigin: "source" as const, needsTransferReview: false, similarCount: 9, groupTotalMinor: -50_000, firstOccurredAt: "2026-01-02T10:00:00.000Z" };
+    const render = (suggestions: readonly ("dining" | "transport")[]) => renderToStaticMarkup(<MoneyReviewView {...pageData({
+      reviewCounts: { uncategorized: 10, transfers: 0 },
+      reviewQueue: { items: [{ ...item, suggestions }], commonCategories: ["dining"] },
+    })} tab="queue" />);
+    const buttonFor = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0] ?? "";
+    expect(buttonFor(render([]), "Dining")).not.toMatch(/bg-secondary/);
+    expect(buttonFor(render(["transport"]), "Transport")).toMatch(/bg-secondary/);
+  });
+
+  it("explains the first check-in instead of a bridge of zeros", () => {
+    const overview = { cash: [], bridge: { baselineNetWorthMinor: 100, marketMinor: 0, incomeMinor: 0, spendingMinor: 0, otherMinor: 0, currentNetWorthMinor: 100 }, spending: { currentTotalMinor: 0, previousTotalMinor: 0, categories: [] } };
+    const render = (days: readonly string[]) => renderToStaticMarkup(<MoneyTrackerPage {...pageData({ checkIn: { days, baseline: days.at(-2) ?? days[0]!, positions: [], unpricedNames: [], overview } })} view="overview" />);
+    const first = render(["2026-09-17"]);
+    expect(first).toContain("First check-in 17 Sep");
+    expect(first).not.toContain("Net worth now");
+    expect(render(["2026-08-17", "2026-09-17"])).toContain("Net worth now");
+  });
+
+  it("writes short months with an apostrophe year, so Dec 2026 does not read as 26 December", () => {
+    expect(formatMonth("2026-12", true)).toBe("Dec ’26");
+    expect(formatMonth("2026-12")).toBe("Dec 2026");
   });
 });

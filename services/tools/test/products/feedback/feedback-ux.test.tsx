@@ -9,6 +9,7 @@ vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: Reac
 vi.mock("../../../platform/ui/components/app-shell.js", () => ({ AppShell: () => null }));
 vi.mock("../../../products/feedback/server-functions.js", () => ({ updateFeedbackSubmission: update, createFeedbackForm: vi.fn(), deleteFeedbackForm: vi.fn(), deleteFeedbackSubmission: vi.fn(), duplicateFeedbackForm: vi.fn(), leaveFeedbackForm: vi.fn(), shareFeedbackForm: vi.fn(), unshareFeedbackForm: vi.fn(), rotateFeedbackToken: vi.fn(), setFeedbackFormStatus: vi.fn(), updateFeedbackForm: vi.fn() }));
 import { FeedbackInbox, FeedbackResponsePage } from "../../../products/feedback/ui.js";
+import { addFeedbackFollowUpQuestions } from "../../../products/feedback/question-editor.js";
 import { PublicFeedbackPage } from "../../../products/feedback/public-page.js";
 
 const form: FeedbackForm = { id: "form", publicToken: "token", language: "en", title: "Feedback", introduction: "Intro", questions: [{ id: "answer", kind: "short_text", prompt: "Your answer" }], status: "active", createdAt: "2026-09-27T08:00:00Z", updatedAt: "2026-09-27T08:00:00Z", responseCount: 1, unreadCount: 1 };
@@ -33,6 +34,53 @@ describe("feedback recovery and actions", () => {
     await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("try again");
     expect(input.value).toBe("My answer");
+  });
+  it("focuses the first invalid field, keeps the answers and explains each problem in German", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const questions = addFeedbackFollowUpQuestions([], "de");
+    await act(async () => root.render(<PublicFeedbackPage form={{ ...form, questions, language: "de" }} submitted={false} />));
+    const meeting = container.querySelector<HTMLInputElement>('[value="Ein Treffen"]')!;
+    const details = container.querySelector<HTMLTextAreaElement>('[name="details:follow_up"]')!;
+    const contact = container.querySelector<HTMLInputElement>('[name="follow_up_contact"]')!;
+    await act(async () => meeting.click());
+    details.value = "a".repeat(4001);
+    await act(async () => container.querySelector("form")!.requestSubmit());
+    expect(fetch).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(details);
+    expect(details.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(details.getAttribute("aria-describedby")!)?.textContent).toContain("kürze");
+    expect(contact.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(contact.getAttribute("aria-describedby")!)?.textContent).toContain("Kontaktmöglichkeit");
+    expect(meeting.checked).toBe(true);
+    expect(details.value).toHaveLength(4001);
+    details.value = "Am Dienstag";
+    await act(async () => container.querySelector("form")!.requestSubmit());
+    expect(document.activeElement).toBe(contact);
+    expect(details.hasAttribute("aria-invalid")).toBe(false);
+    expect(details.value).toBe("Am Dienstag");
+  });
+  it("focuses the first question for an empty response and maps server errors to the exact control", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "invalid_choice", field: "follow_up" }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ error: "invalid_share_duration" }, { status: 400 }));
+    vi.stubGlobal("fetch", fetch);
+    const questions = addFeedbackFollowUpQuestions(form.questions, "en");
+    await act(async () => root.render(<PublicFeedbackPage form={{ ...form, questions }} submitted={false} />));
+    const answer = container.querySelector<HTMLInputElement>('[name="answer"]')!;
+    const submit = () => act(async () => container.querySelector("form")!.requestSubmit());
+    await submit();
+    expect(document.activeElement).toBe(answer);
+    expect(fetch).not.toHaveBeenCalled();
+    answer.value = "Hello";
+    await submit();
+    const radio = container.querySelector<HTMLInputElement>('[name="follow_up"]')!;
+    expect(document.activeElement).toBe(radio);
+    expect(document.getElementById(radio.getAttribute("aria-describedby")!)?.textContent).toContain("Choose one");
+    await submit();
+    expect(document.activeElement).toBe(container.querySelector('[name="__share_days"]'));
+    expect(radio.hasAttribute("aria-invalid")).toBe(false);
+    expect(answer.value).toBe("Hello");
   });
   it("lets a respondent clear a choice together with its explanation", async () => {
     const choiceForm = { ...form, questions: [{ id: "mood", kind: "choice" as const, prompt: "Mood", options: ["Good", "Bad"] }] };

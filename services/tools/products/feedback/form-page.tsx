@@ -19,10 +19,10 @@ import { copyFeedbackText } from "./clipboard.js";
 import { type FeedbackLanguage, type FeedbackQuestion, type SubmissionPage, type PersonalFeedbackForm } from "./domain.js";
 import { useResponsePages } from "./response-pages.js";
 import { PublicFeedbackPage } from "./public-page.js";
-import { FeedbackQuestionEditor } from "./question-editor.js";
+import { FEEDBACK_QUESTION_LIMIT, FeedbackQuestionEditor, canAddFeedbackIdentityQuestion, feedbackQuestionsForSave, setFeedbackIdentityQuestion } from "./question-editor.js";
 import { type FeedbackEditableContent, feedbackSchemaJson, feedbackSchemaPrompt, parseFeedbackSchemaJson } from "./schema-exchange.js";
 import { deleteFeedbackForm, duplicateFeedbackForm, leaveFeedbackForm, rotateFeedbackToken, setFeedbackFormStatus, shareFeedbackForm, unshareFeedbackForm, updateFeedbackForm } from "./server-functions.js";
-import { ConfirmAction, ResponseRow, StatusBadge, identityQuestion, message, sameContent, sameQuestion } from "./ui-parts.js";
+import { ConfirmAction, ResponseRow, StatusBadge, message, sameContent, sameQuestion } from "./ui-parts.js";
 
 type Confirm = "delete" | "rotate" | "leave";
 
@@ -43,7 +43,7 @@ export function FeedbackFormPage({ form, shareCandidates = [], publicOrigin, ...
   const [confirmAction, setConfirmAction] = useState<Confirm>();
   const allowLeave = useRef(false);
   const [baseline, setBaseline] = useEditBaseline(form);
-  const content = { language, title, introduction, questions };
+  const content = { language, title, introduction, questions: feedbackQuestionsForSave(questions) };
   const unsaved = !sameContent(baseline, content);
   useBlocker({ disabled: !unsaved, enableBeforeUnload: unsaved, shouldBlockFn: () => !allowLeave.current && !window.confirm("Discard unsaved form changes?") });
   const publicUrl = `${publicOrigin}/feedback/f/${form.publicToken}`;
@@ -81,10 +81,7 @@ export function FeedbackFormPage({ form, shareCandidates = [], publicOrigin, ...
     });
   }
   function setIdentityQuestion(enabled: boolean) {
-    const identity = identityQuestion(language);
-    setQuestions((current) => enabled
-      ? current.some((question) => question.id === "identity") ? current.map((question) => question.id === "identity" ? identity : question) : [...current, identity]
-      : current.filter((question) => question.id !== "identity"));
+    setQuestions((current) => setFeedbackIdentityQuestion(current, enabled, language));
   }
   function applySchema(parsed: ReturnType<typeof parseFeedbackSchemaJson>) {
     setLanguage(parsed.language); setTitle(parsed.title); setIntroduction(parsed.introduction); setQuestions(parsed.questions); setError(undefined);
@@ -168,8 +165,8 @@ export function FeedbackFormPage({ form, shareCandidates = [], publicOrigin, ...
                 </div>
                 <label className="mt-4 grid gap-1.5 text-sm font-medium">Introduction<Textarea className="min-h-24" maxLength={2000} placeholder="Tell people why you ask and what happens with their answers" value={introduction} onChange={(event) => setIntroduction(event.target.value)} /></label>
                 <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-1 text-sm">
-                  <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={questions.some((question) => question.id === "identity")} onChange={(event) => setIdentityQuestion(event.target.checked)} />
-                  <span>{language === "de" ? "Name oder Kontaktdaten abfragen" : "Ask for a name or contact details"}<span className="block text-xs text-muted-foreground">Optional for respondents. Leave off for anonymous feedback.</span></span>
+                  <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={questions.some((question) => question.id === "identity")} disabled={!canAddFeedbackIdentityQuestion(questions)} aria-describedby="feedback-identity-hint" onChange={(event) => setIdentityQuestion(event.target.checked)} />
+                  <span>{language === "de" ? "Name oder Kontaktdaten abfragen" : "Ask for a name or contact details"}<span id="feedback-identity-hint" className="block text-xs text-muted-foreground">{canAddFeedbackIdentityQuestion(questions) ? "Optional for respondents. Leave off for anonymous feedback." : `This form has ${FEEDBACK_QUESTION_LIMIT} questions. Remove one to ask for a name or contact details.`}</span></span>
                 </label>
               </section>
               <FeedbackQuestionEditor questions={questions} language={language} onChange={setQuestions} />
@@ -270,7 +267,7 @@ function SchemaAssistant({ content, onApply }: { content: Parameters<typeof feed
     setNotice(copied ? (kind === "json" ? "JSON copied." : "Prompt copied. Paste it into your AI chat.") : "Copying failed. Copy the text from the box instead.");
   }
   function apply() {
-    try { onApply(parseFeedbackSchemaJson(text)); setNotice("Applied to the editor. Save to keep it."); } catch (caught) { setNotice(message(caught)); }
+    try { onApply(parseFeedbackSchemaJson(text)); setNotice("Applied to the editor. Save to keep it."); } catch (caught) { setNotice(caught instanceof Error ? caught.message : "The pasted schema could not be read."); }
   }
   return <details className="group rounded-xl border bg-card p-4">
     <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden"><Sparkles className="size-4" />Write it with an AI assistant<span className="ml-auto text-xs font-normal text-muted-foreground group-open:hidden">Show</span></summary>

@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
-import { ArrowLeftRight, CalendarCheck, Landmark, LoaderCircle, Tags, TrendingUp, Upload, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowLeftRight, ArrowUpRight, CalendarCheck, ChevronRight, CircleAlert, Landmark, LoaderCircle, Tags, TrendingUp, Upload, Wallet } from "lucide-react";
 import type { MoneyTrackerPageData } from "../../platform/protected-data.js";
 import {
   moneyFinancialHistory,
@@ -14,6 +14,7 @@ import { favicons } from "@/favicons";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { countLabel } from "@/lib/count-label";
 import { Slider } from "@/components/ui/slider";
 import {
   Sheet,
@@ -32,6 +33,7 @@ import { moneyJson } from "./money-requests.js";
 import { moneyCategoryLabel } from "./money-category-picker.js";
 import { projectMoneyTrajectory } from "./money-plan-domain.js";
 import { Segmented } from "@/components/segmented";
+import { parseEuroAmount } from "./money-amount-input.js";
 import {
   MoneyNav,
   moneyReviewCount,
@@ -194,8 +196,6 @@ function Overview(props: MoneyTrackerPageData) {
   const trends = useMemo(() => moneyTrackerTrendStats(months, allMonths), [allMonths, months]);
   const flow = props.spending.months.filter((month) => month.observed);
   const lastMonth = flow.at(-1);
-  const averageSpend = average(flow.slice(-12).map((month) => month.spendMinor));
-  const bridge = props.checkIn?.overview?.bridge;
   const stalePrices = props.marketData.positions.filter((item) => item.state !== "fresh").length;
   const latestMonth = props.months.at(-1);
   const activeCashAccounts = cashAccounts.filter((account) => !props.deprecatedAccountIds.includes(account));
@@ -211,80 +211,101 @@ function Overview(props: MoneyTrackerPageData) {
   const open = review.filter(([count]) => count > 0);
   const checkInIndex = props.checkIn ? months.findIndex((month) => month.date.slice(0, 7) === props.checkIn!.baseline.slice(0, 7)) : -1;
   const up = trends.positiveMonths;
+  const netWorth = position.knownNetWorthMinor / 100;
+  // The last plotted month is the current, incomplete one, so the month before it is the last month end.
+  const previousMonthEnd = allMonths.at(-1)?.date.slice(0, 7) === new Date().toISOString().slice(0, 7) ? allMonths.at(-2) : allMonths.at(-1);
+  const monthChange = previousMonthEnd ? netWorth - previousMonthEnd.total : undefined;
+  const yearChange = trends.yearOverYear?.total.change;
+  const cashValue = position.cash.valueMinor / 100;
+  const investedValue = position.portfolio.knownValueMinor / 100;
+  const cashShare = netWorth > 0 ? Math.max(0, Math.min(1, cashValue / netWorth)) : 0;
+  const monthSpend = lastMonth ? lastMonth.spendMinor + lastMonth.feesMinor + lastMonth.taxesMinor : 0;
+  const savingsRate = lastMonth?.incomeMinor ? lastMonth.netCashFlowMinor / lastMonth.incomeMinor : undefined;
   return (
     <div className="money-stack">
-      <Card className="gap-0 overflow-hidden py-0">
-        <div className="money-hero">
+      <div className="money-grid money-grid--main items-stretch">
+        <Card className="money-hero grid gap-0 py-0 sm:grid-cols-2">
           <div className="money-hero__main">
-            <p className="text-xs text-muted-foreground">Known net worth</p>
+            <p className="money-eyebrow">Net worth</p>
             <p className="money-hero__value">{formatMinor(position.knownNetWorthMinor)}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {bridge ? (
-                <>
-                  <span className={toneClass(bridge.currentNetWorthMinor - bridge.baselineNetWorthMinor)}>{formatMinor(bridge.currentNetWorthMinor - bridge.baselineNetWorthMinor, { signed: true })}</span> since {formatDay(props.checkIn!.baseline)}
-                </>
-              ) : (
-                "No check-in yet"
-              )}
-              {trends.yearOverYear?.total.percent !== undefined ? (
-                <>
-                  {" · "}
-                  <span className={toneClass(trends.yearOverYear.total.change)}>{formatRatio(trends.yearOverYear.total.percent / 100, true)}</span> in 1 year
-                </>
-              ) : null}
-            </p>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              Balances through {latestMonth ? formatMonth(latestMonth.date) : "—"} · {position.portfolio.priceDate ? `prices ${formatDay(position.portfolio.priceDate)}` : "prices unavailable"}
+            <div className="money-hero__changes">
+              {monthChange !== undefined && previousMonthEnd ? <ChangeChip value={monthChange} label={`since end of ${formatMonth(previousMonthEnd.date).split(" ")[0]}`} /> : null}
+              {yearChange !== undefined ? <ChangeChip value={yearChange} label="in 12 months" /> : null}
+            </div>
+          </div>
+          <div className="money-hero__split">
+            <div className="money-split-bar" role="img" aria-label={`Cash ${formatRatio(cashShare)}, investments ${formatRatio(1 - cashShare)} of net worth`}>
+              {/* An empty share draws nothing; a 0 % segment still showed as a sliver at the end of the bar. */}
+              {cashShare > 0 ? <span style={{ width: `${cashShare * 100}%`, background: SERIES.tertiary }} /> : null}
+              {cashShare < 1 ? <span style={{ width: `${(1 - cashShare) * 100}%`, background: SERIES.secondary }} /> : null}
+            </div>
+            <dl className="money-split-legend">
+              <div>
+                <dt><i style={{ background: SERIES.tertiary }} aria-hidden="true" />Cash</dt>
+                <dd>{formatEuro(cashValue)}</dd>
+                <dd className="money-split-legend__detail">{carriedCount ? `${countLabel(carriedCount, "older balance")} carried` : countLabel(coverage.observedCashAccountCount, "account")}</dd>
+              </div>
+              <div>
+                <dt><i style={{ background: SERIES.secondary }} aria-hidden="true" />Investments</dt>
+                <dd>{formatEuro(investedValue)}</dd>
+                <dd className={`money-split-legend__detail ${toneClass(props.marketData.totals.knownUnrealizedGainMinor)}`}>{formatMinor(props.marketData.totals.knownUnrealizedGainMinor, { signed: true })} unrealized</dd>
+              </div>
+            </dl>
+            <p className="money-hero__meta">
+              Balances through {latestMonth ? formatMonth(latestMonth.date) : "—"} · {position.portfolio.priceDate ? `prices from ${formatDay(position.portfolio.priceDate)}` : "no prices yet"}
+              {props.marketData.totals.complete ? null : " · some positions have no price"}
             </p>
           </div>
-          <StatStrip label="Net worth parts">
-            <Stat label="Cash" value={formatMinor(position.cash.valueMinor)} detail={carriedCount ? `${carriedCount} balance${carriedCount === 1 ? "" : "s"} carried` : `${coverage.observedCashAccountCount} accounts`} />
-            <Stat label="Portfolio" value={formatMinor(position.portfolio.knownValueMinor)} detail={<><span className={toneClass(props.marketData.totals.knownUnrealizedGainMinor)}>{formatMinor(props.marketData.totals.knownUnrealizedGainMinor, { signed: true })}</span> unrealized</>} />
-            <Stat
-              label={lastMonth ? `Net flow, ${formatMonth(lastMonth.month, true)}` : "Net flow"}
-              value={lastMonth ? formatMinor(lastMonth.netCashFlowMinor, { signed: true }) : "—"}
-              tone={lastMonth?.netCashFlowMinor}
-              detail={lastMonth?.incomeMinor ? `${formatRatio(lastMonth.netCashFlowMinor / lastMonth.incomeMinor)} saved` : "No income recorded"}
-            />
-            <Stat label={lastMonth ? `Spent, ${formatMonth(lastMonth.month, true)}` : "Spent"} value={lastMonth ? formatMinor(lastMonth.spendMinor) : "—"} detail={averageSpend ? `12-month average ${formatMinor(averageSpend)}` : undefined} />
-          </StatStrip>
-        </div>
-        <div className="money-callout" role="status">
-          <span className="money-callout__dot" data-tone={open.length ? undefined : "positive"} aria-hidden="true" />
-          <span className="min-w-52 flex-1">
-            {open.length ? (
-              <>
-                <strong className="font-semibold">Review needed.</strong>{" "}
-                <span className="text-muted-foreground">{open.map(([count, one, many]) => `${count.toLocaleString("en-GB")} ${count === 1 ? one : many}`).join(", ")}. Review these items to keep your data current.</span>
-              </>
-            ) : (
-              "All data is reviewed. Totals include every row."
-            )}
-          </span>
-          {open.length ? (
-            <Link to="/money" search={{ view: "review" }} className={buttonVariants({ variant: "outline", size: "sm" })}>
-              Review items
-            </Link>
-          ) : null}
-        </div>
-      </Card>
-
-      <div className="money-grid money-grid--main">
+        </Card>
         <MoneyPanel
-          title="Net worth"
-          description="Combined, market, and cash at the end of each month."
+          title={lastMonth ? formatMonth(lastMonth.month) : "Last month"}
+          description="The last complete month"
+          actions={<Link to="/money" search={{ view: "spending" }} className="money-inline-link">Spending<ChevronRight aria-hidden="true" /></Link>}
+        >
+          {lastMonth ? (
+            <dl className="money-month">
+              <MonthLine label="Income" value={lastMonth.incomeMinor} average={average(flow.slice(-12).map((month) => month.incomeMinor))} />
+              <MonthLine label="Spent" value={monthSpend} average={average(flow.slice(-12).map((month) => month.spendMinor + month.feesMinor + month.taxesMinor))} spending />
+              <div className="money-month__total">
+                <dt>Saved{savingsRate !== undefined ? <span className="text-muted-foreground"> · {formatRatio(savingsRate)} of income</span> : null}</dt>
+                <dd className={toneClass(lastMonth.netCashFlowMinor)}>{formatMinor(lastMonth.netCashFlowMinor, { signed: true })}</dd>
+              </div>
+            </dl>
+          ) : (
+            <EmptyState title="No complete month yet" icon={<ArrowLeftRight />}>Import a cash statement to see income and spending.</EmptyState>
+          )}
+        </MoneyPanel>
+      </div>
+
+      {open.length ? (
+        <div className="money-callout" role="status">
+          <CircleAlert className="money-callout__icon" aria-hidden="true" />
+          <span className="min-w-52 flex-1">
+            <strong className="font-semibold">{open.map(([count, one, many]) => countLabel(count, one, many)).join(", ")}</strong>
+            <span className="text-muted-foreground"> · totals leave these out until you review them.</span>
+          </span>
+          <Link to="/money" search={{ view: "review" }} className={buttonVariants({ variant: "outline", size: "sm" })}>
+            Review
+          </Link>
+        </div>
+      ) : null}
+
+      <div className="money-grid money-grid--main items-stretch">
+        <MoneyPanel
+          title="Net worth over time"
+          description="Cash and investments at the end of each month"
           actions={<Segmented label="Net worth range" value={period} onValue={setPeriod} options={[["6m", "6M"], ["1y", "1Y"], ["5y", "5Y"], ["all", "All"]]} />}
         >
           <PanelBody>
             {months.length ? (
               <>
                 <Legend>
-                  <LegendItem color={SERIES.primary} shape="line">Combined</LegendItem>
-                  <LegendItem color={SERIES.secondary} shape="line">Market</LegendItem>
+                  <LegendItem color={SERIES.primary} shape="line">Net worth</LegendItem>
+                  <LegendItem color={SERIES.secondary} shape="line">Investments</LegendItem>
                   <LegendItem color={SERIES.tertiary} shape="line">Cash</LegendItem>
                 </Legend>
                 <LineTrendChart
-                  label={`Combined net worth, market, and cash from ${formatMonth(months[0]!.date)} to ${formatMonth(months.at(-1)!.date)}. The table view follows.`}
+                  label={`Net worth, investments, and cash from ${formatMonth(months[0]!.date)} to ${formatMonth(months.at(-1)!.date)}. The table view follows.`}
                   points={months.map((month) => ({ label: formatMonth(month.date, true), value: month.total }))}
                   additionalSeries={[
                     { values: months.map((month) => month.stocks), color: SERIES.secondary },
@@ -297,8 +318,8 @@ function Overview(props: MoneyTrackerPageData) {
                     return {
                       title: formatMonth(month.date),
                       rows: [
-                        ["Combined", formatEuro(month.total), SERIES.primary],
-                        ["Market", formatEuro(month.stocks), SERIES.secondary],
+                        ["Net worth", formatEuro(month.total), SERIES.primary],
+                        ["Investments", formatEuro(month.stocks), SERIES.secondary],
                         ["Cash", formatEuro(month.money), SERIES.tertiary],
                         ...(previous ? ["divider" as const, ["Change", formatEuro(month.total - previous.total, { signed: true })] as const] : []),
                       ],
@@ -333,7 +354,7 @@ function Overview(props: MoneyTrackerPageData) {
           {months.length ? <TableTwin label="View net worth as a table">
             <MoneyTable>
               <MoneyTableHeader>
-                <MoneyTableRow><MoneyTableHead>Month</MoneyTableHead><MoneyTableHead className="num">Cash</MoneyTableHead><MoneyTableHead className="num">Market</MoneyTableHead><MoneyTableHead className="num">Combined</MoneyTableHead></MoneyTableRow>
+                <MoneyTableRow><MoneyTableHead>Month</MoneyTableHead><MoneyTableHead className="num">Cash</MoneyTableHead><MoneyTableHead className="num">Investments</MoneyTableHead><MoneyTableHead className="num">Net worth</MoneyTableHead></MoneyTableRow>
               </MoneyTableHeader>
               <MoneyTableBody>
                 {[...months].reverse().map((month) => (
@@ -348,11 +369,19 @@ function Overview(props: MoneyTrackerPageData) {
             </MoneyTable>
           </TableTwin> : null}
         </MoneyPanel>
-        {props.checkIn?.overview ? (
+        {props.checkIn?.overview && props.checkIn.days.length < 2 ? (
+          // With a single import day the bridge compares today with today and shows only zeros.
+          <MoneyPanel title="Since check-in">
+            <EmptyState className="my-auto" title={`First check-in ${formatDay(props.checkIn.baseline)}`} icon={<CalendarCheck />}>
+              After your next import this shows what moved your net worth since then: markets, income, and spending.
+            </EmptyState>
+          </MoneyPanel>
+        ) : props.checkIn?.overview ? (
           <MoneyCheckInBridge checkIn={props.checkIn} overview={props.checkIn.overview} accountLabels={props.accountLabels} />
         ) : (
           <MoneyPanel title="Since check-in">
             <EmptyState
+              className="my-auto"
               title="No check-in yet"
               icon={<CalendarCheck />}
               action={<Link to="/money" search={{ view: "review", tab: "imports" }} className={buttonVariants({ variant: "default", size: "sm" })}>Import a statement</Link>}
@@ -363,11 +392,12 @@ function Overview(props: MoneyTrackerPageData) {
         )}
       </div>
 
-      <div className="money-grid money-grid--two">
+      {/* Same columns as the rows above, so the card edges line up down the page. */}
+      <div className="money-grid money-grid--main items-stretch">
         <MoneyPanel
           title="Cash flow"
           description="Last 6 complete months"
-          actions={<Link to="/money" search={{ view: "spending" }} className="money-inline-link">Spending</Link>}
+          actions={<Link to="/money" search={{ view: "spending" }} className="money-inline-link">Spending<ChevronRight aria-hidden="true" /></Link>}
         >
           <PanelBody>
             {flow.length ? (
@@ -395,6 +425,40 @@ function Overview(props: MoneyTrackerPageData) {
   );
 }
 
+/** A signed change with an arrow, so the direction does not rely on colour alone. */
+function ChangeChip({ value, label }: { value: number; label: string }) {
+  const Icon = value < 0 ? ArrowDownRight : ArrowUpRight;
+  return (
+    <span className="money-change">
+      <span className={`money-change__value ${toneClass(value)}`}>
+        {Math.round(value) === 0 ? null : <Icon aria-hidden="true" />}
+        {formatEuro(value, { signed: true })}
+      </span>
+      <span className="text-muted-foreground">{label}</span>
+    </span>
+  );
+}
+
+/** One line of the month summary, with the 12-month average beside it. */
+function MonthLine({ label, value, average: usual, spending = false }: { label: string; value: number; average: number; spending?: boolean }) {
+  const ratio = usual ? value / usual - 1 : undefined;
+  // Spending above its usual level is the warning case; income above it is good news.
+  const tone = ratio === undefined || Math.abs(ratio) < 0.05 ? "" : (ratio > 0) === spending ? "text-warning" : "text-positive";
+  return (
+    <div className="money-month__line">
+      <dt>{label}</dt>
+      <dd>{formatMinor(value)}</dd>
+      <dd className="money-month__compare">
+        {ratio === undefined ? "No average yet" : (
+          <>
+            <span className={tone}>{Math.abs(ratio) < 0.05 ? "Usual" : `${formatRatio(ratio, true)}`}</span> vs {formatMinor(usual)} average
+          </>
+        )}
+      </dd>
+    </div>
+  );
+}
+
 /** The last complete month by category, against each category's 12-month average. */
 function CategoryMonth({ spending }: { spending: MoneyTrackerPageData["spending"] }) {
   const months = [...new Set(spending.categoryMonths.map((row) => row.month))].sort();
@@ -412,12 +476,21 @@ function CategoryMonth({ spending }: { spending: MoneyTrackerPageData["spending"
   const maximum = Math.max(...rows.flatMap((row) => [row.amount, row.average]), 1);
   const uncategorized = spending.categoryMonths.find((row) => row.month === last && row.category === "uncategorized")?.amountMinor ?? 0;
   return (
-    <MoneyPanel title={last ? `${formatMonth(last)} by category` : "Spending by category"} description="Bar: that month. Line: 12-month average.">
+    <MoneyPanel
+      title={last ? `${formatMonth(last)} by category` : "Spending by category"}
+      description="Largest categories of the last complete month"
+      actions={rows.length ? (
+        <Legend>
+          <LegendItem color={SERIES.primary}>{last ? formatMonth(last).split(" ")[0] : "Month"}</LegendItem>
+          <LegendItem color={SERIES.net} shape="tick">12-month average</LegendItem>
+        </Legend>
+      ) : null}
+    >
       <PanelBody>
         {rows.length ? (
           <div className="grid gap-2.5">
             {rows.map((row) => (
-              <Link key={row.category} to="/money" search={{ view: "spending", category: row.category }} className="grid grid-cols-[6.5rem_minmax(0,1fr)_5.5rem] items-center gap-3 rounded-sm text-sm hover:text-foreground">
+              <Link key={row.category} to="/money" search={{ view: "spending", category: row.category }} title={`${moneyCategoryLabel(row.category)}: ${formatMinor(row.amount)}, average ${formatMinor(row.average)}`} className="money-category-row">
                 <span className="truncate">{moneyCategoryLabel(row.category)}</span>
                 <BulletBar value={row.amount} marker={row.average} maximum={maximum} />
                 <span className="text-right tabular-nums">{formatMinor(row.amount)}</span>
@@ -487,18 +560,17 @@ function Accounts(props: MoneyTrackerPageData) {
   return (
     <div className="money-stack">
       <StatStrip label="Account summary">
-        <Stat label="Cash" value={formatMinor(position.cash.valueMinor)} detail={`${rows.filter((row) => row.role === "cash").length} accounts`} />
-        <Stat label="Portfolio" value={formatMinor(position.portfolio.knownValueMinor)} detail={position.portfolio.priceDate ? `Prices from ${formatDay(position.portfolio.priceDate)}` : "No prices yet"} />
+        <Stat label="Cash" value={formatMinor(position.cash.valueMinor)} detail={countLabel(rows.filter((row) => row.role === "cash").length, "account")} />
+        <Stat label="Investments" value={formatMinor(position.portfolio.knownValueMinor)} detail={position.portfolio.priceDate ? `Prices from ${formatDay(position.portfolio.priceDate)}` : "No prices yet"} />
         {trends.yearOverYear ? <Stat label="1-year change" value={formatEuro(trends.yearOverYear.total.change, { signed: true })} tone={trends.yearOverYear.total.change} detail="All accounts, end of month" /> : null}
         <Stat label={`Updated in ${formatMonth(currentMonth, true)}`} value={`${current} of ${withBalance}`} detail={withBalance - current ? <span className="text-warning">{withBalance - current} balance{withBalance - current === 1 ? " is" : "s are"} older</span> : "All current"} />
       </StatStrip>
       {accountError ? <p role="alert" className="text-sm text-negative">{accountError}</p> : null}
       <MoneyPanel
         title="Balances"
-        description="Select an account for its activity and history"
+        description="Select an account for its activity and history. A cash account at exactly zero can be deprecated."
         actions={<Button type="button" size="sm" variant="outline" onClick={() => setEditing(editing === "new" ? undefined : "new")}>Add cash account</Button>}
       >
-        <p className="px-4 py-2 text-xs text-muted-foreground">Only cash accounts with a latest balance of exactly zero can be deprecated. Account and transaction history stays available.</p>
         {editing === "new" ? <BalanceForm accountName onDone={saved} onCancel={() => setEditing(undefined)} /> : null}
         <div className="mt-2 overflow-x-auto">
           <MoneyTable aria-label="Account balances">
@@ -522,10 +594,10 @@ function Accounts(props: MoneyTrackerPageData) {
                       <button type="button" className="text-left font-medium hover:underline" onClick={(event) => { event.stopPropagation(); setSelected(row.account); }}>{row.label}</button>
                       <span className="sub">{row.role === "investment" ? "Investments" : "Cash"}<span className="md:hidden">{row.lastObserved ? ` · ${formatMonth(row.lastObserved, true)}` : ""}</span></span>
                     </MoneyTableCell>
-                    <MoneyTableCell data-label="Balance" className="num font-semibold">{row.value === undefined ? <span className="text-muted-foreground">No balance</span> : formatEuro(row.value, { precise: true })}</MoneyTableCell>
-                    {hasYearChange ? <MoneyTableCell data-label="1 year" className={`num hide-sm ${toneClass(row.change)}`}>{row.change === undefined ? <span className="text-muted-foreground">not yet</span> : formatEuro(row.change, { signed: true })}</MoneyTableCell> : null}
+                    <MoneyTableCell data-label="Balance" className="num font-semibold">{row.value !== undefined ? formatEuro(row.value, { precise: true }) : row.role === "investment" ? <Link to="/money" search={{ view: "investments" }} className="font-normal text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={(event) => event.stopPropagation()}>Market value in Investments</Link> : <span className="text-muted-foreground">No balance</span>}</MoneyTableCell>
+                    {hasYearChange ? <MoneyTableCell data-label="1 year" className={`num hide-sm ${toneClass(row.change)}`}>{row.change === undefined ? <span className="text-muted-foreground">—</span> : formatEuro(row.change, { signed: true })}</MoneyTableCell> : null}
                     <MoneyTableCell data-label="12 months" className="num hide-sm"><SparkLine values={row.history} /></MoneyTableCell>
-                    <MoneyTableCell data-label="Updated" className="hide-sm">{row.lastObserved ? old ? <Badge variant="outline" className="text-warning">{formatMonth(row.lastObserved, true)}</Badge> : <span className="text-muted-foreground">{formatMonth(row.lastObserved, true)}</span> : <span className="text-muted-foreground">Never</span>}</MoneyTableCell>
+                    <MoneyTableCell data-label="Updated" className="hide-sm">{row.lastObserved ? old ? <Badge variant="outline" className="text-warning">{formatMonth(row.lastObserved, true)}</Badge> : <span className="text-muted-foreground">{formatMonth(row.lastObserved, true)}</span> : <span className="text-muted-foreground">{row.role === "investment" ? "From prices" : "Never"}</span>}</MoneyTableCell>
                     <MoneyTableCell data-label="Actions" className="num" onClick={(event) => event.stopPropagation()}>
                       {row.role === "cash" ? (
                         <div className="flex flex-wrap justify-end gap-2">
@@ -727,19 +799,21 @@ function Plan(props: MoneyTrackerPageData) {
                 />
                 <span className="flex justify-between"><span>{formatEuro(0)}</span><span>{formatEuro(contributionMax)}</span></span>
               </span>
-              <span className="flex h-8 items-center gap-1 rounded-md border border-input bg-control px-2">
+              <span className="flex h-8 items-center gap-1 rounded-md border border-input bg-control px-2 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
                 <input
                   className="w-16 bg-transparent text-right text-sm text-foreground tabular-nums outline-none"
-                  inputMode="numeric"
+                  inputMode="decimal"
                   aria-label="Monthly contribution in euro"
                   value={contributionDraft ?? monthly}
                   onChange={(event) => {
-                    const draft = event.currentTarget.value.replace(/\D/g, "");
+                    // Keep what was typed; "250,00" means 250 €, not 25.000 €. Contributions are whole, non-negative euros.
+                    const draft = event.currentTarget.value;
                     setContributionDraft(draft);
-                    if (draft && Number.isFinite(Number(draft))) setContribution(Number(draft));
+                    const amount = parseEuroAmount(draft);
+                    if (amount !== undefined) setContribution(Math.max(0, Math.round(Number(amount))));
                   }}
                   onBlur={() => {
-                    if (contributionDraft === "") setContribution(0);
+                    if (contributionDraft?.trim() === "") setContribution(0);
                     setContributionDraft(undefined);
                   }}
                 />
@@ -756,11 +830,11 @@ function Plan(props: MoneyTrackerPageData) {
           ) : null}
         </div>
         <StatStrip label="Projection summary" className="rounded-none border-t shadow-none">
-          <Stat label={`In ${years} year${years === 1 ? "" : "s"}`} value={formatEuro(final.estimate)} detail={`80% range ${formatCompact(final.range[0])} – ${formatCompact(final.range[1])} €`} />
+          <Stat label={`In ${countLabel(years, "year")}`} value={formatEuro(final.estimate)} detail={`80% range ${formatCompact(final.range[0])} – ${formatCompact(final.range[1])} €`} />
           <Stat label="You add" value={formatEuro(added)} detail={`${horizonMonths} × ${formatEuro(monthly)}`} />
           <Stat label="Growth, central" value={formatEuro(final.estimate - current - added, { signed: true })} tone={final.estimate - current - added} detail={`${formatRatio(prediction.annualGrowthRate)} per year`} />
           <Stat label="Inflation only" value={formatEuro(final.inflation)} detail={`${formatRatio(prediction.annualInflationRate)} per year, same contributions`} />
-          {planning.ready ? <Stat label="Median net flow" value={formatMinor(planning.medianMonthlyNetMinor, { signed: true })} tone={planning.medianMonthlyNetMinor} detail={`Per month, last ${planning.observedMonthCount} months`} /> : null}
+          {planning.ready ? <Stat label="Median net flow" value={formatMinor(planning.medianMonthlyNetMinor, { signed: true })} tone={planning.medianMonthlyNetMinor} detail={`Per month, last ${countLabel(planning.observedMonthCount, "month")}`} /> : null}
         </StatStrip>
       </Card>
       <MoneyPanel
@@ -814,7 +888,7 @@ function Plan(props: MoneyTrackerPageData) {
             </MoneyTableBody>
           </MoneyTable>
           <p className="px-4 py-2.5 text-xs text-muted-foreground">
-            The model compounds the portfolio&apos;s return after contributions, from {prediction.historyMonths} months of history, and keeps cash flat.
+            The model compounds the portfolio&apos;s return after contributions, from {countLabel(prediction.historyMonths, "month")} of history, and keeps cash flat.
             The range uses the spread of monthly returns. Deposits, withdrawals, and new market conditions can move the result outside it.
           </p>
         </TableTwin>

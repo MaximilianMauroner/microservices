@@ -1,5 +1,6 @@
 import { useKeyboard } from "../../../platform/ui/lib/use-keyboard.js";
 import { favicons } from "../../../platform/ui/favicons.js";
+import { scrollBehavior } from "../../../platform/ui/lib/scroll-motion.js";
 import { Link, useHydrated, useRouter, useRouterState } from "@tanstack/react-router";
 import { BookOpenIcon, CalendarDaysIcon, CheckIcon, ChevronDownIcon, LanguagesIcon, LayoutGridIcon, LeafIcon, PlusIcon, RefrigeratorIcon, SearchIcon, ShoppingBasketIcon, XIcon } from "lucide-react";
 import { createContext, type CSSProperties, type ReactElement, type ReactNode, useContext, useEffect, useRef, useState } from "react";
@@ -12,10 +13,11 @@ import { Input } from "../../../platform/ui/components/ui/input.js";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../platform/ui/components/ui/dropdown-menu.js";
 import { useIsMobile } from "../../../platform/ui/components/ui/use-mobile.js";
 import { toast } from "../../../platform/ui/components/ui/toast.js";
+import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import type { KitchenAction } from "../actions.js";
 import { groupLabel } from "../display.js";
-import { byGroup, type Kitchen, UNSORTED_SECTION } from "../domain.js";
+import { byGroup, type Kitchen, type KitchenError, UNSORTED_SECTION } from "../domain.js";
 import { runKitchenAction } from "../server-functions.js";
 import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, useLanguage, useSetLanguage, useText } from "./language.js";
 import { kitchenToast } from "./action-toast.js";
@@ -62,6 +64,8 @@ function preloadTabs(router: ReturnType<typeof useRouter>, kitchenId: string) {
   for (const tab of TABS) void router.preloadRoute({ to: `/kitchen/${kitchenId}${tab.path}` }).catch(() => undefined);
 }
 
+type KitchenErrorCode = KitchenError["code"];
+
 const en = {
   tabs: { week: ["Week", "Week"], shopping: ["Shopping list", "Shop"], recipes: ["Recipes", "Recipes"], home: ["At home", "At home"], ingredients: ["Ingredients", "Ingredients"] },
   pages: "Kitchen pages",
@@ -72,6 +76,13 @@ const en = {
   undo: "Undo",
   failed: "That did not work",
   refreshFailed: "Saved, but the page could not refresh",
+  errorFallback: "Check the connection, then try again.",
+  errors: {
+    not_found: "This is no longer in the kitchen. Reload the page, then try again.",
+    forbidden: "You cannot make this change.",
+    invalid: "Check what you entered, then try again.",
+    conflict: "This clashes with something already in the kitchen. Check it, then try again."
+  } satisfies Record<KitchenErrorCode, string>,
   retry: "Try again",
   close: "Close",
   saving: "Saving…",
@@ -94,6 +105,13 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     undo: "Rückgängig",
     failed: "Das hat nicht funktioniert",
     refreshFailed: "Gespeichert, aber die Seite konnte nicht aktualisiert werden",
+    errorFallback: "Prüfe die Verbindung und versuche es dann erneut.",
+    errors: {
+      not_found: "Das gibt es in der Küche nicht mehr. Lade die Seite neu und versuche es dann erneut.",
+      forbidden: "Diese Änderung kannst du nicht machen.",
+      invalid: "Prüfe deine Eingabe und versuche es dann erneut.",
+      conflict: "Das passt nicht zu dem, was schon in der Küche ist. Prüfe es und versuche es dann erneut."
+    },
     retry: "Erneut versuchen",
     close: "Schließen",
     saving: "Wird gespeichert…",
@@ -128,22 +146,21 @@ export function KitchenLayout({ frame, children }: { frame: Frame; children: Rea
       <main id="main" lang={language} style={hueStyle(open)} className="tools-page kitchen-page kitchen-hue pb-28 md:pb-12">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <KitchenSwitcher frame={frame} />
-          <div className="flex items-center gap-2">
-            <nav aria-label={text.pages} className="hidden md:block">
-              <ul className="flex gap-1">
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <nav aria-label={text.pages} className="hidden min-w-0 md:block">
+              {/* Labels stay visible on tablets; the row scrolls sideways instead of hiding them behind hover titles. */}
+              <ul className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
               {TABS.map((tab) => (
                 <li key={tab.path}>
                   <Link
                     to={`${base}${tab.path}`}
                     activeOptions={{ exact: tab.path === "" }}
                     preload="intent"
-                    title={text.tabs[tab.key][0]}
                     style={hueStyle(tab)}
                     className="inline-flex h-9 items-center gap-1.5 px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-md focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:text-foreground aria-[current=page]:shadow-[inset_0_-3px_0_var(--kitchen-hue-ink)] lg:px-2.5"
                   >
                     <tab.icon className="size-4 text-(--kitchen-hue-ink)" aria-hidden />
-                    {/* With the sidebar open, a tablet has no room for five labels. */}
-                    <span className="sr-only lg:not-sr-only">{text.tabs[tab.key][0]}</span>
+                    <span className="whitespace-nowrap">{text.tabs[tab.key][0]}</span>
                   </Link>
                 </li>
               ))}
@@ -163,7 +180,7 @@ export function KitchenLayout({ frame, children }: { frame: Frame; children: Rea
                 activeOptions={{ exact: tab.path === "" }}
                 preload="intent"
                 style={hueStyle(tab)}
-                className="group flex h-16 flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium text-muted-foreground aria-[current=page]:text-foreground"
+                className="group flex h-16 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground aria-[current=page]:text-foreground"
               >
                 <span className="grid h-7 w-12 place-items-center rounded-full text-(--kitchen-hue-ink) transition-colors group-aria-[current=page]:bg-[color-mix(in_srgb,var(--kitchen-hue-ink)_18%,transparent)]">
                   <tab.icon className="size-[1.15rem]" aria-hidden />
@@ -195,7 +212,7 @@ export function KitchenPage({ title, facts, actions, back, children }: { title: 
       {back ? <div className="-mt-2 mb-1">{back}</div> : null}
       <header className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 className="font-kitchen font-semibold tracking-tight text-[2rem] leading-[1.05] wrap-anywhere sm:text-[2.5rem]">{title}</h1>
+          <h1 className="font-kitchen font-semibold tracking-tight text-[1.75rem] leading-[1.1] wrap-anywhere sm:text-[2rem]">{title}</h1>
           {facts ? <p className="mt-1.5 text-sm text-muted-foreground">{facts}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -311,7 +328,8 @@ const UNCHANGED_BY_ACTIONS = new Set<string>(["__root__", "/kitchen", "/kitchen/
 
 export function useKitchenAction(kitchenId: string) {
   const router = useRouter();
-  const text = useText(TEXT);
+  const language = useLanguage();
+  const text = TEXT[language];
   const [pending, setPending] = useState(false);
   const retryToast = useRef<string | undefined>(undefined);
   async function refresh() {
@@ -319,7 +337,7 @@ export function useKitchenAction(kitchenId: string) {
       await router.invalidate({ filter: (match) => !UNCHANGED_BY_ACTIONS.has(match.routeId) });
       preloadTabs(router, kitchenId);
     } catch (error) {
-      kitchenToast({ title: text.refreshFailed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
+      kitchenToast({ title: text.refreshFailed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
     }
   }
   async function run(action: KitchenAction, done?: { title: string; undo?: KitchenAction }): Promise<{ id?: string } | undefined> {
@@ -341,7 +359,7 @@ export function useKitchenAction(kitchenId: string) {
       }
       return result;
     } catch (error) {
-      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, done) } });
+      retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, done) } });
       return undefined;
     } finally {
       setPending(false);
@@ -350,16 +368,25 @@ export function useKitchenAction(kitchenId: string) {
   return { run, pending };
 }
 
-/** The server's message for a failed change, or undefined when it has none. */
-export function messageOf(error: unknown): string | undefined {
-  if (error instanceof Error && error.message) {
-    try {
-      const parsed = JSON.parse(error.message) as unknown;
-      if (Array.isArray(parsed) && parsed[0] && typeof parsed[0].message === "string") return parsed[0].message;
-    } catch { /* plain message */ }
-    return error.message;
-  }
-  return undefined;
+/** The language the server writes its own error sentences in. */
+const SERVER_LANGUAGE: KitchenLanguage = "en";
+
+/** The code of a kitchen error. Other errors, such as database errors, can carry a `code` that is not one of these. */
+function kitchenErrorCode(error: unknown): KitchenErrorCode | undefined {
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && Object.hasOwn(en.errors, code) ? code as KitchenErrorCode : undefined;
+}
+
+/**
+ * The message for a failed change in the reader's language. English readers see the server's own sentence
+ * when it is readable. Other readers see the message for the error's code, because the server writes in
+ * English. Without a known code, both see the connection hint.
+ */
+export function messageOf(error: unknown, language: KitchenLanguage): string {
+  const text = TEXT[language];
+  const code = kitchenErrorCode(error);
+  const fallback = code ? text.errors[code] : text.errorFallback;
+  return language === SERVER_LANGUAGE ? safeErrorMessage(error, fallback) : fallback;
 }
 
 /** A form surface: a bottom sheet on phones, where thumbs reach it, and a dialog on larger screens. */
@@ -461,7 +488,18 @@ export function SearchField({ value, onValue, label, inSheet = false, add, child
   }, [value]);
   const adding = add && value.trim() && settled === value ? add : undefined;
   // The keyboard opens after the focus, so the field moves up once it is there.
-  const toTop = () => setTimeout(() => field.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 300);
+  const lift = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(lift.current), []);
+  // Only lift the field if it is still focused and sits low on the screen, where the keyboard would cover it.
+  const toTop = () => {
+    clearTimeout(lift.current);
+    lift.current = setTimeout(() => {
+      const node = field.current;
+      if (!node || !node.contains(document.activeElement)) return;
+      if (node.getBoundingClientRect().top < window.innerHeight * 0.35) return;
+      node.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    }, 300);
+  };
   return (
     <div data-kitchen-search className="grid grid-cols-1 gap-3">
       <div ref={field} className={cn("relative z-10 max-md:sticky max-md:-mx-3 max-md:px-3 max-md:py-2",
@@ -472,7 +510,7 @@ export function SearchField({ value, onValue, label, inSheet = false, add, child
           onKeyDown={(event) => { if (event.key === "Enter") input.current?.blur(); }}
           onFocus={() => { clearTimeout(leave.current); setActive(true); if (mobile) toTop(); }}
           // A tap on a result blurs the field first. The room stays a moment so the tap lands where it was aimed.
-          onBlur={() => { leave.current = setTimeout(() => setActive(false), 400); }} />
+          onBlur={() => { clearTimeout(lift.current); leave.current = setTimeout(() => setActive(false), 400); }} />
         {value ? (
           <button type="button" aria-label={text.clearSearch} onClick={() => { onValue(""); input.current?.focus(); }}
             className={cn("absolute top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:text-foreground", adding ? "right-10 max-md:right-13" : "right-1 max-md:right-4")}>

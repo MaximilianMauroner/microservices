@@ -6,7 +6,7 @@ import { documentRequest } from "./transport.js";
 import { useCopyToClipboard } from "../../platform/ui/lib/use-copy-to-clipboard.js";
 import { rememberRecentDocument } from "./recent-documents.js";
 import { documentSyncExtension } from "./sync-extension.js";
-import type { PublicDocument, DocumentSnapshot, PresenceEntry, SyncUpdate, CheckpointSummary } from "./types.js";
+import { ShareError, type PublicDocument, type DocumentSnapshot, type PresenceEntry, type SyncUpdate, type CheckpointSummary } from "./types.js";
 import {
   Fragment,
   useCallback,
@@ -252,7 +252,7 @@ function EditorWorkspace({
     try {
       onDocument(await documentRequest<PublicDocument>(document.token, "/pin", { pinned: !document.pinned }));
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not change the pin.");
+      setActionError(error instanceof ShareError ? error.message : "The pin could not be changed. Check your connection and try again.");
     } finally {
       setPinBusy(false);
     }
@@ -381,9 +381,11 @@ function EditorWorkspace({
                   disabled={pinBusy}
                   onClick={() => void togglePin()}
                 >
-                  {document.pinned
-                    ? "Unpin (back to 7-day expiry)"
-                    : "Pin for 30 days"}
+                  {pinBusy
+                    ? document.pinned ? "Unpinning…" : "Pinning…"
+                    : document.pinned
+                      ? "Unpin (back to 7-day expiry)"
+                      : "Pin for 30 days"}
                 </button>
                 <ThemeControl />
                 <div className="display-settings">

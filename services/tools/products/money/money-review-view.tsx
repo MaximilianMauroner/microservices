@@ -49,7 +49,7 @@ export function MoneyReviewView(props: MoneyTrackerPageData & { tab: MoneyReview
             className={`-mb-px inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-medium ${props.tab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {TAB_LABELS[tab]}
-            <Badge variant="outline">{counts[tab].toLocaleString("en-GB")}{tab === "queue" ? " rows" : ""}</Badge>
+            <Badge variant="outline">{tab === "queue" ? countLabel(counts[tab], "row") : counts[tab].toLocaleString("en-GB")}</Badge>
           </Link>
         ))}
       </nav>
@@ -103,6 +103,10 @@ function QueueTitle({ title, count }: { title: string; count: number }) {
   );
 }
 
+/**
+ * Uncategorized spending, one entry per merchant description and account. A group with more rows defaults to
+ * categorizing all of them plus future imports, so the queue is worked through merchant by merchant, not row by row.
+ */
 function CategorizeQueue({ items, common, total, spendingRows }: { items: readonly MoneyReviewCategoryItem[]; common: readonly MoneyCategory[]; total: number; spendingRows?: number }) {
   const router = useRouter();
   const [done, setDone] = useState<readonly Readonly<{ id: string; description: string; category: MoneyCategory; affected: number }>[]>([]);
@@ -110,18 +114,21 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
   const [saving, setSaving] = useState<string>();
   const [error, setError] = useState<string>();
   const open = items.filter((item) => !done.some((entry) => entry.id === item.id));
+  const remaining = categorizeRemaining(total, items, done);
+  const shownRows = open.reduce((sum, item) => sum + item.similarCount + 1, 0);
   const picks = (item: MoneyReviewCategoryItem) => [...new Set([...item.suggestions, ...common])].slice(0, 3);
+  const scopeOf = (item: MoneyReviewCategoryItem) => scope[item.id] ?? (isRuleCategorized(item) && item.similarCount ? "merchant" : "transaction");
   const apply = async (item: MoneyReviewCategoryItem, category: MoneyCategory) => {
     setSaving(item.id);
     setError(undefined);
     try {
-      const createRule = isRuleCategorized(item) && scope[item.id] === "merchant";
+      const createRule = isRuleCategorized(item) && scopeOf(item) === "merchant";
       const response = await fetch("/api/money/categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transactionId: item.id, category, createRule }),
       });
-      const body = (await response.json()) as { affectedCount?: number; message?: string };
+      const body = (await response.json().catch(() => ({}))) as { affectedCount?: number; message?: string };
       if (!response.ok) throw new Error(body.message ?? `The category was not saved (${response.status}).`);
       setDone((current) => [...current, { id: item.id, description: item.description, category, affected: body.affectedCount ?? 1 }]);
       await router.invalidate();
@@ -132,75 +139,96 @@ function CategorizeQueue({ items, common, total, spendingRows }: { items: readon
     }
   };
   return (
-    <MoneyPanel title={<QueueTitle title="Categorize" count={Math.max(total - done.length, 0)} />}>
+    <MoneyPanel
+      title={<QueueTitle title="Categorize" count={remaining} />}
+      description={spendingRows && remaining < spendingRows
+        ? `${countLabel(remaining, "row")} of ${spendingRows.toLocaleString("en-GB")} spending and refund rows. Grouped by merchant, largest first.`
+        : "Grouped by merchant, largest first."}
+    >
       {error ? <p className="px-4 pt-2 text-sm text-negative" role="alert">{error}</p> : null}
-      {spendingRows ? <p className="px-4 pt-2 text-xs text-muted-foreground">{Math.max(total - done.length, 0)} of {spendingRows.toLocaleString("en-GB")} spending and refund rows need a category ({((Math.max(total - done.length, 0) / spendingRows) * 100).toFixed(1)}%).</p> : null}
       <ul className="mt-2 divide-y border-t">
+        {/* Newest first and above the queue, so the confirmation is where the person just clicked. */}
+        {[...done].reverse().map((entry) => (
+          <li key={entry.id} className="flex items-center gap-2 bg-positive/5 px-4 py-2.5 text-sm text-muted-foreground" role="status">
+            <Check className="size-4 text-positive" aria-hidden="true" />
+            <span>
+              {entry.description} → <strong className="font-medium text-foreground">{moneyCategoryLabel(entry.category)}</strong>
+              {entry.affected > 1 ? ` · ${countLabel(entry.affected, "row")}` : ""}
+            </span>
+          </li>
+        ))}
         {open.map((item) => {
           const options = picks(item);
           const rule = isRuleCategorized(item);
+          const rows = item.similarCount + 1;
+          const busy = saving === item.id;
           return (
-            <li key={item.id} className="grid gap-2 px-4 py-3">
+            <li key={item.id} className="grid gap-2 px-4 py-3" aria-busy={busy || undefined}>
               <div className="flex items-baseline justify-between gap-3">
                 <div className="min-w-0">
                   <TransactionDescription className="text-sm font-semibold" description={item.description} sourceType={item.sourceType} />
-                  <p className="truncate text-xs text-muted-foreground">{item.accountName} · {formatDay(item.occurredAt)}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {item.accountName} · {rows > 1 ? `${countLabel(rows, "row")} · ${formatDay(item.firstOccurredAt)} – ${formatDay(item.occurredAt)}` : formatDay(item.occurredAt)}
+                  </p>
                 </div>
-                <strong className="shrink-0 font-semibold tabular-nums">{formatMinor(item.amountMinor, { precise: true })}</strong>
+                <span className="shrink-0 text-right">
+                  <strong className="block font-semibold tabular-nums">{formatMinor(rows > 1 ? item.groupTotalMinor : item.amountMinor, { precise: true })}</strong>
+                  {rows > 1 ? <span className="block text-xs text-muted-foreground tabular-nums">latest {formatMinor(item.amountMinor, { precise: true })}</span> : null}
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {options.map((category, index) => (
-                  <Button key={category} type="button" size="sm" variant={index === 0 ? "secondary" : "outline"} disabled={saving !== undefined} onClick={() => void apply(item, category)}>
+                  // Only a category this merchant had before is highlighted. Common categories are offered quietly,
+                  // because one click here can categorize every row of the group.
+                  <Button key={category} type="button" size="sm" variant={index === 0 && item.suggestions.includes(category) ? "secondary" : "outline"} disabled={saving !== undefined} onClick={() => void apply(item, category)}>
                     {moneyCategoryLabel(category)}
                   </Button>
                 ))}
-                <MoneyCategoryPicker compact value="uncategorized" disabled={saving !== undefined} ariaLabel={`Choose another category for ${item.description}`} onValue={(category) => void apply(item, category)} />
+                <MoneyCategoryPicker compact value="uncategorized" disabled={saving !== undefined} ariaLabel={`Choose a category for ${item.description}`} onValue={(category) => void apply(item, category)} />
+                {busy ? <span className="text-xs text-muted-foreground" role="status">Saving…</span> : null}
+                {rule ? <Link to="/money" search={{ view: "review", tab: "rules", rule: item.description }} className="money-inline-link ml-auto text-xs">Write a rule</Link> : null}
               </div>
               {rule ? (
                 <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <legend className="sr-only">Apply category to {item.description}</legend>
+                  <legend className="sr-only">Which rows get the category for {item.description}</legend>
                   <RadioGroup
                     className="flex flex-wrap items-center gap-x-4 gap-y-1"
-                    value={scope[item.id] ?? "transaction"}
+                    value={scopeOf(item)}
                     onValueChange={(value) => setScope((current) => ({ ...current, [item.id]: value as "transaction" | "merchant" }))}
                   >
                     <div className="inline-flex items-center gap-1.5">
-                      <RadioGroupItem id={`scope-${item.id}-transaction`} value="transaction" />
-                      <label htmlFor={`scope-${item.id}-transaction`}>This transaction</label>
+                      <RadioGroupItem id={`scope-${item.id}-merchant`} value="merchant" />
+                      <label htmlFor={`scope-${item.id}-merchant`}>{rows > 1 ? `All ${rows.toLocaleString("en-GB")} rows and future imports` : "This row and future imports"}</label>
                     </div>
                     <div className="inline-flex items-center gap-1.5">
-                      <RadioGroupItem id={`scope-${item.id}-merchant`} value="merchant" />
-                      <label htmlFor={`scope-${item.id}-merchant`}>
-                        {item.similarCount
-                          ? `This merchant description in ${item.accountName}: ${item.similarCount} other ${item.similarCount === 1 ? "row" : "rows"} and future imports`
-                          : `This merchant description in ${item.accountName}, including future imports`}
-                      </label>
+                      <RadioGroupItem id={`scope-${item.id}-transaction`} value="transaction" />
+                      <label htmlFor={`scope-${item.id}-transaction`}>{rows > 1 ? `Only the latest, ${formatDay(item.occurredAt)}` : "Only this row"}</label>
                     </div>
                   </RadioGroup>
-                  <Link to="/money" search={{ view: "review", tab: "rules", rule: item.description }} className="money-inline-link">Write a rule</Link>
                 </fieldset>
               ) : null}
             </li>
           );
         })}
-        {done.map((entry) => (
-          <li key={entry.id} className="flex items-center gap-2 px-4 py-2.5 text-sm text-muted-foreground" role="status">
-            <Check className="size-4 text-positive" aria-hidden="true" />
-            <span>
-              {entry.description} → <strong className="font-medium text-foreground">{moneyCategoryLabel(entry.category)}</strong>
-              {entry.affected > 1 ? ` · ${entry.affected} rows` : ""}
-            </span>
-          </li>
-        ))}
       </ul>
-      {total > items.length ? (
+      {remaining > shownRows ? (
         <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-          Showing the newest {items.length} of {total.toLocaleString("en-GB")}.{" "}
+          These groups cover {shownRows.toLocaleString("en-GB")} of {remaining.toLocaleString("en-GB")} rows. Smaller groups appear as you finish these.{" "}
           <Link to="/money" search={{ view: "transactions", review: true }} className="money-inline-link">Open all in Transactions</Link>
         </p>
       ) : null}
     </MoneyPanel>
   );
+}
+
+/**
+ * Rows still to categorize. The server total already excludes saved rows once the route data refreshes, which also
+ * drops them from `items`. Only saved rows the refresh has not caught up with yet are subtracted here, one each,
+ * because a merchant rule can also change rows that were never in the uncategorized total.
+ */
+export function categorizeRemaining(total: number, items: readonly Pick<MoneyReviewCategoryItem, "id">[], done: readonly Readonly<{ id: string }>[]) {
+  const pending = done.filter((entry) => items.some((item) => item.id === entry.id)).length;
+  return Math.max(total - pending, 0);
 }
 
 function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[] }) {
@@ -220,7 +248,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transactionIds: group.items.map((item) => item.id), disposition }),
       });
-      if (!response.ok) throw new Error(((await response.json()) as { message?: string }).message ?? `The treatment was not saved (${response.status}).`);
+      if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { message?: string }).message ?? `The treatment was not saved (${response.status}).`);
       await router.invalidate();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The treatment was not saved.");
@@ -244,7 +272,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
                 <p className="min-w-0 text-sm">
                   <strong className="font-semibold">{group.description || group.sourceType}</strong>{" "}
                   <span className="text-xs text-muted-foreground">
-                    {group.accountName} · {group.direction === "inflow" ? "incoming" : "outgoing"} · {group.count} {group.count === 1 ? "row" : "rows"}
+                    {group.accountName} · {group.direction === "inflow" ? "incoming" : "outgoing"} · {countLabel(group.count, "row")}
                   </span>
                 </p>
                 <strong className="shrink-0 font-semibold tabular-nums">{formatMinor(group.totalMinor, { precise: true, signed: true })}</strong>
@@ -263,7 +291,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
                 ))}
                 <span className="flex-1" />
                 <Button type="button" size="sm" disabled={!selected || saving !== undefined} onClick={() => void apply(group)}>
-                  {saving === group.representativeId ? "Saving…" : group.count === 1 ? "Apply" : `Apply to ${group.count} rows`}
+                  {saving === group.representativeId ? "Saving…" : group.count === 1 ? "Apply" : `Apply to ${countLabel(group.count, "row")}`}
                 </Button>
               </div>
             </li>
@@ -271,7 +299,7 @@ function TransferQueue({ groups }: { groups: readonly MoneyTransferReviewGroup[]
         })}
       </ul>
       {groups.length > VISIBLE_GROUPS ? (
-        <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">{groups.length - VISIBLE_GROUPS} more groups appear as you finish these.</p>
+        <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">{countLabel(groups.length - VISIBLE_GROUPS, "more group")} {groups.length - VISIBLE_GROUPS === 1 ? "appears" : "appear"} as you finish these.</p>
       ) : null}
     </MoneyPanel>
   );
@@ -286,7 +314,7 @@ function PriceQueue({ positions }: { positions: MoneyTrackerPageData["marketData
     setError(undefined);
     try {
       const response = await fetch("/api/money/market-data", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      if (!response.ok) throw new Error(((await response.json()) as { message?: string }).message ?? `Prices were not refreshed (${response.status}).`);
+      if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { message?: string }).message ?? `Prices were not refreshed (${response.status}).`);
       await router.invalidate();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Prices were not refreshed.");

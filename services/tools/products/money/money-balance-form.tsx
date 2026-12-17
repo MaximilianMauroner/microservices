@@ -1,8 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { parseEuroAmount } from "./money-amount-input.js";
+
+/** Today in the browser's own calendar, not UTC, so a balance typed after midnight lands on the right day. */
+function localToday() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
 
 /** Saves one balance. Old balances are fixed in the row where they show. */
 export function BalanceForm({
@@ -22,9 +29,17 @@ export function BalanceForm({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [amountInvalid, setAmountInvalid] = useState(false);
+  const errorId = useId();
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const amount = parseEuroAmount(String(form.get("value") ?? ""));
+    setAmountInvalid(amount === undefined);
+    if (amount === undefined) {
+      setError("Enter the amount as digits, for example 1.234,56 or 1234.56.");
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
@@ -34,7 +49,7 @@ export function BalanceForm({
         body: JSON.stringify({
           ...(accountId ? { accountId } : { accountName: String(form.get("accountName") ?? "") }),
           date: String(form.get("date") ?? ""),
-          value: String(form.get("value") ?? "").replace(/\./g, "").replace(",", "."),
+          value: amount,
           currency: "EUR",
         }),
       });
@@ -59,15 +74,20 @@ export function BalanceForm({
       ) : null}
       <label className="grid gap-1 text-xs text-muted-foreground">
         Balance on
-        <Input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className="w-40" />
+        <Input name="date" type="date" required defaultValue={localToday()} className="w-40" />
       </label>
       <label className="grid gap-1 text-xs text-muted-foreground">
         Amount in €
-        <Input name="value" required inputMode="decimal" autoFocus placeholder="0,00" defaultValue={value === undefined ? undefined : value.toFixed(2).replace(".", ",")} className="w-36 text-right tabular-nums" />
+        <Input name="value" required inputMode="decimal" autoFocus placeholder="0,00" aria-invalid={amountInvalid || undefined} aria-describedby={amountInvalid ? errorId : undefined} onChange={(event) => {
+          if (amountInvalid && parseEuroAmount(event.currentTarget.value) !== undefined) {
+            setAmountInvalid(false);
+            setError(undefined);
+          }
+        }} defaultValue={value === undefined ? undefined : value.toFixed(2).replace(".", ",")} className="w-36 text-right tabular-nums" />
       </label>
       <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving…" : "Save balance"}</Button>
       {onCancel ? <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button> : null}
-      {error ? <p className="w-full text-sm text-negative" role="alert">{error}</p> : null}
+      {error ? <p id={errorId} className="w-full text-sm text-negative" role="alert">{error}</p> : null}
     </form>
   );
 }

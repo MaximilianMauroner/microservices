@@ -122,8 +122,12 @@ export type MoneyPlanningAnalytics = Readonly<{
 }>;
 /** An uncategorized spending row with the categories that earlier rows with the same description used. */
 export type MoneyReviewCategoryItem = MoneyActivityItem & Readonly<{
-  /** Other uncategorized rows in the same account with the same description. */
+  /** Other uncategorized rows in the same account with the same description. The item is the newest row of that group. */
   similarCount: number;
+  /** Sum of every uncategorized row in the group, this one included. */
+  groupTotalMinor: number;
+  /** When the oldest uncategorized row of the group happened. */
+  firstOccurredAt: string;
   suggestions: readonly MoneyCategory[];
 }>;
 export type MoneyReviewQueue = Readonly<{
@@ -785,7 +789,7 @@ type TransferRulePreviewRow = TransferInferenceRow & { local_date: string; accou
 type TransferRuleRow = { id: string; priority: number; provider: string | null; source_type: string | null; description_match: MoneyTransferRule["descriptionMatch"]; match_value: string | null; amount_sign: MoneyTransferRule["amountSign"]; disposition: MoneyTransferDisposition; note: string | null };
 type TransferPairRuleRow = { id: string; debit_provider: string; debit_source_type: string; debit_match_value: string; credit_provider: string; credit_source_type: string; note: string | null };
 type ReviewCountRow = { uncategorized: string; transfers: string; spending_rows: string; other_rows: string };
-type ReviewQueueRow = ActivityRow & { similar_count: string; suggestions: MoneyCategory[] };
+type ReviewQueueRow = ActivityRow & { similar_count: string; group_total_minor: string; group_first_at: Date; suggestions: MoneyCategory[] };
 type TransferReviewRow = { linked_pairs: string; unlinked_count: string; unresolved_positive_count: string; unresolved_negative_count: string };
 
 function receipt(row: ImportRow, replay: boolean): MoneyImportReceipt { return { id: row.id, digest: row.digest, format: row.format, filename: row.filename, rowCount: row.source_row_count, insertedCount: row.inserted_row_count, duplicateCount: row.duplicate_row_count, committedAt: row.committed_at.toISOString(), replay }; }
@@ -807,34 +811,39 @@ function activityCategory(row: ActivityRow): MoneyCategory {
   return row.category;
 }
 
-/** The newest uncategorized spending with category suggestions from other rows with the same description. */
+/** Uncategorized spending grouped by merchant description, with category suggestions from other rows with the same description. */
 async function readReviewQueue(sql: TransactionSql, own: MoneyOwner): Promise<MoneyReviewQueue> {
   const [rows, common] = await Promise.all([
-    sql<ReviewQueueRow[]>`with effective as materialized (${effectiveTransactions(sql, own)}), queue as (
-        select t.id, t.occurred_at, t.account_id::text account_id, a.display_name account_name, t.description, t.amount_minor, t.fee_minor, t.tax_minor,
-          t.currency, t.status, t.source_type, t.flow_kind, t.category, t.category_origin, t.transfer_group_id, t.transfer_disposition, t.account_id account_uuid
+    // One entry per merchant description and account, newest row first, so one choice can settle the whole group.
+    // The largest groups come first because they clear the most rows.
+    sql<ReviewQueueRow[]>`with effective as materialized (${effectiveTransactions(sql, own)}), candidates as (
+        select t.id, t.occurred_at, t.source_row, t.account_id::text account_id, a.display_name account_name, t.description, t.amount_minor, t.fee_minor, t.tax_minor,
+          t.currency, t.status, t.source_type, t.flow_kind, t.category, t.category_origin, t.transfer_group_id, t.transfer_disposition, t.account_id account_uuid,
+          count(*) over merchant group_count, sum(t.amount_minor) over merchant group_total_minor, min(t.occurred_at) over merchant group_first_at
         from effective t join ${own.accounts} a on a.id = t.account_id
         where t.category = 'uncategorized' and t.base_currency = 'EUR'
           and (t.flow_kind in ('spend', 'refund') or (t.flow_kind = 'transfer' and t.transfer_group_id is null and t.transfer_disposition in ('spend', 'refund')))
-        order by t.occurred_at desc, t.source_row desc limit 40
-      ) select queue.*,
-        (select count(*) from effective other where other.account_id = queue.account_uuid and other.id <> queue.id
-          and lower(other.description) = lower(queue.description) and other.category = 'uncategorized'
-          and (other.flow_kind in ('spend', 'refund') or (other.flow_kind = 'transfer' and other.transfer_group_id is null and other.transfer_disposition in ('spend', 'refund'))))::text similar_count,
+        window merchant as (partition by t.account_id, lower(t.description))
+      ), queue as (
+        select distinct on (account_uuid, lower(description)) * from candidates
+        order by account_uuid, lower(description), occurred_at desc, source_row desc
+      ), ranked as (
+        select * from queue order by group_count desc, abs(group_total_minor) desc, occurred_at desc limit 40
+      ) select ranked.*, (ranked.group_count - 1)::text similar_count,
         coalesce((select array_agg(used.category order by used.uses desc, used.category) from (
           select other.category, count(*) uses from effective other
-          where lower(other.description) = lower(queue.description)
+          where lower(other.description) = lower(ranked.description)
             and (other.flow_kind in ('spend', 'refund') or (other.flow_kind = 'transfer' and other.transfer_group_id is null and other.transfer_disposition in ('spend', 'refund')))
             and other.category not in ('uncategorized', 'transfer', 'income', 'adjustment')
           group by other.category order by count(*) desc, other.category limit 3
         ) used), '{}') suggestions
-      from queue order by queue.occurred_at desc`,
+      from ranked order by ranked.group_count desc, abs(ranked.group_total_minor) desc, ranked.occurred_at desc`,
     sql<{ category: MoneyCategory }[]>`select category from (${effectiveTransactions(sql, own)}) t
       where t.flow_kind = 'spend' and t.category not in ('uncategorized', 'transfer', 'income', 'adjustment') and t.local_date >= current_date - interval '1 year'
       group by category order by count(*) desc, category limit 6`
   ]);
   return {
-    items: rows.map((row) => ({ ...activityItem(row), similarCount: integer(row.similar_count), suggestions: row.suggestions })),
+    items: rows.map((row) => ({ ...activityItem(row), similarCount: integer(row.similar_count), groupTotalMinor: integer(row.group_total_minor), firstOccurredAt: row.group_first_at.toISOString(), suggestions: row.suggestions })),
     commonCategories: common.map((row) => row.category)
   };
 }

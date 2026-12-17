@@ -32,7 +32,7 @@ export function consentDestination(redirectUri: string | undefined) {
 export const Route = createFileRoute("/consent")({
   validateSearch: (search: Record<string, unknown>): ConsentSearch => search as ConsentSearch,
   beforeLoad: async ({ location }) => ({ principal: await requireSignedIn(location.href) }),
-  head: () => ({ meta: [{ title: "Allow access · Mauroner Tools" }, { name: "robots", content: "noindex, nofollow" }] }),
+  head: () => ({ meta: [{ title: "Allow access — Mauroner Tools" }, { name: "robots", content: "noindex, nofollow" }] }),
   component: ConsentPage
 });
 

@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadDirectFile, type DirectUploadCallbacks } from "../../../products/publisher/ui/direct-upload.js";
+import { uploadErrorFallback, UploadError } from "../../../products/publisher/ui/upload-errors.js";
+import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 
 class TransferXhr extends EventTarget {
   upload = new EventTarget();
@@ -79,7 +81,7 @@ describe("durable browser upload client", () => {
       return url.endsWith("/complete") ? Response.json({ ...result, updatedAt }) : response;
     }));
     const file = new File(["abcdef"], "fixture.bin", { lastModified: 123 });
-    await expect(uploadDirectFile(file, callbacks)).rejects.toThrow("Invalid upload completion response.");
+    await expect(uploadDirectFile(file, callbacks)).rejects.toThrow("Publisher sent an unexpected reply. Retry in a moment.");
     const previous = requestId;
     expect([...saved.values()]).toEqual([previous]);
     expect(requests.some(request => request.method === "DELETE")).toBe(false);
@@ -122,7 +124,7 @@ describe("durable browser upload client", () => {
       return url.endsWith("/sessions") ? Response.json({ ...await response.json(), replaceId }) : response;
     }));
     await expect(uploadDirectFile(new File(["abcdef"], "revised.html"), callbacks,
-      { kind: "html", replaceId: result.id })).rejects.toThrow("does not support");
+      { kind: "html", replaceId: result.id })).rejects.toThrow("cannot be replaced");
     expect(TransferXhr.puts).toHaveLength(0);
     expect(requests).toHaveLength(1);
   });
@@ -248,6 +250,28 @@ describe("durable browser upload client", () => {
     expect(calls).toBe(1);
     expect(TransferXhr.puts).toHaveLength(0);
     expect(saved.size).toBe(0);
+  });
+
+  it.each([
+    ["a network failure", () => { throw new TypeError("Failed to fetch"); }, "network", /connection was interrupted/],
+    ["an HTML error page", () => new Response("<html><body>502 Bad Gateway</body></html>", { status: 502, headers: { "content-type": "text/html" } }), "server", /could not finish this upload/],
+    ["a size rejection", () => Response.json({ error: "payload_too_large", message: "Request entity too large (HTTP 413)." }, { status: 413 }), "too-large", /over the upload size limit/],
+    ["an expired upload", () => Response.json({ error: "upload_not_found", message: "relation \"upload_sessions\" row missing" }, { status: 410 }), "expired", /expired or was removed/],
+    ["a server error", () => Response.json({ error: "internal", message: "TypeError: Cannot read properties of undefined (reading 'id')" }, { status: 500 }), "server", /could not finish this upload/]
+  ] as const)("shows a plain message, never raw text, after %s", async (_name, reply, kind, shown) => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => reply()));
+    const pending = uploadDirectFile(new File(["abcdef"], "fixture.bin"), callbacks).catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    const error = await pending;
+    expect(error).toBeInstanceOf(UploadError);
+    expect((error as UploadError).kind).toBe(kind);
+    const message = safeErrorMessage(error, uploadErrorFallback(error));
+    expect(message).toMatch(shown);
+    expect(message).not.toMatch(/fetch|HTTP|<|TypeError|relation|undefined|too large \(/i);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 

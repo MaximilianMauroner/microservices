@@ -55,11 +55,11 @@ it("requests current criteria across the full library, appends compatible pages,
     expect(requests).toHaveLength(2);
     await act(async () => requests[1]!.finish({ uploads: [{ ...upload, filename: "outside-loaded-page.pdf", category: "pdf" }], nextCursor: "pdf-cursor" }));
     expect(host.textContent).toContain("outside-loaded-page.pdf");
-    expect(host.textContent).toMatch(/1 match(?:es)? loaded/);
+    expect(host.textContent).toContain("1 match loaded");
     expect(host.textContent).not.toContain("of 200 loaded");
     await act(async () => requests[0]!.finish({ uploads: [{ ...upload, filename: "stale.txt" }], nextCursor: "stale-cursor" }));
     expect(host.textContent).not.toContain("stale.txt");
-    await act(async () => button("Load more artifacts").click());
+    await act(async () => button("Load more files").click());
     const continuation = requests.at(-1)!;
     expect(Object.fromEntries(continuation.url.searchParams)).toMatchObject({ project: "named", projectName: "work", category: "pdf", kind: "all", expiry: "all", sort: "newest", q: "", cursor: "pdf-cursor" });
     expect(continuation.url.searchParams.has("includeSummary")).toBe(false);
@@ -74,18 +74,18 @@ it("requests current criteria across the full library, appends compatible pages,
     await act(async () => button("Refresh").click());
     await act(async () => requests.at(-1)!.finish({ uploads: [{ ...upload, filename: "outside-loaded-page.pdf", category: "pdf" }], nextCursor: "pdf-cursor" }));
     expect(host.textContent).not.toContain("1 selected");
-    await select("Sort artifacts", "size");
+    await select("Sort files", "size");
     expect(requests.at(-1)!.url.searchParams.get("sort")).toBe("size");
     expect(requests.at(-1)!.url.searchParams.has("cursor")).toBe(false);
     await act(async () => requests.at(-1)!.finish({ uploads: [] }));
-    await act(async () => button("Files").click());
+    await act(async () => button("Downloads").click());
     expect(requests.at(-1)!.url.searchParams.get("kind")).toBe("file");
     await act(async () => requests.at(-1)!.finish({ uploads: [] }));
     await act(async () => button("Next 7 days").click());
     expect(requests.at(-1)!.url.searchParams.get("expiry")).toBe("7d");
     await act(async () => requests.at(-1)!.finish({ uploads: [] }));
     await act(async () => {
-      const input = host.querySelector<HTMLInputElement>('input[aria-label="Search artifacts"]')!;
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="Search files"]')!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " older report ");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -140,10 +140,10 @@ it.each(["success", "failure"] as const)("refreshes the current criteria after a
       : Response.json({}, { status: 400 })));
     if (outcome === "success") {
       expect(host.textContent).toContain("current.pdf");
-      expect(host.textContent).toContain("replaced the artifact without changing its URL");
+      expect(host.textContent).toContain("replaced the file without changing its link");
     } else {
-      expect(host.textContent).toContain("Artifact inventory could not be loaded.");
-      expect(host.textContent).not.toContain("replaced the artifact without changing its URL");
+      expect(host.textContent).toContain("Published files could not be loaded.");
+      expect(host.textContent).not.toContain("replaced the file without changing its link");
     }
   } finally {
     await act(async () => root.unmount());
@@ -168,7 +168,7 @@ it("refreshes the current criteria after a revoke that outlasts a filter change"
   try {
     await act(async () => root.render(<ManagePage initial={{ ...initial, uploads: [upload, oldProject] }} />));
     await act(async () => button("Revoke…").click());
-    await act(async () => button("Revoke artifact").click());
+    await act(async () => button("Revoke file").click());
     expect(requests.map(({ method }) => method)).toEqual(["DELETE"]);
     const project = host.querySelector<HTMLSelectElement>('select[aria-label="Project"]')!;
     await act(async () => { project.value = "work"; project.dispatchEvent(new Event("change", { bubbles: true })); });

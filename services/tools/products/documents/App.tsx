@@ -13,6 +13,7 @@ import {
   normalizeFilename,
   parseDocumentRoute,
 } from "./lib";
+import { ShareError } from "./types.js";
 import { ThemeControl } from "./theme-control.js";
 import {
   forgetRecentDocument,
@@ -61,7 +62,7 @@ function LandingPage() {
       });
       window.location.assign(documentPath(created.filename, created.token, "/share"));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Creation failed.");
+      setError(caught instanceof ShareError ? caught.message : "The document could not be created. Check your connection and try again.");
       setIsCreating(false);
     }
   };
@@ -157,16 +158,26 @@ function LandingPage() {
   );
 }
 
+type LoadFailure = "unavailable" | "temporary";
+
 function DocumentPage({ routeToken }: { routeToken: string }) {
   const [snapshot, setSnapshot] = useState<DocumentSnapshot | null>();
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadFailure, setLoadFailure] = useState<LoadFailure | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const document = snapshot == null ? snapshot : snapshot.document;
   useEffect(() => {
     const abort = new AbortController();
+    setLoadFailure(null);
+    setSnapshot(undefined);
     void documentRequest<DocumentSnapshot | null>(routeToken, "", undefined, abort.signal)
-      .then(setSnapshot).catch((error: Error) => { if (!abort.signal.aborted) setLoadError(error.message); });
+      .then(setSnapshot)
+      .catch((error: unknown) => {
+        if (abort.signal.aborted) return;
+        if (error instanceof ShareError && error.data.code === "DOCUMENT_UNAVAILABLE") setSnapshot(null);
+        else setLoadFailure("temporary");
+      });
     return () => abort.abort();
-  }, [routeToken]);
+  }, [routeToken, attempt]);
 
   useEffect(() => {
     if (document === null) {
@@ -191,15 +202,23 @@ function DocumentPage({ routeToken }: { routeToken: string }) {
     });
   }, [document?.expiresAt, document?.filename, document?.token]);
 
-  if (loadError) return <CenteredStatus label="Could not open document." detail={loadError} />;
+  if (loadFailure === "temporary") {
+    return (
+      <CenteredStatus
+        label="This document could not be opened right now."
+        detail="The document service did not respond. Your link still works, so try again in a moment."
+        onRetry={() => setAttempt((value) => value + 1)}
+      />
+    );
+  }
   if (document === undefined) {
-    return <CenteredStatus label="Opening shared document…" />;
+    return <CenteredStatus label="Opening shared document…" busy />;
   }
   if (document === null) {
     return (
       <CenteredStatus
         label="This link is unavailable."
-        detail="It may have expired, or it may never have been initialized."
+        detail="The document may have expired or been removed. Ask the person who shared it for a new link."
       />
     );
   }
@@ -210,17 +229,26 @@ function DocumentPage({ routeToken }: { routeToken: string }) {
 function CenteredStatus({
   label,
   detail,
+  busy = false,
+  onRetry,
 }: {
   label: string;
   detail?: string;
+  busy?: boolean;
+  onRetry?: () => void;
 }) {
   return (
     <main className="status-shell" data-suite-accent="rose">
-      <div className="status-card">
+      <div className="status-card" role={busy ? "status" : onRetry ? "alert" : undefined}>
         <img className="status-glyph" src={favicons.markdownShare} alt="" />
         <h1>{label}</h1>
         {detail ? <p>{detail}</p> : null}
-        <a href="/share">Create a new document</a>
+        {busy ? null : (
+          <div className="status-actions">
+            {onRetry ? <button type="button" onClick={onRetry}>Try again</button> : null}
+            <a href="/share">Create a new document</a>
+          </div>
+        )}
       </div>
     </main>
   );

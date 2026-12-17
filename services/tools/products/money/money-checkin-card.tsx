@@ -7,13 +7,8 @@ import {
 } from "@/components/ui/native-select";
 import { moneyCategoryLabel } from "./money-category-picker.js";
 import type { MoneyCheckIn, MoneyCheckInOverview } from "./money-checkin-domain.js";
-import { DivergingBar, formatDay as shortDay, MoneyPanel } from "./money-ui.js";
+import { DivergingBar, formatDay as shortDay, formatMinor, formatRatio, MoneyPanel } from "./money-ui.js";
 
-const currency = new Intl.NumberFormat("de-DE", {
-  style: "currency",
-  currency: "EUR",
-  maximumFractionDigits: 0,
-});
 const day = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
@@ -157,16 +152,18 @@ export function formatDay(date: string) {
   return day.format(new Date(`${date}T00:00:00Z`));
 }
 
+/* The shared money formatters, so this panel uses the same minus sign and rounding as the rest of Money. */
 function formatMoney(valueMinor: number) {
-  return currency.format(valueMinor / 100);
+  return formatMinor(valueMinor);
 }
 
 export function formatSignedMoney(valueMinor: number) {
-  return `${valueMinor > 0 ? "+" : ""}${currency.format(valueMinor / 100)}`;
+  return formatMinor(valueMinor, { signed: true });
 }
 
+/** A percentage in percent units: 12.4 becomes "+12.4%". */
 export function formatPercent(value: number) {
-  return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
+  return formatRatio(value / 100, true);
 }
 
 export function changeClass(value: number) {

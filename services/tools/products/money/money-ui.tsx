@@ -58,11 +58,11 @@ export function formatRatio(ratio: number | undefined, signed = false) {
   return `${ratio < 0 ? "−" : signed && ratio > 0 ? "+" : ""}${Math.abs(ratio * 100).toFixed(1)}%`;
 }
 
-/** "2026-08" or "2026-08-01" becomes "Aug 2026"; `short` gives "Aug 26". */
+/** "2026-12" becomes "Dec 2026", or "Dec ’26" when short. A bare "Dec 26" would read as the 26th of December. */
 export function formatMonth(value: string, short = false) {
   const [year, month] = value.split("-");
   const name = MONTHS[Number(month) - 1] ?? month;
-  return short ? `${name} ${year?.slice(2)}` : `${name} ${year}`;
+  return short ? `${name} ’${year?.slice(2)}` : `${name} ${year}`;
 }
 
 /** "2026-09-24" becomes "24 Sep", with the year when it is not the current year. */
@@ -74,6 +74,14 @@ export function formatDay(value: string, withYear = false) {
 
 export function toneClass(value: number | undefined) {
   return value === undefined || value === 0 ? "" : value < 0 ? "text-negative" : "text-positive";
+}
+
+/**
+ * Tone for a money movement in a list. Most rows are spending, so painting every outflow red turns a ledger into a
+ * wall of warnings. Outflows keep the text colour and their minus sign; only money coming in is marked.
+ */
+export function flowToneClass(value: number | undefined) {
+  return value !== undefined && value > 0 ? "text-positive" : "";
 }
 
 /* ---------- Layout ---------- */
@@ -167,12 +175,14 @@ export function MoneyTableRow({ className, ...props }: React.ComponentProps<type
   return <TableRow className={cn("border-0 hover:bg-transparent data-[selectable]:hover:bg-muted/70", className)} {...props} />;
 }
 
+/* The shadcn primitives set text-left and whitespace utilities. Utilities sit in a later cascade layer than the
+   `.money-table .num` rule, so numeric columns restate their alignment here or headers drift from their values. */
 export function MoneyTableHead({ className, ...props }: React.ComponentProps<typeof TableHead>) {
-  return <TableHead className={cn("h-auto", className)} {...props} />;
+  return <TableHead className={cn("h-auto [&.num]:text-right", className)} {...props} />;
 }
 
 export function MoneyTableCell({ className, ...props }: React.ComponentProps<typeof TableCell>) {
-  return <TableCell className={cn("whitespace-normal", className)} {...props} />;
+  return <TableCell className={cn("whitespace-normal [&.num]:whitespace-nowrap", className)} {...props} />;
 }
 
 /** Counterparty first, movement kind muted, and the full bank text on hover. */
@@ -292,10 +302,15 @@ export function SparkLine({ values }: { values: readonly number[] }) {
 
 /* ---------- Charts ---------- */
 
-/** Measures the container so the SVG draws at its real size, which keeps text sharp. */
+/**
+ * Measures the container so the SVG draws at its real size, which keeps text sharp. The server and the first client
+ * render draw at a fallback width; the chart stays transparent until the real width is known (`data-measured`), so it
+ * fades in at the right size instead of showing at a guessed width and jumping.
+ */
 function useWidth(fallback: number) {
   const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(fallback);
+  const [measured, setWidth] = useState(0);
+  const width = measured || fallback;
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -305,7 +320,7 @@ function useWidth(fallback: number) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, width] as const;
+  return [ref, width, measured > 0] as const;
 }
 
 function niceTicks(minimum: number, maximum: number, count: number) {
@@ -451,7 +466,7 @@ export function LineTrendChart({
   tooltip: (index: number) => ChartTooltip;
   additionalSeries?: readonly Readonly<{ values: readonly number[]; color: string }>[];
 }) {
-  const [ref, width] = useWidth(640);
+  const [ref, width, measured] = useWidth(640);
   const left = 52;
   const top = 16;
   const bottom = 24;
@@ -463,7 +478,7 @@ export function LineTrendChart({
   const x = (index: number) => left + (points.length < 2 ? (right - left) / 2 : (index / (points.length - 1)) * (right - left));
   const last = points.at(-1);
   return (
-    <div ref={ref} className="money-chart" style={{ height }}>
+    <div ref={ref} className="money-chart" data-measured={measured || undefined} style={{ height }}>
       {points.length ? (
         <ChartFrame width={width} height={height} label={label} count={points.length} xFor={x} tooltip={tooltip}>
           {(hover) => (
@@ -529,7 +544,7 @@ export function FlowChart({
   onSelect?: (index: number) => void;
   tooltip: (index: number) => ChartTooltip;
 }) {
-  const [ref, width] = useWidth(640);
+  const [ref, width, measured] = useWidth(640);
   const left = 48;
   const top = 8;
   const bottom = 24;
@@ -542,7 +557,7 @@ export function FlowChart({
   const barWidth = Math.min(24, slot * 0.56);
   const x = (index: number) => left + slot * (index + 0.5);
   return (
-    <div ref={ref} className="money-chart" style={{ height }}>
+    <div ref={ref} className="money-chart" data-measured={measured || undefined} style={{ height }}>
       <ChartFrame width={width} height={height} label={label} count={months.length} xFor={x} band={slot} tooltip={tooltip} onSelect={onSelect}>
         {(hover) => (
           <>
@@ -587,7 +602,7 @@ export function MonthBars({
   height?: number;
   tooltip: (index: number) => ChartTooltip;
 }) {
-  const [ref, width] = useWidth(420);
+  const [ref, width, measured] = useWidth(420);
   const left = 40;
   const top = 6;
   const bottom = 22;
@@ -599,7 +614,7 @@ export function MonthBars({
   const barWidth = Math.min(20, slot * 0.62);
   const x = (index: number) => left + slot * (index + 0.5);
   return (
-    <div ref={ref} className="money-chart" style={{ height }}>
+    <div ref={ref} className="money-chart" data-measured={measured || undefined} style={{ height }}>
       <ChartFrame width={width} height={height} label={label} count={values.length} xFor={x} band={slot} tooltip={tooltip}>
         {(hover) => (
           <>
@@ -626,7 +641,7 @@ export type FanPoint = Readonly<{ label: string; observed?: number; central?: nu
 
 /** Observed history, then the central estimate inside its 80% range, with an inflation-only line. */
 export function FanChart({ points, label, height = 260, tooltip }: { points: readonly FanPoint[]; label: string; height?: number; tooltip: (index: number) => ChartTooltip }) {
-  const [ref, width] = useWidth(760);
+  const [ref, width, measured] = useWidth(760);
   const left = 52;
   const top = 14;
   const bottom = 24;
@@ -650,7 +665,7 @@ export function FanChart({ points, label, height = 260, tooltip }: { points: rea
     : "";
   const end = points.at(-1);
   return (
-    <div ref={ref} className="money-chart" style={{ height }}>
+    <div ref={ref} className="money-chart" data-measured={measured || undefined} style={{ height }}>
       <ChartFrame width={width} height={height} label={label} count={points.length} xFor={x} tooltip={tooltip}>
         {(hover) => (
           <>
@@ -690,7 +705,7 @@ export function flowTooltip(month: MoneySpendingAnalytics["months"][number]): Ch
 }
 
 /** Legend entry for a chart with two or more series. */
-export function LegendItem({ color, shape = "square", children }: { color: string; shape?: "square" | "line" | "dash" | "dot"; children: ReactNode }) {
+export function LegendItem({ color, shape = "square", children }: { color: string; shape?: "square" | "line" | "dash" | "dot" | "tick"; children: ReactNode }) {
   return (
     <span className="money-legend__item">
       <i data-shape={shape} style={shape === "dash" ? { borderColor: color } : { background: color }} />
