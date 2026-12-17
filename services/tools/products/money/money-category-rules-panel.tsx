@@ -19,6 +19,7 @@ import {
   MoneyTableHead,
   MoneyTableHeader,
   MoneyTableRow,
+  formatAmount,
 } from "./money-ui.js";
 import { countLabel } from "@/lib/count-label";
 import {
@@ -384,8 +385,4 @@ function capitalize(text: string) {
 
 function ruleSearchText(rule: MoneyCategoryRule) {
   return `${ruleSentence(rule)} ${rule.matchField} ${rule.category}`.toLocaleLowerCase("en-GB");
-}
-
-function formatAmount(valueMinor: number, currency: string) {
-  return new Intl.NumberFormat("de-DE", { style: "currency", currency }).format(valueMinor / 100);
 }

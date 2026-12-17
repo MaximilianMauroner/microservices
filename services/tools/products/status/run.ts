@@ -85,14 +85,7 @@ export async function runChecker(
     stateEtag = repaired.etag;
   }
 
-  if (initialState.lastRunId === runId) {
-    if (state !== beforeSynchronization) {
-      stateEtag = await dependencies.store.writeState(
-        state,
-        stateEtag,
-        dependencies.signal
-      );
-    }
+  const publishAndNotify = async (state: CheckerStateDocument, stateEtag: string | null, duplicate: boolean) => {
     await pruneRawHistory(dependencies.store, invokedAt, dependencies.signal);
     await publishSnapshots(dependencies.store, catalog, state, dependencies.signal);
     const drained = await drainNotifications(
@@ -111,19 +104,31 @@ export async function runChecker(
     );
     if (drained.attempted > 0 || drained.etag !== stateEtag) {
       await dependencies.store.writePrivateSnapshot(
-        projectPrivateSnapshot(catalog, drained.state, now().toISOString()),
+        projectPrivateSnapshot(catalog, drained.state, duplicate ? now().toISOString() : drained.state.updatedAt),
         dependencies.signal
       );
     }
+    return drained.attempted;
+  };
+
+  if (initialState.lastRunId === runId) {
+    if (state !== beforeSynchronization) {
+      stateEtag = await dependencies.store.writeState(
+        state,
+        stateEtag,
+        dependencies.signal
+      );
+    }
+    const notificationsAttempted = await publishAndNotify(state, stateEtag, true);
     dependencies.logger.info("checker_run_duplicate", {
       runId,
-      notificationsAttempted: drained.attempted
+      notificationsAttempted
     });
     return {
       runId,
       duplicate: true,
       attemptedMonitorIds: [],
-      notificationsAttempted: drained.attempted
+      notificationsAttempted
     };
   }
 
@@ -176,43 +181,18 @@ export async function runChecker(
     historyObservations,
     dependencies.signal
   );
-  state = reconciled.state;
-  stateEtag = reconciled.etag;
-  await pruneRawHistory(dependencies.store, invokedAt, dependencies.signal);
-  await publishSnapshots(dependencies.store, catalog, state, dependencies.signal);
-
-  const drained = await drainNotifications(
-    state,
-    catalog,
-    dependencies.config.discordWebhookUrl,
-    {
-      expectedEtag: requireStateEtag(stateEtag),
-      maxAttempts: dependencies.config.notificationAttemptLimit,
-      persist: (value, expectedEtag, signal) =>
-        dependencies.store.writeState(value, expectedEtag, signal),
-      signal: dependencies.signal
-    },
-    dependencies.fetcher,
-    now
-  );
-  if (drained.attempted > 0 || drained.etag !== stateEtag) {
-    state = drained.state;
-    await dependencies.store.writePrivateSnapshot(
-      projectPrivateSnapshot(catalog, state, state.updatedAt),
-      dependencies.signal
-    );
-  }
+  const notificationsAttempted = await publishAndNotify(reconciled.state, reconciled.etag, false);
 
   dependencies.logger.info("checker_run_complete", {
     runId,
     monitorsAttempted: enabledEntries.length,
-    notificationsAttempted: drained.attempted
+    notificationsAttempted
   });
   return {
     runId,
     duplicate: false,
     attemptedMonitorIds: enabledEntries.map(({ id }) => id),
-    notificationsAttempted: drained.attempted
+    notificationsAttempted
   };
 }
 
@@ -283,6 +263,7 @@ function synchronizeMonitorStates(
       monitors[entry.id] = existing;
     }
   }
+  if (!changed) return state;
   const incidents =
     removedMonitorIds.size === 0
       ? state.incidents
@@ -296,9 +277,6 @@ function synchronizeMonitorStates(
               }
             : incident
         );
-  changed ||= incidents.some(
-    (incident, index) => incident !== state.incidents[index]
-  );
   const historyPending = mergedPendingHistory(
     state.historyPending,
     incidents
@@ -308,16 +286,7 @@ function synchronizeMonitorStates(
         incidentIds: [incident.id]
       }))
   );
-  changed ||= historyPending.length !== state.historyPending.length;
-  return changed
-    ? {
-        ...state,
-        updatedAt: now.toISOString(),
-        monitors,
-        incidents,
-        historyPending
-      }
-    : state;
+  return { ...state, updatedAt: now.toISOString(), monitors, incidents, historyPending };
 }
 
 function initialMonitor(monitorId: string): MonitorState {

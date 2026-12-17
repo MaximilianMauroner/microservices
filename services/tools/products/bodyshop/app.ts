@@ -1,20 +1,73 @@
+import { z } from "zod";
+import { principalSeesProduct } from "../../platform/access/product-access.js";
+import type { KitchenStore } from "../kitchen/repository.js";
+import { foodLibraryAction } from "./food-library.js";
+import { applyFoodLibraryAction } from "./food-library-service.js";
 import { asAppProduct, type AppTokenResolver } from "../../platform/app-api.js";
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
-import { bodyshopAction } from "./actions.js";
-import { addDays, BodyshopError, parseDay } from "./domain.js";
+import { weeklyCheckIn } from "./coaching.js";
+import { bodyshopAction, supportsCommandReceipt } from "./actions.js";
+import { addDays, BodyshopError, MEALS, parseDay, type FoodEntry } from "./domain.js";
 import type { BodyshopStore } from "./repository.js";
-import { applyAction, dayPanel } from "./service.js";
+import { applyAction, appDay, appHistory } from "./service.js";
+import { dayStatus } from "./model/day.js";
+import { runModel } from "./model/engine.js";
 import type { BodyshopAppSnapshot } from "./snapshot.js";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 const MAX_ACTION_BYTES = 64 * 1024;
 const HISTORY_DAYS = 90;
+const TREND_DAYS = 181;
+
+export function mealFrequency(entries: readonly FoodEntry[], today: string) {
+  const cutoff = addDays(today, -13);
+  const counts = new Map(MEALS.map((meal) => [meal, new Map<string, number>()]));
+  for (const entry of entries) {
+    if (entry.day > today) continue;
+    const scores = counts.get(entry.meal)!;
+    const key = entry.foodKey ?? `name:${entry.food.trim().toLowerCase()}`;
+    scores.set(key, (scores.get(key) ?? 0) + (entry.day >= cutoff ? 2 : 1));
+  }
+  return Object.fromEntries([...counts].map(([meal, scores]) => [meal, [...scores].map(([key, score]) => ({ key, score }))]));
+}
 
 async function snapshot(store: BodyshopStore, subject: string, day: string | undefined): Promise<BodyshopAppSnapshot> {
   const scope = store.owner(subject);
-  const [panel, foods] = await Promise.all([dayPanel(scope, day), scope.list("food")]);
-  const history = await scope.list("weight", { from: addDays(panel.today, 1 - HISTORY_DAYS), to: panel.today });
-  return { ...panel, foods: foods.sort((a, b) => a.name.localeCompare(b.name)), history };
+  const { panel, data: modelData } = await appHistory(scope, day);
+  const { days, weights, checkIns, settings } = modelData;
+  const { today } = panel;
+  const historyFrom = addDays(today, 1 - HISTORY_DAYS);
+  const workouts = await scope.list("workout", { from: historyFrom, to: today });
+  const history = weights.filter((row) => row.day >= historyFrom && row.day <= today);
+  const from = addDays(today, 1 - TREND_DAYS);
+  const summaries = new Map(days.map((row) => [row.day, row]));
+  const checks = new Map(checkIns.map((row) => [row.day, row]));
+  const trendDays = [...new Set([...summaries.keys(), ...checks.keys()])].filter((day) => day >= from && day <= today).sort();
+  const trends = trendDays.map((day) => {
+    const summary = summaries.get(day);
+    const checkIn = checks.get(day);
+    return {
+      day,
+      status: summary?.status ?? dayStatus([], checkIn).status,
+      kcal: summary?.entries ? summary.kcal : null,
+      protein: summary?.entries ? summary.protein : null,
+      carbs: summary?.entries ? summary.carbs : null,
+      fat: summary?.entries ? summary.fat : null,
+      fiber: summary?.entries ? summary.fiber : null,
+      steps: checkIn?.steps ?? null,
+      sleep: checkIn?.sleep ?? null,
+    };
+  });
+  const { summary } = runModel({ days, weights, checkIns, settings, asOf: today });
+  const { state, closedThrough, lastAccepted, tdeeLow, tdeeMid, tdeeHigh, recentIntake, recentCompleteDays, balanceMid } = summary;
+  return {
+    ...panel,
+    dayStartHour: settings.dayStartHour,
+    history, trends, workouts,
+    coaching: weeklyCheckIn(modelData.coachingPlan, summary, settings),
+    mealFrequency: mealFrequency(modelData.entries, today),
+    energy: { state, closedThrough, lastAccepted, tdeeLow, tdeeMid, tdeeHigh, recentIntake, recentCompleteDays, balanceMid },
+  };
 }
 
 function failure(error: unknown): Response {
@@ -29,8 +82,10 @@ function failure(error: unknown): Response {
 export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenResolver, store: BodyshopStore): Promise<Response> {
   return asAppProduct(request, resolveAppToken, "bodyshop", async (who) => {
     try {
-      const day = new URL(request.url).searchParams.get("day");
-      return Response.json(await snapshot(store, who.subject, day === null ? undefined : parseDay(day)), { headers: NO_STORE });
+      const params = new URL(request.url).searchParams;
+      const day = params.has("day") ? parseDay(params.get("day")!) : undefined;
+      const view = params.get("view") === "day" ? await appDay(store.owner(who.subject), day) : await snapshot(store, who.subject, day);
+      return Response.json(view, { headers: NO_STORE });
     } catch (error) {
       return failure(error);
     }
@@ -39,9 +94,9 @@ export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenR
 
 /**
  * `POST /api/bodyshop/app/actions` with `{ action, day? }`: runs one change and answers with the day after it.
- * A food log sent again within ten minutes returns the first entry, so a retry after a lost answer logs nothing twice.
+ * A food log, saved food or correction with clientActionId returns only its durable receipt, including on replay.
  */
-export function handleBodyshopActions(request: Request, resolveAppToken: AppTokenResolver, store: BodyshopStore): Promise<Response> {
+export function handleBodyshopActions(request: Request, resolveAppToken: AppTokenResolver, store: BodyshopStore, kitchen?: KitchenStore): Promise<Response> {
   return asAppProduct(request, resolveAppToken, "bodyshop", async (who) => {
     let body: unknown;
     try {
@@ -50,12 +105,27 @@ export function handleBodyshopActions(request: Request, resolveAppToken: AppToke
     } catch (error) {
       if (error instanceof RequestBodyTooLargeError) return Response.json({ error: "request_too_large" }, { status: 413, headers: NO_STORE });
     }
-    const record = body && typeof body === "object" ? body as { action?: unknown; day?: unknown } : {};
+    const record = body && typeof body === "object" ? body as { action?: unknown; day?: unknown; clientActionId?: unknown } : {};
     const action = bodyshopAction.safeParse(record.action);
-    if (!action.success) return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
     try {
       const day = typeof record.day === "string" ? parseDay(record.day) : undefined;
-      const result = await applyAction(store.owner(who.subject), action.data);
+      if (record.clientActionId !== undefined) {
+        const id = z.string().uuid().safeParse(record.clientActionId);
+        if (!id.success || !action.success || !supportsCommandReceipt(action.data.type)) {
+          return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
+        }
+        const result = await store.applyOnce(who.subject, id.data.toLowerCase(), action.data, (scope) => applyAction(scope, action.data));
+        return Response.json({ result }, { headers: NO_STORE });
+      }
+      let result;
+      if (action.success) {
+        result = await applyAction(store.owner(who.subject), action.data);
+      } else {
+        const library = foodLibraryAction.safeParse(record.action);
+        if (!library.success) return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
+        if (!kitchen || !principalSeesProduct(who, "kitchen")) return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
+        result = await applyFoodLibraryAction(store, kitchen, who, library.data);
+      }
       return Response.json({ result, snapshot: await snapshot(store, who.subject, day) }, { headers: NO_STORE });
     } catch (error) {
       return failure(error);

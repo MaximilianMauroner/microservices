@@ -321,6 +321,22 @@
   text-align: center;
 }
 
+.sync-error-banner a {
+  text-decoration: underline;
+}
+
+.sync-error-banner textarea {
+  display: block;
+  width: min(100%, 64rem);
+  margin: 8px auto 0;
+  padding: 6px 8px;
+  color: var(--markdown-share-ink);
+  background: var(--markdown-share-paper);
+  border: 1px solid var(--markdown-share-input-border);
+  text-align: left;
+  resize: none;
+}
+
 .sync-error-document-unavailable {
   color: var(--markdown-share-error-solid-ink);
   background: var(--markdown-share-error-border);

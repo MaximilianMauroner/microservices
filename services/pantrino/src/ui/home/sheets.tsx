@@ -16,6 +16,7 @@ import type { OpenKitchen } from "../../state";
 import { Button, byGroup, Field, GroupDot, Press, SearchField, Sheet, Stepper, T } from "../kit";
 import { useLanguage, useText } from "../language";
 import { useColors } from "../theme";
+import { BATCH_TEXT } from "./batch-text";
 import { TEXT } from "./text";
 import { stockAmount } from "./view";
 
@@ -154,9 +155,9 @@ export function AddStockSheet({
               }}
             >
               <GroupDot groups={kitchen.kitchen.groups} group={one.section} />
-              <T style={{ color: chosen ? "#ffffff" : colors.foreground, flexShrink: 1 }}>{one.name}</T>
+              <T style={{ color: chosen ? colors.onPage : colors.foreground, flexShrink: 1 }}>{one.name}</T>
               {home.get(one.id) ? (
-                <T style={{ fontSize: 12, color: chosen ? "#ffffff" : colors.mutedForeground }}>
+                <T style={{ fontSize: 12, color: chosen ? colors.onPage : colors.mutedForeground }}>
                   {formatAmount(home.get(one.id)!, one.unit, language)}
                 </T>
               ) : null}
@@ -206,7 +207,7 @@ export function AddStockSheet({
                     backgroundColor: selection.unit === unit ? colors.page.kitchen : colors.muted,
                   }}
                 >
-                  <T style={{ color: selection.unit === unit ? "#ffffff" : colors.foreground }}>
+                  <T style={{ color: selection.unit === unit ? colors.onPage : colors.foreground }}>
                     {unitName(unit, language)}
                   </T>
                 </Press>
@@ -262,6 +263,10 @@ export function AddLeftoverSheet({ today, change, onClose, initialName = "" }: O
   const [name, setName] = useState(initialName);
   const [servings, setServings] = useState(2);
   const [days, setDays] = useState(3);
+  const [calories, setCalories] = useState("");
+  const batchText = useText(BATCH_TEXT);
+  const kcal = calories.trim() ? Number(calories.replace(",", ".")) : null;
+  const valid = Boolean(name.trim()) && (kcal === null || (Number.isFinite(kcal) && kcal >= 0));
   const submitted = useRef(false);
   return (
     <Sheet
@@ -272,11 +277,11 @@ export function AddLeftoverSheet({ today, change, onClose, initialName = "" }: O
         <Button
           wide
           label={text.keepIt}
-          disabled={!name.trim()}
+          disabled={!valid}
           onPress={() => {
-            if (!name.trim() || submitted.current) return;
+            if (!valid || submitted.current) return;
             submitted.current = true;
-            change({ type: "leftover.add", name: name.trim(), servings, useBy: addDays(today, days) });
+            change({ type: "leftover.add", name: name.trim(), servings, kcal, useBy: addDays(today, days) });
             onClose();
           }}
         />
@@ -298,6 +303,8 @@ export function AddLeftoverSheet({ today, change, onClose, initialName = "" }: O
         <T>{text.goodForDays}</T>
         <Stepper label={text.days} value={days} onValue={setDays} max={30} unit={days === 1 ? text.day : text.days} />
       </View>
+      <T weight="medium">{batchText.kcal}</T>
+      <Field accessibilityLabel={batchText.kcal} value={calories} onChangeText={setCalories} inputMode="decimal" />
       {!name.trim() ? (
         <T muted style={{ fontSize: 12 }}>
           {text.nameLeftover}

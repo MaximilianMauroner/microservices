@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   contentDisposition,
+  fileDelivery,
   normalizeMimeType,
   normalizeProjectName,
   originalNameMetadata,
@@ -32,6 +33,21 @@ describe("file metadata", () => {
     expect(contentDisposition("résumé.pdf")).toBe(
       'attachment; filename="r_sum_.pdf"; filename*=UTF-8\'\'r%C3%A9sum%C3%A9.pdf'
     );
+  });
+
+  it("serves covers, audio, feeds, and PDFs inline and downloads everything else", () => {
+    const deliver = (contentType: string, originalName = "file", download = false) =>
+      fileDelivery({ contentType, originalName }, download);
+    for (const type of ["image/png", "image/jpeg", "image/webp", "image/gif", "audio/mpeg", "audio/mp4",
+      "audio/aac", "audio/ogg", "audio/wav", "application/rss+xml", "application/xml", "text/xml"]) {
+      expect(deliver(`${type.toUpperCase()}; charset=utf-8`)).toEqual({ kind: "inline", filename: "file", contentType: type });
+      expect(deliver(type, "file", true)).toEqual({ kind: "attachment", filename: "file" });
+    }
+    expect(deliver("application/octet-stream", "report.pdf")).toEqual({ kind: "inline", filename: "report.pdf", contentType: "application/pdf" });
+    for (const type of ["image/svg+xml", "text/html", "application/xhtml+xml", "text/javascript", "application/octet-stream"]) {
+      expect(deliver(type, "cover.png")).toEqual({ kind: "attachment", filename: "cover.png" });
+    }
+    expect(deliver("video/mp4")).toBeUndefined();
   });
 
   it("normalizes valid MIME types and rejects unsafe values", () => {

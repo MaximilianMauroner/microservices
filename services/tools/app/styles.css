@@ -7,6 +7,7 @@
 @source "../products/money";
 @source "../products/feedback";
 @source "../products/kitchen";
+@source "../products/watch";
 
 /* `dark:` follows the app theme on <html data-theme>, not the OS setting. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -811,3 +812,50 @@ html[data-theme="light"]:has([data-suite-accent]) {
 .kitchen-progress { pointer-events: none; opacity: 0; background: var(--kitchen-hue, var(--foreground)); transform-origin: left; transform: scaleX(0); }
 .kitchen-progress--on { opacity: .7; transition: opacity .15s .15s, transform 2.5s .15s cubic-bezier(.1, .7, .3, 1); transform: scaleX(.85); }
 @media (prefers-reduced-motion: reduce) { .kitchen-progress--on { transition: opacity .15s .15s; transform: scaleX(1); } }
+
+/* Watch Together: chat that fades over the video, and floating reactions. */
+@keyframes watch-chat-fade {
+  0% { opacity: 0; transform: translateY(6px); }
+  6% { opacity: 1; transform: none; }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes watch-reaction-float {
+  0% { opacity: 0; transform: translateY(0) scale(0.6); }
+  12% { opacity: 1; transform: translateY(-16px) scale(1.15); }
+  100% { opacity: 0; transform: translateY(-90px) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .watch-reaction { animation-duration: 1.2s !important; }
+}
+
+/* Watch Together video call: windows and tiles pop in with a little spring. */
+@keyframes watch-call-pop {
+  0% { opacity: 0; transform: scale(0.82); }
+  60% { opacity: 1; transform: scale(1.03); }
+  100% { opacity: 1; transform: none; }
+}
+.watch-call-pop { animation: watch-call-pop 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .watch-call-pop { animation-duration: 1ms; }
+  .watch-call-dock { transition-duration: 1ms !important; }
+}
+
+/* Watch Together: a chat line slides in, holds, and fades, like a stream chat over the video. */
+@keyframes watch-chat-line {
+  0% { opacity: 0; transform: translateY(10px) scale(0.96); }
+  5% { opacity: 1; transform: none; }
+  88% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+.watch-chat-line { animation: watch-chat-line 8s cubic-bezier(0.22, 1.2, 0.36, 1) forwards; }
+@media (prefers-reduced-motion: reduce) { .watch-chat-line { animation-timing-function: linear; } }
+
+/* Watch Together: the 3-2-1 before the room starts, each number popping in and fading. */
+@keyframes watch-count {
+  0% { opacity: 0; transform: scale(1.6); }
+  25% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0.15; transform: scale(0.9); }
+}
+.watch-count { animation: watch-count 1s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) { .watch-count { animation: none; } }

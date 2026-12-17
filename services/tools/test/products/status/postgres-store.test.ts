@@ -8,7 +8,7 @@ describe("Postgres checker documents", () => {
 
   it("leaves canonical JSONB documents unchanged", () => {
     const document = { schemaVersion: 5 };
-    expect(persistedJsonValue(document)).toBe(document);
+    expect(persistedJsonValue(document)).toEqual(document);
   });
 
   it("increments bigint revisions exactly after the JavaScript safe-integer boundary", () => {

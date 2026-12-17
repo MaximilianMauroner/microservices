@@ -7,6 +7,10 @@ import { ShareError } from "../../../products/documents/types.js";
 const mocks = vi.hoisted(() => ({ documentRequest: vi.fn(), setTheme: vi.fn() }));
 vi.mock("../../../products/documents/transport.js", () => ({ documentRequest: mocks.documentRequest, shareRequest: vi.fn() }));
 vi.mock("../../../products/documents/collaborative-workspace", () => ({ CollaborativeWorkspace: () => <p>Workspace open</p> }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tanstack/react-router")>(),
+  useLocation: ({ select }: { select: (location: Location) => unknown }) => select(window.location),
+}));
 vi.mock("../../../platform/ui/components/theme-provider.js", () => ({ useTheme: () => ({ theme: "dark", setTheme: mocks.setTheme }) }));
 
 import { App } from "../../../products/documents/App.js";

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { allowKitchenNetwork, bodyshopApi, kitchenApi, lookupBarcode, searchCatalog } from "./api";
+import { pushChanges } from "./batch";
 import { accessToken } from "../auth/session";
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios", Version: "26.1" } }));
@@ -21,6 +22,7 @@ describe("Kitchen API account boundary", () => {
     await expect(kitchenApi.push([])).rejects.toThrow();
     await expect(searchCatalog("Rice")).rejects.toThrow();
     await expect(lookupBarcode("4000000000000")).rejects.toThrow();
+    await expect(bodyshopApi.day("2026-11-07")).rejects.toThrow();
     await expect(bodyshopApi.today()).rejects.toThrow();
     await expect(bodyshopApi.act({ type: "weight.log", day: "2026-11-07", kg: 70 })).rejects.toThrow();
     expect(accessToken).not.toHaveBeenCalled();
@@ -53,6 +55,22 @@ describe("Kitchen API account boundary", () => {
     await expect(request).rejects.toThrow();
     expect(accessToken).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("splits a proxy 413 and delivers the original IDs in order", async () => {
+    allowKitchenNetwork(true);
+    const queue = ["雪", "Milk"].map((name, seq) => ({ seq, clientActionId: crypto.randomUUID(), kitchenId: "home",
+      queuedAt: new Date().toISOString(), action: { type: "extra.add" as const, name } }));
+    const requests: string[][] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      const { actions } = JSON.parse(init.body) as { actions: typeof queue };
+      requests.push(actions.map(item => item.action.name));
+      if (actions.length > 1) return new Response("too large", { status: 413 });
+      return Response.json({ results: [{ clientActionId: actions[0]!.clientActionId, status: "applied" }] });
+    });
+    const results = await pushChanges(queue, kitchenApi.push, () => true);
+    expect(requests).toEqual([["雪", "Milk"], ["雪"], ["Milk"]]);
+    expect(results.map(item => item.clientActionId)).toEqual(queue.map(item => item.clientActionId));
   });
 
   it("keeps authenticated account requests available after sign-in", async () => {

@@ -1,5 +1,5 @@
 import * as SecureStore from "expo-secure-store";
-import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
+import { type BodyshopAppSnapshot, nutrientTotal } from "@tools-platform/service/bodyshop-contract";
 import { ChefHat, HeartPulse } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type HostInstance, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -70,7 +70,11 @@ export function ModeProvider({ children }: { children: ReactNode }) {
   useEffect(() => { void SecureStore.setItemAsync(MODE_KEY, mode).catch(() => undefined); }, [mode]);
   useEffect(() => { if (mode === "body" && access !== "shown") go("kitchen"); }, [mode, access]);
   // Body can leave the shared day on another date. Kitchen shows today's calories, so it brings the day back to today.
-  useEffect(() => { if (mode === "kitchen" && snapshot && snapshot.day !== snapshot.today) void bodyStore.refresh(snapshot.today); }, [mode, snapshot]);
+  const bodyDay = snapshot?.day;
+  const bodyToday = snapshot?.today;
+  useEffect(() => {
+    if (mode === "kitchen" && bodyToday && bodyDay !== bodyToday) void bodyStore.refresh(bodyToday);
+  }, [mode, bodyDay, bodyToday]);
   useEffect(() => {
     const switching = arriving.current;
     if (switching?.mode !== mode) return;
@@ -204,7 +208,9 @@ type Fact = Readonly<{ lead: string; tail?: string }>;
 
 function kcalFact(snapshot: BodyshopAppSnapshot | null, text: typeof en): Fact {
   if (!snapshot || snapshot.day !== snapshot.today) return { lead: text.bodyshop };
-  const left = Math.round(snapshot.targets.kcal - snapshot.entries.reduce((sum, one) => sum + (one.nutrients.kcal ?? 0), 0));
+  const energy = nutrientTotal(snapshot.entries, "kcal");
+  if (energy === null) return { lead: "? kcal", tail: text.unknown };
+  const left = Math.round(snapshot.targets.kcal - energy);
   return { lead: `${Math.abs(left)} kcal`, tail: left >= 0 ? text.left : text.over };
 }
 
@@ -213,6 +219,7 @@ const en = {
   kitchen: "Kitchen",
   left: "left",
   over: "over",
+  unknown: "unknown",
   open: (name: string) => `Open ${name}`,
   hide: "Hide Bodyshop",
   hideBody: "Hide it if you do not use it. You can turn it on again in Profile.",
@@ -225,6 +232,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     kitchen: "Küche",
     left: "übrig",
     over: "zu viel",
+    unknown: "unbekannt",
     open: (name: string) => `${name} öffnen`,
     hide: "Bodyshop ausblenden",
     hideBody: "Blende ihn aus, wenn du ihn nicht nutzt. In Profil schaltest du ihn wieder ein.",

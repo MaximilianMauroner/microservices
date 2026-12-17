@@ -1,8 +1,8 @@
+import { ingredientText } from "../ingredient-text.js";
 import { ArrowDownIcon, ArrowUpIcon, ListOrderedIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Segmented } from "../../../platform/ui/components/segmented.js";
-import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Label } from "../../../platform/ui/components/ui/label.js";
@@ -14,158 +14,32 @@ import { type KitchenLanguage, useLanguage, useText } from "./language.js";
 
 export type IngredientsData = Frame & { ingredients: readonly Ingredient[]; recipes: readonly RecipeChoice[] };
 
-const NUTRIENTS = [["kcal", "kcal"], ["protein", "g"], ["carbs", "g"], ["fat", "g"]] as const;
+const NUTRIENTS = [["kcal", "kcal"], ["protein", "g"], ["carbs", "g"], ["fat", "g"], ["fiber", "g"]] as const;
 
 const en = {
-  nameIngredient: "Give the ingredient a name.",
-  namePlaceholder: "e.g. tomato paste",
-  sizePlaceholder: "e.g. 250",
-  title: "Ingredients",
-  inKitchen: (count: number) => `${count} in this kitchen`,
-  withoutNutrition: (count: number) => `, ${count} without nutrition`,
-  inTwoGroups: (count: number) => `, ${count} of them in more than one group`,
-  intro: "What you cook with, grouped the way you shop.",
+  ...ingredientText.en,
   arrangeGroups: "Arrange groups",
-  newIngredient: "New ingredient",
   findPlaceholder: "Find or add an ingredient",
-  addNew: (name: string) => `Add “${name}” as a new ingredient`,
-  kcal: "kcal",
-  protein: "Protein",
-  carbs: "Carbs",
-  fat: "Fat",
-  calories: "Calories",
-  perOne: (unit: string) => `per ${unit}`,
-  per100: (unit: string) => `per 100 ${unit}`,
-  noNutrition: "No nutrition yet",
-  inRecipes: (count: number) => `In ${countLabel(count, "recipe")}`,
-  noMatch: (query: string) => `Nothing matches “${query}”`,
-  noIngredients: "No ingredients yet",
-  tryAnother: "Try another word.",
-  addHere: "Add them here, or type them into a recipe and they appear here.",
-  delete: "Delete",
-  usedInRecipes: "Used in recipes, so it cannot be deleted.",
-  recipesUsingIt: "Recipes with this ingredient",
-  deleted: (name: string) => `${name} deleted`,
   deleteConfirm: (name: string) => `Delete ${name}? Its saved amounts and nutrition are removed.`,
-  save: "Save",
-  saved: (name: string) => `${name} saved`,
-  added: (name: string) => `${name} added`,
-  inRecipesToo: (count: number) => ` and put in ${countLabel(count, "recipe")}`,
-  recipes: "Recipes",
-  alreadyIn: "Already in",
-  findRecipe: "Add to a recipe",
-  findAnotherRecipe: "Add to another recipe",
-  noRecipeMatch: (query: string) => `No other recipe matches “${query}”`,
-  addingTo: "Recipes it goes into on save",
-  amountsNeeded: "Enter how much each recipe needs.",
-  removeRecipe: (recipe: string) => `Do not add to ${recipe}`,
-  amountFor: (recipe: string) => `Amount for ${recipe}`,
-  forServings: (count: number) => `for ${countLabel(count, "serving")}`,
-  name: "Name",
-  unit: "Unit",
-  size: (item: string, other: string) => `1 ${item} is how many ${other}?`,
-  sizeHint: "Recipes, stock, and nutrition change to the new unit with this size.",
-  groups: "Groups",
-  groupPlaceholder: "Type a group, such as Basics",
-  anotherGroup: "Another group",
-  mainGroup: "main",
-  makeMain: (group: string) => `Make ${group} the main group`,
-  addGroupNamed: (group: string) => `Add ${group}`,
-  removeGroup: (group: string) => `Remove ${group}`,
-  groupsHint: "The first group places it on the shopping list. All groups count in the meal balance.",
-  nutritionPer: (per: string) => `Nutrition ${per}`,
-  leaveEmpty: "Leave empty what you do not know.",
   nutritionNumbers: "Enter each nutrition value as a number, or leave it empty.",
-  notes: "Notes",
-  notesPlaceholder: "Where to buy it, a brand, a source for the values",
-  arrangeDescription: "Put the groups in the order you shop. The shopping list follows it.",
-  saveOrder: "Save order",
   saving: "Saving…",
-  orderSaved: "Group order saved",
-  moveUp: (group: string) => `Move ${group} up`,
-  moveDown: (group: string) => `Move ${group} down`,
-  fromProduct: "Fill in from a product",
   searchingProducts: "Looking for matching products…",
   productsFailed: "The product search did not answer.",
   retryProducts: "Search again",
-  catalogSource: "Product data from Billa and from Open Food Facts, under the Open Database License."
 };
 type KitText = typeof en;
 const TEXT: Record<KitchenLanguage, KitText> = {
   en,
   de: {
-    nameIngredient: "Gib der Zutat einen Namen.",
-    namePlaceholder: "z. B. Tomatenmark",
-    sizePlaceholder: "z. B. 250",
-    title: "Zutaten",
-    inKitchen: (count: number) => `${count} in dieser Küche`,
-    withoutNutrition: (count: number) => `, ${count} ohne Nährwerte`,
-    inTwoGroups: (count: number) => `, ${count} davon in mehreren Gruppen`,
-    intro: "Was du kochst, nach Gruppen sortiert, so wie du einkaufst.",
+    ...ingredientText.de,
     arrangeGroups: "Gruppen ordnen",
-    newIngredient: "Neue Zutat",
     findPlaceholder: "Zutat suchen oder hinzufügen",
-    addNew: (name: string) => `„${name}“ als neue Zutat hinzufügen`,
-    kcal: "kcal",
-    protein: "Eiweiß",
-    carbs: "Kohlenhydrate",
-    fat: "Fett",
-    calories: "Kalorien",
-    perOne: (unit: string) => `pro ${unit}`,
-    per100: (unit: string) => `pro 100 ${unit}`,
-    noNutrition: "Noch keine Nährwerte",
-    inRecipes: (count: number) => count === 1 ? "In 1 Rezept" : `In ${count} Rezepten`,
-    noMatch: (query: string) => `Nichts passt zu „${query}“`,
-    noIngredients: "Noch keine Zutaten",
-    tryAnother: "Probier ein anderes Wort.",
-    addHere: "Füge sie hier hinzu oder schreib sie in ein Rezept, dann erscheinen sie hier.",
-    delete: "Löschen",
-    usedInRecipes: "In Rezepten verwendet, darum nicht löschbar.",
-    recipesUsingIt: "Rezepte mit dieser Zutat",
-    deleted: (name: string) => `${name} gelöscht`,
     deleteConfirm: (name: string) => `${name} löschen? Gespeicherte Mengen und Nährwerte werden entfernt.`,
-    save: "Speichern",
-    saved: (name: string) => `${name} gespeichert`,
-    added: (name: string) => `${name} hinzugefügt`,
-    inRecipesToo: (count: number) => count === 1 ? " und in 1 Rezept aufgenommen" : ` und in ${count} Rezepte aufgenommen`,
-    recipes: "Rezepte",
-    alreadyIn: "Schon in",
-    findRecipe: "Zu einem Rezept hinzufügen",
-    findAnotherRecipe: "Zu weiterem Rezept hinzufügen",
-    noRecipeMatch: (query: string) => `Kein weiteres Rezept passt zu „${query}“`,
-    addingTo: "Rezepte, in die sie beim Speichern kommt",
-    amountsNeeded: "Gib an, wie viel jedes Rezept braucht.",
-    removeRecipe: (recipe: string) => `Nicht zu ${recipe} hinzufügen`,
-    amountFor: (recipe: string) => `Menge für ${recipe}`,
-    forServings: (count: number) => count === 1 ? "für 1 Portion" : `für ${count} Portionen`,
-    name: "Name",
-    unit: "Einheit",
-    size: (item: string, other: string) => `Wie viel ${other} sind 1 ${item}?`,
-    sizeHint: "Rezepte, Vorrat und Nährwerte wechseln mit dieser Größe zur neuen Einheit.",
-    groups: "Gruppen",
-    groupPlaceholder: "Gruppe eingeben, z. B. Basics",
-    anotherGroup: "Weitere Gruppe",
-    mainGroup: "Hauptgruppe",
-    makeMain: (group: string) => `${group} als Hauptgruppe`,
-    addGroupNamed: (group: string) => `${group} hinzufügen`,
-    removeGroup: (group: string) => `${group} entfernen`,
-    groupsHint: "Die erste Gruppe bestimmt den Platz auf der Einkaufsliste. Alle zählen für die Balance der Mahlzeit.",
-    nutritionPer: (per: string) => `Nährwerte ${per}`,
-    leaveEmpty: "Lass leer, was du nicht weißt.",
     nutritionNumbers: "Gib jeden Nährwert als Zahl ein oder lass ihn leer.",
-    notes: "Notizen",
-    notesPlaceholder: "Wo du es kaufst, eine Marke, eine Quelle für die Werte",
-    arrangeDescription: "Sortiere die Gruppen in der Reihenfolge, in der du einkaufst. Die Einkaufsliste folgt ihr.",
-    saveOrder: "Reihenfolge speichern",
     saving: "Wird gespeichert…",
-    orderSaved: "Gruppenreihenfolge gespeichert",
-    moveUp: (group: string) => `${group} nach oben`,
-    moveDown: (group: string) => `${group} nach unten`,
-    fromProduct: "Aus einem Produkt übernehmen",
     searchingProducts: "Passende Produkte werden gesucht…",
     productsFailed: "Die Produktsuche hat nicht geantwortet.",
     retryProducts: "Erneut suchen",
-    catalogSource: "Produktdaten von Billa und von Open Food Facts, unter der Open Database License."
   }
 };
 
@@ -257,7 +131,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
   const [notes, setNotes] = useState(existing?.notes ?? "");
   const field = (value: number | null | undefined) => value == null ? "" : fieldNumber(value, language);
   const shown = (nutrition: Ingredient["nutrition"] | undefined) => ({
-    kcal: field(nutrition?.kcal), protein: field(nutrition?.protein), carbs: field(nutrition?.carbs), fat: field(nutrition?.fat)
+    kcal: field(nutrition?.kcal), protein: field(nutrition?.protein), carbs: field(nutrition?.carbs), fat: field(nutrition?.fat), fiber: field(nutrition?.fiber)
   });
   const [values, setValues] = useState<Record<(typeof NUTRIENTS)[number][0], string>>(shown(existing?.nutrition));
   const [size, setSize] = useState("");
@@ -266,7 +140,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
   /** The recipes that get this ingredient on save, in the order they were picked, each with the amount as typed. */
   const [uses, setUses] = useState<ReadonlyMap<string, string>>(new Map());
   const number = (value: string) => value.trim() === "" ? null : Number(value.replace(",", "."));
-  const nutrientLabel = { kcal: text.calories, protein: text.protein, carbs: text.carbs, fat: text.fat };
+  const nutrientLabel = { kcal: text.calories, protein: text.protein, carbs: text.carbs, fat: text.fat, fiber: text.fiber };
   const per = isCountedUnit(unit) ? text.perOne(unitName(unit, language, 1)) : text.per100(unit);
   const changingUnit = existing !== undefined && unit !== existing.unit;
   const larger = existing && isCountedUnit(existing.unit) ? existing.unit : unit;
@@ -310,7 +184,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
     const title = (existing ? text.saved(name.trim()) : text.added(name.trim())) + (addToRecipes.length ? text.inRecipesToo(addToRecipes.length) : "");
     const done = await run({
       type: "ingredient.save", id: existing?.id, name, unit, section, otherGroups, notes, oldPerNew: changingUnit ? oldPerNew(size) : undefined,
-      kcal: number(values.kcal), protein: number(values.protein), carbs: number(values.carbs), fat: number(values.fat), addToRecipes
+      kcal: number(values.kcal), protein: number(values.protein), carbs: number(values.carbs), fat: number(values.fat), fiber: number(values.fiber), addToRecipes
     }, { title });
     if (done) onClose();
   }

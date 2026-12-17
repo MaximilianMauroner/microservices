@@ -1,13 +1,16 @@
-import { addDays, type BodyshopAppSnapshot, MEALS } from "@tools-platform/service/bodyshop-contract";
+import { addDays, type BodyshopAppSnapshot, dailyMeanWeights, nutrientTotal, MEALS } from "@tools-platform/service/bodyshop-contract";
 import { formatNumber } from "@tools-platform/service/kitchen-contract";
-import { Plus } from "lucide-react-native";
+import { router } from "expo-router";
+import { ChevronRight, Footprints, Moon, Plus, Scale } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { bodyStore } from "../../body/store";
+import { bodyStore, useBody } from "../../body/store";
 import { Button, dayParts, Empty, FloatingButton, type Notice, Press, Screen, Sheet, Snackbar, StepNav, T } from "../kit";
+import { SwipeStepArea } from "../swipe-step-area";
 import { useContentLayout } from "../responsive";
 import { useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
+import { FoodCharts } from "./food-charts";
 import { LogSheet, unitLabel } from "./log-sheet";
 import { TEXT } from "./text";
 
@@ -22,47 +25,66 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
   const [logging, setLogging] = useState(false);
   const [entry, setEntry] = useState<Entry>();
   const [notice, setNotice] = useState<Notice | null>(null);
-  const { day, today, targets, entries } = snapshot;
-  const eaten = (key: "kcal" | "protein" | "carbs" | "fat" | "fiber") => entries.reduce((sum, one) => sum + (one.nutrients[key] ?? 0), 0);
-  const kcal = Math.round(eaten("kcal"));
+  const { day, today, targets, entries, checkIn } = snapshot;
+  const energy = nutrientTotal(entries, "kcal");
+  const kcal = energy === null ? null : Math.round(energy);
   const title = day === today ? text.today : day === addDays(today, -1) ? text.yesterday : `${dayParts(day, language).weekdayLong} ${dayParts(day, language).dayMonth}`;
-  const go = (step: -1 | 1) => void bodyStore.refresh(addDays(day, step));
+  const { status, savedAwaitingRefresh } = useBody();
+  const stale = useText({
+    en: { saved: "Saved. Refresh to see the latest diary.", message: "This view may be out of date. Refresh before logging again.", retry: "Refresh" },
+    de: { saved: "Gespeichert. Aktualisiere das Tagebuch für den neuesten Stand.", message: "Die Ansicht ist möglicherweise veraltet. Vor dem nächsten Eintrag aktualisieren.", retry: "Aktualisieren" },
+  });
+  const go = (step: -1 | 1) => void bodyStore.refresh(addDays(day, step), "day");
 
   return (
-    <Screen fullWidth={wide} title={title} facts={text.ofTarget(kcal, targets.kcal)}
+    <Screen fullWidth={wide} title={title} facts={text.ofTarget(kcal ?? "?", targets.kcal)}
       floating={<Snackbar notice={notice} onUndo={() => undefined} onDone={() => setNotice(null)} />}
       fab={<FloatingButton icon={Plus} label={text.logFood} onPress={() => setLogging(true)} />}
       actions={<>
-        {day === today ? null : <Button tone="outline" label={text.today} onPress={() => void bodyStore.refresh(today)} />}
+        {day === today ? null : <Button tone="outline" label={text.today} onPress={() => void bodyStore.refresh(today, "day")} />}
         <StepNav labels={[text.previousDay, text.nextDay]} canGoForward={day < today} onStep={go} />
       </>}>
+      {status === "failed" || status === "offline" ? <View accessibilityLiveRegion="polite">
+        <T accessibilityRole="alert" style={{ color: colors.destructive }}>{savedAwaitingRefresh ? stale.saved : stale.message}</T><Button label={stale.retry} tone="outline" onPress={() => void bodyStore.refresh(day)} />
+      </View> : null}
       <View style={{ flexDirection: wide ? "row" : "column", gap: wide ? 32 : 16, alignItems: "flex-start" }}>
         <View style={[styles.column, wide ? { flex: 1 } : { width: "100%" }]}>
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <T weight="semibold" style={{ fontSize: 28, color: kcal > targets.kcal ? colors.destructive : colors.foreground }}>
-              {kcal > targets.kcal ? text.over(kcal - targets.kcal) : text.left(targets.kcal - kcal)}
-            </T>
-            <NutrientBar share={kcal / targets.kcal} color={colors.nutrient.kcal} />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-              {(["protein", "carbs", "fat", "fiber"] as const).map((key) => (
-                <View key={key} style={{ flexGrow: 1, flexBasis: "40%", gap: 4 }}>
-                  <T muted style={{ fontSize: 12 }}>{text.nutrients[key]}</T>
-                  <T weight="medium">{formatNumber(Math.round(eaten(key)), language)} / {targets[key]} g</T>
-                  <NutrientBar share={eaten(key) / targets[key]} color={colors.nutrient[key]} />
-                </View>
-              ))}
+          <SwipeStepArea onStep={(step) => {
+            if ((step > 0 && day >= today) || bodyStore.getState().status === "loading") return false;
+            go(step);
+            return true;
+          }}>
+            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <T weight="semibold" style={{ fontSize: 28, color: kcal !== null && kcal > targets.kcal ? colors.destructive : colors.foreground }}>
+                {kcal === null ? "?" : kcal > targets.kcal ? text.over(kcal - targets.kcal) : text.left(targets.kcal - kcal)}
+              </T>
+              {kcal !== null ? <NutrientBar share={kcal / targets.kcal} color={colors.nutrient.kcal} /> : null}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+                {(["protein", "carbs", "fat", "fiber"] as const).map((key) => {
+                  const value = nutrientTotal(entries, key);
+                  return <View key={key} style={{ flexGrow: 1, flexBasis: "40%", gap: 4 }}>
+                    <T muted style={{ fontSize: 12 }}>{text.nutrients[key]}</T>
+                    <T weight="medium">{value === null ? "?" : formatNumber(Math.round(value), language)} / {targets[key]} g</T>
+                    {value !== null ? <NutrientBar share={value / targets[key]} color={colors.nutrient[key]} /> : null}
+                  </View>;
+                })}
+              </View>
+              <T muted style={{ fontSize: 12 }}>{text.swipeDay}</T>
+              {entries.some((one) => one.check !== "Ready") ? <T muted style={{ fontSize: 12 }}>{text.checks}</T> : null}
             </View>
-            {entries.some((one) => one.check !== "Ready") ? <T muted style={{ fontSize: 12 }}>{text.checks}</T> : null}
-          </View>
+          </SwipeStepArea>
+          <DayCheckIn checkIn={checkIn} weights={snapshot.weights} />
         </View>
         <View style={[styles.column, wide ? { flex: 1 } : { width: "100%" }]}>
+          {entries.length ? <FoodCharts entries={entries} /> : null}
           {entries.length ? MEALS.filter((meal) => entries.some((one) => one.meal === meal)).map((meal) => {
             const rows = entries.filter((one) => one.meal === meal);
+            const mealKcal = nutrientTotal(rows, "kcal");
             return (
               <View key={meal} style={{ gap: 4 }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                   <T weight="semibold" style={{ fontSize: 18 }}>{text.meals[meal]}</T>
-                  <T muted>{formatNumber(Math.round(rows.reduce((sum, one) => sum + (one.nutrients.kcal ?? 0), 0)), language)} {text.kcal}</T>
+                  <T muted>{mealKcal === null ? "?" : formatNumber(Math.round(mealKcal), language)} {text.kcal}</T>
                 </View>
                 {rows.map((one) => (
                   <Press key={one.id} accessibilityRole="button" onPress={() => setEntry(one)}
@@ -82,6 +104,39 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
       {logging ? <LogSheet day={day} onClose={() => setLogging(false)} notify={setNotice} /> : null}
       {entry ? <EntrySheet entry={entry} onClose={() => setEntry(undefined)} notify={setNotice} /> : null}
     </Screen>
+  );
+}
+
+function DayCheckIn({ checkIn, weights }: Pick<BodyshopAppSnapshot, "checkIn" | "weights">) {
+  const language = useLanguage();
+  const text = useText(TEXT);
+  const colors = useColors();
+  const weight = dailyMeanWeights(weights)[0]?.kg;
+  const metrics = [
+    { label: text.stepMetric, icon: Footprints, value: checkIn?.steps, unit: "", color: colors.positive },
+    { label: text.sleepMetric, icon: Moon, value: checkIn?.sleep, unit: " h", color: colors.pageInk.kitchen },
+    { label: text.weightMetric, icon: Scale, value: weight, unit: " kg", color: colors.pageInk.weight },
+  ];
+
+  return (
+    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{text.checkIn}</T>
+      <View style={styles.metrics}>
+        {metrics.map(({ label, icon: Icon, value, unit, color }) => (
+          <View key={label} style={[styles.metric, { backgroundColor: colors.muted }]}>
+            <Icon size={17} color={color} />
+            <T muted style={{ fontSize: 12 }}>{label}</T>
+            <T weight="semibold" style={{ fontSize: 16, fontVariant: ["tabular-nums"] }}>
+              {value == null ? "—" : `${formatNumber(Math.round(value * 10) / 10, language)}${unit}`}
+            </T>
+          </View>
+        ))}
+      </View>
+      <Press accessibilityRole="button" onPress={() => router.navigate("/(tabs)/weight")} style={styles.trendLink}>
+        <T weight="medium" style={{ color: colors.pageInk.weight, flex: 1 }}>{text.openWeightTrend}</T>
+        <ChevronRight size={18} color={colors.pageInk.weight} />
+      </Press>
+    </View>
   );
 }
 
@@ -114,7 +169,7 @@ function EntrySheet({ entry, onClose, notify }: { entry: Entry; onClose: () => v
         {(["kcal", "protein", "carbs", "fat", "fiber"] as const).map((key) => (
           <View key={key} style={{ flex: 1, alignItems: "center", gap: 2 }}>
             <T muted style={{ fontSize: 11, textAlign: "center" }}>{text.nutrients[key]}</T>
-            <T weight="semibold" style={{ color: colors.nutrient[key] }}>{entry.nutrients[key] === null ? "?" : formatNumber(Math.round(entry.nutrients[key]!), language)}</T>
+            <T weight="semibold" style={{ color: colors.nutrient[key] }}>{entry.nutrients[key] === null ? "?" : formatNumber(key === "kcal" ? Math.round(entry.nutrients[key]!) : Math.round(entry.nutrients[key]! * 10) / 10, language)}</T>
           </View>
         ))}
       </View>
@@ -126,6 +181,9 @@ function EntrySheet({ entry, onClose, notify }: { entry: Entry; onClose: () => v
 
 const styles = StyleSheet.create({
   card: { gap: 12, padding: 16, borderRadius: 16, borderWidth: 1 },
+  metrics: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  metric: { flexGrow: 1, flexBasis: "29%", minWidth: 80, borderRadius: 12, padding: 10, gap: 4 },
+  trendLink: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: -8 },
   column: { gap: 16, maxWidth: 720 },
   entry: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 4, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth },
 });

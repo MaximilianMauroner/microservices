@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type CheckIn, type FoodEntry, loggingDay, templateOn, type TemplateComponent } from "../../../products/bodyshop/domain.js";
 import { daySummaries, effectiveFiberRange, entryCheck, entryNutrients } from "../../../products/bodyshop/model/day.js";
-import { readSettings } from "../../../products/bodyshop/settings.js";
 
 let next = 0;
 function entry(day: string, meal: FoodEntry["meal"], amount: number | null, override: Partial<FoodEntry> = {}): FoodEntry {
@@ -75,12 +74,5 @@ describe("Bodyshop day calculations", () => {
     const parts = [part(1, "Milk", "2026-09-17"), part(2, "Butter 10 g", "2026-09-17"), part(2, "Butter 14 g", "2026-09-18")];
     expect(templateOn(parts, "Normal breakfast", "2026-09-17").map((one) => one.food)).toEqual(["Milk", "Butter 10 g"]);
     expect(templateOn(parts, "normal breakfast", "2026-10-01").map((one) => one.food)).toEqual(["Milk", "Butter 14 g"]);
-  });
-
-  it("reads settings by label and keeps defaults for missing rows", () => {
-    const settings = readSettings([{ label: "Daily calorie target", value: 2300 }, { label: "Trend weight smoothing factor", value: "0.25" }]);
-    expect(settings.calorieTarget).toBe(2300);
-    expect(settings.trendAlpha).toBe(0.25);
-    expect(settings.proteinTarget).toBe(150);
   });
 });

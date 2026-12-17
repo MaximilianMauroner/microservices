@@ -1,6 +1,7 @@
+import { commitTask, type CommitFence } from "../../platform/scheduler/leases.js";
 import crypto from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
-import { commitHtmlVersion, lockHtmlVersion, replacementKey, type HtmlVersionReceipt } from "./html-versions.js";
+import { commitArtifactVersion, lockArtifactVersion, replacementKey, type HtmlVersionReceipt } from "./html-versions.js";
 import {
   createMultipartStorage, DirectUploadError, partCount, partSize,
   type DirectUploadDescription, type UploadPartDigest, type VerifiedPart
@@ -64,7 +65,8 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
       || ["aborted", "failed"].includes(session.state)) throw unavailable();
     if (session.target_id) {
       const rows = await tx`select id from artifacts.objects where id = ${session.target_id}
-        and owner_subject = ${session.owner_subject} and kind = 'html' and revoked_at is null`;
+        and owner_subject = ${session.owner_subject} and kind = ${session.description.kind} and revoked_at is null
+        and (expires_at is null or expires_at > clock_timestamp())`;
       if (!rows.length) throw unavailable();
     }
     if (!session.upload_link_id) return;
@@ -105,7 +107,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
           where expires_at > now() and state in ('creating', 'uploading', 'completing')`;
         if ((count?.count ?? 0) >= maxSessions) throw new DirectUploadError(503, "upload_capacity_reached", "Too many uploads are pending. Retry shortly.");
         if (owner.uploadLinkId) await reserveDropLinkQuota(tx, owner.uploadLinkId, description.totalBytes);
-        const target = intent.kind === "replace" ? await lockHtmlVersion(tx, intent.targetId, owner.subject) : undefined;
+        const target = intent.kind === "replace" ? await lockArtifactVersion(tx, intent.targetId, owner.subject, description.kind) : undefined;
         await tx`insert into artifacts.upload_sessions
           (session_id, owner_subject, artifact_id, target_id, expected_object_key, audience, upload_link_id, description, state, expires_at)
           values (${id}::uuid, ${owner.subject}, ${crypto.randomBytes(24).toString("base64url")},
@@ -140,7 +142,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
       });
     },
 
-    async sign(id: string, owner: DirectUploadOwner, number: number, sha256: string, signal: AbortSignal) {
+    async sign(id: string, owner: DirectUploadOwner, number: number, sha256: string) {
       return locked(id, async () => {
         const session = await load(id, owner);
         await active(session);
@@ -163,13 +165,12 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
         await active(session);
         if (session.state === "completed") {
           const [object] = await tx<{ created_at: Date }[]>`select created_at from artifacts.objects where id = ${canonicalId(session)}
-            and revoked_at is null and (expires_at is null or expires_at > now())`;
+            and revoked_at is null and (expires_at is null or expires_at > clock_timestamp())`;
           if (!object || !session.sha256 || (session.target_id && !session.receipt)) throw unavailable();
           if (expectedSha256 !== undefined && session.sha256 !== expectedSha256) {
             throw new DirectUploadError(409, "source_changed", "The source file does not match the stored upload.");
           }
-          return { ...session.description,
-            ...(session.receipt?.after.project ? { project: session.receipt.after.project } : {}),
+          return { ...withReceipt(session.description, session.receipt),
             id: canonicalId(session), sha256: session.sha256,
             updatedAt: session.receipt ? new Date(session.receipt.after.updated_at) : object.created_at };
         }
@@ -200,21 +201,23 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
             const live = await tx`select 1 from artifacts.upload_sessions where session_id = ${id}::uuid and expires_at > clock_timestamp()`;
             if (!live.length) throw unavailable();
           }
-          let description = { ...session.description,
-            ...(session.description.kind === "file" ? { fileExpiresAt: new Date(Math.max(
-              Date.now() + (session.description.retentionMs ?? 0),
-              Date.parse(session.description.fileExpiresAt ?? "")
-            )).toISOString() } : {}) };
+          let description = session.description;
           let receipt: HtmlVersionReceipt | null = null;
           let updatedAt: Date;
           if (session.target_id && session.expected_object_key) {
-            receipt = await commitHtmlVersion(tx, session.target_id, session.owner_subject, session.expected_object_key, {
-              objectKey: key(session), filename: description.filename, bytes: description.totalBytes,
-              sha256, project: description.project
+            // A replaced file keeps its filename, URL, and expiry.
+            receipt = await commitArtifactVersion(tx, session.target_id, session.owner_subject, session.expected_object_key, {
+              kind: description.kind, objectKey: key(session), contentType: description.contentType,
+              ...(description.kind === "html" ? { filename: description.filename } : {}),
+              bytes: description.totalBytes, sha256, project: description.project
             });
             updatedAt = new Date(receipt.after.updated_at);
-            description = { ...description, ...(receipt.after.project ? { project: receipt.after.project } : {}) };
+            description = withReceipt(description, receipt);
           } else {
+            if (description.kind === "file") description = { ...description, fileExpiresAt: new Date(Math.max(
+              Date.now() + (description.retentionMs ?? 0),
+              Date.parse(description.fileExpiresAt ?? "")
+            )).toISOString() };
             const [created] = await tx<{ updated_at: Date }[]>`insert into artifacts.objects
               (id, owner_subject, kind, filename, content_type, bytes, object_key, project, created_at, updated_at, expires_at, upload_link_id, sha256)
               values (${session.artifact_id}, ${session.owner_subject}, ${description.kind}, ${description.filename}, ${description.contentType},
@@ -247,7 +250,7 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
       });
     },
 
-    async cleanup(signal: AbortSignal = AbortSignal.timeout(60_000)) {
+    async cleanup(signal: AbortSignal = AbortSignal.timeout(60_000), fence?: CommitFence) {
       const sessions = await sql<Session[]>`select s.* from artifacts.upload_sessions s
         left join artifacts.upload_links l on l.id = s.upload_link_id
         left join artifacts.objects o on o.id = s.target_id
@@ -256,29 +259,32 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
           or (s.target_id is not null and (o.id is null or o.revoked_at is not null))
           or (s.upload_link_id is not null and (l.revoked_at is not null or l.expires_at <= now())))
         order by s.cleaned_at is not null, s.expires_at limit 20`;
+      const failures: unknown[] = [];
       for (const candidate of sessions) {
         try {
           await locked(candidate.session_id, async () => {
             const session = await load(candidate.session_id, { audience: candidate.audience,
               subject: candidate.owner_subject, uploadLinkId: candidate.upload_link_id ?? undefined });
             if (session.state !== "completed") {
-              await sql`update artifacts.upload_sessions set state = 'aborted' where session_id = ${session.session_id}::uuid`;
+              await commitTask(sql, fence, async (tx) => tx`update artifacts.upload_sessions set state = 'aborted' where session_id = ${session.session_id}::uuid`);
               await removeUnpublished(session, signal);
             }
-            await sql`update artifacts.upload_sessions set cleaned_at = now() where session_id = ${session.session_id}::uuid`;
+            await commitTask(sql, fence, async (tx) => tx`update artifacts.upload_sessions set cleaned_at = now() where session_id = ${session.session_id}::uuid`);
           });
         } catch (error) {
           if (error instanceof DirectUploadError && error.code === "upload_busy") continue;
           signal.throwIfAborted();
+          if (fence) failures.push(error);
           // Keep the reservation for the next sweep and continue other cleanup,
           // including the existing published-file retention work.
           console.error(JSON.stringify({ event: "publisher.upload_cleanup_failed",
             errorType: error instanceof Error ? error.name : "UnknownError" }));
         }
       }
-      await sql`delete from artifacts.upload_sessions where session_id in (
+      await commitTask(sql, fence, async (tx) => tx`delete from artifacts.upload_sessions where session_id in (
         select session_id from artifacts.upload_sessions where (cleaned_at is not null or state = 'completed')
-        and target_id is null and expires_at < now() - interval '1 day' order by expires_at limit 500)`;
+        and target_id is null and expires_at < now() - interval '1 day' order by expires_at limit 500)`);
+      if (failures.length) throw new AggregateError(failures, "Upload session cleanup failed");
     },
     async close() { bucket.close(); await locks.end(); }
   };
@@ -287,6 +293,13 @@ export function createDirectUploads(sql: Sql, bucket: ReturnType<typeof createMu
     const published = await sql`select id from artifacts.objects where object_key = ${key(session)}`;
     if (!published.length) await bucket.remove(key(session), signal);
   }
+}
+
+function withReceipt(description: DirectUploadDescription, receipt: HtmlVersionReceipt | null): DirectUploadDescription {
+  if (!receipt) return description;
+  const { after } = receipt;
+  return { ...description, ...(after.project ? { project: after.project } : {}),
+    ...(description.kind === "file" ? { filename: after.filename, ...(after.expires_at ? { fileExpiresAt: after.expires_at } : {}) } : {}) };
 }
 
 function unavailable() { return new DirectUploadError(404, "upload_not_found", "The upload was not found, expired, or revoked."); }

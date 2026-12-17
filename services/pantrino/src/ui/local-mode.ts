@@ -29,7 +29,7 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     catalogue: "Der Online-Zutatenkatalog und die Produktsuche brauchen ein Konto und eine Verbindung. Du kannst Zutaten und Nährwerte selbst eingeben oder von der Nährwerttabelle lesen lassen.",
     saving: "Wird auf diesem Gerät gespeichert",
     saved: "Auf diesem Gerät gespeichert",
-    failed: "Nicht gespeichert. Das Telefon konnte eine Änderung nicht speichern. Versuch es noch einmal.",
+    failed: "Nicht gespeichert. Das Gerät konnte eine Änderung nicht speichern. Versuch es noch einmal.",
     openFailed: "Die Küche konnte nicht geöffnet oder gespeichert werden. Versuch es erneut. Deine lokalen Daten wurden nicht hochgeladen.",
     history: "Dein lokaler Speiseplan beginnt mit dem Erstellen dieser Küche.",
   },

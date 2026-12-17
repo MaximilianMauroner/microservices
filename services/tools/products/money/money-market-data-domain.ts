@@ -203,3 +203,9 @@ function assertIsoDate(value: string, label: string) {
     throw new Error(`${label} must be an ISO date.`);
   }
 }
+
+export function addDays(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}

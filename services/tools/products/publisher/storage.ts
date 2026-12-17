@@ -1,3 +1,4 @@
+import type { CommitFence } from "../../platform/scheduler/leases.js";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
@@ -193,9 +194,10 @@ export interface UploadStorage extends Pick<UploadBodyStorage, "getHtml" | "getT
   directUploads?: DirectUploads;
   uploadOrigins?: readonly string[];
   owner(subject: string): OwnedUploadStorage;
+  oldestExpiredFile?(cutoff: Date): Promise<Date | undefined>;
   deleteExpiredTemporaryFiles(
     expiresAtOrBefore: Date,
-    options?: StorageOperationOptions
+    options?: StorageOperationOptions & { fence?: CommitFence }
   ): Promise<number>;
   close?(): void;
 }
@@ -408,7 +410,7 @@ export function createS3BodyStorage(config: S3UploadStorageConfig): UploadBodySt
           Key: options?.objectKey ?? temporaryFileKey(id),
           ...(delivery ? {
             ResponseContentDisposition: contentDisposition(delivery.filename, delivery.kind),
-            ResponseContentType: delivery.kind === "inline" ? "application/pdf" : "application/octet-stream",
+            ResponseContentType: delivery.kind === "inline" ? delivery.contentType : "application/octet-stream",
             ResponseCacheControl: "private, no-store"
           } : {})
         }),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AppActionResult } from "@tools-platform/service/kitchen-contract";
+import { RequestTooLarge } from "./batch";
 import { createSyncEngine } from "./engine";
 import type { KitchenSync, Notice, OutboxItem } from "./model";
 
@@ -20,6 +21,9 @@ function fakeVault() {
       data.snapshot = snapshot;
       data.outbox = data.outbox.filter((one) => !answered.includes(one.clientActionId));
       data.notices.push(...refused);
+    },
+    repair: async (id: string, replacement: { id: string; action: OutboxItem["action"] } | null) => {
+      data.outbox = data.outbox.flatMap(item => item.clientActionId !== id ? [item] : replacement ? [{ ...item, clientActionId: replacement.id, action: replacement.action }] : []);
     },
     notices: async () => [...data.notices],
     dismiss: async (id: string) => { data.notices = data.notices.filter((one) => one.clientActionId !== id); }
@@ -58,6 +62,37 @@ async function started(server: Parameters<typeof setup>[0] = {}) {
 const addMilk = { type: "extra.add", name: "Milk" } as const;
 
 describe("sync engine", () => {
+  it("holds later work until an oversized recipe is repaired in place", async () => {
+    const { engine, vault, sent } = await started({ push: async items => {
+      if (items.some(({ action }) => action.type === "recipe.save" && action.instructions === "large")) throw new RequestTooLarge();
+      return items.map(({ clientActionId }) => ({ clientActionId, status: "applied" }));
+    } });
+    await engine.change("home", { type: "recipe.save", name: "Soup", instructions: "large", lines: [], minutes: null, servings: 2 });
+    await engine.change("home", addMilk);
+    await engine.sync();
+    const { status } = engine.getState();
+    if (status.kind !== "failed" || !status.blocked) throw Error("Missing repair");
+    expect(vault.data.outbox).toHaveLength(2);
+    expect(sent).toEqual([["change-1", "change-3"], ["change-1"]]);
+    await status.blocked.repair("short");
+    expect(sent.at(-1)).toEqual(["change-5", "change-3"]);
+    expect(vault.data.outbox).toEqual([]);
+  });
+
+  it.each([false, true])("discards only the blocked change unless the account switched (%s)", async switched => {
+    const { engine, vault, sent } = await started();
+    await engine.change("home", { type: "recipe.save", name: "Soup", instructions: "雪".repeat(400_000), lines: [], minutes: null, servings: 2 });
+    await engine.change("home", addMilk);
+    await engine.sync();
+    const { status } = engine.getState();
+    if (status.kind !== "failed" || !status.blocked) throw Error("Missing repair");
+    expect(sent).toEqual([]);
+    if (switched) await engine.stop();
+    await status.blocked.repair(null);
+    expect(sent).toEqual(switched ? [] : [["change-3"]]);
+    expect(vault.data.outbox).toHaveLength(switched ? 2 : 0);
+  });
+
   it("shows a change at once and clears it after the server confirms it", async () => {
     const { engine, vault, sent } = await started();
     vault.data.snapshot = empty;
@@ -84,6 +119,18 @@ describe("sync engine", () => {
     await engine.change("home", addMilk);
     await engine.sync();
     expect(engine.getState()).toMatchObject({ pending: 1, status: { kind: "offline" }, view: { today: "2026-11-05+" } });
+  });
+
+  it("offers a private estimate after a rejected portion without persisting meal details", async () => {
+    const { engine, vault } = await started({ push: async items => items.map(({ clientActionId }) => ({ clientActionId, status: "rejected" as const, message: "Gone." })) });
+    await engine.change("home", { type: "batch.log", id: "last", revision: 1, day: empty.today, meal: "Lunch", time: null, notes: "private", unit: "portion", amount: 1 });
+    await engine.sync();
+    const refusal = { clientActionId: "change-1", message: "Gone." };
+    expect(vault.data.notices).toEqual([refusal]);
+    expect(engine.getState().notices).toEqual([{ ...refusal, portion: { kitchenId: "home", id: "last", day: empty.today, meal: "Lunch" } }]);
+    await engine.stop();
+    await engine.load();
+    expect(engine.getState().notices).toEqual([refusal]);
   });
 
   it("drops a refused change and keeps its message as a notice", async () => {

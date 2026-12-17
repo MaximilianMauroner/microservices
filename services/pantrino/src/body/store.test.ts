@@ -1,16 +1,34 @@
 import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bodyshopApi } from "../sync/api";
+import { Offline } from "../auth/session";
+import { bodyshopApi, NoAccess } from "../sync/api";
 import { vault } from "../storage/vault";
 import { bodyStore } from "./store";
 
 vi.mock("../auth/session", () => ({ SignedOut: class extends Error {}, Offline: class extends Error {} }));
 vi.mock("../storage/vault", () => ({ vault: { setting: vi.fn(async () => null), saveSetting: vi.fn(async () => undefined) } }));
-vi.mock("../sync/api", () => ({ bodyshopApi: { today: vi.fn(), act: vi.fn() }, NoAccess: class extends Error {}, Refused: class extends Error {} }));
+vi.mock("../sync/api", () => ({ bodyshopApi: { today: vi.fn(), day: vi.fn(), act: vi.fn() }, NoAccess: class extends Error {}, Refused: class extends Error {} }));
 
 const day = (name: string) => ({ day: "2026-11-07", today: "2026-11-07", foods: [{ name }] }) as unknown as BodyshopAppSnapshot;
 
 beforeEach(() => { bodyStore.reset(); vi.clearAllMocks(); });
+
+it("retries a lost reply with the same ID and treats a failed refresh as a stale view, not a failed save", async () => {
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("before"));
+  await bodyStore.refresh();
+  vi.mocked(bodyshopApi.act).mockRejectedValueOnce(new Offline()).mockResolvedValue({ result: { id: "saved" } });
+  vi.mocked(bodyshopApi.day).mockRejectedValue(new Error("unavailable"));
+  const send = bodyStore.actionSender(vi.fn().mockReturnValueOnce("first").mockReturnValueOnce("second"));
+  const action: Parameters<typeof send>[0] = { type: "food.log", day: "2026-11-07", items: [{ food: "Rice", meal: "Lunch" }] };
+  expect(await send(action)).toMatchObject({ ok: false, reason: "offline" });
+  expect(await send(action)).toMatchObject({ ok: true });
+  expect(bodyStore.getState()).toEqual({ snapshot: day("before"), status: "failed", savedAwaitingRefresh: true });
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("saved"));
+  await bodyStore.refresh();
+  expect(bodyStore.getState().savedAwaitingRefresh).toBeFalsy();
+  await send(action);
+  expect(vi.mocked(bodyshopApi.act).mock.calls.map(call => call[2])).toEqual(["first", "first", "second"]);
+});
 
 describe("Bodyshop across a sign-out or an account change", () => {
   it("drops a day that arrives after the reset, so the next account or local mode never sees or stores it", async () => {
@@ -22,13 +40,6 @@ describe("Bodyshop across a sign-out or an account change", () => {
     await refresh;
     expect(bodyStore.getState()).toEqual({ snapshot: null, status: "unknown" });
     expect(vault.saveSetting).not.toHaveBeenCalled();
-  });
-
-  it("keeps a day that arrives without a reset", async () => {
-    vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("mine"));
-    await bodyStore.refresh();
-    expect(bodyStore.getState().status).toBe("ready");
-    expect(vault.saveSetting).toHaveBeenCalledOnce();
   });
 
   it("cancels a save answered after reset and sends no following log", async () => {
@@ -62,7 +73,7 @@ describe("Bodyshop across a sign-out or an account change", () => {
     await bodyStore.refresh("2026-11-07");
     answer(day("older"));
     await first;
-    expect(bodyStore.getState().snapshot).toEqual(day("newer"));
+    expect(bodyStore.getState()).toMatchObject({ status: "ready", snapshot: day("newer") });
     expect(vault.saveSetting).toHaveBeenCalledOnce();
   });
 
@@ -77,4 +88,26 @@ describe("Bodyshop across a sign-out or an account change", () => {
     expect(bodyStore.getState().snapshot).toEqual(day("edited"));
     expect(vault.saveSetting).toHaveBeenCalledOnce();
   });
+});
+
+it("keeps a revoked diary closed across an offline restart until authorization succeeds", async () => {
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("mine"));
+  await bodyStore.refresh();
+  let answer!: (result: Awaited<ReturnType<typeof bodyshopApi.act>>) => void;
+  vi.mocked(bodyshopApi.act).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  const pending = bodyStore.act({ type: "food.save", name: "Rice" });
+  vi.mocked(bodyshopApi.today).mockRejectedValueOnce(new NoAccess());
+  await bodyStore.refresh();
+  answer({ result: {}, snapshot: day("before revocation") });
+  expect(await pending).toEqual({ ok: false, reason: "cancelled" });
+  expect(bodyStore.getState()).toEqual({ snapshot: null, status: "no-access" });
+  const denied = vi.mocked(vault.saveSetting).mock.lastCall![1];
+  bodyStore.reset();
+  vi.mocked(vault.setting).mockResolvedValueOnce(denied);
+  vi.mocked(bodyshopApi.today).mockRejectedValueOnce(new Offline("offline"));
+  await bodyStore.load();
+  expect(bodyStore.getState()).toEqual({ snapshot: null, status: "no-access" });
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("restored"));
+  await bodyStore.refresh();
+  expect(bodyStore.getState().snapshot).toEqual(day("restored"));
 });

@@ -73,20 +73,21 @@ export function weeklyReview({ days, weights, steps, summary, settings }: Review
   const byDay = new Map(days.map((day) => [day.day, day]));
   const start = monday(review);
 
+  const knownMean = (values: (number | null)[]) => values.every((value) => value !== null) ? mean(values) : null;
   const thisWeek = complete(start, review);
   const weekWeights = between(weights, start, review);
   const week: WeekDay[] = Array.from({ length: 7 }, (_, offset) => {
     const day = addDays(start, offset);
     const summaryDay = byDay.get(day);
     const status = day > review ? "Not due" : !summaryDay ? "No log" : summaryDay.status === "Unknown" ? "Unconfirmed" : summaryDay.status;
-    return { day, status, kcal: day > review || !summaryDay ? "" : `${grouped(summaryDay.kcal)} kcal` };
+    return { day, status, kcal: day > review || summaryDay?.kcal == null ? "" : `${grouped(summaryDay.kcal)} kcal` };
   });
 
   const weeks: ReviewWeek[] = Array.from({ length: 12 }, (_, index) => {
     const from = addDays(start, -7 * index);
     const to = earlier(addDays(from, 6), review);
     const done = complete(from, to);
-    const average = (pick: (day: DaySummary) => number) => (done.length ? mean(done.map(pick)) : null);
+    const average = (pick: (day: DaySummary) => number | null) => knownMean(done.map(pick));
     const kcal = average((day) => day.kcal);
     const inWeek = between(weights, from, to);
     const halfRanges = done.map((day) => (day.check === "Ready" ? ((day.high.kcal as number) - (day.low.kcal as number)) / 2 : null));
@@ -123,8 +124,8 @@ export function weeklyReview({ days, weights, steps, summary, settings }: Review
   return {
     intakeDays: between(days, start, review).length,
     completeDays: thisWeek.length,
-    kcal: mean(thisWeek.map((day) => day.kcal)),
-    protein: mean(thisWeek.map((day) => day.protein)),
+    kcal: knownMean(thisWeek.map((day) => day.kcal)),
+    protein: knownMean(thisWeek.map((day) => day.protein)),
     weight: mean(weekWeights.map((one) => one.kg)),
     weightDays: weekWeights.length,
     completeText: `${thisWeek.length} marked complete`,

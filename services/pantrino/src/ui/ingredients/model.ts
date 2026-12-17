@@ -1,12 +1,13 @@
 import {
   convertNutrition, fieldNumber, ingredientGroups, isCountedUnit, UNSORTED_SECTION,
-  type CatalogProduct, type Ingredient, type IngredientUnit, type KitchenSnapshot, type Nutrition,
+  type CatalogProduct, type Ingredient, type IngredientUnit, type KitchenSnapshot, type Nutrition, type ProductIdentity,
 } from "@tools-platform/service/kitchen-contract";
 import type { QueuedAction } from "../../sync/model";
 
-export const NUTRIENTS = [["kcal", "kcal"], ["protein", "g"], ["carbs", "g"], ["fat", "g"]] as const;
+export const NUTRIENTS = [["kcal", "kcal"], ["protein", "g"], ["carbs", "g"], ["fat", "g"], ["fiber", "g"]] as const;
 type NutrientFields = Record<keyof Nutrition, string>;
 export type IngredientDraft = {
+  product?: ProductIdentity;
   name: string;
   unit: IngredientUnit;
   groups: readonly string[];
@@ -19,7 +20,7 @@ export type IngredientDraft = {
 
 export function nutritionFields(nutrition: Nutrition | undefined, language: "en" | "de"): NutrientFields {
   const field = (value: number | null | undefined) => value == null ? "" : fieldNumber(value, language);
-  return { kcal: field(nutrition?.kcal), protein: field(nutrition?.protein), carbs: field(nutrition?.carbs), fat: field(nutrition?.fat) };
+  return { kcal: field(nutrition?.kcal), protein: field(nutrition?.protein), carbs: field(nutrition?.carbs), fat: field(nutrition?.fat), fiber: field(nutrition?.fiber) };
 }
 
 export function ingredientDraft(existing: Ingredient | undefined, name: string, language: "en" | "de"): IngredientDraft {
@@ -68,7 +69,7 @@ export function ingredientSave(draft: IngredientDraft, existing: Ingredient | un
   const name = draft.name.trim();
   if (!name) return { issue: "nameIngredient" };
   if (kitchen.ingredients.some((one) => one.id !== existing?.id && one.name.toLowerCase() === name.toLowerCase())) return { issue: "duplicateName" };
-  const nutrition = { kcal: fieldValue(draft.values.kcal), protein: fieldValue(draft.values.protein), carbs: fieldValue(draft.values.carbs), fat: fieldValue(draft.values.fat) };
+  const nutrition = { kcal: fieldValue(draft.values.kcal), protein: fieldValue(draft.values.protein), carbs: fieldValue(draft.values.carbs), fat: fieldValue(draft.values.fat), fiber: fieldValue(draft.values.fiber) };
   if (Object.values(nutrition).some((value) => value !== null && (!Number.isFinite(value) || value < 0 || value > 10_000))) return { issue: "nutritionNeeded" };
   const groups = withGroup(draft.groups, draft.typedGroup);
   if (groups.length > 11) return { issue: "groupLimit" };
@@ -80,12 +81,12 @@ export function ingredientSave(draft: IngredientDraft, existing: Ingredient | un
   const addToRecipes = [...draft.uses].map(([recipeId, amount]) => ({ recipeId, amount: fieldValue(amount) ?? Number.NaN }));
   if (addToRecipes.some((use) => !Number.isFinite(use.amount) || use.amount <= 0 || use.amount > 1_000_000)) return { issue: "amountsNeeded" };
   const [section = "", ...otherGroups] = groups;
-  return { action: { type: "ingredient.save", id: existing?.id, name, unit: draft.unit, section, otherGroups, notes: draft.notes, ...nutrition, oldPerNew: factor, addToRecipes } };
+  return { action: { type: "ingredient.save", id: existing?.id, name, unit: draft.unit, section, otherGroups, notes: draft.notes, product: draft.product, ...nutrition, oldPerNew: factor, addToRecipes } };
 }
 
 /** The draft filled in from a packaged product: its name, its unit, and its nutrition per 100 g or 100 ml. */
 export function withProduct(draft: IngredientDraft, product: CatalogProduct, language: "en" | "de"): IngredientDraft {
-  return withScan(draft, undefined, product, language).draft;
+  return { ...withScan(draft, undefined, product, language).draft, product: { code: product.code, brand: product.brand, quantity: product.quantity } };
 }
 
 /** Nutrition per 100 g or 100 ml from a scan: a catalog product has a name, a photographed table does not. */

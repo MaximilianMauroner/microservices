@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  bigserial,
   boolean,
   check,
   date,
@@ -62,6 +63,9 @@ export const monitorOverrides = toolsSchema.table("monitor_overrides", {
 export const scheduledTaskRuns = toolsSchema.table("scheduled_task_runs", {
   taskId: text("task_id").notNull(),
   slot: timestamp("slot", { withTimezone: true }).notNull(),
+  attempts: integer("attempts").notNull().default(1),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
+  oldestBacklog: timestamp("oldest_backlog", { withTimezone: true }),
   ownerId: text("owner_id").notNull(),
   leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -84,6 +88,17 @@ export const feedbackForms = toolsSchema.table("feedback_forms", {
   check("feedback_forms_language_check", sql`${table.language} in ('en', 'de')`),
   check("feedback_forms_status_check", sql`${table.status} in ('draft', 'active', 'closed')`),
   index("feedback_forms_updated_idx").on(table.ownerSubject, table.updatedAt),
+]);
+
+/** People besides the creator who can edit a form and read its responses, matched to the signed-in email. */
+export const feedbackFormMembers = toolsSchema.table("feedback_form_members", {
+  formId: uuid("form_id").notNull().references(() => feedbackForms.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.formId, table.email] }),
+  index("feedback_form_members_email_idx").on(table.email),
+  check("feedback_form_members_email_lowercase_check", sql`${table.email} = lower(${table.email})`),
 ]);
 
 export const feedbackSubmissions = toolsSchema.table("feedback_submissions", {
@@ -566,6 +581,7 @@ export const kitchenMembers = toolsSchema.table("kitchen_members", {
 }, (table) => [primaryKey({ columns: [table.kitchenId, table.personId] }), index("kitchen_members_person_idx").on(table.personId)]);
 
 export const kitchenIngredients = toolsSchema.table("kitchen_ingredients", {
+  product: jsonb("product"),
   id: uuid("id").primaryKey(),
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
@@ -577,6 +593,7 @@ export const kitchenIngredients = toolsSchema.table("kitchen_ingredients", {
   protein: doublePrecision("protein"),
   carbs: doublePrecision("carbs"),
   fat: doublePrecision("fat"),
+  fiber: doublePrecision("fiber"),
   notes: text("notes").notNull().default(""),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 }, (table) => [
@@ -660,13 +677,15 @@ export const kitchenStock = toolsSchema.table("kitchen_stock", {
 ]);
 
 export const kitchenLeftovers = toolsSchema.table("kitchen_leftovers", {
+  batch: jsonb("batch"),
+  undo: jsonb("undo"),
   id: uuid("id").primaryKey(),
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   servings: doublePrecision("servings").notNull(),
   useBy: date("use_by", { mode: "string" }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-}, (table) => [check("kitchen_leftovers_servings_check", sql`${table.servings} > 0`), index("kitchen_leftovers_kitchen_idx").on(table.kitchenId, table.useBy)]);
+}, (table) => [check("kitchen_batch_remaining_check", sql`${table.servings} >= 0`), index("kitchen_leftovers_kitchen_idx").on(table.kitchenId, table.useBy)]);
 
 export const kitchenExtras = toolsSchema.table("kitchen_extras", {
   id: uuid("id").primaryKey(),
@@ -697,6 +716,7 @@ export const kitchenCatalogProducts = toolsSchema.table("kitchen_catalog_product
   protein: doublePrecision("protein"),
   carbs: doublePrecision("carbs"),
   fat: doublePrecision("fat"),
+  fiber: doublePrecision("fiber"),
   /** Name and brand in lower case, for search. */
   search: text("search").notNull(),
   /** The same for one product in every source, so search shows it once. */
@@ -827,6 +847,7 @@ export const bodyshopRecords = toolsSchema.table("bodyshop_records", {
   kind: text("kind").notNull(),
   recordId: uuid("record_id").notNull(),
   revision: integer("revision").notNull(),
+  changeSequence: bigserial("change_sequence", { mode: "bigint" }).notNull(),
   current: boolean("current").notNull(),
   removed: boolean("removed").notNull().default(false),
   day: date("day", { mode: "string" }),
@@ -835,10 +856,11 @@ export const bodyshopRecords = toolsSchema.table("bodyshop_records", {
   source: text("source"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 }, (table) => [
-  check("bodyshop_records_kind_check", sql`${table.kind} in ('food', 'entry', 'template', 'weight', 'checkin', 'allocation', 'setting')`),
+  check("bodyshop_records_kind_check", sql`${table.kind} in ('food', 'entry', 'template', 'weight', 'checkin', 'allocation', 'setting', 'workout')`),
   check("bodyshop_records_revision_check", sql`${table.revision} > 0`),
   uniqueIndex("bodyshop_records_revision_idx").on(table.ownerSubject, table.recordId, table.revision),
   uniqueIndex("bodyshop_records_one_current_idx").on(table.ownerSubject, table.recordId).where(sql`${table.current}`),
+  index("bodyshop_nutrition_feed_idx").on(table.ownerSubject, table.changeSequence).where(sql`${table.kind} = 'entry' and ${table.importId} is null`),
   index("bodyshop_records_current_idx").on(table.ownerSubject, table.kind, table.current, table.day),
 ]);
 
@@ -850,3 +872,10 @@ export const bodyshopImports = toolsSchema.table("bodyshop_imports", {
   payload: text("payload").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 }, (table) => [uniqueIndex("bodyshop_imports_digest_idx").on(table.ownerSubject, table.digest)]);
+
+export const bodyshopCommands = toolsSchema.table("bodyshop_commands", {
+  ownerSubject: text("owner_subject").notNull(),
+  id: uuid("id").notNull(),
+  payload: text("payload").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+}, (table) => [primaryKey({ columns: [table.ownerSubject, table.id] })]);

@@ -10,7 +10,7 @@ export default defineConfig({
   schemaFilter: ["tools"],
   tablesFilter: [
     "check_runs", "observations", "incidents", "heartbeats", "monitor_overrides",
-    "scheduled_task_runs", "feedback_forms", "feedback_submissions", "checker_states",
+    "scheduled_task_runs", "feedback_forms", "feedback_form_members", "feedback_submissions", "checker_states",
     "history_partitions", "money_accounts", "money_imports", "money_import_transactions", "money_instruments",
     "money_instrument_aliases", "money_market_series", "money_daily_prices", "money_fx_rates",
     "money_inflation_indices", "money_transactions", "money_investment_events",
@@ -18,6 +18,6 @@ export default defineConfig({
     "auth_users", "auth_sessions", "auth_accounts", "auth_verifications", "people", "product_grants",
     "oauth_clients", "oauth_refresh_tokens", "oauth_access_tokens", "oauth_consents",
     "kitchens", "kitchen_person_settings", "kitchen_members", "kitchen_ingredients", "kitchen_recipes", "kitchen_recipe_lines",
-    "kitchen_plan_entries", "kitchen_plan_lines", "kitchen_stock", "kitchen_leftovers", "kitchen_extras", "kitchen_applied_actions", "kitchen_catalog_products", "kitchen_catalog_refresh", "dev_feedback", "bodyshop_records", "bodyshop_imports"
+    "kitchen_plan_entries", "kitchen_plan_lines", "kitchen_stock", "kitchen_leftovers", "kitchen_extras", "kitchen_applied_actions", "kitchen_catalog_products", "kitchen_catalog_refresh", "dev_feedback", "bodyshop_records", "bodyshop_imports", "bodyshop_commands"
   ],
 });

@@ -1,7 +1,6 @@
-import { addDays, ingredientGroups, MEALS, weekStart, nutritionPerServing, type KitchenSnapshot, type PlanEntry } from "@tools-platform/service/kitchen-contract";
+import { addDays, useByStatus, ingredientGroups, MEALS, weekStart, nutritionPerServing, type KitchenSnapshot, type PlanEntry } from "@tools-platform/service/kitchen-contract";
 import { compareText } from "../../compare";
 import { shoppingView } from "../shopping/view";
-import { useByStatus } from "../use-by";
 import { buildWeek } from "../week/model";
 
 const entriesOn = (snapshot: KitchenSnapshot, day: string) => snapshot.plan.filter((one) => one.day === day)

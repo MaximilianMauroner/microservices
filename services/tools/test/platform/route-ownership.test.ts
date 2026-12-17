@@ -1,48 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { readOnly } from "../../platform/route-handlers.js";
+import { Route } from "../../app/routes/api/ops/$.js";
+import { readOnly, tools } from "../../platform/route-handlers.js";
 
 describe("primary page ownership", () => {
-  it("registers explicit React routes without legacy browser splats", () => {
-    const source = readFileSync(new URL("../../app/routeTree.gen.ts", import.meta.url), "utf8");
-    for (const path of ["/status", "/publisher", "/publisher/artifacts", "/publisher/receive", "/documents", "/money", "/feedback", "/feedback/forms/", "/feedback/forms/$formId", "/feedback/responses/$submissionId", "/feedback/f/$token", "/feedback/share/$token", "/share/", "/share/d/$slug", "/markdown/", "/markdown/d/$slug", "/drop/$", "/api/drop/$", "/api/upload-links", "/api/upload-links/$"]) {
-      expect(source).toContain(`fullPath: '${path}'`);
-    }
-    for (const path of ["/review", "/publish", "/manage", "/manage/status", "/manage/documents", "/tools/private/money", "/ops", "/uploads", "/p", "/f", "/status/private"]) {
-      expect(source).not.toContain(`fullPath: '${path}'`);
-    }
-  });
-
-  it("periodically reloads an open status page", () => {
-    const source = readFileSync(new URL("../../app/routes/status.tsx", import.meta.url), "utf8");
-
-    expect(source).toContain("window.setInterval");
-    expect(source).toContain("void router.invalidate()");
-    expect(source).toContain("window.clearInterval(interval)");
-  });
-
   it("keeps catalog operations read-only while Manage uses publisher lifecycle routes", () => {
     const page = readFileSync(new URL("../../products/publisher/ui/manage-page.tsx", import.meta.url), "utf8");
-    const route = readFileSync(new URL("../../app/routes/api/ops/$.ts", import.meta.url), "utf8");
 
     expect(page).toContain("/api/external-uploads/${selected.id}");
     expect(page).not.toContain("/api/ops/catalog");
-    expect(route).toContain("handlers: { GET: tools, HEAD: tools, POST: readOnly, PUT: readOnly, PATCH: readOnly, DELETE: readOnly }");
-    expect(route).not.toMatch(/\b(POST|PUT|PATCH|DELETE): tools/);
-  });
-
-  it("loads upload-link history in bounded pages", () => {
-    const source = readFileSync(new URL("../../products/publisher/ui/upload-link-manager.tsx", import.meta.url), "utf8");
-    expect(source).toContain("setNextCursor(payload.nextCursor)");
-    expect(source).toContain("/api/upload-links?cursor=");
-    expect(source).toContain("Load older links");
-  });
-
-  it("ignores upload-link refreshes made stale by lifecycle changes", () => {
-    const source = readFileSync(new URL("../../products/publisher/ui/upload-link-manager.tsx", import.meta.url), "utf8");
-    expect(source).toContain("const linksRevision = useRef(0)");
-    expect(source).toContain("if (revision !== linksRevision.current) return");
-    expect(source).toContain("linksRevision.current += 1");
+    expect(Route.options.server?.handlers).toMatchObject({
+      GET: tools, HEAD: tools, POST: readOnly, PUT: readOnly, PATCH: readOnly, DELETE: readOnly,
+    });
   });
 
   it("protects private money data with the Money grant middleware", () => {

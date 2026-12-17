@@ -1,5 +1,15 @@
-import { serviceForPath } from "#security";
 import { authenticatePlatformRequest, type PlatformServices, type PrincipalResolver } from "../../platform/gateway.js";
+
+const publisherPaths = [
+  "/publisher",
+  "/api/uploads",
+  "/api/external-uploads",
+  "/api/upload-links",
+  "/api/drop",
+  "/drop",
+  "/artifacts",
+  "/files"
+];
 
 export type { PrincipalResolver } from "../../platform/gateway.js";
 export type PlatformHandler = (request: Request) => Promise<Response>;
@@ -17,7 +27,8 @@ export function createPlatformHandler(options: {
     if (authentication.response) return authentication.response;
 
     const pathname = new URL(request.url).pathname;
-    const handler = options.services[serviceForPath(pathname)].handle;
+    const publisher = publisherPaths.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+    const handler = options.services[publisher ? "publisher" : "manage"].handle;
     try {
       return await handler(request);
     } catch (error) {

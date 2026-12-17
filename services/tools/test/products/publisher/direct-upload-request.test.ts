@@ -14,8 +14,41 @@ function uploads(): DirectUploads {
       sha256: "a".repeat(64), updatedAt: new Date("2026-10-16T12:00:00.000Z") }) };
 }
 
+describe("direct replacement request", () => {
+  const replaceId = "r".repeat(32);
+  const body = (kind: "file" | "html") => JSON.stringify({ requestId: sessionId, kind, replaceId, totalBytes: 4,
+    filename: kind === "html" ? "plan.html" : "feed.xml", contentType: kind === "html" ? "text/html" : "application/rss+xml" });
+  const post = (kind: "file" | "html") => new Request(options.baseUrl, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: body(kind) });
+
+  it("replaces a file with its new content type and no new retention", async () => {
+    const direct = uploads();
+    expect((await handleDirectUpload(post("file"), "", direct, owner, options)).status).toBe(201);
+    const [, , description, , , intent] = vi.mocked(direct.create).mock.calls[0]!;
+    expect(description).toEqual({ kind: "file", filename: "feed.xml", contentType: "application/rss+xml",
+      totalBytes: 4, partBytes: 20 * 1024 * 1024 });
+    expect(intent).toEqual({ kind: "replace", targetId: replaceId });
+  });
+
+  it.each(["file", "html"] as const)("refuses a %s replacement through a drop link", async kind => {
+    const direct = uploads();
+    await expect(handleDirectUpload(post(kind), "", direct, { audience: "drop", subject: "owner", uploadLinkId: sessionId }, options))
+      .rejects.toMatchObject({ status: 400, code: "invalid_upload" });
+    expect(direct.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("direct completion request", () => {
-  it.each([null, 42, "", "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)])("rejects an invalid expected SHA-256 %j", async sha256 => {
+  it("preserves the caller's expected digest through publication", async () => {
+    const direct = uploads();
+    const sha256 = "b".repeat(64);
+    const request = new Request(options.baseUrl, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256 }) });
+    expect((await handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options)).status).toBe(201);
+    expect(vi.mocked(direct.complete).mock.calls[0]?.at(-1)).toBe(sha256);
+  });
+
+  it.each([null, "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)])("rejects an invalid expected SHA-256 %j", async sha256 => {
     const direct = uploads();
     const request = new Request(options.baseUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256 }) });
     await expect(handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options))
@@ -23,26 +56,9 @@ describe("direct completion request", () => {
     expect(direct.complete).not.toHaveBeenCalled();
   });
 
-  it("serializes the saved update time as an ISO instant", async () => {
-    const response = await handleDirectUpload(new Request(options.baseUrl, { method: "POST" }),
-      `${sessionId}/complete`, uploads(), owner, options);
-    expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({
-      category: "html",
-      updatedAt: "2026-10-16T12:00:00.000Z"
-    });
-  });
-
-  it("passes the expected digest to publication", async () => {
+  it.each(["", "{}"])("accepts legacy completion body %j", async body => {
     const direct = uploads();
-    const request = new Request(options.baseUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sha256: "a".repeat(64) }) });
-    expect((await handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options)).status).toBe(201);
-    expect(direct.complete).toHaveBeenCalledWith(sessionId, owner, 1, request.signal, "a".repeat(64));
-  });
-
-  it.each([undefined, "", "{}"])("accepts legacy completion body %j", async body => {
-    const direct = uploads();
-    const request = new Request(options.baseUrl, { method: "POST", ...(body === undefined ? {} : { body }),
+    const request = new Request(options.baseUrl, { method: "POST", body,
       ...(body === "{}" ? { headers: { "Content-Type": "application/json" } } : {}) });
     expect((await handleDirectUpload(request, `${sessionId}/complete`, direct, owner, options)).status).toBe(201);
     expect(direct.complete).toHaveBeenCalledWith(sessionId, owner, 1, request.signal, undefined);

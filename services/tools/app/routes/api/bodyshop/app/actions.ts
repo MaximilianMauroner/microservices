@@ -4,7 +4,7 @@ import { getPlatformRuntime } from "../../../../runtime.js";
 
 async function actions({ request }: { request: Request }) {
   const runtime = await getPlatformRuntime();
-  return handleBodyshopActions(request, (one) => runtime.resolveAppToken(one, "pantrino"), runtime.bodyshop);
+  return handleBodyshopActions(request, (one) => runtime.resolveAppToken(one, "pantrino"), runtime.bodyshop, runtime.kitchen);
 }
 
 export const Route = createFileRoute("/api/bodyshop/app/actions")({

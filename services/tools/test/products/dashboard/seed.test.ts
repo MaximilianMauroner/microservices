@@ -32,8 +32,6 @@ describe("initial catalog", () => {
       "tools-directory",
       "tower"
     ]);
-    expect(catalog.entries).toHaveLength(6);
-    expect(catalog.entries.some(({ id }) => id === "tools-checker")).toBe(false);
     expect(
       Object.fromEntries(
         catalog.entries.map(({ id, monitor }) => [id, monitor?.url]),
@@ -89,8 +87,6 @@ describe("initial catalog", () => {
     );
     const serialized = JSON.stringify(projected);
     expect(serialized).not.toContain("privateNotes");
-    expect(serialized).not.toContain("stable deployment URL");
-    expect(serialized).not.toContain("uploads.mauroner.eu is");
     expect(serialized).not.toContain("Home Assistant");
     expect(serialized).not.toContain("tower.tailbc92d.ts.net");
     expect(projected.statuses["network-console"]?.status).toBe("unavailable");

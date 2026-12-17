@@ -4,9 +4,11 @@ import { ChevronDown, ChevronUp, Plus } from "lucide-react-native";
 import { useLocalSearchParams } from "expo-router";
 import { type ReactNode, useEffect, useState } from "react";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { StyleSheet, View } from "react-native";
+import { Alert, Linking, Platform, Share, StyleSheet, View } from "react-native";
 import type { OpenKitchen } from "../../state";
-import { Button, byGroup, Empty, FloatingButton, GroupDot, groupLabel, GroupLabel, GroupList, LIST_MOTION, Press, Screen, Snackbar, T, type Notice, weekLabel, StepNav } from "../kit";
+import { Button, byGroup, Empty, FloatingButton, GroupDot, groupLabel, GroupLabel, GroupList, LIST_MOTION, Press, Screen, Snackbar, T, type Notice, weekLabel, StepNav, ShareButton } from "../kit";
+import { addToReminders } from "./reminders";
+import { shoppingItems, shoppingText } from "./share-text";
 import { useLanguage, useText } from "../language";
 import { groupColor, useColors } from "../theme";
 import { ListRow } from "./row";
@@ -32,6 +34,34 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
     change(action);
     setNotice(tapped && tip.due() ? { ...notice, message: `${notice.message}. ${text.swipeTip}` } : notice);
   }
+  function shareText() {
+    void Share.share({ message: shoppingText({
+      title: `${text.title} · ${weekLabel(week, today, language)}`,
+      list: shopping,
+      groups: kitchen.kitchen.groups,
+      language,
+      labels: { everyWeek: text.everyWeek, alsoBuy: text.alsoBuy, group: (group) => groupLabel(group, language) },
+    }) });
+  }
+  async function sendToReminders() {
+    try {
+      const result = await addToReminders(text.title, shoppingItems({ list: shopping, groups: kitchen.kitchen.groups, language }));
+      setNotice(result.kind === "denied"
+        ? { message: text.remindersDenied, action: { label: text.settings, run: () => void Linking.openSettings() } }
+        : { message: text.addedToReminders(result.added) });
+    } catch {
+      setNotice({ message: text.remindersFailed });
+    }
+  }
+  /** iOS can add each item as its own reminder. Elsewhere, and for Notes or other people, the list goes out as text. */
+  function send() {
+    if (Platform.OS !== "ios") return shareText();
+    Alert.alert(text.send, undefined, [
+      { text: text.addToReminders, onPress: () => void sendToReminders() },
+      { text: text.shareText, onPress: shareText },
+      { text: text.cancel, style: "cancel" },
+    ]);
+  }
   const facts = `${weekLabel(week, today, language)}. ${shopping.count ? text.toBuy(shopping.count) : text.nothingToBuy}${shopping.plannedMeals ? ` ${text.plannedFor(shopping.plannedMeals)}` : ""}.`;
   return (
     <Screen
@@ -42,6 +72,7 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
       actions={
         <>
           {week === weekStart(today) ? null : <Button label={text.thisWeek} tone="outline" onPress={() => setWeek(weekStart(today))} />}
+          {shopping.count ? <ShareButton onPress={send} /> : null}
           <StepNav canGoBack={addDays(week, -7) >= planFrom} onStep={(step) => setWeek(addDays(week, 7 * step))} />
         </>
       }

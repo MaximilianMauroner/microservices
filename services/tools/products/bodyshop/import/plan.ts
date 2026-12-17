@@ -19,7 +19,7 @@ export const DAY_FIELDS = ["kcal", "protein", "carbs", "fat", "fiber", "kcalLow"
 export type DayField = (typeof DAY_FIELDS)[number];
 
 export type ImportPlan = Readonly<{
-  records: { [K in keyof BodyshopKinds]: { record: BodyshopKinds[K]; source: string }[] };
+  records: { [K in Exclude<keyof BodyshopKinds, "workout">]: { record: BodyshopKinds[K]; source: string }[] };
   sheets: readonly SheetCount[];
   /** Problems that stop the import. */
   errors: readonly Note[];
@@ -37,7 +37,7 @@ function headers(sheet: Sheet): Map<string, string> {
 
 class Rows {
   readonly columns: Map<string, string>;
-  constructor(readonly sheet: Sheet, required: readonly string[], private readonly errors: Note[]) {
+  constructor(readonly sheet: Sheet, required: readonly string[], errors: Note[]) {
     this.columns = headers(sheet);
     for (const name of required) if (!this.columns.has(name)) errors.push({ source: `${sheet.name}!1`, message: `The column "${name}" is missing.` });
   }

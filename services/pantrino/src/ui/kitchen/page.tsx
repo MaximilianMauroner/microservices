@@ -1,10 +1,13 @@
 import { router } from "expo-router";
-import { ChevronRight, Info, LogIn, LogOut, MessageSquareWarning, type LucideIcon, RefreshCw, Users } from "lucide-react-native";
+import { Activity, ChevronRight, Info, LogIn, LogOut, MessageSquareWarning, type LucideIcon, RefreshCw, Users } from "lucide-react-native";
 import { type ReactNode, useContext, useState } from "react";
-import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, StyleSheet, View } from "react-native";
 import { useApp, useBodyshop, useKitchen, useSync } from "../../state";
-import type { SyncStatus } from "../../sync/model";
-import { Button, useKitText, HueBadge, Press, Screen, Sheet, T, usePageColor } from "../kit";
+import { privateEstimate } from "../../body/model";
+import { LogSheet } from "../body/log-sheet";
+import { formatNumber } from "@tools-platform/service/kitchen-contract";
+import type { RefusedPortion, SyncStatus } from "../../sync/model";
+import { Button, Field, useKitText, HueBadge, Press, Screen, Sheet, T, usePageColor } from "../kit";
 import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LanguageContext, LOCALES, useText } from "../language";
 import { haptic, useHaptics, VIBRATION } from "../haptics";
 import { tint, useColors } from "../theme";
@@ -12,18 +15,26 @@ import { LocalModeNotice } from "../local-mode-notice";
 import { useLocalText } from "../local-mode";
 import { ReportSheet } from "../report-sheet";
 import { TEXT } from "./text";
+import { HEALTH_METRICS_TEXT } from "../body/health-metrics-text";
+import { HealthSettings } from "../body/health-settings";
 
 /** The Kitchen tab: the open kitchen, its ingredients and members, sync, language, and sign-out. It works before the first kitchen arrives. */
 export function KitchenHub() {
   const open = useKitchen();
   const { signOut, openKitchen, openLocal, showSignIn, session, hasLocal } = useApp();
-  const { status, pending, notices, sync, dismiss } = useSync();
+  const [estimate, setEstimate] = useState<{ portion: RefusedPortion; clientActionId: string }>();
+  const { status, pending, notices, sync, dismiss, view } = useSync();
   const { language, setLanguage } = useContext(LanguageContext);
   const { vibration, setVibration } = useHaptics();
   const bodyshop = useBodyshop();
   const text = useText(TEXT);
   const kitText = useKitText();
+  const metricsText = useText(HEALTH_METRICS_TEXT);
   const localText = useLocalText();
+  const sections = useText({
+    en: { kitchen: "Kitchen", services: "Services", preferences: "Preferences", account: "Account and support" },
+    de: { kitchen: "Küche", services: "Dienste", preferences: "Einstellungen", account: "Konto und Hilfe" },
+  });
   const colors = useColors();
   const [switching, setSwitching] = useState(false);
   const [reporting, setReporting] = useState(false);
@@ -36,6 +47,7 @@ export function KitchenHub() {
 
   return (
     <Screen title={kitText.profile} back={{ label: kitText.back, onPress: () => router.back() }}>
+      <SectionTitle label={sections.kitchen} />
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <HueBadge size={44} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -48,6 +60,7 @@ export function KitchenHub() {
         </Press>
       </View>
       <LocalModeNotice />
+      {status.kind === "failed" && status.blocked ? <BlockedEdit key={status.blocked.item.clientActionId} {...status.blocked} /> : null}
       {open && open.kitchens.length > 1 ? <Button tone="outline" label={text.switchKitchen} onPress={() => setSwitching(true)} /> : null}
       {kitchen ? <>
         {session === "signed-in" ? <View style={styles.note}>
@@ -55,29 +68,55 @@ export function KitchenHub() {
           <T muted style={[styles.small, { flex: 1 }]}>{`${kitchen.kitchen.members.map((member) => member.email).join(", ") || text.noMembers}. ${text.membersHint}`}</T>
         </View> : null}
       </> : null}
-      {notices.map((notice) => (
+      {estimate && bodyshop.snapshot ? <LogSheet initial={privateEstimate} day={estimate.portion.day} meal={estimate.portion.meal}
+        onClose={() => setEstimate(undefined)} notify={({ message }) => { void dismiss(estimate.clientActionId); Alert.alert(message); }} /> : null}
+      {notices.map((notice) => {
+        const portion = "portion" in notice ? notice.portion : undefined;
+        const source = portion && view?.kitchens.find(one => one.kitchen.id === portion.kitchenId);
+        const available = source?.leftovers.find(one => one.id === portion?.id)?.servings ?? 0;
+        return (
         <View key={notice.clientActionId} style={{ padding: 12, borderRadius: 12, backgroundColor: tint(colors.destructive, 12, colors.card), gap: 8 }}>
           <T weight="semibold" style={{ color: colors.destructive }}>{text.refused}</T>
           <T>{"unsaved" in notice ? text.unsaved : notice.message}</T>
+          {portion && bodyshop.snapshot ? <>
+            {source ? <T>{language === "de" ? "Verbleibende Portionen" : "Remaining portions"}: {formatNumber(available, language)}</T> : null}
+            <Button tone="outline" label={language === "de" ? "Privat schätzen (ohne Vorratsänderung)" : "Log a private estimate (no stock change)"}
+              onPress={() => setEstimate({ portion, clientActionId: notice.clientActionId })} />
+          </> : null}
           <View style={{ flexDirection: "row" }}><Button tone="outline" compact label={text.dismiss} onPress={() => void dismiss(notice.clientActionId)} /></View>
         </View>
-      ))}
-      <Choice label={text.language} options={KITCHEN_LANGUAGES} names={LANGUAGE_NAMES} value={language} onValue={setLanguage} />
-      <Choice label={text.vibration} options={VIBRATION} names={text.vibrations} value={vibration} silent onValue={(next) => { setVibration(next); haptic("toggle"); }} />
-      {bodyshop.access !== "none" ? <Choice label={text.bodyshop} options={BODYSHOP} names={text.bodyshopStates} value={bodyshop.access} onValue={(next) => bodyshop.setShown(next === "shown")} /> : null}
-      {session === "local" ? <T muted style={styles.small}>{localText.separate}</T> : <Button tone="outline" label={hasLocal ? localText.returnLocal : localText.useLocal} onPress={() => Alert.alert(localText.title, `${localText.limits}\n\n${localText.accountWarning}`, [
-        { text: text.cancel, style: "cancel" },
-        { text: hasLocal ? localText.returnLocal : localText.useLocal, onPress: () => void openLocal().catch(() => undefined) },
-      ])} />}
-      <List>
-        <Row icon={MessageSquareWarning} title={text.report} detail={text.reportDetail} onPress={() => setReporting(true)} />
-      </List>
-      <List>
-        <Press accessibilityRole="button" onPress={session === "local" ? () => void showSignIn().catch(() => undefined) : confirmSignOut} style={({ pressed }) => [styles.row, { justifyContent: "center", opacity: pressed ? 0.7 : 1 }]}>
-          {session === "local" ? <LogIn size={18} color={colors.foreground} /> : <LogOut size={18} color={colors.destructive} />}
-          <T weight="medium" style={{ color: session === "local" ? colors.foreground : colors.destructive }}>{session === "local" ? localText.signIn : text.signOut}</T>
-        </Press>
-      </List>
+      ); })}
+      {(Platform.OS === "android" || Platform.OS === "ios") && session === "signed-in" && bodyshop.access !== "none" ? (
+        <View style={styles.section}>
+          <SectionTitle label={sections.services} />
+          <List>
+            <Row icon={Activity} title={metricsText.title} detail={metricsText.manage} onPress={() => router.push("/health-metrics-settings")} />
+          </List>
+          <HealthSettings />
+        </View>
+      ) : null}
+      <View style={styles.section}>
+        <SectionTitle label={sections.preferences} />
+        <Choice label={text.language} options={KITCHEN_LANGUAGES} names={LANGUAGE_NAMES} value={language} onValue={setLanguage} />
+        <Choice label={text.vibration} options={VIBRATION} names={text.vibrations} value={vibration} silent onValue={(next) => { setVibration(next); haptic("toggle"); }} />
+        {bodyshop.access !== "none" ? <Choice label={text.bodyshop} options={BODYSHOP} names={text.bodyshopStates} value={bodyshop.access} onValue={(next) => bodyshop.setShown(next === "shown")} /> : null}
+      </View>
+      <View style={styles.section}>
+        <SectionTitle label={sections.account} />
+        {session === "local" ? <T muted style={styles.small}>{localText.separate}</T> : <Button tone="outline" label={hasLocal ? localText.returnLocal : localText.useLocal} onPress={() => Alert.alert(localText.title, `${localText.limits}\n\n${localText.accountWarning}`, [
+          { text: text.cancel, style: "cancel" },
+          { text: hasLocal ? localText.returnLocal : localText.useLocal, onPress: () => void openLocal().catch(() => undefined) },
+        ])} />}
+        <List>
+          <Row icon={MessageSquareWarning} title={text.report} detail={text.reportDetail} onPress={() => setReporting(true)} />
+        </List>
+        <List>
+          <Press accessibilityRole="button" onPress={session === "local" ? () => void showSignIn().catch(() => undefined) : confirmSignOut} style={({ pressed }) => [styles.row, { justifyContent: "center", opacity: pressed ? 0.7 : 1 }]}>
+            {session === "local" ? <LogIn size={18} color={colors.foreground} /> : <LogOut size={18} color={colors.destructive} />}
+            <T weight="medium" style={{ color: session === "local" ? colors.foreground : colors.destructive }}>{session === "local" ? localText.signIn : text.signOut}</T>
+          </Press>
+        </List>
+      </View>
       <ReportSheet open={reporting} onClose={() => setReporting(false)} signedIn={session === "signed-in"} page="/settings" />
       <Sheet open={switching} onClose={() => setSwitching(false)} title={text.kitchens}>
         {open?.kitchens.map(({ kitchen: one }) => {
@@ -95,6 +134,33 @@ export function KitchenHub() {
   );
 }
 
+function BlockedEdit({ item, repair }: NonNullable<Extract<SyncStatus, { kind: "failed" }>["blocked"]>) {
+  const text = useText({
+    en: { title: "This change is too large. Later changes are waiting.", instructions: "Shorten the instructions", retry: "Save and retry", discard: "Discard this change", confirm: "Later changes will sync without this edit." },
+    de: { title: "Diese Änderung ist zu groß. Spätere Änderungen warten.", instructions: "Anleitung kürzen", retry: "Speichern und erneut versuchen", discard: "Änderung verwerfen", confirm: "Spätere Änderungen werden ohne diese Änderung synchronisiert." },
+  });
+  const colors = useColors();
+  const { cancel } = useText(TEXT);
+  const recipe = item.action.type === "recipe.save" ? item.action : null;
+  const [instructions, setInstructions] = useState(recipe?.instructions ?? "");
+  return <View style={styles.section}>
+    <T accessibilityRole="alert" weight="semibold" style={{ color: colors.destructive }}>{text.title}</T>
+    <T>{recipe?.name ?? item.action.type} · {new Date(item.queuedAt).toLocaleString()}</T>
+    {recipe ? <>
+      <T>{text.instructions}</T>
+      <Field multiline accessibilityLabel={text.instructions} value={instructions} onChangeText={setInstructions} />
+      <Button label={text.retry} disabled={instructions === recipe.instructions} onPress={() => void repair(instructions)} />
+    </> : null}
+    <Button tone="destructive" label={text.discard} onPress={() => Alert.alert(text.discard, text.confirm, [
+      { text: cancel, style: "cancel" }, { text: text.discard, style: "destructive", onPress: () => void repair(null) },
+    ])} />
+  </View>;
+}
+
+function SectionTitle({ label }: { label: string }) {
+  return <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{label}</T>;
+}
+
 const BODYSHOP = ["hidden", "shown"] as const;
 
 /** One setting as a row of segments, one per option. A `silent` choice does not vibrate on its own, so turning vibration on vibrates and turning it off does not. */
@@ -110,7 +176,7 @@ function Choice<Option extends string>({ label, options, names, value, onValue, 
           return (
             <Press key={one} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => onValue(one)} feel={silent ? null : undefined}
               style={[styles.segment, selected && { backgroundColor: hue }]}>
-              <T weight={selected ? "semibold" : "medium"} style={{ color: selected ? "#ffffff" : colors.foreground }}>{names[one]}</T>
+              <T weight={selected ? "semibold" : "medium"} style={{ color: selected ? colors.onPage : colors.foreground }}>{names[one]}</T>
             </Press>
           );
         })}
@@ -123,7 +189,7 @@ function syncLine(status: Exclude<SyncStatus, { kind: "local" }>, language: Kitc
   const text = TEXT[language];
   if (status.kind === "syncing") return text.syncing;
   if (status.kind === "offline") return text.offline;
-  if (status.kind === "failed") return `${text.failed}: ${status.message}`;
+  if (status.kind === "failed") return status.blocked ? text.failed : `${text.failed}: ${status.message}`;
   if (!status.syncedAt) return text.syncing;
   return text.synced(new Date(status.syncedAt).toLocaleTimeString(LOCALES[language], { hour: "2-digit", minute: "2-digit" }));
 }
@@ -153,6 +219,7 @@ function Row({ icon: Icon, title, detail, onPress, trailing }: { icon?: LucideIc
 }
 
 const styles = StyleSheet.create({
+  section: { gap: 12, marginTop: 8 },
   small: { fontSize: 13 },
   card: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },
   list: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },

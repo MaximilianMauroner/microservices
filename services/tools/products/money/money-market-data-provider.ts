@@ -1,4 +1,4 @@
-import { parseEcbEuroAreaHicp, parseEcbUsdRates, parseYahooDailySeries, type MoneyYahooSeries } from "./money-market-data-domain.js";
+import { addDays, parseEcbEuroAreaHicp, parseEcbUsdRates, parseYahooDailySeries, type MoneyYahooSeries } from "./money-market-data-domain.js";
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
@@ -83,12 +83,6 @@ function epoch(date: string) {
   const value = new Date(`${date}T00:00:00Z`).valueOf();
   if (!Number.isFinite(value) || new Date(value).toISOString().slice(0, 10) !== date) throw new Error("Market-data dates must use YYYY-MM-DD.");
   return value / 1_000;
-}
-
-function addDays(date: string, days: number) {
-  const value = new Date(`${date}T00:00:00Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
 }
 
 function delay(milliseconds: number) {

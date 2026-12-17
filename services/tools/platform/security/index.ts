@@ -28,12 +28,6 @@ export function getAttachedPlatformPrincipal(
 
 export type ServiceFamily = "manage" | "publisher";
 
-/** Returns the mounted service that owns a path, independently of its auth mode. */
-export function serviceForPath(pathname: string): ServiceFamily {
-  if (isArtifactPath(pathname)) return "publisher";
-  return "manage";
-}
-
 export type RouteAccess =
   | { kind: "public" }
   | { kind: "machine"; service: "uploads" | "heartbeat" | "mcp" | "kitchen-app" | "bodyshop-app" }
@@ -96,6 +90,14 @@ export function classifyRoute(pathname: string, method: string): RouteAccess {
     return { kind: "public" };
   }
 
+  if ((pathname === "/api/watch/rooms" && normalizedMethod === "POST") ||
+    (/^\/api\/watch\/rooms\/[^/]+(?:\/(?:updates|comments|ice))?$/.test(pathname) && normalizedMethod === "GET") ||
+    (/^\/api\/watch\/rooms\/[^/]+\/(?:actions|messages|presence|leave|signal|inbox|comments)$/.test(pathname) && normalizedMethod === "POST")) return { kind: "public" };
+
+  if (isWatchPath(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
+    return { kind: "public" };
+  }
+
   if (/^\/drop\/[^/]+\/?$/.test(pathname) && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
     return { kind: "public" };
   }
@@ -114,14 +116,8 @@ export function classifyRoute(pathname: string, method: string): RouteAccess {
     return { kind: "public" };
   }
 
-  if (isMachineApiPath(pathname)) {
-    return {
-      kind: "machine",
-      service: isHeartbeatPath(pathname)
-          ? "heartbeat"
-          : "uploads"
-    };
-  }
+  if (matchesPrefix(pathname, ["/api/status/heartbeats"])) return { kind: "machine", service: "heartbeat" };
+  if (matchesPrefix(pathname, ["/api/uploads"])) return { kind: "machine", service: "uploads" };
 
   if (isServerFunctionPath(pathname)) return { kind: "server-function" };
 
@@ -138,32 +134,13 @@ export function isServerFunctionPath(
   return matchesPrefix(pathname, [normalizedBasePath]);
 }
 
-export function isArtifactPath(pathname: string): boolean {
-  return matchesPrefix(pathname, [
-    "/publisher",
-    "/api/uploads",
-    "/api/external-uploads",
-    "/api/upload-links",
-    "/api/drop",
-    "/drop",
-    "/artifacts",
-    "/files"
-  ]);
-}
-
-export function isMachineApiPath(pathname: string): boolean {
-  return (
-    isHeartbeatPath(pathname) ||
-    matchesPrefix(pathname, ["/api/uploads"])
-  );
-}
-
-export function isHeartbeatPath(pathname: string): boolean {
-  return matchesPrefix(pathname, ["/api/status/heartbeats"]);
-}
-
 export function isMarkdownSharePath(pathname: string): boolean {
   return /^\/(?:markdown|share)\/?$/.test(pathname) || /^\/(?:markdown|share)\/d\/[^/]+\/?$/.test(pathname);
+}
+
+/** Watch Together pages: the landing page that opens a room, one room, and the home screen app's manifest. */
+export function isWatchPath(pathname: string): boolean {
+  return /^\/watch\/?$/.test(pathname) || /^\/watch\/r\/[^/]+\/?$/.test(pathname) || pathname === "/watch/manifest.webmanifest";
 }
 
 export function isHashedBrowserAssetPath(pathname: string): boolean {

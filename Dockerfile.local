@@ -3,7 +3,6 @@ FROM node:22-bookworm-slim
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY services/network-console/package.json ./services/network-console/
 COPY services/tools/package.json ./services/tools/
 
 RUN corepack enable \

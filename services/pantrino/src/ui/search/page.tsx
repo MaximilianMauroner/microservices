@@ -1,12 +1,15 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
-import type { Loggable } from "../../body/model";
-import { bodyStore } from "../../body/store";
+import { fromScan, type Loggable } from "../../body/model";
+import { TemplateRecipe } from "../body/template-recipe";
+import { ScanFood } from "../body/scan-food";
+import { CatalogProducts } from "../ingredients/catalog-products";
+import { LIBRARY } from "../body/food-fields";
 import { useBodyshop, useKitchen } from "../../state";
 import { HitRow, LogSheet } from "../body/log-sheet";
-import { TEXT as BODY_TEXT } from "../body/text";
-import { Button, useKitText, type Notice, PageContext, Screen, SearchField, Snackbar, T } from "../kit";
+
+import { Button, useKitText, type Notice, PageContext, Screen, SearchField, Sheet, Snackbar, T } from "../kit";
 import { type KitchenLanguage, useText } from "../language";
 import { search, type SearchHit, searchIndex } from "./model";
 
@@ -41,7 +44,8 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
 export function SearchPage() {
   const text = useText(TEXT);
   const kitText = useKitText();
-  const bodyText = useText(BODY_TEXT);
+  const labels = useText(LIBRARY);
+  const [template, setTemplate] = useState("");
   const kitchen = useKitchen();
   const [query, setQuery] = useState("");
   const [logging, setLogging] = useState<Loggable>();
@@ -53,10 +57,7 @@ export function SearchPage() {
     if (hit.kind === "recipe") router.navigate({ pathname: "/kitchen/[recipeId]", params: { recipeId: hit.id } });
     else if (hit.kind === "ingredient") router.navigate({ pathname: "/kitchen", params: { list: "ingredients", open: hit.id } });
     else if (hit.loggable) setLogging(hit.loggable);
-    else if (bodyshop) {
-      const result = await bodyStore.act({ type: "meal.log", day: bodyshop.day, template: hit.id });
-      setNotice({ message: result.ok ? bodyText.logged(hit.label) : result.reason === "refused" ? result.message ?? bodyText.failed : result.reason === "offline" ? bodyText.needsConnection : bodyText.failed });
-    }
+    else if (bodyshop) setTemplate(hit.id);
   }
 
   return (
@@ -71,9 +72,14 @@ export function SearchPage() {
                 ? <Button tone="outline" compact label={text.log} accessibilityLabel={text.logNamed(hit.label)} onPress={() => setLogging(hit.loggable)} />
                 : undefined} />
           ))}
-          {query.trim() && !hits.length ? <T muted style={{ padding: 16, textAlign: "center" }}>{bodyshop ? text.noMatch(query.trim()) : text.noKitchenMatch(query.trim())}</T> : null}
+          {query.trim() && !kitchen && !hits.length ? <T muted style={{ padding: 16, textAlign: "center" }}>{bodyshop ? text.noMatch(query.trim()) : text.noKitchenMatch(query.trim())}</T> : null}
         </View>
-        {logging ? <LogSheet initial={logging} onClose={() => setLogging(undefined)} notify={setNotice} /> : null}
+        {kitchen && !!query.trim() && <CatalogProducts query={query} empty={!hits.length && <T muted>{bodyshop ? text.noMatch(query.trim()) : text.noKitchenMatch(query.trim())}</T>} onPick={(product) => setLogging(fromScan({ kind: "product", product }))} />}
+        {bodyshop && template && <Sheet open title={template} onClose={() => setTemplate("")}><TemplateRecipe template={template} snapshot={bodyshop}
+          onDone={() => { setTemplate(""); setNotice({ message: labels.copied }); }} /></Sheet>}
+        {logging?.scan && !bodyshop ? <Sheet open title={logging.name} onClose={() => setLogging(undefined)}>
+          <ScanFood scan={logging.scan} onDone={(message) => { setLogging(undefined); setNotice({ message }); }} /></Sheet>
+          : logging ? <LogSheet initial={logging} onClose={() => setLogging(undefined)} notify={setNotice} /> : null}
       </Screen>
     </PageContext.Provider>
   );

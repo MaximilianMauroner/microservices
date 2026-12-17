@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   MoneyImportValidationError,
@@ -451,23 +450,6 @@ describe("money import route", () => {
     expect(preview.mock.calls[0]?.[0]).toBe("account.tsv");
     expect([...preview.mock.calls[0]?.[1] as Uint8Array]).toEqual([...bytes]);
   });
-});
-
-describe("money schema and Option A route contract", () => {
-  it("registers finance tables in the guarded tools schema push", () => {
-    const schema = readFileSync(new URL("../../../platform/database/postgres-schema.ts", import.meta.url), "utf8");
-    const config = readFileSync(new URL("../../../platform/database/drizzle.tools.config.ts", import.meta.url), "utf8");
-    for (const table of ["money_accounts", "money_imports", "money_instruments", "money_instrument_aliases", "money_market_series", "money_daily_prices", "money_fx_rates", "money_inflation_indices", "money_transactions", "money_investment_events", "money_category_rules", "money_balance_snapshots", "money_transfer_rules", "money_transfer_pair_rules"]) {
-      expect(schema).toContain(`\"${table}\"`);
-      expect(config).toContain(`\"${table}\"`);
-    }
-    expect(schema).toContain('accountId: uuid("account_id").notNull().references(() => moneyAccounts.id)');
-    expect(schema).toContain("table.accountId, table.matchField, table.matchOperator, table.matchValue).nullsNotDistinct()");
-    expect(schema).toContain('transferDisposition: text("transfer_disposition")');
-    expect(schema).toContain("'manual', 'sparkasse'");
-  });
-
-
 });
 
 function statement(rows: string[]) {

@@ -11,7 +11,7 @@ import { useColors } from "../ui/theme";
 const en = { title: "Pantrino", body: "Sign in with the Google account you use for Mauroner Tools. Your kitchens then stay on this phone, encrypted, and work offline.", signIn: "Sign in", failed: "Sign-in did not work. Try again.", report: "Report a problem" };
 const TEXT: Record<KitchenLanguage, typeof en> = {
   en,
-  de: { title: "Pantrino", body: "Melde dich mit dem Google-Konto an, das du für Mauroner Tools verwendest. Deine Küchen bleiben dann verschlüsselt auf diesem Telefon und funktionieren auch offline.", signIn: "Anmelden", failed: "Die Anmeldung hat nicht funktioniert. Versuche es erneut.", report: "Problem melden" }
+  de: { title: "Pantrino", body: "Melde dich mit dem Google-Konto an, das du für Mauroner Tools verwendest. Deine Küchen bleiben dann verschlüsselt auf diesem Gerät und funktionieren auch offline.", signIn: "Anmelden", failed: "Die Anmeldung hat nicht funktioniert. Versuche es erneut.", report: "Problem melden" }
 };
 
 export default function SignIn() {

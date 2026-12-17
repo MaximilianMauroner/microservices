@@ -39,7 +39,7 @@ export const TEXT: Record<KitchenLanguage, typeof en> = {
     title: "Küche",
     kitchens: "Küchen",
     switchKitchen: "Wechseln",
-    noKitchen: "Noch keine Küche auf diesem Telefon",
+    noKitchen: "Noch keine Küche auf diesem Gerät",
     noMembers: "Noch keine Mitglieder",
     membersHint: "Mitglieder fügst du im Web hinzu und entfernst sie dort.",
     ingredients: "Zutaten",
@@ -56,14 +56,14 @@ export const TEXT: Record<KitchenLanguage, typeof en> = {
     synced: (time: string) => `Synchronisiert ${time}`,
     syncNow: "Jetzt synchronisieren",
     refused: "Nicht gespeichert",
-    unsaved: "Das Telefon konnte diese Änderung nicht speichern. Versuch es noch einmal.",
+    unsaved: "Das Gerät konnte diese Änderung nicht speichern. Versuch es noch einmal.",
     dismiss: "OK",
     report: "Problem oder Idee melden",
     reportDetail: "Geht direkt an den Entwickler",
     signOut: "Abmelden",
     signOutTitle: "Abmelden?",
-    signOutLoses: (count: number) => `${count === 1 ? "1 Änderung wurde" : `${count} Änderungen wurden`} noch nicht gesendet. Abmelden löscht sie und die Kontoküchen auf diesem Telefon. Deine lokale Küche bleibt.`,
-    signOutBody: "Das löscht die Kontoküchen auf diesem Telefon. Deine lokale Küche bleibt. Melde dich wieder an, um sie zu laden.",
+    signOutLoses: (count: number) => `${count === 1 ? "1 Änderung wurde" : `${count} Änderungen wurden`} noch nicht gesendet. Abmelden löscht sie und die Kontoküchen auf diesem Gerät. Deine lokale Küche bleibt.`,
+    signOutBody: "Das löscht die Kontoküchen auf diesem Gerät. Deine lokale Küche bleibt. Melde dich wieder an, um sie zu laden.",
     cancel: "Abbrechen"
   }
 };

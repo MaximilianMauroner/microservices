@@ -1,7 +1,8 @@
+import { commitTask, type CommitFence } from "../../platform/scheduler/leases.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Sql } from "postgres";
+import { type Sql, type TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
-import type { CatalogProduct, CatalogSource, Nutrition } from "./domain.js";
+import type { CatalogProduct, CatalogSource } from "./domain.js";
 
 const SEARCH_LIMIT = 8;
 const USER_AGENT = "MauronerTools-Kitchen/1.0 (https://tools.mauroner.net)";
@@ -39,7 +40,8 @@ export interface KitchenCatalog {
    * call goes on from the page after the last one it saved. At the end of a source, it removes the products of that source
    * that the source no longer lists. An error in one source does not stop the others. It fails the call after all of them ran.
    */
-  refresh(options?: { signal?: AbortSignal; now?: () => Date }): Promise<Readonly<Partial<Record<CatalogSource, CatalogRefresh>>>>;
+  refresh(options?: { fence?: CommitFence; signal?: AbortSignal; now?: () => Date }): Promise<Readonly<Partial<Record<CatalogSource, CatalogRefresh>>>>;
+  oldestPending(): Promise<Date | undefined>;
   readiness(): Promise<void>;
   close(): Promise<void>;
 }
@@ -48,47 +50,48 @@ export function createPostgresKitchenCatalog(databaseUrl: string, options: { rea
   return kitchenCatalog(connectPostgres(databaseUrl, { max: 2, idle_timeout: 120, connection: options.readOnly ? { default_transaction_read_only: true } : undefined }));
 }
 
-type ProductRow = { source: CatalogSource; code: string; name: string; brand: string; quantity: string; unit: "g" | "ml"; kcal: number | null; protein: number | null; carbs: number | null; fat: number | null };
+type ProductRow = { source: CatalogSource; code: string; name: string; brand: string; quantity: string; unit: "g" | "ml"; kcal: number | null; protein: number | null; carbs: number | null; fat: number | null; fiber: number | null };
 
 export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[] = CATALOG_READERS, fetcher: typeof fetch = fetch): KitchenCatalog {
-  async function save(source: CatalogSource, products: readonly CatalogProduct[], at: Date) {
+  async function save(sql: TransactionSql, source: CatalogSource, products: readonly CatalogProduct[], at: Date) {
     if (!products.length) return;
     const unique = [...new Map(products.map((product) => [product.code, product])).values()];
     const rows = unique.map((product) => ({
       source, code: product.code, name: product.name, brand: product.brand, quantity: product.quantity, unit: product.unit,
-      kcal: product.nutrition.kcal, protein: product.nutrition.protein, carbs: product.nutrition.carbs, fat: product.nutrition.fat,
+      kcal: product.nutrition.kcal, protein: product.nutrition.protein, carbs: product.nutrition.carbs, fat: product.nutrition.fat, fiber: product.nutrition.fiber ?? null,
       search: `${product.name} ${product.brand}`.toLowerCase(), match_key: matchKey(product), refreshed_at: at
     }));
     await sql`insert into tools.kitchen_catalog_products ${sql(rows)}
       on conflict (source, code) do update set name = excluded.name, brand = excluded.brand, quantity = excluded.quantity, unit = excluded.unit,
-        kcal = excluded.kcal, protein = excluded.protein, carbs = excluded.carbs, fat = excluded.fat, search = excluded.search, match_key = excluded.match_key,
+        kcal = excluded.kcal, protein = excluded.protein, carbs = excluded.carbs, fat = excluded.fat, fiber = excluded.fiber, search = excluded.search, match_key = excluded.match_key,
         refreshed_at = excluded.refreshed_at`;
   }
 
-  async function refreshSource(source: CatalogSourceReader, signal: AbortSignal, now: () => Date): Promise<CatalogRefresh> {
+  async function refreshSource(source: CatalogSourceReader, signal: AbortSignal, now: () => Date, fence?: CommitFence): Promise<CatalogRefresh> {
     const [state] = await sql<{ started_at: Date; next_page: number | null }[]>`
       select started_at, next_page from tools.kitchen_catalog_refresh where source = ${source.id}`;
     if (state && state.next_page === null && now().getTime() - state.started_at.getTime() < source.refreshEveryMs) return { status: "fresh" };
     let page = state?.next_page ?? 1;
     if (state?.next_page == null) {
-      await sql`insert into tools.kitchen_catalog_refresh (source, started_at, next_page, finished_at) values (${source.id}, ${now()}, 1, null)
-        on conflict (source) do update set started_at = excluded.started_at, next_page = 1, finished_at = null`;
+      await commitTask(sql, fence, async (tx) => tx`insert into tools.kitchen_catalog_refresh (source, started_at, next_page, finished_at) values (${source.id}, ${now()}, 1, null)
+        on conflict (source) do update set started_at = excluded.started_at, next_page = 1, finished_at = null`);
     }
     for (let fetched = 0; fetched < source.pagesPerRun && !signal.aborted; fetched += 1) {
       if (fetched > 0 && !(await pause(source.pauseMs, signal))) break;
       const result = await source.fetchPage(page, signal, source.pauseMs);
-      await save(source.id, result.products, now());
-      if (result.last) {
-        return sql.begin(async (tx) => {
+      const finished = await commitTask(sql, fence, async (tx) => {
+        await save(tx, source.id, result.products, now());
+        if (result.last) {
           await tx`delete from tools.kitchen_catalog_products where source = ${source.id}
             and refreshed_at < (select started_at from tools.kitchen_catalog_refresh where source = ${source.id})`;
           await tx`update tools.kitchen_catalog_refresh set next_page = null, finished_at = ${now()} where source = ${source.id}`;
           const [count] = await tx<{ products: number }[]>`select count(*)::int products from tools.kitchen_catalog_products where source = ${source.id}`;
           return { status: "finished", products: count?.products ?? 0 } as const;
-        });
-      }
+        }
+        await tx`update tools.kitchen_catalog_refresh set next_page = ${page + 1} where source = ${source.id}`;
+      });
+      if (finished) return finished;
       page += 1;
-      await sql`update tools.kitchen_catalog_refresh set next_page = ${page} where source = ${source.id}`;
     }
     return { status: "stopped", nextPage: page };
   }
@@ -99,7 +102,7 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
       if (words.join("").length < 2) return [];
       const patterns = words.map((word) => `%${word.replace(/[\\%_]/g, (character) => `\\${character}`)}%`);
       const rows = await sql<ProductRow[]>`
-        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat from (
+        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat, fiber from (
           select distinct on (match_key) * from tools.kitchen_catalog_products
           where search like all(${patterns}::text[])
           order by match_key, source = 'billa' desc
@@ -112,18 +115,18 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
     async lookup(barcode) {
       if (!BARCODE.test(barcode)) return undefined;
       const [row] = await sql<ProductRow[]>`
-        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat from tools.kitchen_catalog_products
+        select source, code, name, brand, quantity, unit, kcal, protein, carbs, fat, fiber from tools.kitchen_catalog_products
         where code = ${barcode} order by source = 'billa' desc limit 1`;
       return row ? fromRow(row) : fetchOpenFoodFactsProduct(barcode, fetcher);
     },
 
-    async refresh({ signal = new AbortController().signal, now = () => new Date() } = {}) {
+    async refresh({ fence, signal = new AbortController().signal, now = () => new Date() } = {}) {
       const results: Partial<Record<CatalogSource, CatalogRefresh>> = {};
       const failures: unknown[] = [];
       for (const source of sources) {
         if (signal.aborted) break;
         try {
-          results[source.id] = await refreshSource(source, signal, now);
+          results[source.id] = await refreshSource(source, signal, now, fence);
         } catch (error) {
           failures.push(error);
         }
@@ -132,6 +135,10 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
       return results;
     },
 
+    async oldestPending() {
+      const [row] = await sql`select min(started_at) oldest from tools.kitchen_catalog_refresh where next_page is not null`;
+      return row?.oldest ?? undefined;
+    },
     async readiness() {
       await sql`select 1 from tools.kitchen_catalog_products limit 1`;
     },
@@ -139,8 +146,8 @@ export function kitchenCatalog(sql: Sql, sources: readonly CatalogSourceReader[]
   };
 }
 
-function fromRow({ kcal, protein, carbs, fat, ...product }: ProductRow): CatalogProduct {
-  return { ...product, nutrition: { kcal, protein, carbs, fat } };
+function fromRow({ kcal, protein, carbs, fat, fiber, ...product }: ProductRow): CatalogProduct {
+  return { ...product, nutrition: { kcal, protein, carbs, fat, fiber } };
 }
 
 /** EAN-8, UPC-A, EAN-13, and GTIN-14 codes, as a camera reads them from a package. */
@@ -213,7 +220,7 @@ function parseOpenFoodFactsProduct(item: unknown): CatalogProduct | undefined {
     unit: text(product.product_quantity_unit) === "ml" ? "ml" : "g",
     nutrition: {
       kcal: amount(nutriments["energy-kcal_100g"]), protein: amount(nutriments.proteins_100g),
-      carbs: amount(nutriments.carbohydrates_100g), fat: amount(nutriments.fat_100g)
+      carbs: amount(nutriments.carbohydrates_100g), fat: amount(nutriments.fat_100g), fiber: amount(nutriments.fiber_100g)
     }
   });
 }
@@ -276,7 +283,7 @@ export function parseBillaProduct(body: unknown): CatalogProduct | undefined {
     unit: text(object(table.unit)?.symbol) === "ml" ? "ml" : "g",
     nutrition: {
       kcal: value("ENER-", "kcal") ?? (kilojoules === null ? null : Math.round(kilojoules / 4.184)),
-      protein: value("PRO-", "g"), carbs: value("CHOAVL", "g"), fat: value("FAT", "g")
+      protein: value("PRO-", "g"), carbs: value("CHOAVL", "g"), fat: value("FAT", "g"), fiber: value("FIBTG", "g")
     }
   });
 }

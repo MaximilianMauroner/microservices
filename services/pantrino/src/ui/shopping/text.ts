@@ -33,6 +33,15 @@ const en = {
   item: "Item",
   add: "Add",
   quickPicks: "Your ingredients appear here as quick picks once you add them.",
+  send: "Send the shopping list",
+  addToReminders: "Add to Reminders",
+  shareText: "Share as text",
+  cancel: "Cancel",
+  addedToReminders: (count: number) =>
+    count === 0 ? "Everything is already in Reminders" : count === 1 ? "1 item added to Reminders" : `${count} items added to Reminders`,
+  remindersDenied: "Pantrino may not use Reminders. Allow it in Settings.",
+  remindersFailed: "Could not add the list to Reminders",
+  settings: "Settings",
 };
 
 export const TEXT: Record<KitchenLanguage, typeof en> = {
@@ -71,5 +80,14 @@ export const TEXT: Record<KitchenLanguage, typeof en> = {
     item: "Artikel",
     add: "Hinzufügen",
     quickPicks: "Deine Zutaten erscheinen hier als Schnellauswahl, sobald du sie hinzugefügt hast.",
+    send: "Einkaufsliste senden",
+    addToReminders: "Zu Erinnerungen hinzufügen",
+    shareText: "Als Text teilen",
+    cancel: "Abbrechen",
+    addedToReminders: (count: number) =>
+      count === 0 ? "Alles ist schon in Erinnerungen" : count === 1 ? "1 Artikel zu Erinnerungen hinzugefügt" : `${count} Artikel zu Erinnerungen hinzugefügt`,
+    remindersDenied: "Pantrino darf Erinnerungen nicht nutzen. Erlaube es in den Einstellungen.",
+    remindersFailed: "Die Liste konnte nicht zu Erinnerungen hinzugefügt werden",
+    settings: "Einstellungen",
   },
 };

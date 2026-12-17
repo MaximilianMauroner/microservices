@@ -8,13 +8,22 @@ export type Meal = (typeof MEALS)[number];
 
 export const DAY_STATUSES = ["Complete", "Partial", "Unknown"] as const;
 export type DayStatus = (typeof DAY_STATUSES)[number];
+export type EngineState = "Open day" | "Review" | "Building" | "Stale" | "Holding" | "Updating";
 
 export const NUTRIENTS = ["kcal", "protein", "carbs", "fat", "fiber"] as const;
 export type Nutrient = (typeof NUTRIENTS)[number];
 /** An empty value is unknown. It is never treated as zero. */
 export type Nutrients = Readonly<Record<Nutrient, number | null>>;
 
-export const ENTRY_SOURCES = ["Saved food", "Estimated", "Label"] as const;
+export function nutrientTotal(entries: readonly { nutrients: Nutrients }[], key: Nutrient): number | null {
+  let total = 0;
+  for (const { nutrients } of entries) {
+    const value = nutrients[key];
+    if (value === null) return null;
+    total += value;
+  }
+  return total;
+}
 
 /**
  * The nutrition a food entry was logged with: the values for `amount` of `unit`.
@@ -36,6 +45,8 @@ export type Reference = Readonly<{
  * A correction keeps the same id; storage keeps every earlier revision.
  */
 export type FoodEntry = Readonly<{
+  foodKey?: string;
+  batch?: Readonly<{ kitchenId: string; id: string; revision: number }>;
   id: string;
   day: string;
   time: string | null;
@@ -53,6 +64,7 @@ export type FoodEntry = Readonly<{
 }>;
 
 export type SavedFood = Readonly<{
+  kitchenFoodKey?: string;
   id: string;
   name: string;
   brand: string;
@@ -91,7 +103,16 @@ export type TemplateComponent = Readonly<{
 }>;
 
 /** `loggedAt` is when Bodyshop received the reading. Imported readings have none. */
-export type WeightReading = Readonly<{ id: string; day: string; kg: number; time: string | null; notes: string; source: string; loggedAt?: string }>;
+export type WeightReading = Readonly<{ id: string; day: string; kg: number; time: string | null; notes: string; source: string; loggedAt?: string; external?: ExternalWeight }>;
+
+export type ExternalWeight = Readonly<{
+  provider: "health-connect" | "healthkit";
+  externalId: string;
+  sourceApp: string;
+  measuredAt: string;
+  offsetSeconds: number | null;
+  modifiedAt: string;
+}>;
 
 /** What happened on a day besides food. `override` wins over every automatic completion rule. */
 export type CheckIn = Readonly<{
@@ -106,6 +127,7 @@ export type CheckIn = Readonly<{
   fatigue: number | null;
   recovery: number | null;
   sleep: number | null;
+  sleepProvider?: ExternalWeight["provider"] | null;
   notes: string;
   basis: string;
   override: DayStatus | null;
@@ -123,10 +145,10 @@ export type EntryCheck = (typeof ENTRY_CHECKS)[number];
 /** The food of one day: totals, the ranges around them, and whether the day counts as complete. */
 export type DaySummary = Readonly<{
   day: string;
-  kcal: number;
-  protein: number;
-  carbs: number;
-  fat: number;
+  kcal: number | null;
+  protein: number | null;
+  carbs: number | null;
+  fat: number | null;
   /** Fiber and every range exist only when all entries of the day pass their checks. */
   fiber: number | null;
   low: Nutrients;

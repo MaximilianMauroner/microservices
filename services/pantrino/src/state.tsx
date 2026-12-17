@@ -5,6 +5,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import { AppState } from "react-native";
 import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { bodyStore, useBody } from "./body/store";
+import { healthSync } from "./health/sync";
 import { Offline, signIn as openSignIn, signOut as endSession, SignedOut, storedAccount } from "./auth/session";
 import { localVault, wipeVault, vault } from "./storage/vault";
 import { allowKitchenNetwork, kitchenApi } from "./sync/api";
@@ -15,9 +16,10 @@ import { createLocalEngine } from "./sync/local";
 import { createKitchenSession } from "./kitchen-session";
 import { HapticsContext, parseVibration, setVibration, type Vibration } from "./ui/haptics";
 import { type KitchenLanguage, LanguageContext, pickLanguage } from "./ui/language";
+import { type DemoBody, demoBody } from "./ui/train/viewer-document";
 
 const kitchenSession = createKitchenSession({
-  accountEngine: createSyncEngine({ vault, api: kitchenApi, project, newId: () => Crypto.randomUUID(), isSignedOut: (error) => error instanceof SignedOut, isOffline: (error) => error instanceof Offline }),
+  accountEngine: createSyncEngine({ vault, api: kitchenApi, project, diaryChanged: () => { void bodyStore.refresh(); void healthSync.sync(); }, newId: () => Crypto.randomUUID(), isSignedOut: (error) => error instanceof SignedOut, isOffline: (error) => error instanceof Offline }),
   localEngine: createLocalEngine({ vault: localVault, newId: () => Crypto.randomUUID() }),
   accountVault: vault, localVault, wipeAccount: wipeVault,
   auth: { storedAccount, signIn: openSignIn, signOut: endSession },
@@ -33,8 +35,13 @@ kitchenSession.subscribe(() => {
   const { session } = kitchenSession.getState();
   if (session === bodySession) return;
   bodySession = session;
-  if (session === "signed-in") void bodyStore.load();
-  else bodyStore.reset();
+  if (session === "signed-in") {
+    void bodyStore.load();
+    void healthSync.connectSession(() => void bodyStore.refresh());
+  } else {
+    healthSync.clearSession();
+    bodyStore.reset();
+  }
 });
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -44,14 +51,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<KitchenLanguage>(() => pickLanguage(null));
   const [vibration, setVibrationState] = useState<Vibration>("on");
   const [bodyshopShown, setBodyshopShown] = useState(true);
+  const [demoBodyChoice, setDemoBodyChoice] = useState<DemoBody>("male-average");
 
   useEffect(() => { void kitchenSession.start().catch(() => undefined); }, []);
 
   useEffect(() => {
     let current = true;
-    void Promise.all([kitchenSession.setting("language"), kitchenSession.setting("haptics"), kitchenSession.setting(BODYSHOP_SHOWN)]).then(([savedLanguage, savedVibration, savedBodyshop]) => {
+    void Promise.all([kitchenSession.setting("language"), kitchenSession.setting("haptics"), kitchenSession.setting(BODYSHOP_SHOWN), kitchenSession.setting(DEMO_BODY)]).then(([savedLanguage, savedVibration, savedBodyshop, savedBody]) => {
       if (!current) return;
       setLanguage(pickLanguage(savedLanguage));
+      setDemoBodyChoice(demoBody(savedBody));
       setBodyshopShown(savedBodyshop !== "hidden");
       setVibration(parseVibration(savedVibration));
       setVibrationState(parseVibration(savedVibration));
@@ -63,12 +72,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (state.session !== "signed-in") return;
     const app = AppState.addEventListener("change", (next) => {
       kitchenSession.onAppState(next);
-      if (next === "active") void bodyStore.refresh();
+      if (next === "active") {
+        void bodyStore.refresh();
+        void healthSync.sync();
+      }
     });
     let online: boolean | null = null;
     const net = NetInfo.addEventListener(({ isConnected }) => {
       kitchenSession.onConnectivity(isConnected);
-      if (isConnected && online === false) void bodyStore.refresh();
+      if (isConnected && online === false) {
+        void bodyStore.refresh();
+        void healthSync.sync();
+      }
       online = isConnected;
     });
     return () => { app.remove(); net(); };
@@ -108,9 +123,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }), [bodyshopShown]);
 
+  const demoBodyValue = useMemo(() => ({
+    body: demoBodyChoice,
+    setBody(next: DemoBody) {
+      setDemoBodyChoice(next);
+      void kitchenSession.saveSetting(DEMO_BODY, next);
+    }
+  }), [demoBodyChoice]);
+
   return (
     <AppContext.Provider value={value}>
-      <LanguageContext.Provider value={languageValue}><HapticsContext.Provider value={hapticsValue}><BodyshopContext.Provider value={bodyshopValue}>{children}</BodyshopContext.Provider></HapticsContext.Provider></LanguageContext.Provider>
+      <LanguageContext.Provider value={languageValue}><HapticsContext.Provider value={hapticsValue}><BodyshopContext.Provider value={bodyshopValue}><DemoBodyContext.Provider value={demoBodyValue}>{children}</DemoBodyContext.Provider></BodyshopContext.Provider></HapticsContext.Provider></LanguageContext.Provider>
     </AppContext.Provider>
   );
 }
@@ -124,6 +147,14 @@ export function useApp(): AppContextValue {
 /** Separate from the Body store, which caches its snapshot under `bodyshop`. */
 const BODYSHOP_SHOWN = "bodyshop-shown";
 const BodyshopContext = createContext<{ shown: boolean; setShown: (shown: boolean) => void }>({ shown: true, setShown: () => undefined });
+
+const DEMO_BODY = "demo-body";
+const DemoBodyContext = createContext<{ body: DemoBody; setBody: (body: DemoBody) => void }>({ body: "male-average", setBody: () => undefined });
+
+/** The body type the exercise demos show. The demo page picks it; the app keeps it for the next demo. */
+export function useDemoBody(): Readonly<{ body: DemoBody; setBody: (body: DemoBody) => void }> {
+  return useContext(DemoBodyContext);
+}
 
 /** Bodyshop is `none` without an account that has it, and `hidden` when the person turned it off in Profile. */
 export type BodyshopAccess = "none" | "hidden" | "shown";

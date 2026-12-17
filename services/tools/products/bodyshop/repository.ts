@@ -1,8 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type Sql, type TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { createSealer, type Sealer } from "../../platform/security/sealed.js";
 import { type Allocation, BodyshopError, type CheckIn, type FoodEntry, type SavedFood, type Setting, type TemplateComponent, type WeightReading } from "./domain.js";
+
+import type { Workout } from "./training.js";
 
 /** The record types, by the kind stored in the `kind` column. */
 export type BodyshopKinds = {
@@ -10,12 +12,12 @@ export type BodyshopKinds = {
   entry: FoodEntry;
   template: TemplateComponent;
   weight: WeightReading;
+  workout: Workout;
   checkin: CheckIn;
   allocation: Allocation;
   setting: Setting;
 };
 export type BodyshopKind = keyof BodyshopKinds;
-export const BODYSHOP_KINDS = ["food", "entry", "template", "weight", "checkin", "allocation", "setting"] as const satisfies readonly BodyshopKind[];
 
 export type BodyshopChange = { [K in BodyshopKind]: { kind: K; record: BodyshopKinds[K] } | { kind: K; remove: string } }[BodyshopKind];
 
@@ -23,6 +25,8 @@ export type Revision<T> = Readonly<{ revision: number; removed: boolean; created
 
 /** What an import writes. Each record carries its position in the workbook, such as "Food Log!12". */
 export type ImportRecords = { [K in BodyshopKind]?: readonly { record: BodyshopKinds[K]; source: string }[] };
+
+export type FoodChange = Readonly<{ cursor: string; id: string; revision: number; record: FoodEntry | null }>;
 
 export type StoredImport<Receipt> = Readonly<{ id: string; digest: string; createdAt: string; receipt: Receipt }>;
 
@@ -38,6 +42,8 @@ export interface BodyshopScope {
   save(changes: readonly BodyshopChange[]): Promise<void>;
   /** Every revision of one record, oldest first. */
   history<K extends BodyshopKind>(kind: K, id: string): Promise<Revision<BodyshopKinds[K]>[]>;
+  nutritionBaseline(): Promise<string>;
+  nutritionChanges(after: string, baseline: string): Promise<FoodChange[]>;
   imports<Receipt>(): Promise<StoredImport<Receipt>[]>;
   /**
    * Replaces everything that came from earlier imports with `records`, in one transaction. Records you
@@ -56,8 +62,11 @@ export interface BodyshopScope {
   exclusive<T>(work: (scope: BodyshopScope) => Promise<T>): Promise<T>;
 }
 
+type CommandResult = { id?: string; repeated?: number };
+
 export interface BodyshopStore {
-  owner(subject: string): BodyshopScope;
+  applyOnce(subject: string, id: string, action: unknown, work: (scope: BodyshopScope) => Promise<CommandResult>): Promise<CommandResult>;
+  owner(subject: string, transaction?: TransactionSql): BodyshopScope;
   readiness(): Promise<void>;
   close(): Promise<void>;
 }
@@ -110,6 +119,7 @@ export function bodyshopStore(sql: Sql, sealer: Sealer): BodyshopStore {
       },
       async save(changes) {
         await transaction(db, async (db) => {
+          await db`select pg_advisory_xact_lock(hashtext(${`bodyshop-write:${owner}`}))`;
           for (const change of changes) {
             const id = "remove" in change ? change.remove : change.record.id;
             const [current] = await db<(Row & { kind: string; import_id: string | null })[]>`select id, record_id, revision, removed, payload, created_at, kind, import_id from tools.bodyshop_records
@@ -130,6 +140,24 @@ export function bodyshopStore(sql: Sql, sealer: Sealer): BodyshopStore {
         const rows = await db<Row[]>`select id, record_id, revision, removed, payload, created_at from tools.bodyshop_records
           where owner_subject = ${owner} and kind = ${kind} and record_id = ${id} order by revision`;
         return rows.map((row) => ({ revision: row.revision, removed: row.removed, createdAt: row.created_at.toISOString(), record: open(kind, row) }));
+      },
+      async nutritionBaseline() {
+        const [row] = await db<{ cursor: string }[]>`select coalesce(max(change_sequence), 0)::text as cursor
+          from tools.bodyshop_records where owner_subject = ${owner} and kind = 'entry' and import_id is null`;
+        return row!.cursor;
+      },
+      async nutritionChanges(after, baseline) {
+        const rows = await db<(Row & { cursor: string })[]>`select r.id, r.record_id, r.revision, r.removed, r.payload, r.created_at, r.change_sequence::text as cursor
+          from tools.bodyshop_records r
+          where r.owner_subject = ${owner} and r.kind = 'entry' and r.import_id is null and r.change_sequence > ${after}::bigint
+            and exists (select 1 from tools.bodyshop_records first
+              where first.owner_subject = r.owner_subject and first.record_id = r.record_id
+                and first.revision = 1 and first.change_sequence > ${baseline}::bigint)
+          order by r.change_sequence limit 50`;
+        return rows.map((row) => ({
+          cursor: row.cursor, id: row.record_id, revision: row.revision,
+          record: row.removed ? null : open("entry", row),
+        }));
       },
       async imports<Receipt>() {
         const rows = await db<{ id: string; digest: string; payload: string; created_at: Date }[]>`select id, digest, payload, created_at from tools.bodyshop_imports
@@ -168,6 +196,23 @@ export function bodyshopStore(sql: Sql, sealer: Sealer): BodyshopStore {
 
   return {
     owner: scope,
+    async applyOnce(owner, id, action, work) {
+      const context = `${owner}:command:${id}`;
+      const hash = createHash("sha256").update(JSON.stringify(action)).digest("hex");
+      return sql.begin(async (tx) => {
+        await tx`select pg_advisory_xact_lock(hashtext(${`bodyshop-write:${owner}`}))`;
+        const [row] = await tx<{ payload: string }[]>`select payload from tools.bodyshop_commands where owner_subject = ${owner} and id = ${id}`;
+        if (row) {
+          const receipt = sealer.open<{ hash: string; result: CommandResult }>(row.payload, context);
+          if (receipt.hash !== hash) throw new BodyshopError("This save ID was already used for a different change.", "conflict");
+          return receipt.result;
+        }
+        const result = await work(scope(owner, tx));
+        await tx`insert into tools.bodyshop_commands (owner_subject, id, payload, created_at)
+          values (${owner}, ${id}, ${sealer.seal({ hash, result }, context)}, now())`;
+        return result;
+      });
+    },
     async readiness() { await sql`select 1 from tools.bodyshop_records limit 1`; },
     async close() { await sql.end({ timeout: 5 }); }
   };

@@ -1,6 +1,8 @@
+import { checkReadiness } from "./readiness.js";
 import { createDocumentShare } from "../products/documents/service.js";
 import { ANONYMOUS_DOCUMENT_OWNER } from "../products/documents/types.js";
-import { randomUUID } from "node:crypto";
+import { createWatchTogether } from "../products/watch/service.js";
+import { startJobs } from "./jobs.js";
 import { createFetchApp, createPostgresUploadLinkRepository, createPostgresUploadStorage, ActivityTracker } from "#publisher";
 import {
   createApp as createToolsApp,
@@ -15,9 +17,6 @@ import {
   type PrincipalResolver
 } from "../platform/gateway.js";
 import { loadPlatformConfig } from "../platform/config.js";
-import { retryTransientOperation } from "../platform/response-retry.js";
-import { startAlignedScheduler } from "../platform/scheduler/scheduler.js";
-import { createPostgresScheduledTaskLeaseRepository } from "../platform/scheduler/leases.js";
 import { PLATFORM_UI_BUILD } from "./build-identity.js";
 import { favicons } from "../platform/ui/favicons.js";
 import { MoneyImportService } from "../products/money/money-import-service.js";
@@ -52,6 +51,7 @@ export type PlatformRuntime = {
   kitchenCatalog: KitchenCatalog;
   bodyshop: BodyshopStore;
   documentShare: ReturnType<typeof createDocumentShare>;
+  watch: ReturnType<typeof createWatchTogether>;
   stop: () => Promise<void>;
 };
 
@@ -93,14 +93,15 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     repository: heartbeatRepository,
     token: config.towerHeartbeatToken
   });
-  const documentShare = createDocumentShare(config.databaseUrl, config.publicOrigin, config.readOnly,
+  const documentShare = createDocumentShare(config.databaseUrl, config.publicOrigin,
     async (request) => (await identity.resolvePrincipal(request))?.subject ?? ANONYMOUS_DOCUMENT_OWNER);
+  const watch = createWatchTogether(config.databaseUrl, config.publicOrigin, config.watchRelay);
   const artifactStorage = createPostgresUploadStorage(config.artifact.s3, config.databaseUrl);
   const uploadLinks = createPostgresUploadLinkRepository(config.databaseUrl);
   const activityTracker = new ActivityTracker();
   const moneyImports = new MoneyImportService(createPostgresMoneyRepository(config.databaseUrl, { readOnly: config.readOnly }));
   const moneyMarketData = new MoneyMarketDataService(createPostgresMoneyMarketDataRepository(config.databaseUrl, { readOnly: config.readOnly }));
-  const feedback = createPostgresFeedbackRepository(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.feedbackEncryptionKey });
+  const feedback = createPostgresFeedbackRepository(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.feedbackEncryptionKey, adminEmail: config.auth.allowedGoogleEmail });
   const kitchen = createPostgresKitchenStore(config.databaseUrl, { readOnly: config.readOnly });
   const kitchenCatalog = createPostgresKitchenCatalog(config.databaseUrl, { readOnly: config.readOnly });
   const bodyshop = createPostgresBodyshopStore(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.bodyshopEncryptionKey });
@@ -108,8 +109,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
   try {
     const tools = createToolsApp({
       storage: toolsStorage,
-      authenticate: toolsPrincipalAuthentication(),
-      trustedOrigin: config.publicOrigin
+      authenticate: toolsPrincipalAuthentication()
     });
     const artifact = createFetchApp({
       activityTracker,
@@ -127,53 +127,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       temporaryFileRetentionMs: config.artifact.temporaryFileRetentionMs
     });
 
-    const cleanup = config.readOnly
-      ? undefined
-      : startArtifactCleanup(
-          artifactStorage,
-          config.artifact.temporaryFileCleanupIntervalMs
-        );
-    const marketDataScheduler = config.readOnly
-      ? undefined
-      : startAlignedScheduler({
-          intervalMs: 86_400_000,
-          phaseOffsetMs: 3 * 3_600_000 + 15 * 60_000,
-          lease: {
-            repository: createPostgresScheduledTaskLeaseRepository(config.databaseUrl),
-            taskId: "money-market-data:daily",
-            ownerId: randomUUID(),
-            durationMs: 30 * 60_000
-          },
-          run: async () => {
-            const result = await moneyMarketData.sync();
-            console.info(JSON.stringify({ event: "money.market_data.synced", ...result }));
-          },
-          logger: {
-            info: (event, fields = {}) => console.info(JSON.stringify({ event, task: "money-market-data", ...fields })),
-            error: (event, fields = {}) => console.error(JSON.stringify({ event, task: "money-market-data", ...fields }))
-          }
-        });
-    const catalogStop = new AbortController();
-    const catalogScheduler = config.readOnly
-      ? undefined
-      : startAlignedScheduler({
-          intervalMs: 3_600_000,
-          phaseOffsetMs: 40 * 60_000,
-          lease: {
-            repository: createPostgresScheduledTaskLeaseRepository(config.databaseUrl),
-            taskId: "kitchen-catalog:hourly",
-            ownerId: randomUUID(),
-            durationMs: 30 * 60_000
-          },
-          run: async () => {
-            const result = await kitchenCatalog.refresh({ signal: catalogStop.signal });
-            console.info(JSON.stringify({ event: "kitchen.catalog.refreshed", sources: result }));
-          },
-          logger: {
-            info: (event, fields = {}) => console.info(JSON.stringify({ event, task: "kitchen-catalog", ...fields })),
-            error: (event, fields = {}) => console.error(JSON.stringify({ event, task: "kitchen-catalog", ...fields }))
-          }
-        });
+    const jobs = process.env.TOOLS_EXTERNAL_JOBS === "true" ? undefined : startJobs(config);
     let stopped = false;
     const services: PlatformServices = {
       manage: {
@@ -185,7 +139,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
         handle: artifact,
         readiness: async () => {
           await Promise.all([
-            artifactStorage.owner(config.auth.allowedGoogleSubject).listUploads(new Date(), { limit: 1 }),
+            artifactStorage.oldestExpiredFile?.(new Date()),
             uploadLinks.readiness?.()
           ]);
         },
@@ -197,12 +151,8 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     const stop = async () => {
       if (stopped) return;
       stopped = true;
-      cleanup?.stop();
-      catalogStop.abort();
       await Promise.all([
-        marketDataScheduler?.close() ?? Promise.resolve(),
-        catalogScheduler?.close() ?? Promise.resolve(),
-        cleanup?.wait() ?? Promise.resolve(),
+        jobs?.close(),
         activityTracker.waitForIdle()
       ]);
       await Promise.all([
@@ -216,6 +166,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
         kitchenCatalog.close(),
         bodyshop.close(),
         documentShare.close(),
+        watch.close(),
         identity.close()
       ]);
     };
@@ -247,16 +198,19 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       kitchenCatalog,
       bodyshop,
       documentShare,
+      watch,
       health: async () => {
-        await Promise.all([
-          ...Object.values(services).map((service) => service.readiness()),
+        await checkReadiness(services.publisher.readiness, [
+          identity.readiness(),
+          services.manage.readiness(),
           moneyImports.readiness(),
           moneyMarketData.readiness(),
           feedback.readiness(),
           kitchen.readiness(),
           kitchenCatalog.readiness(),
           bodyshop.readiness(),
-          documentShare.readiness()
+          documentShare.readiness(),
+          watch.readiness()
         ]);
       },
       stop
@@ -272,35 +226,8 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     await kitchenCatalog.close();
     await bodyshop.close();
     await documentShare.close();
+    await watch.close();
     await identity.close();
     throw error;
   }
-}
-
-function startArtifactCleanup(
-  storage: ReturnType<typeof createPostgresUploadStorage>,
-  intervalMs: number
-) {
-  let current: Promise<void> | undefined;
-  const run = () => {
-    if (current) return;
-    current = retryTransientOperation(() => storage.deleteExpiredTemporaryFiles(new Date())).then(
-      (deleted) => {
-        if (deleted > 0) console.info(JSON.stringify({ event: "artifact.cleanup", deleted }));
-      },
-      (error: unknown) => console.error(JSON.stringify({
-        event: "artifact.cleanup.failed",
-        errorType: error instanceof Error ? error.name : "UnknownError"
-      }))
-    ).finally(() => {
-      current = undefined;
-    });
-  };
-  run();
-  const timer = setInterval(run, intervalMs);
-  timer.unref();
-  return {
-    stop: () => clearInterval(timer),
-    wait: () => current ?? Promise.resolve()
-  };
 }

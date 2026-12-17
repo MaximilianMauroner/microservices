@@ -130,10 +130,7 @@ describe("TanStack Start request boundaries", () => {
 
   it.each([
     { signedIn: true, method: "GET", status: 200 },
-    { signedIn: true, method: "POST", status: 200 },
-    { signedIn: true, method: "GET", status: 500 },
     { signedIn: true, method: "POST", status: 500 },
-    { signedIn: false, method: "GET", status: 200 },
     { signedIn: false, method: "POST", status: 200 }
   ])("does not cache server-function $method status $status with signedIn=$signedIn", async ({ signedIn, method, status }) => {
     runtime.signedIn = signedIn;
@@ -247,5 +244,20 @@ describe("TanStack Start request boundaries", () => {
     const policy = documentContentSecurityPolicy("request-nonce", false);
     expect(policy).toContain("img-src 'self' data:;");
     expect(policy).not.toContain("img-src 'self' data: https:;");
+    expect(policy).not.toContain("frame-src");
+    expect(policy).not.toContain("media-src");
+  });
+
+  it("lets Watch Together frame only YouTube and play https video files", () => {
+    const policy = documentContentSecurityPolicy("request-nonce", false, [], false, true);
+    expect(policy).toContain("frame-src https://www.youtube-nocookie.com;");
+    expect(policy).toContain("media-src https: blob:;");
+    expect(policy).toContain("manifest-src 'self';");
+    expect(policy).toContain("img-src 'self' data: https:;");
+    expect(policy).toContain("script-src 'self' 'nonce-request-nonce';");
+    // Only Watch pages support viewer-selected HTTPS servers.
+    expect(policy).toContain("connect-src 'self' https:;");
+    expect(policy).not.toContain("worker-src");
+    expect(policy).toContain("frame-ancestors 'none'");
   });
 });

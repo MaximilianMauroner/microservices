@@ -40,6 +40,7 @@ import {
   UploadLinkInactiveError,
   type ListUploadsOptions,
   type OwnedUploadStorage,
+  type PutTemporaryFileMetadata,
   type UploadExpiryFilter,
   type UploadListCursor,
   type UploadListSort,
@@ -184,9 +185,9 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
       }
 
       if (request.method === "GET" && url.pathname === "/api/upload-links") {
-        requireUploadLinks(options);
+        const uploadLinks = requireUploadLinks(options);
         const before = parseUploadLinkCursor(singleQuery(url.searchParams, "cursor"));
-        const batch = await options.uploadLinks!.owner(signedInSubject(request)).list({
+        const batch = await uploadLinks.owner(signedInSubject(request)).list({
           limit: UPLOAD_LINK_PAGE_SIZE + 1,
           ...(before ? { before } : {})
         });
@@ -206,11 +207,11 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
 
       const uploadLinkDownload = /^\/api\/upload-links\/([^/]+)\/download$/.exec(url.pathname)?.[1];
       if (request.method === "GET" && uploadLinkDownload) {
-        requireUploadLinks(options);
+        const uploadLinks = requireUploadLinks(options);
         if (!UUID_PATTERN.test(uploadLinkDownload)) {
           throw new ArtifactRequestError(400, "invalid_upload_link_id", "Upload link ID is invalid.");
         }
-        const files = await options.uploadLinks!.owner(signedInSubject(request)).listFiles(uploadLinkDownload, getNow(options));
+        const files = await uploadLinks.owner(signedInSubject(request)).listFiles(uploadLinkDownload, getNow(options));
         if (!files) throw new ArtifactRequestError(404, "upload_link_not_found", "Upload link was not found.");
         return downloadUploadLinkFiles(
           files,
@@ -223,8 +224,8 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
 
       if (request.method === "POST" && url.pathname === "/api/upload-links") {
         requireSameOrigin(request, url, options.publicBaseUrl);
-        requireUploadLinks(options);
-        const mine = options.uploadLinks!.owner(signedInSubject(request));
+        const uploadLinks = requireUploadLinks(options);
+        const mine = uploadLinks.owner(signedInSubject(request));
         const durationMs = await readUploadLinkDuration(request, url);
         const created = await mine.create(
           new Date(getNow(options).getTime() + durationMs)
@@ -236,11 +237,11 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
       const uploadLinkId = matchPath(url.pathname, "/api/upload-links/");
       if (request.method === "DELETE" && uploadLinkId !== undefined) {
         requireSameOrigin(request, url, options.publicBaseUrl);
-        requireUploadLinks(options);
+        const uploadLinks = requireUploadLinks(options);
         if (!UUID_PATTERN.test(uploadLinkId)) {
           throw new ArtifactRequestError(400, "invalid_upload_link_id", "Upload link ID is invalid.");
         }
-        const revoked = await options.uploadLinks!.owner(signedInSubject(request)).revoke(uploadLinkId, getNow(options));
+        const revoked = await uploadLinks.owner(signedInSubject(request)).revoke(uploadLinkId, getNow(options));
         if (!revoked) {
           throw new ArtifactRequestError(404, "upload_link_not_found", "Upload link was not found.");
         }
@@ -285,33 +286,7 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
         if (request.method === "PATCH") {
           const update = await readUploadUpdate(request, getNow(options));
           if (update.kind === "expiry") {
-            try {
-              const updated = await mine.updateFileExpiry(
-                externalUploadId,
-                update.expiresAt,
-                { signal: request.signal }
-              );
-              if (!updated) {
-                throw new ArtifactRequestError(
-                  404,
-                  "upload_not_found",
-                  "The file upload was not found."
-                );
-              }
-            } catch (error) {
-              if (error instanceof FileUpdateConflictError) {
-                throw new ArtifactRequestError(
-                  409,
-                  "upload_conflict",
-                  "The file changed or was revoked before the expiry update completed."
-                );
-              }
-              throw error;
-            }
-            return jsonResponse({
-              id: externalUploadId,
-              expiresAt: update.expiresAt?.toISOString() ?? null
-            });
+            return await updateFileExpiry(mine, externalUploadId, update.expiresAt, request.signal);
           }
           const { project } = update;
           try {
@@ -348,7 +323,6 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
         requireMultipartUpload(request);
         return upload(
           request,
-          url,
           options,
           nativeStorage,
           { kind: "create" },
@@ -377,7 +351,6 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
         if (request.method === "POST" && chunkComplete) {
           return await completeChunkedUpload(
             request,
-            url,
             options,
             nativeStorage,
             chunkComplete,
@@ -408,18 +381,7 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
         if (update.kind !== "expiry") {
           throw new ArtifactRequestError(400, "invalid_upload_update", "Native uploads can only change file expiry.");
         }
-        try {
-          const updated = await nativeStorage.updateFileExpiry(uploadId, update.expiresAt, { signal: request.signal });
-          if (!updated) {
-            throw new ArtifactRequestError(404, "upload_not_found", "The file upload was not found.");
-          }
-        } catch (error) {
-          if (error instanceof FileUpdateConflictError) {
-            throw new ArtifactRequestError(409, "upload_conflict", "The file changed or was revoked before the expiry update completed.");
-          }
-          throw error;
-        }
-        return jsonResponse({ id: uploadId, expiresAt: update.expiresAt?.toISOString() ?? null });
+        return await updateFileExpiry(nativeStorage, uploadId, update.expiresAt, request.signal);
       }
       if (uploadId !== undefined && request.method === "PUT") {
         requireBearer(request, uploadToken);
@@ -433,7 +395,6 @@ export function createFetchApp(options: FetchArtifactAppOptions) {
         requireMultipartUpload(request);
         return upload(
           request,
-          url,
           options,
           nativeStorage,
           { kind: "update", id: uploadId },
@@ -578,9 +539,63 @@ async function listExternalUploads(
   );
 }
 
+async function updateFileExpiry(storage: OwnedUploadStorage, id: string, expiresAt: Date | null, signal: AbortSignal) {
+  try {
+    const updated = await storage.updateFileExpiry(id, expiresAt, { signal });
+    if (!updated) throw new ArtifactRequestError(404, "upload_not_found", "The file upload was not found.");
+  } catch (error) {
+    if (error instanceof FileUpdateConflictError) {
+      throw new ArtifactRequestError(409, "upload_conflict", "The file changed or was revoked before the expiry update completed.");
+    }
+    throw error;
+  }
+  return jsonResponse({ id, expiresAt: expiresAt?.toISOString() ?? null });
+}
+
+function uploadCapacityReached() {
+  return jsonResponse(
+    {
+      error: "upload_capacity_reached",
+      message: "The service is already processing its maximum number of uploads."
+    },
+    503,
+    { Connection: "close", "Retry-After": "1" }
+  );
+}
+
+async function discardInterruptedUpload(storage: OwnedUploadStorage, id: string, signal: AbortSignal) {
+  try {
+    await storage.deleteUpload(id, { signal });
+  } catch (error) {
+    console.error("failed to clean up an interrupted upload", error);
+  }
+}
+
+async function publishTemporaryFile(
+  storage: OwnedUploadStorage,
+  id: string,
+  filePath: string,
+  baseUrl: string,
+  metadata: PutTemporaryFileMetadata,
+  signal: AbortSignal
+) {
+  try {
+    await storage.putTemporaryFile(id, filePath, metadata, { signal });
+    throwIfAborted(signal);
+  } catch (error) {
+    await discardInterruptedUpload(storage, id, signal);
+    throw error;
+  }
+  const { originalName: filename, contentType, bytes, expiresAt, sha256 } = metadata;
+  return jsonResponse({
+    id, kind: "file", filename, contentType,
+    ...artifactUrls(baseUrl, { id, kind: "file", filename }),
+    bytes, expiresAt: expiresAt.toISOString(), sha256
+  }, 201);
+}
+
 async function upload(
   request: Request,
-  url: URL,
   options: FetchArtifactAppOptions,
   storage: OwnedUploadStorage,
   mode: UploadMode,
@@ -593,14 +608,7 @@ async function upload(
   const release = gate.tryAcquire();
   if (!release) {
     await consumeBody(request);
-    return jsonResponse(
-      {
-        error: "upload_capacity_reached",
-        message: "The service is already processing its maximum number of uploads."
-      },
-      503,
-      { Connection: "close", "Retry-After": "1" }
-    );
+    return uploadCapacityReached();
   }
 
   return activityTracker.track(
@@ -697,43 +705,12 @@ async function upload(
           );
         }
 
-        const expiresAt = new Date(getNow(options).getTime() + temporaryFileRetentionMs);
-        cleanupId = id;
-        await storage.putTemporaryFile(
-          id,
-          staged.filePath,
-          {
-            bytes: staged.bytes,
-            contentType: uploadType.contentType,
-            expiresAt,
-            originalName,
-            sha256
-          },
-          { signal: request.signal }
-        );
-        throwIfAborted(request.signal);
-        responseSent = true;
-        return jsonResponse(
-          {
-            id,
-            kind: "file",
-            filename: originalName,
-            contentType: uploadType.contentType,
-            ...artifactUrls(baseUrl, { id, kind: "file", filename: originalName }),
-            bytes: staged.bytes,
-            expiresAt: expiresAt.toISOString(),
-            sha256
-          },
-          201
-        );
+        return await publishTemporaryFile(storage, id, staged.filePath, baseUrl, {
+          bytes: staged.bytes, contentType: uploadType.contentType, originalName, sha256,
+          expiresAt: new Date(getNow(options).getTime() + temporaryFileRetentionMs)
+        }, request.signal);
       } catch (error) {
-        if (cleanupId && !responseSent) {
-          try {
-            await storage.deleteUpload(cleanupId, { signal: request.signal });
-          } catch (cleanupError) {
-            console.error("failed to clean up an interrupted upload", cleanupError);
-          }
-        }
+        if (cleanupId && !responseSent) await discardInterruptedUpload(storage, cleanupId, request.signal);
         throw error;
       } finally {
         release();
@@ -1088,7 +1065,6 @@ async function putUploadChunk(
 
 async function completeChunkedUpload(
   request: Request,
-  url: URL,
   options: FetchArtifactAppOptions,
   storage: OwnedUploadStorage,
   sessionId: string,
@@ -1138,20 +1114,11 @@ async function completeChunkedUpload(
 
   const release = gate.tryAcquire();
   if (!release) {
-    return jsonResponse(
-      {
-        error: "upload_capacity_reached",
-        message: "The service is already processing its maximum number of uploads."
-      },
-      503,
-      { Connection: "close", "Retry-After": "1" }
-    );
+    return uploadCapacityReached();
   }
 
   return activityTracker.track(
     (async () => {
-      let cleanupId: string | undefined;
-      let responseSent = false;
       const dir = chunkSessionDir(sessionId);
       const assembledPath = path.join(dir, "assembled");
       try {
@@ -1175,44 +1142,10 @@ async function completeChunkedUpload(
         const baseUrl = getPublicBaseUrl(request, options.publicBaseUrl);
         const sha256 = await sha256File(assembledPath, request.signal);
         throwIfAborted(request.signal);
-        const expiresAt = new Date(getNow(options).getTime() + temporaryFileRetentionMs);
-        cleanupId = id;
-        await storage.putTemporaryFile(
-          id,
-          assembledPath,
-          {
-            bytes: manifest.totalBytes,
-            contentType: manifest.contentType,
-            expiresAt,
-            originalName,
-            sha256
-          },
-          { signal: request.signal }
-        );
-        throwIfAborted(request.signal);
-        responseSent = true;
-        return jsonResponse(
-          {
-            id,
-            kind: "file",
-            filename: originalName,
-            contentType: manifest.contentType,
-            ...artifactUrls(baseUrl, { id, kind: "file", filename: originalName }),
-            bytes: manifest.totalBytes,
-            expiresAt: expiresAt.toISOString(),
-            sha256
-          },
-          201
-        );
-      } catch (error) {
-        if (cleanupId && !responseSent) {
-          try {
-            await storage.deleteUpload(cleanupId, { signal: request.signal });
-          } catch (cleanupError) {
-            console.error("failed to clean up an interrupted upload", cleanupError);
-          }
-        }
-        throw error;
+        return await publishTemporaryFile(storage, id, assembledPath, baseUrl, {
+          bytes: manifest.totalBytes, contentType: manifest.contentType, originalName, sha256,
+          expiresAt: new Date(getNow(options).getTime() + temporaryFileRetentionMs)
+        }, request.signal);
       } finally {
         release();
         await removeChunkSession(sessionId);
@@ -1726,6 +1659,7 @@ function requireUploadLinks(options: FetchArtifactAppOptions) {
   if (!options.uploadLinks) {
     throw new ArtifactRequestError(503, "upload_links_unavailable", "Upload links are not configured.");
   }
+  return options.uploadLinks;
 }
 
 async function readUploadLinkDuration(request: Request, url: URL) {

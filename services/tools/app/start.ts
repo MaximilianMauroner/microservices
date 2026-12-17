@@ -1,6 +1,6 @@
 import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
-import { classifyRoute, isMarkdownSharePath, type PlatformPrincipal } from "#security";
+import { classifyRoute, isMarkdownSharePath, isWatchPath, type PlatformPrincipal } from "#security";
 import { authenticatePlatformRequest } from "../platform/gateway.js";
 import { getPlatformRuntime, type PlatformRuntime } from "./runtime.js";
 import { PLATFORM_UI_BUILD } from "./build-identity.js";
@@ -52,6 +52,7 @@ const platformRequestMiddleware = createMiddleware().server(
     const headers = new Headers(response.headers);
     const pathname = new URL(request.url).pathname;
     const markdownShare = isMarkdownSharePath(pathname);
+    const watchRoom = isWatchPath(pathname);
     headers.set("Referrer-Policy", "no-referrer");
     headers.set("X-Content-Type-Options", "nosniff");
     if (
@@ -64,7 +65,8 @@ const platformRequestMiddleware = createMiddleware().server(
           nonce,
           process.env.NODE_ENV === "development",
           runtime.artifactUploadOrigins,
-          markdownShare
+          markdownShare,
+          watchRoom
         )
       );
     }
@@ -76,6 +78,13 @@ const platformRequestMiddleware = createMiddleware().server(
     }
     if (pathname.startsWith("/feedback/f/") || pathname.startsWith("/feedback/share/") || pathname === "/feedback/confirmation") {
       headers.set("Cache-Control", "private, no-store");
+      headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    if (watchRoom) {
+      headers.set("Cache-Control", "private, no-store");
+      // The room's video call needs the camera and microphone, for the page itself only: the
+      // YouTube embed and any other frame still cannot ask for them.
+      headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=()");
       headers.set("X-Robots-Tag", "noindex, nofollow");
     }
     if (markdownShare) {

@@ -62,6 +62,9 @@ export function createPlatformIdentity(config: PlatformAuthConfig, databaseUrl: 
     resolveAccessToken: (request: Request) => resolveBearer(request, (clientId) => !APP_CLIENT_IDS.includes(clientId)),
     /** Resolves a bearer token that the given first-party app holds. */
     resolveAppToken: (request: Request, app: AppClientId) => resolveBearer(request, (clientId) => clientId === APP_CLIENTS[app].clientId),
+    async readiness() {
+      await sql`select 1 from tools.auth_sessions, tools.auth_accounts, tools.people, tools.product_grants limit 0`;
+    },
     close: () => sql.end({ timeout: 5 })
   };
 

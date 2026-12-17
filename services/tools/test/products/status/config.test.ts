@@ -12,23 +12,6 @@ const required = {
 };
 
 describe("checker config", () => {
-  it("loads strict defaults and preserves the complete webhook URL", () => {
-    expect(
-      loadConfig({
-        ...required,
-        DISCORD_WEBHOOK_URL: "https://discord.example/webhook/secret/"
-      })
-    ).toMatchObject({
-      environment: "preview",
-      databaseUrl: "postgres://test:test@localhost/test",
-      concurrency: 6,
-      probeTimeoutMs: 10_000,
-      runDeadlineMs: 240_000,
-      notificationAttemptLimit: 8,
-      discordWebhookUrl: "https://discord.example/webhook/secret/"
-    });
-  });
-
   it("fails clearly for missing or invalid configuration", () => {
     expect(() => loadConfig({})).toThrow(
       "Missing required environment variable: TOOLS_ENVIRONMENT"

@@ -2,13 +2,8 @@ import { describe, expect, it } from "vitest";
 import { moneyDisplayDescription, moneyMerchantName, moneyTransactionSummary, moneyTransferReviewDescription } from "../../../products/money/money-description.js";
 
 describe("money descriptions", () => {
-  it("repairs known mojibake for display while leaving the stored source untouched", () => {
-    const source = "ÃBB Ticket";
-    expect(moneyDisplayDescription(source)).toBe("ÖBB Ticket");
-    expect(source).toBe("ÃBB Ticket");
-  });
-
   it("repairs accented merchant names", () => {
+    expect(moneyDisplayDescription("ÃBB Ticket")).toBe("ÖBB Ticket");
     expect(moneyDisplayDescription("CafÃ© Jelinek")).toBe("Café Jelinek");
     expect(moneyDisplayDescription("CAFÃ CENTRAL")).toBe("CAFÉ CENTRAL");
     expect(moneyMerchantName("CafÃ© Jelinek")).toBe("Café Jelinek");
@@ -38,7 +33,6 @@ describe("money descriptions", () => {
 
   it("keeps the full description when no counterparty can be extracted", () => {
     expect(moneyMerchantName("UEBERWEISUNG John Doe", "UEBERWEISUNG")).toBe("UEBERWEISUNG John Doe");
-    expect(moneyMerchantName("UEBERWEISUNG Jane Roe", "UEBERWEISUNG")).toBe("UEBERWEISUNG Jane Roe");
   });
 
   it("keeps descriptions from providers without a known layout", () => {

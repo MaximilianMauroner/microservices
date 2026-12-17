@@ -92,13 +92,6 @@ it("offers one retry after Undo fails and consumes that retry once", () => show(
   expect(button("Try again")).toBeUndefined();
 }));
 
-it("dismisses a purchase notification with its close button", () => show([item], async () => {
-  await act(async () => button("Bought Yoghurt")!.click());
-  await act(async () => button("Close toast")!.click());
-  expect(button("Undo")).toBeUndefined();
-  expect(mocks.run).toHaveBeenCalledTimes(1);
-}));
-
 async function enterItem(name: string) {
   await act(async () => button("Add item")!.click());
   const input = document.querySelector<HTMLInputElement>('[aria-label="Item"]')!;

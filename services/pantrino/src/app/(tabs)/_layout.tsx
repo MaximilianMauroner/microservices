@@ -2,6 +2,7 @@ import { Tabs } from "expo-router";
 import type { ComponentProps } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useApp } from "../../state";
 import { Press, T, TABS, useKitText } from "../../ui/kit";
 import { ModeProvider, useModeBar } from "../../ui/mode";
 import { tint, useColors } from "../../ui/theme";
@@ -33,15 +34,17 @@ function TabBar({ state, navigateToTab }: TabBarProps) {
   const text = useKitText();
   const layout = useContentLayout();
   const rail = layout.navigation === "rail";
+  const local = useApp().session === "local";
   const current = TABS.find((one) => one.route === state.routes[state.index]?.name) ?? TABS[0];
   const go = (name: string) => { const route = state.routes.find((one) => one.name === name); if (route) navigateToTab(route.key); };
-  useModeBar(current.route, go);
+  const mode = local ? "kitchen" : current.mode;
+  useModeBar(local && current.key === "train" ? "index" : current.route, go);
 
   return (
     <ScrollView horizontal={!rail} scrollEnabled={rail} scrollsToTop={false} showsVerticalScrollIndicator={false}
       style={rail ? { width: layout.railWidth, flexGrow: 0, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border } : { flexGrow: 0 }}
       contentContainerStyle={[styles.bar, rail && styles.rail, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: insets.bottom }]}>
-      {TABS.filter((page) => page.mode === current.mode).map((page) => {
+      {TABS.filter((page) => page.mode === mode || (local && page.key === "train")).map((page) => {
         const active = page.route === current.route;
         const ink = colors.pageInk[page.key];
         return (

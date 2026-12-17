@@ -11,12 +11,12 @@ import { haptic } from "../haptics";
 import { useLanguage, useText } from "../language";
 import { groupColor, tint, useColors } from "../theme";
 import { useContentLayout, Workspace } from "../responsive";
-import { buildWeek, swipeStep } from "./model";
-import { AddLeftoverSheet } from "../home/sheets";
+import { swipeStep } from "../swipe-step";
+import { buildWeek } from "./model";
 import { EntrySheet, MealMenu, PlanSheet } from "./sheets";
 import { TEXT } from "./text";
 
-type Selection = { kind: "plan"; day?: string; meal?: Meal } | { kind: "entry" | "menu"; id: string } | { kind: "leftover"; name: string };
+type Selection = { kind: "plan"; day?: string; meal?: Meal } | { kind: "entry" | "menu"; id: string };
 
 /** Touches this close to the side of the day list do not start a week swipe, so the system back gesture keeps working. */
 const EDGE = 24;
@@ -50,12 +50,12 @@ export function Week({ data }: { data: OpenKitchen }) {
   const release = (translationX: number, velocityX: number) => { if (turn(swipeStep(translationX, velocityX))) haptic("toggle"); };
   const shift = useSharedValue(0);
   const swipe = usePanGesture({
-    activeOffsetX: [-24, 24],
+    activeOffsetX: [-18, 18],
     failOffsetY: [-12, 12],
     hitSlop: { left: -EDGE, right: -EDGE },
-    onUpdate: (event) => { shift.value = Math.max(-48, Math.min(48, event.translationX / 4)); },
+    onUpdate: (event) => { shift.set(Math.max(-48, Math.min(48, event.translationX / 4))); },
     onDeactivate: (event) => { if (!event.canceled) scheduleOnRN(release, event.translationX, event.velocityX); },
-    onFinalize: () => { shift.value = withTiming(0, { duration: 160 }); },
+    onFinalize: () => { shift.set(withTiming(0, { duration: 160 })); },
   });
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: shift.value }] }));
 
@@ -100,7 +100,7 @@ export function Week({ data }: { data: OpenKitchen }) {
                     {past ? <T muted style={{ fontSize: 13 }}>{`${parts.weekday} ${parts.number}`}</T> : <>
                     <T weight={isToday ? "semibold" : "medium"} numberOfLines={1} adjustsFontSizeToFit style={[styles.small, { color: isToday ? page.ink : colors.mutedForeground }]}>{isToday ? text.today : parts.weekday}</T>
                     <View style={[styles.number, isToday && { backgroundColor: page.hue }]}>
-                      <T weight="medium" style={{ fontSize: 26, color: isToday ? "#ffffff" : past ? colors.mutedForeground : colors.foreground }}>{parts.number}</T>
+                      <T weight="medium" style={{ fontSize: 26, color: isToday ? colors.onPage : past ? colors.mutedForeground : colors.foreground }}>{parts.number}</T>
                     </View>
                     </>}
                   </View>
@@ -146,8 +146,7 @@ export function Week({ data }: { data: OpenKitchen }) {
             })}
           </Animated.View>
         </GestureDetector>
-        {selection?.kind === "leftover" ? <AddLeftoverSheet {...data} initialName={selection.name} onClose={close} /> : null}
-        {entry && selection?.kind === "menu" ? <MealMenu onLeftovers={(name) => setSelection({ kind: "leftover", name })} key={entry.id} entry={entry} data={data} onClose={close} notify={setNotice} /> : null}
+        {entry && selection?.kind === "menu" ? <MealMenu key={entry.id} entry={entry} data={data} onClose={close} notify={setNotice} /> : null}
       </Screen>
     </Workspace>
   );

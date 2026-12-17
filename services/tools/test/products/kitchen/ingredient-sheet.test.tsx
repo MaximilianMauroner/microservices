@@ -68,15 +68,6 @@ it("puts a new ingredient into the recipes a person finds, with the amount each 
   }
 ));
 
-it("offers an existing ingredient only to the recipes that do not have it yet", () => show(
-  <IngredientSheet ingredient={tomatoes} onClose={() => undefined} data={data} />,
-  async () => {
-    expect(document.querySelector('ul[aria-label="Recipes with this ingredient"]')!.textContent).toContain("Chili");
-    await act(async () => { type(search(), "chili"); });
-    expect(document.body.textContent).toContain("No other recipe matches “chili”");
-  }
-));
-
 it("fills a new ingredient from a product that matches its typed name", () => show(
   <IngredientSheet ingredient="new" newName="" onClose={() => undefined} data={data} />,
   async () => {

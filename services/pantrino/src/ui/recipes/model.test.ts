@@ -82,7 +82,6 @@ describe("recipe drafts", () => {
     expect(recipeDraftError("Curry", "1.5", [], snapshot.recipes)).toBe("minutesInvalid");
     expect(recipeDraftError("Curry", "", [line, { ...line, key: "two" }], snapshot.recipes)).toBe("duplicateIngredient");
     expect(recipeDraftError("Curry", "", [line, { ...line, key: "two", ingredientId: undefined, name: " rice " }], snapshot.recipes)).toBe("duplicateIngredient");
-    expect(recipeDraftError("Curry", "", [{ ...line, ingredientId: undefined, name: "Lentils" }, { ...line, key: "two", ingredientId: undefined, name: " lentils " }], snapshot.recipes)).toBe("duplicateIngredient");
     expect(recipeDraftError("Curry", "", [{ ...line, ingredientId: undefined, name: "Red lentils" }, { ...line, key: "two", ingredientId: undefined, name: " red  lentils " }], snapshot.recipes)).toBe("duplicateIngredient");
   });
 

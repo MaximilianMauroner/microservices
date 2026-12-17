@@ -107,10 +107,12 @@ export async function serveTemporaryFile(
       "Access-Control-Allow-Origin": "*",
       "Cache-Control": "private, no-store",
       "Content-Disposition": contentDisposition(file.originalName, delivery?.kind ?? "attachment"),
-      "Content-Type": delivery?.kind === "inline" ? "application/pdf" : normalizeMimeType(file.contentType),
+      "Content-Type": delivery?.kind === "inline" ? delivery.contentType : normalizeMimeType(file.contentType),
       "X-Content-Type-Options": "nosniff",
       "X-Robots-Tag": "noindex, nofollow"
     });
+    // XML can embed XHTML script. This response comes from the Tools origin, so it must not run.
+    if (delivery?.kind === "inline" && delivery.contentType.endsWith("xml")) headers.set("Content-Security-Policy", "sandbox");
     applyRepresentationHeaders(headers, file.bytes, file.sha256, file.lastModified);
     if (file.contentRange) {
       headers.set("Content-Range", file.contentRange);

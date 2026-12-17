@@ -1,5 +1,5 @@
-import { byGroupOrder, addDays, UNSORTED_SECTION } from "@tools-platform/service/kitchen-contract";
-import { Apple, CalendarDays, ChevronLeft, ChevronRight, CookingPot, type LucideIcon, Search, ShoppingBasket, Sun, UserRound, Utensils, Weight, X } from "lucide-react-native";
+import { byGroup } from "@tools-platform/service/kitchen-contract";
+import { Dumbbell, Apple, Share as ShareIos, Share2, ChartNoAxesCombined, CalendarDays, ChevronLeft, ChevronRight, CookingPot, type LucideIcon, Search, ShoppingBasket, Sun, UserRound, Utensils, Weight, X } from "lucide-react-native";
 import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { Children, createContext, isValidElement, type ReactNode, type RefObject, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type PressableStateCallbackType, FlatList, RefreshControl, type RefreshControlProps, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextProps, TextInput, type TextInputProps, View, type ViewStyle } from "react-native";
@@ -13,9 +13,8 @@ import { useSync } from "../state";
 import { useLocalText } from "./local-mode";
 import { type Feel, haptic } from "./haptics";
 import type { QueuedAction } from "../sync/model";
-import { type KitchenLanguage, LOCALES, useText } from "./language";
+import { type KitchenLanguage, useText } from "./language";
 import { type Colors, FONT, groupColor, ink, type PageKey, RADIUS, tint, useColors } from "./theme";
-import { useByStatus } from "./use-by";
 import { useSyncAlert } from "./kitchen/sync-alert";
 import { useContentLayout, useWindowLayout } from "./responsive";
 
@@ -30,26 +29,21 @@ export const TABS = [
   { key: "day", route: "body", mode: "body", icon: Utensils },
   { key: "foods", route: "foods", mode: "body", icon: Apple },
   { key: "weight", route: "weight", mode: "body", icon: Weight },
+  { key: "train", route: "train", mode: "body", icon: Dumbbell },
+  { key: "insights", route: "insights", mode: "body", icon: ChartNoAxesCombined },
 ] as const satisfies readonly { key: PageKey; route: string; mode: Mode; icon: LucideIcon }[];
 
 const en = {
-  tabs: { week: ["Week", "Week"], shopping: ["Shopping list", "Shop"], kitchen: ["Kitchen", "Kitchen"], today: ["Today", "Today"], day: ["Day", "Day"], foods: ["Foods", "Foods"], weight: ["Weight", "Weight"] } as Record<PageKey, [string, string]>,
+  tabs: { week: ["Week", "Week"], shopping: ["Shopping list", "Shop"], kitchen: ["Kitchen", "Kitchen"], today: ["Today", "Today"], day: ["Day", "Day"], foods: ["Foods", "Foods"], weight: ["Weight", "Weight"], insights: ["Insights", "Insights"], train: ["Train", "Train"] } as Record<PageKey, [string, string]>,
   profile: "Profile",
   search: "Search",
   back: "Back",
   close: "Close",
   fewer: (label: string) => `Fewer ${label.toLowerCase()}`,
   more: (label: string) => `More ${label.toLowerCase()}`,
-  thisWeek: "This week",
   nextWeek: "Next week",
   previousWeek: "Previous week",
-  lastWeek: "Last week",
-  range: (from: string, to: string) => `${from} to ${to}`,
-  pastUseBy: (day: string) => `Past use-by (${day})`,
-  useToday: "Use today",
-  useTomorrow: "Use by tomorrow",
-  useBy: (day: string) => `Use by ${day}`,
-  other: "Other",
+  share: "Share",
   clearSearch: "Clear search",
   actionsFor: (name: string) => `Actions for ${name}`,
   undo: "Undo",
@@ -59,28 +53,21 @@ const en = {
 const TEXT: Record<KitchenLanguage, typeof en> = {
   en,
   de: {
-    tabs: { week: ["Woche", "Woche"], shopping: ["Einkaufsliste", "Einkauf"], kitchen: ["Küche", "Küche"], today: ["Heute", "Heute"], day: ["Tag", "Tag"], foods: ["Lebensmittel", "Essen"], weight: ["Gewicht", "Gewicht"] },
+    tabs: { week: ["Woche", "Woche"], shopping: ["Einkaufsliste", "Einkauf"], kitchen: ["Küche", "Küche"], today: ["Heute", "Heute"], day: ["Tag", "Tag"], foods: ["Lebensmittel", "Essen"], weight: ["Gewicht", "Gewicht"], insights: ["Auswertung", "Auswertung"], train: ["Training", "Training"] },
     profile: "Profil",
     search: "Suche",
     back: "Zurück",
     close: "Schließen",
     fewer: (label: string) => `Weniger ${label}`,
     more: (label: string) => `Mehr ${label}`,
-    thisWeek: "Diese Woche",
     nextWeek: "Nächste Woche",
     previousWeek: "Vorherige Woche",
-    lastWeek: "Letzte Woche",
-    range: (from: string, to: string) => `${from} bis ${to}`,
-    pastUseBy: (day: string) => `Abgelaufen (${day})`,
-    useToday: "Heute verbrauchen",
-    useTomorrow: "Bis morgen verbrauchen",
-    useBy: (day: string) => `Verbrauchen bis ${day}`,
-    other: "Sonstiges",
+    share: "Teilen",
     clearSearch: "Suche löschen",
     actionsFor: (name: string) => `Aktionen für ${name}`,
     undo: "Rückgängig",
     refused: (message: string) => `Nicht gespeichert: ${message}`,
-    unsaved: "Nicht gespeichert. Das Telefon konnte diese Änderung nicht speichern. Versuch es noch einmal."
+    unsaved: "Nicht gespeichert. Das Gerät konnte diese Änderung nicht speichern. Versuch es noch einmal."
   }
 };
 
@@ -126,6 +113,17 @@ export type ListGroup = Readonly<{ key: string; label: string; color: string; co
 export type TabChrome = Readonly<{ pill: ReactNode; notice: Notice | null; clearNotice: () => void }>;
 export const TabChromeContext = createContext<TabChrome | null>(null);
 
+export function BackLink({ label, onPress }: { label: string; onPress: () => void }) {
+  const colors = useColors();
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
+      style={({ pressed }) => [styles.back, pressed && { opacity: 0.6 }]}>
+      <ChevronLeft size={24} color={colors.foreground} />
+      <T weight="medium" style={{ fontSize: 16 }}>{label}</T>
+    </Press>
+  );
+}
+
 /** `aside` sits beside the title on a page with a back link, where tab pages show Search and Profile. */
 export function Screen({ title, facts, actions, aside, back, fab, toolbar, floating, groups, children, top, fullWidth = false }: {
   title: ReactNode; facts?: ReactNode; actions?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; fab?: ReactNode; toolbar?: ReactNode; floating?: ReactNode;
@@ -145,13 +143,7 @@ export function Screen({ title, facts, actions, aside, back, fab, toolbar, float
   };
   const header = (
     <View style={styles.page}>
-      {back ? (
-        <Press accessibilityRole="button" accessibilityLabel={back.label} onPress={back.onPress} hitSlop={8}
-          style={({ pressed }) => [styles.back, pressed && { opacity: 0.6 }]}>
-          <ChevronLeft size={24} color={colors.foreground} />
-          <T weight="medium" style={{ fontSize: 16 }}>{back.label}</T>
-        </Press>
-      ) : null}
+      {back ? <BackLink {...back} /> : null}
       <View style={styles.header}>
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           {typeof title === "string" ? <T weight="semibold" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
@@ -236,10 +228,11 @@ const FAB_ROOM = 96;
 /** The one main action of a tab page: an extended floating action button at the end, above the tab bar. */
 export function FloatingButton({ label, icon: Icon, onPress }: { label: string; icon: LucideIcon; onPress: () => void }) {
   const { hue } = usePageColor();
+  const colors = useColors();
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} feel="firm" ripple={ON_COLOR_RIPPLE} style={({ pressed }) => [styles.fab, { backgroundColor: hue, opacity: pressed ? 0.85 : 1 }]}>
-      <Icon size={22} color="#ffffff" />
-      <T weight="semibold" style={{ color: "#ffffff", fontSize: 16 }}>{label}</T>
+      <Icon size={22} color={colors.onPage} />
+      <T weight="semibold" style={{ color: colors.onPage, fontSize: 16 }}>{label}</T>
     </Press>
   );
 }
@@ -256,6 +249,12 @@ export function ToolbarButton({ label, icon: Icon, onPress, tone = "primary" }: 
       <T weight="semibold" textBreakStrategy="simple" style={{ color: look.color, fontSize: 16, flexShrink: 1, textAlign: "center" }}>{label}</T>
     </Press>
   );
+}
+
+/** The platform's share icon, for sending a page's content to other apps. */
+export function ShareButton({ onPress }: { onPress: () => void }) {
+  const text = useKitText();
+  return <Button tone="outline" compact icon={Platform.OS === "ios" ? ShareIos : Share2} accessibilityLabel={text.share} onPress={onPress} />;
 }
 
 /** The previous and next week arrows, for the title row of a week page. */
@@ -436,7 +435,7 @@ function disabledLook(tone: ButtonTone, colors: Colors): ViewStyle & { color: st
 
 function buttonLook(tone: ButtonTone, colors: Colors, hue: string): ViewStyle & { color: string } {
   switch (tone) {
-    case "primary": return { backgroundColor: hue, borderColor: hue, color: "#ffffff" };
+    case "primary": return { backgroundColor: hue, borderColor: hue, color: colors.onPage };
     case "outline": return { backgroundColor: colors.control, borderColor: colors.controlBorder, color: colors.foreground };
     case "ghost": return { backgroundColor: "transparent", borderColor: "transparent", color: colors.foreground };
     case "destructive": return { backgroundColor: "transparent", borderColor: colors.controlBorder, color: colors.destructive };
@@ -446,7 +445,7 @@ function buttonLook(tone: ButtonTone, colors: Colors, hue: string): ViewStyle & 
 export function Pill({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "accent" | "warn" }) {
   const colors = useColors();
   const { hue } = usePageColor();
-  const look = tone === "accent" ? { bg: hue, fg: "#ffffff" } : tone === "warn" ? { bg: tint(colors.destructive, 12, colors.background), fg: colors.destructive } : { bg: colors.muted, fg: colors.mutedForeground };
+  const look = tone === "accent" ? { bg: hue, fg: colors.onPage } : tone === "warn" ? { bg: tint(colors.destructive, 12, colors.background), fg: colors.destructive } : { bg: colors.muted, fg: colors.mutedForeground };
   return (
     <View style={{ height: 24, borderRadius: 12, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: look.bg }}>
       <T weight="medium" style={{ fontSize: 12, color: look.fg }}>{children}</T>
@@ -687,58 +686,7 @@ export function SearchField({ value, onValue, label }: { value: string; onValue:
   );
 }
 
-const DATE_FORMATS = Object.fromEntries((["en", "de"] as const).map((language) => [language, {
-  weekday: new Intl.DateTimeFormat(LOCALES[language], { weekday: "short", timeZone: "UTC" }),
-  weekdayLong: new Intl.DateTimeFormat(LOCALES[language], { weekday: "long", timeZone: "UTC" }),
-  dayMonth: new Intl.DateTimeFormat(LOCALES[language], { day: "numeric", month: "short", timeZone: "UTC" })
-}])) as Record<KitchenLanguage, Record<"weekday" | "weekdayLong" | "dayMonth", Intl.DateTimeFormat>>;
-
-export function dayParts(day: string, language: KitchenLanguage) {
-  const date = new Date(`${day}T00:00:00Z`);
-  const format = DATE_FORMATS[language];
-  return { weekday: format.weekday.format(date), weekdayLong: format.weekdayLong.format(date), number: date.getUTCDate(), dayMonth: format.dayMonth.format(date) };
-}
-
-export function weekRange(start: string, language: KitchenLanguage): string {
-  return TEXT[language].range(dayParts(start, language).dayMonth, dayParts(addDays(start, 6), language).dayMonth);
-}
-
-export function weekLabel(start: string, today: string, language: KitchenLanguage): string {
-  const text = TEXT[language];
-  const thisWeek = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
-  if (start === thisWeek) return text.thisWeek;
-  if (start === addDays(thisWeek, 7)) return text.nextWeek;
-  if (start === addDays(thisWeek, -7)) return text.lastWeek;
-  return weekRange(start, language);
-}
-
-export function useByLabel(useBy: string, today: string, language: KitchenLanguage): { text: string; urgent: boolean } {
-  const text = TEXT[language];
-  const parts = dayParts(useBy, language);
-  const status = useByStatus(useBy, today);
-  if (status === "past") return { text: text.pastUseBy(parts.dayMonth), urgent: true };
-  if (status === "today") return { text: text.useToday, urgent: true };
-  if (status === "tomorrow") return { text: text.useTomorrow, urgent: true };
-  return { text: text.useBy(`${parts.weekday} ${parts.dayMonth}`), urgent: false };
-}
-
-/** The name to show for a group. Kitchens name their own groups, so only the fallback group is translated. */
-export function groupLabel(group: string, language: KitchenLanguage): string {
-  return group === UNSORTED_SECTION ? TEXT[language].other : group;
-}
-
-/** Items in the kitchen's group order, keyed by group. */
-export function byGroup<T>(groups: readonly string[], items: readonly T[], groupOf: (item: T) => string): [string, T[]][] {
-  const map = new Map<string, T[]>();
-  for (const item of items) map.set(groupOf(item), [...(map.get(groupOf(item)) ?? []), item]);
-  const order = byGroupOrder(groups);
-  return [...map].sort(([a], [b]) => order(a, b));
-}
-
-/** The group that most of a dish's ingredients belong to, which tints its tile. */
-export function mainGroup(groups: readonly string[], sections: readonly string[]): string | undefined {
-  return byGroup(groups, sections, (section) => section).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
-}
+export { byGroup, dayParts, groupLabel, mainGroup, useByLabel, weekLabel, weekRange } from "@tools-platform/service/kitchen-contract";
 
 const styles = StyleSheet.create({
   page: { paddingTop: 8, gap: 16 },

@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  TRANSIENT_RESPONSE_RETRY_DELAYS_MS,
-  retryTransientFetch,
-  retryTransientResponse
-} from "../../platform/response-retry.js";
+import { retryTransientFetch, retryTransientResponse } from "../../platform/response-retry.js";
 
 describe("transient response retries", () => {
-  it("keeps cold-wake reads loading for about ten seconds", () => {
-    expect(TRANSIENT_RESPONSE_RETRY_DELAYS_MS.reduce((total, delay) => total + delay, 0))
-      .toBe(9_850);
+  it("keeps the final server error after the bounded retry budget", async () => {
+    let attempts = 0;
+    const response = await retryTransientResponse(async () => {
+      attempts += 1;
+      return new Response(null, { status: 503 });
+    }, [0, 0]);
+
+    expect(response.status).toBe(503);
+    expect(attempts).toBe(3);
   });
 
   it("retries a server error until a read succeeds", async () => {

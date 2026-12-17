@@ -1,6 +1,6 @@
 import { useColorScheme } from "react-native";
 
-export type PageKey = "today" | "week" | "shopping" | "kitchen" | "day" | "foods" | "weight";
+export type PageKey = "today" | "week" | "shopping" | "kitchen" | "day" | "foods" | "weight" | "insights" | "train";
 
 /** Colors copied from services/tools/app/styles.css, so the app looks like the web Kitchen in both themes. */
 const dark = {
@@ -12,13 +12,14 @@ const dark = {
   border: "#252525",
   control: "#121212",
   controlBorder: "#4a4a4a",
+  onPage: "#ffffff",
   destructive: "#ff7474",
   positive: "#6ee7b7",
   ripple: "rgba(255,255,255,0.14)",
   warning: "#fcd34d",
   /** Bodyshop pages use the Bodyshop hues from services/tools/app/styles.css. */
-  page: { week: "#c4402b", shopping: "#1f7d47", kitchen: "#7343b5", today: "#c4402b", day: "#d4503b", foods: "#23935d", weight: "#2a6fbd" },
-  pageInk: { week: "#ff8a73", shopping: "#5fd08f", kitchen: "#c3a2f5", today: "#ff8a73", day: "#ef7d6b", foods: "#5cbf8a", weight: "#6fb0f0" },
+  page: { week: "#c4402b", shopping: "#1f7d47", kitchen: "#7343b5", today: "#c4402b", day: "#d4503b", foods: "#23935d", weight: "#2a6fbd", insights: "#7343b5", train: "#146965" },
+  pageInk: { week: "#ff8a73", shopping: "#5fd08f", kitchen: "#c3a2f5", today: "#ff8a73", day: "#ef7d6b", foods: "#5cbf8a", weight: "#6fb0f0", insights: "#c3a2f5", train: "#69d7cd" },
   /** Bodyshop nutrient colors from services/tools/app/styles.css. */
   nutrient: { kcal: "#f2b85a", protein: "#6fb0f0", carbs: "#f2b85a", fat: "#e47ba6", fiber: "#5cbf8a" },
   groups: ["#ef7d6b", "#aebf55", "#d8a46c", "#5cbf8a", "#a8a29e", "#b38be0", "#63aee0", "#e47ba6"]
@@ -33,6 +34,7 @@ const light: typeof dark = {
   border: "#dedede",
   control: "#ffffff",
   controlBorder: "#c4c4c4",
+  onPage: "#ffffff",
   destructive: "#c73333",
   positive: "#047857",
   ripple: "rgba(0,0,0,0.10)",
@@ -48,8 +50,19 @@ export type Colors = typeof dark;
 export const RADIUS = 12;
 export const FONT = { regular: "InstrumentSans_400Regular", medium: "InstrumentSans_500Medium", semibold: "InstrumentSans_600SemiBold", bold: "InstrumentSans_700Bold" };
 
+export type Scheme = "light" | "dark";
+
+/** The app's theme. It follows the system and treats an unknown system theme as dark. */
+export function useScheme(): Scheme {
+  return useColorScheme() === "light" ? "light" : "dark";
+}
+
 export function useColors(): Colors {
-  return useColorScheme() === "light" ? light : dark;
+  return colorsFor(useScheme());
+}
+
+export function colorsFor(scheme: Scheme): Colors {
+  return scheme === "light" ? light : dark;
 }
 
 /** A food color mixed into the card surface, like `color-mix(in srgb, color percent%, card)` on the web. */

@@ -20,7 +20,7 @@ export const products = [
   { id: "feedback", name: "Forms", description: "Create forms, share private links, and review responses.", href: "/feedback", access: "private", accent: "rose", monitorId: "tools-directory", external: false },
   { id: "markdown-share", name: "Document Share", description: "Write and share Markdown or LaTeX source together.", href: "/share", access: "public", accent: "rose", monitorId: "markdown-share", external: false },
   { id: "status", name: "Status", description: "Availability, incidents, and heartbeats.", href: "/status", access: "private", accent: "cyan", monitorId: "tools-directory", external: false },
-  { id: "network-console", name: "Network Console", description: "Inspect private network services.", href: "https://coding.tailbc92d.ts.net", access: "tailnet", accent: "blue", monitorId: "network-console", external: true }
+  { id: "network-console", name: "Fleet Hub", description: "Inspect the fleet: machines, services, and network.", href: "https://coding.tailbc92d.ts.net", access: "tailnet", accent: "blue", monitorId: "network-console", external: true }
 ] as const satisfies readonly ProductDefinition[];
 
 export type ProductId = (typeof products)[number]["id"];

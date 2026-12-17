@@ -1,9 +1,9 @@
 import { lotEvent, positionMovesSince, type MoneyCheckInPositions } from "./money-checkin-domain.js";
 import { fifoInvestmentLots } from "./money-investment-domain.js";
 import { MONEY_MARKET_INSTRUMENTS } from "./money-market-data-catalog.js";
-import { marketValueMinor } from "./money-market-data-domain.js";
+import { addDays, marketValueMinor } from "./money-market-data-domain.js";
 import { EcbFxClient, EcbInflationClient, MoneyMarketProviderError, YahooChartClient } from "./money-market-data-provider.js";
-import type { MoneyMarketDataRepository } from "./money-market-data-repository.js";
+import type { MoneyMarketDataRepository, MoneyMarketValuationEvent } from "./money-market-data-repository.js";
 
 export type MoneyMarketPosition = Readonly<{
   canonicalKey: string;
@@ -72,8 +72,8 @@ export class MoneyMarketDataService {
     return this.repository.syncCatalog(MONEY_MARKET_INSTRUMENTS);
   }
 
-  sync(): Promise<MoneyMarketSyncResult> {
-    this.currentSync ??= this.performSync().finally(() => {
+  sync(options: { reconcile?: boolean; signal?: AbortSignal } = {}): Promise<MoneyMarketSyncResult> {
+    this.currentSync ??= this.performSync(options.reconcile, options.signal).finally(() => {
       this.currentSync = undefined;
     });
     return this.currentSync;
@@ -81,10 +81,11 @@ export class MoneyMarketDataService {
 
   async snapshot(subject: string, options: Readonly<{ since?: string; history?: "daily" | "monthly" | "none" }> = {}): Promise<MoneyMarketSnapshot> {
     const now = this.now();
-    const [inputs, historyInputs] = await Promise.all([
+    const [inputs, historyPrices] = await Promise.all([
       this.repository.readValuationInputs(subject),
-      options.history === "none" && !options.since ? undefined : this.repository.readHistoryInputs(subject)
+      options.history === "none" && !options.since ? undefined : this.repository.readHistoryInputs()
     ]);
+    const historyInputs = historyPrices && { ...historyPrices, events: inputs.events };
     const analytics = fifoInvestmentLots(inputs.events.map(lotEvent));
     const prices = new Map(inputs.prices.map((price) => [price.canonicalKey, price]));
     const definitions = new Map(MONEY_MARKET_INSTRUMENTS.map((definition) => [definition.canonicalKey, definition]));
@@ -156,15 +157,16 @@ export class MoneyMarketDataService {
     return this.repository.close();
   }
 
-  private async performSync(): Promise<MoneyMarketSyncResult> {
+  private async performSync(reconcile = false, signal?: AbortSignal): Promise<MoneyMarketSyncResult> {
     await this.initializeCatalog();
     const targets = await this.repository.syncTargets();
     const today = this.now().toISOString().slice(0, 10);
     let succeeded = 0;
-    let failed = 0;
+    const failures: unknown[] = [];
     let pricesSaved = 0;
     for (const target of targets) {
-      const from = target.lastPriceDate ? maxDate(target.firstRequiredDate, addDays(target.lastPriceDate, -7)) : target.firstRequiredDate;
+      signal?.throwIfAborted();
+      const from = !reconcile && target.lastPriceDate ? maxDate(target.firstRequiredDate, addDays(target.lastPriceDate, -7)) : target.firstRequiredDate;
       try {
         const series = await this.yahoo.dailySeries({ providerKey: target.providerKey, currency: target.currency }, from, today);
         const bars = series.bars.filter((bar) => bar.date >= from && bar.date <= today);
@@ -177,13 +179,14 @@ export class MoneyMarketDataService {
           errorCode: error instanceof MoneyMarketProviderError ? error.code : "provider_unavailable",
           attemptedAt: this.now()
         });
-        failed += 1;
+        failures.push(error);
       }
     }
 
     let ratesSaved = 0;
     const usdTargets = targets.filter((target) => target.currency === "USD");
     if (usdTargets.length) {
+      signal?.throwIfAborted();
       const from = usdTargets.map((target) => target.firstRequiredDate).sort()[0]!;
       const rates = await this.ecb.usdRates(from, today);
       await this.repository.saveUsdRates(rates, this.now());
@@ -191,20 +194,23 @@ export class MoneyMarketDataService {
     }
     let inflationIndicesSaved = 0;
     if (targets.length) {
+      signal?.throwIfAborted();
       const from = addDays(targets.map((target) => target.firstRequiredDate).sort()[0]!, -62);
       try {
         const indices = await this.inflation.euroAreaHicp(from, today);
         await this.repository.saveInflationIndices(indices, this.now());
         inflationIndicesSaved = indices.length;
-      } catch {
+      } catch (error) {
+        if (reconcile) failures.push(error);
         // Portfolio prices remain useful when the independent inflation feed is unavailable.
       }
     }
-    return { series: targets.length, succeeded, failed, pricesSaved, ratesSaved, inflationIndicesSaved };
+    if (reconcile && failures.length) throw new AggregateError(failures, "Incomplete market data");
+    return { series: targets.length, succeeded, failed: failures.length, pricesSaved, ratesSaved, inflationIndicesSaved };
   }
 }
 
-function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["readHistoryInputs"]>>) {
+function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["readHistoryInputs"]>> & { events: readonly MoneyMarketValuationEvent[] }) {
   if (!inputs.events.length || !inputs.prices.length) return [];
   const firstEventDate = inputs.events.map((event) => event.localDate).sort()[0]!;
   const dates = [...new Set(inputs.prices.map((price) => price.date).filter((date) => date >= firstEventDate))].sort();
@@ -305,12 +311,6 @@ function decimalString(value: bigint) {
   const whole = absolute / QUANTITY_SCALE;
   const fraction = String(absolute % QUANTITY_SCALE).padStart(12, "0").replace(/0+$/, "");
   return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
-}
-
-function addDays(date: string, days: number) {
-  const value = new Date(`${date}T00:00:00Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
 }
 
 function maxDate(left: string, right: string) {
