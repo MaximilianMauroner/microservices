@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import { RESERVED_SHORT_LINKS } from "../../products/links/reserved.js";
 
 type ConstraintRow = Readonly<{ name: string; definition: string }>;
 
@@ -68,5 +69,10 @@ export async function reconcileRuntimeSchema(database: postgres.Sql) {
     }
     await transaction`insert into tools.money_import_transactions (import_id, transaction_id)
       select import_id, id from tools.money_transactions on conflict do nothing`;
+    const now = new Date();
+    for (const link of RESERVED_SHORT_LINKS) {
+      await transaction`insert into tools.short_links (slug, target_url, note, enabled, clicks, created_at, updated_at)
+        values (${link.slug}, ${link.targetUrl}, ${link.note}, ${link.enabled}, 0, ${now}, ${now}) on conflict (slug) do nothing`;
+    }
   });
 }

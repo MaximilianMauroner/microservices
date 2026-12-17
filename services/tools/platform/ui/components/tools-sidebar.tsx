@@ -1,5 +1,5 @@
 import { Link, useLoaderData, useRouterState } from "@tanstack/react-router";
-import { ExternalLinkIcon, InboxIcon, LaptopIcon, LogOutIcon, MoonIcon, MoreVerticalIcon, PlugIcon, SettingsIcon, SunIcon } from "lucide-react";
+import { ExternalLinkIcon, InboxIcon, LaptopIcon, Link2Icon, LogOutIcon, MoonIcon, MoreVerticalIcon, PlugIcon, SettingsIcon, SunIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { favicons } from "../favicons.js";
 import { getAttentionSummary, type AttentionSummary } from "../../../products/dashboard/attention.js";
@@ -153,6 +153,12 @@ export function ToolsSidebar() {
               <span>Reports</span>
             </SidebarMenuButton>
             {attention?.reportsOpen ? <SidebarMenuBadge className="top-2 right-2">{countBadge(attention.reportsOpen, "open reports")}</SidebarMenuBadge> : null}
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip="Short links" isActive={pathname === "/links"} render={<Link to="/links" preload="intent" />}>
+              <Link2Icon />
+              <span>Short links</span>
+            </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu> : null}
         <SendFeedbackButton />
