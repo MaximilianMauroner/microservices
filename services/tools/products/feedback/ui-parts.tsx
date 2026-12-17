@@ -1,4 +1,5 @@
 "use client";
+import { displayFeedbackAnswer } from "./answer-display.js";
 
 import { Link } from "@tanstack/react-router";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../platform/ui/components/ui/alert-dialog.js";
@@ -25,7 +26,7 @@ export function responderName(submission: FeedbackSubmission) { return submissio
 export function responseSnippet(submission: FeedbackSubmission) {
   for (const question of submission.questionSnapshot) {
     if (question.id === "identity") continue;
-    const answer = displayAnswer(question, submission.answers[question.id]);
+    const answer = displayFeedbackAnswer(question, submission.answers[question.id]);
     if (answer) return answer.replace(/\s+/g, " ");
   }
   return "No answers";
@@ -48,7 +49,5 @@ export function sameQuestion(a: FeedbackQuestion, b: FeedbackQuestion | undefine
   return a.id === b?.id && a.kind === b.kind && a.prompt === b.prompt && JSON.stringify(a.options) === JSON.stringify(b.options) && JSON.stringify(a.optionLabels) === JSON.stringify(b.optionLabels);
 }
 export function sameContent(a: Pick<FeedbackForm, "language" | "title" | "introduction" | "questions">, b: Pick<FeedbackForm, "language" | "title" | "introduction" | "questions">) { return a.language === b.language && a.title === b.title && a.introduction === b.introduction && a.questions.length === b.questions.length && a.questions.every((question, index) => sameQuestion(question, b.questions[index])); }
-export function identityQuestion(language: FeedbackLanguage): FeedbackQuestion { return { id: "identity", kind: "short_text", prompt: language === "de" ? "Dein Name oder deine Kontaktdaten" : "Your name or contact details" }; }
-export function displayAnswer(question: FeedbackQuestion, answer: string | undefined) { if (!answer || question.kind !== "choice") return answer; const index = question.options?.indexOf(answer) ?? -1; return index >= 0 ? question.optionLabels?.[index] ?? answer : answer; }
 export function editableTarget(target: EventTarget | null) { return (target instanceof HTMLInputElement && target.type !== "checkbox" && target.type !== "radio") || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable); }
 export function untitled(form: Pick<FeedbackForm, "title" | "language">) { return form.title || `Untitled ${form.language === "de" ? "German" : "English"} form`; }

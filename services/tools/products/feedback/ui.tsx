@@ -1,4 +1,5 @@
 "use client";
+import { displayFeedbackAnswer } from "./answer-display.js";
 
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
@@ -16,7 +17,7 @@ import { cn } from "../../platform/ui/lib/utils.js";
 import { useResponsePages } from "./response-pages.js";
 import { feedbackChoiceDetailsKey, type SubmissionPage, type FeedbackFollowUpState, type FeedbackForm, type FeedbackLanguage, type FeedbackReviewState, type FeedbackSubmission, type PersonalFeedbackForm } from "./domain.js";
 import { createFeedbackForm, deleteFeedbackForm, deleteFeedbackSubmission, duplicateFeedbackForm, updateFeedbackSubmission } from "./server-functions.js";
-import { ConfirmAction, StatusBadge, displayAnswer, editableTarget, message, responderName, responseSnippet, untitled } from "./ui-parts.js";
+import { ConfirmAction, StatusBadge, editableTarget, message, responderName, responseSnippet, untitled } from "./ui-parts.js";
 
 const touchButtonHeight = "max-sm:h-11";
 const reviewLabel: Record<FeedbackReviewState, string> = { unread: "Unread", reviewed: "Reviewed", archived: "Archived" };
@@ -153,7 +154,7 @@ export function FeedbackInbox({ forms: initialForms, ...page }: { forms: readonl
           </> : <p className="text-sm text-muted-foreground">Select a response to read it.</p>}
         </div>
       </section>
-      <p className="mt-2 text-xs text-muted-foreground">Shows the 200 most recent responses. Responses are encrypted at rest.</p>
+      <p className="mt-2 text-xs text-muted-foreground">Newest responses first; load older ones at the end of the list. Responses are encrypted at rest.</p>
       <ConfirmAction open={confirmOpen} onOpenChange={setConfirmOpen} title={`Delete ${selectedVisible.length} selected ${selectedVisible.length === 1 ? "response" : "responses"}?`} description="The selected responses will be permanently deleted. This cannot be undone." action="Delete responses" onConfirm={() => void removeSelected()} />
     </main>
   </>;
@@ -164,7 +165,7 @@ function Answers({ submission, large = false }: { submission: FeedbackSubmission
   if (!questions.length) return <p className="mt-4 text-sm text-muted-foreground">This response has no answers.</p>;
   return <dl className={cn("mt-4 grid", large ? "gap-3" : "divide-y")}>{questions.map((question) => {
     const details = question.kind === "choice" ? submission.answers[feedbackChoiceDetailsKey(question.id)] : undefined;
-    const answer = displayAnswer(question, submission.answers[question.id]);
+    const answer = displayFeedbackAnswer(question, submission.answers[question.id]);
     return <div key={question.id} className={large ? "rounded-xl border bg-card p-4 sm:p-5" : "py-3"}>
       <dt className="text-sm text-muted-foreground">{question.prompt}</dt>
       <dd className={cn("mt-1 whitespace-pre-wrap", large ? "text-base" : "text-sm")}>{answer || <span className="text-muted-foreground">No answer</span>}</dd>
