@@ -15,7 +15,7 @@ import { toast } from "../../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import type { KitchenAction } from "../actions.js";
-import { addDays, byGroupOrder, type Kitchen, UNSORTED_SECTION } from "../domain.js";
+import { addDays, byGroupOrder, type Kitchen, type KitchenError, UNSORTED_SECTION } from "../domain.js";
 import { runKitchenAction } from "../server-functions.js";
 import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LOCALES, useLanguage, useSetLanguage, useText } from "./language.js";
 import { kitchenToast } from "./action-toast.js";
@@ -62,6 +62,8 @@ function preloadTabs(router: ReturnType<typeof useRouter>, kitchenId: string) {
   for (const tab of TABS) void router.preloadRoute({ to: `/kitchen/${kitchenId}${tab.path}` }).catch(() => undefined);
 }
 
+type KitchenErrorCode = KitchenError["code"];
+
 const en = {
   tabs: { week: ["Week", "Week"], shopping: ["Shopping list", "Shop"], recipes: ["Recipes", "Recipes"], home: ["At home", "At home"], ingredients: ["Ingredients", "Ingredients"] },
   pages: "Kitchen pages",
@@ -73,6 +75,12 @@ const en = {
   failed: "That did not work",
   refreshFailed: "Saved, but the page could not refresh",
   errorFallback: "Check the connection, then try again.",
+  errors: {
+    not_found: "This is no longer in the kitchen. Reload the page, then try again.",
+    forbidden: "You cannot make this change.",
+    invalid: "Check what you entered, then try again.",
+    conflict: "This clashes with something already in the kitchen. Check it, then try again."
+  } satisfies Record<KitchenErrorCode, string>,
   retry: "Try again",
   close: "Close",
   saving: "Saving…",
@@ -105,6 +113,12 @@ const TEXT: Record<KitchenLanguage, KitText> = {
     failed: "Das hat nicht funktioniert",
     refreshFailed: "Gespeichert, aber die Seite konnte nicht aktualisiert werden",
     errorFallback: "Prüfe die Verbindung und versuche es dann erneut.",
+    errors: {
+      not_found: "Das gibt es in der Küche nicht mehr. Lade die Seite neu und versuche es dann erneut.",
+      forbidden: "Diese Änderung kannst du nicht machen.",
+      invalid: "Prüfe deine Eingabe und versuche es dann erneut.",
+      conflict: "Das passt nicht zu dem, was schon in der Küche ist. Prüfe es und versuche es dann erneut."
+    },
     retry: "Erneut versuchen",
     close: "Schließen",
     saving: "Wird gespeichert…",
@@ -370,9 +384,25 @@ export function useKitchenAction(kitchenId: string) {
   return { run, pending };
 }
 
-/** The server's message for a failed change, or a hint in the reader's language when the message is technical. */
+/** The language the server writes its own error sentences in. */
+const SERVER_LANGUAGE: KitchenLanguage = "en";
+
+/** The code of a kitchen error. Other errors, such as database errors, can carry a `code` that is not one of these. */
+function kitchenErrorCode(error: unknown): KitchenErrorCode | undefined {
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && Object.hasOwn(en.errors, code) ? code as KitchenErrorCode : undefined;
+}
+
+/**
+ * The message for a failed change in the reader's language. English readers see the server's own sentence
+ * when it is readable. Other readers see the message for the error's code, because the server writes in
+ * English. Without a known code, both see the connection hint.
+ */
 export function messageOf(error: unknown, language: KitchenLanguage): string {
-  return safeErrorMessage(error, TEXT[language].errorFallback);
+  const text = TEXT[language];
+  const code = kitchenErrorCode(error);
+  const fallback = code ? text.errors[code] : text.errorFallback;
+  return language === SERVER_LANGUAGE ? safeErrorMessage(error, fallback) : fallback;
 }
 
 /** A form surface: a bottom sheet on phones, where thumbs reach it, and a dialog on larger screens. */

@@ -1,6 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { FileSpreadsheetIcon } from "lucide-react";
 import { useState } from "react";
+import { FilePicker } from "../../../platform/ui/components/file-picker.js";
 import { LocalTimestamp } from "../../../platform/ui/components/local-time.js";
 import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
@@ -170,8 +171,8 @@ function ImportCard({ data }: { data: Data }) {
         In Google Sheets choose File, Download, Microsoft Excel (.xlsx), then pick the file here. Bodyshop checks it first and writes nothing until you import.
         A new import replaces the records of earlier imports. Food and weights you logged in Bodyshop stay.
       </p>
-      <Input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Workbook" disabled={busy}
-        onChange={(event) => { const chosen = event.target.files?.[0]; if (chosen) void check(chosen); }} />
+      <FilePicker label="Choose workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy}
+        fileName={file?.name} emptyText="No workbook chosen" onChoose={(chosen) => { if (chosen) void check(chosen); }} />
       {busy && !preview ? <p className="text-sm text-muted-foreground">Reading the workbook…</p> : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {preview && rec ? (

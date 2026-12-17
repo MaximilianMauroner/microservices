@@ -1,5 +1,5 @@
 import { PlusIcon, Trash2Icon, UtensilsIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
@@ -31,6 +31,9 @@ const en = {
   nothingInStock: "Nothing in stock",
   checkItems: "Check items off the shopping list, or add what is already in your cupboards.",
   amountOf: (name: string) => `Amount of ${name}`,
+  amountMissing: "Enter an amount, or press Escape to keep the old one.",
+  amountInvalid: "Enter a number of 0 or more, such as 250 or 1.5.",
+  amountTooLarge: "Enter at most 1,000,000.",
   showIngredient: (name: string) => `Show ${name}`,
   usedUpAria: (name: string) => `${name} is used up`,
   usedUpToast: (name: string) => `${name} used up`,
@@ -78,6 +81,9 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     nothingInStock: "Nichts im Vorrat",
     checkItems: "Hake Artikel auf der Einkaufsliste ab oder füge hinzu, was schon in deinen Schränken liegt.",
     amountOf: (name: string) => `Menge von ${name}`,
+    amountMissing: "Gib eine Menge ein oder drücke Escape, um die alte zu behalten.",
+    amountInvalid: "Gib eine Zahl ab 0 ein, zum Beispiel 250 oder 1,5.",
+    amountTooLarge: "Gib höchstens 1.000.000 ein.",
     showIngredient: (name: string) => `${name} anzeigen`,
     usedUpAria: (name: string) => `${name} ist aufgebraucht`,
     usedUpToast: (name: string) => `${name} aufgebraucht`,
@@ -195,33 +201,65 @@ export function KitchenPantryPage(data: PantryData) {
   );
 }
 
+/** The largest stock amount the server accepts. */
+const MAX_AMOUNT = 1_000_000;
+
+/** Reads a typed stock amount, with a dot or a comma as the decimal mark, or says why it is not one. */
+function parseAmount(value: string): { amount: number } | { problem: "amountMissing" | "amountInvalid" | "amountTooLarge" } {
+  const typed = value.trim();
+  if (!typed) return { problem: "amountMissing" };
+  if (!/^\d+(?:[.,]\d+)?$|^[.,]\d+$/.test(typed)) return { problem: "amountInvalid" };
+  const amount = Number(typed.replace(",", "."));
+  return amount > MAX_AMOUNT ? { problem: "amountTooLarge" } : { amount };
+}
+
 function StockRow({ item, run, pending, onOpen }: { item: StockItem; run: ReturnType<typeof useKitchenAction>["run"]; pending: boolean; onOpen: () => void }) {
   const language = useLanguage();
   const text = useText(TEXT);
+  const errorId = useId();
   const [value, setValue] = useState(fieldNumber(item.amount, language));
+  /** Why the typed amount was not saved. The typed text stays until it is corrected or Escape restores the saved amount. */
+  const [problem, setProblem] = useState<"amountMissing" | "amountInvalid" | "amountTooLarge">();
   const [last, setLast] = useState(item.amount);
-  if (item.amount !== last) { setLast(item.amount); setValue(fieldNumber(item.amount, language)); }
+  if (item.amount !== last) { setLast(item.amount); setValue(fieldNumber(item.amount, language)); setProblem(undefined); }
+  const restore = () => { setValue(fieldNumber(item.amount, language)); setProblem(undefined); };
   const commit = async () => {
-    const amount = Number(value.replace(",", "."));
-    if (!value.trim() || !Number.isFinite(amount) || amount < 0) return setValue(fieldNumber(item.amount, language));
+    const parsed = parseAmount(value);
+    if ("problem" in parsed) return setProblem(parsed.problem);
+    setProblem(undefined);
+    const { amount } = parsed;
     if (amount !== item.amount && !await run({ type: "stock.set", ingredientId: item.ingredientId, amount }, { title: text.updated(item.ingredient), undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount } })) {
       setValue(fieldNumber(item.amount, language));
     }
   };
+  const onChange = (next: string) => {
+    setValue(next);
+    if (problem) { const parsed = parseAmount(next); setProblem("problem" in parsed ? parsed.problem : undefined); }
+  };
   return (
-    <li className="flex min-h-14 items-center gap-3 px-3 py-2 sm:px-4">
+    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 sm:px-4">
       <button type="button" onClick={onOpen} aria-label={text.showIngredient(item.ingredient)}
         className="min-w-0 flex-1 self-stretch text-left font-medium wrap-anywhere underline-offset-4 hover:underline focus-visible:rounded-md focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">{item.ingredient}</button>
       <label className="flex items-center gap-1.5">
         <span className="sr-only">{text.amountOf(item.ingredient)}</span>
-        <Input className="h-9 w-20 text-right tabular-nums" inputMode="decimal" value={value} disabled={pending} onChange={(event) => setValue(event.target.value)}
-          onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); }} />
+        <Input className="h-9 w-20 text-right tabular-nums" inputMode="decimal" value={value} disabled={pending} onChange={(event) => onChange(event.target.value)}
+          aria-invalid={problem ? true : undefined} aria-describedby={problem ? errorId : undefined}
+          onBlur={commit} onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              // A wrong amount keeps focus here with its message, so a keyboard user can fix it in place.
+              const parsed = parseAmount(value);
+              if ("problem" in parsed) setProblem(parsed.problem);
+              else (event.target as HTMLInputElement).blur();
+            }
+            if (event.key === "Escape" && (problem || value !== fieldNumber(item.amount, language))) { event.preventDefault(); event.stopPropagation(); restore(); }
+          }} />
         <span className="w-12 text-sm text-muted-foreground">{unitName(item.unit, language, item.amount)}</span>
       </label>
       <Button size="icon-sm" variant="ghost" className="size-11 md:size-8" aria-label={text.usedUpAria(item.ingredient)} disabled={pending}
         onClick={() => run({ type: "stock.set", ingredientId: item.ingredientId, amount: 0 }, { title: text.usedUpToast(item.ingredient), undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount } })}>
         <Trash2Icon />
       </Button>
+      {problem ? <p id={errorId} className="basis-full text-right text-xs text-destructive">{text[problem]}</p> : null}
     </li>
   );
 }

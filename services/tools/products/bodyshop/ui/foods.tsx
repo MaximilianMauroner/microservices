@@ -27,7 +27,7 @@ export function FoodsPage({ foods }: { foods: readonly SavedFood[] }) {
             <button type="button" onClick={() => setEditing(food)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
               <span className="min-w-0">
                 <span className="block truncate text-[0.9375rem]">{food.name}</span>
-                <span className="bs-quiet block truncate text-[0.8125rem]">{[food.brand, food.fullSize ? `1 ${food.container || "package"} is ${fmt(food.fullSize.amount)} ${food.fullSize.unit}` : ""].filter(Boolean).join(", ") || `${percent(food.range)} range`}</span>
+                <span className="bs-quiet block truncate text-[0.8125rem]">{[food.brand, food.fullSize ? `1 ${food.container || "package"} is ${fmt(food.fullSize.amount)} ${food.fullSize.unit}` : ""].filter(Boolean).join(", ") || (food.range === null || food.range === undefined ? "No range yet" : `${percent(food.range)} range`)}</span>
               </span>
               <span className="shrink-0 text-right">
                 <span className="bs-figure text-[1.125rem]">{fmt(food.nutrients.kcal)}</span><span className="bs-quiet text-xs"> kcal</span>

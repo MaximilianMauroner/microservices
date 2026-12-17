@@ -7,7 +7,7 @@ export const Route = createFileRoute("/publisher")({
   head: () => ({
     meta: [
       { title: "Publisher — Mauroner Tools" },
-      { name: "description", content: "Publish and maintain shared artifacts." },
+      { name: "description", content: "Publish and manage shared files." },
       { name: "robots", content: "noindex, nofollow" }
     ],
     links: [faviconLink(favicons.publisher)]

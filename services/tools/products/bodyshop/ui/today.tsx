@@ -8,7 +8,7 @@ import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { type DayStatus, MEALS, type Meal } from "../domain.js";
 import type { getBodyshopDay } from "../server-functions.js";
-import { BodyshopPage, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, isNumberText, numberOrNull, optionalNumberError, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
+import { BodyshopPage, checkLabel, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, isNumberText, numberOrNull, optionalNumberError, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
 
 type Data = Awaited<ReturnType<typeof getBodyshopDay>>;
 type Entry = Data["entries"][number];
@@ -106,7 +106,7 @@ function MealList({ entries, meals, onAdd, onEdit }: { entries: readonly Entry[]
                         <span className="bs-quiet block text-[0.8125rem]">
                           {fmt(entry.amount, entry.amount !== null && entry.amount % 1 ? 1 : 0)} {entry.unit}<span aria-hidden className="mx-1.5">/</span>{fmt(entry.nutrients.protein)} g protein
                         </span>
-                        {entry.check !== "Ready" ? <span className="block text-[0.8125rem]" style={{ color: COLORS.flag }}>{entry.check}</span> : null}
+                        {entry.check !== "Ready" ? <span className="block text-[0.8125rem]" style={{ color: COLORS.flag }}>{checkLabel(entry.check)}</span> : null}
                       </span>
                       <span className="bs-figure shrink-0 text-[1.0625rem]">{fmt(entry.nutrients.kcal)}</span>
                     </button>
@@ -320,7 +320,7 @@ function EditSheet({ entry, foods, onClose }: { entry: Entry; foods: readonly Fo
             </div>
           ))}
         </dl>
-        {entry.check !== "Ready" ? <p className="text-sm" style={{ color: COLORS.flag }}>Check: {entry.check}. The day's ranges stay unknown until this is fixed.</p> : null}
+        {entry.check !== "Ready" ? <p className="text-sm" style={{ color: COLORS.flag }}>{checkLabel(entry.check)}. Until then the day shows no likely range.</p> : null}
         <Field label="Notes"><Textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} /></Field>
         {!saved && entry.source === "Saved food" ? <p className="text-xs text-muted-foreground">The saved food changed its name or was removed. The entry keeps the nutrition it was logged with.</p> : null}
       </div>

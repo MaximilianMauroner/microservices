@@ -8,7 +8,9 @@ import { Button } from "../../platform/ui/components/ui/button.js";
 import { Input } from "../../platform/ui/components/ui/input.js";
 import { NativeSelect } from "../../platform/ui/components/ui/native-select.js";
 import { Textarea } from "../../platform/ui/components/ui/textarea.js";
-import { formatDateTime } from "../../platform/ui/lib/format-date.js";
+import { useCopyToClipboard } from "../../platform/ui/lib/use-copy-to-clipboard.js";
+import { displayFeedbackAnswer, feedbackChoiceDetails, feedbackChoiceOptionLabel } from "./answer-display.js";
+import { LocalDateTime } from "./local-date-time.js";
 
 type SubmissionError = { code: string; field?: string };
 
@@ -125,7 +127,7 @@ function QuestionField({ question, de, messages }: { question: LocalizedFeedback
     <h2 id={titleId} className="text-base font-semibold">{question.prompt}</h2>
     {question.kind === "choice" ? <>
       <div className="mt-3 grid gap-2" role="radiogroup" aria-labelledby={titleId} {...invalid}>
-        {question.options?.map((option) => <label key={option} className="flex min-h-11 items-center gap-3 rounded-lg border px-3 py-2 transition-colors hover:bg-muted has-checked:border-primary has-checked:bg-primary/10"><input className="size-4" type="radio" name={question.id} {...invalid} value={option} /><span>{option}</span></label>)}
+        {question.options?.map((option) => <label key={option} className="flex min-h-11 items-center gap-3 rounded-lg border px-3 py-2 transition-colors hover:bg-muted has-checked:border-primary has-checked:bg-primary/10"><input className="size-4" type="radio" name={question.id} {...invalid} value={option} /><span>{feedbackChoiceOptionLabel(question, option)}</span></label>)}
       </div>
       <FieldError name={question.id} message={message} />
       <label className="mt-4 grid gap-2 text-sm text-muted-foreground">{de ? "Möchtest du deine Auswahl näher erklären?" : "Would you like to explain your choice?"}
@@ -159,13 +161,37 @@ function PublicFrame({ children, locale, wide = false }: { children: ReactNode; 
 
 export function SharedFeedbackResponsePage({ response }: { response: SharedFeedbackResponse }) {
   const de = response.language === "de";
-  return <PublicFrame locale={response.language}><header><p className="font-mono text-xs uppercase tracking-[0.18em] text-primary">{de ? "Geteilte Rückmeldung" : "Shared feedback"}</p><h1 className="mt-3 text-3xl font-semibold tracking-tight">{response.formTitle}</h1><p className="mt-3 text-sm text-muted-foreground">{de ? "Gesendet am" : "Submitted on"} {formatDateTime(response.submittedAt, de ? "de" : "en")} · {de ? "Link gültig bis" : "Link expires"} {formatDateTime(response.expiresAt, de ? "de" : "en")}</p></header><div className="mt-8 grid gap-5">{response.questionSnapshot.map((question) => <section key={question.id} className="rounded-xl border bg-card p-5"><h2 className="text-sm font-semibold text-muted-foreground">{question.prompt}</h2><p className="mt-2 whitespace-pre-wrap">{response.answers[question.id] || <span className="text-muted-foreground">{de ? "Keine Antwort" : "No answer"}</span>}</p>{question.kind === "choice" && response.answers[feedbackChoiceDetailsKey(question.id)] ? <p className="mt-4 whitespace-pre-wrap border-t pt-4 text-sm">{response.answers[feedbackChoiceDetailsKey(question.id)]}</p> : null}</section>)}</div></PublicFrame>;
+  return <PublicFrame locale={response.language}>
+    <header>
+      <p className="font-mono text-xs uppercase tracking-[0.18em] text-primary">{de ? "Geteilte Rückmeldung" : "Shared feedback"}</p>
+      <h1 className="mt-3 text-3xl font-semibold tracking-tight">{response.formTitle}</h1>
+      <p className="mt-3 text-sm text-muted-foreground">{de ? "Gesendet am" : "Submitted on"} <LocalDateTime value={response.submittedAt} language={response.language} /> · {de ? "Link gültig bis" : "Link expires"} <LocalDateTime value={response.expiresAt} language={response.language} /></p>
+    </header>
+    <div className="mt-8 grid gap-5">{response.questionSnapshot.map((question) => {
+      const answer = displayFeedbackAnswer(question, response.answers[question.id]);
+      const details = feedbackChoiceDetails(question, response.answers);
+      return <section key={question.id} className="rounded-xl border bg-card p-5">
+        <h2 className="text-sm font-semibold text-muted-foreground">{question.prompt}</h2>
+        <p className="mt-2 whitespace-pre-wrap">{answer || <span className="text-muted-foreground">{de ? "Keine Antwort" : "No answer"}</span>}</p>
+        {details ? <div className="mt-4 border-t pt-4"><h3 className="text-xs font-semibold text-muted-foreground">{de ? "Weitere Erläuterung" : "Additional context"}</h3><p className="mt-2 whitespace-pre-wrap text-sm">{details}</p></div> : null}
+      </section>;
+    })}</div>
+  </PublicFrame>;
 }
 
 function ShareResponseLink({ url, expiresAt, de }: { url: string; expiresAt: string; de: boolean }) {
-  const [copied, setCopied] = useState(false);
+  const { copy, copied, failed } = useCopyToClipboard();
+  const input = useRef<HTMLInputElement>(null);
   const [absoluteUrl, setAbsoluteUrl] = useState(url);
   useEffect(() => { setAbsoluteUrl(new URL(url, window.location.origin).toString()); }, [url]);
-  async function copy() { try { await navigator.clipboard.writeText(absoluteUrl); setCopied(true); } catch { setCopied(false); } }
-  return <div className="mx-auto mt-8 max-w-lg rounded-xl border bg-card p-5 text-left"><h2 className="font-semibold">{de ? "Deine Antwort weitergeben" : "Share your response"}</h2><p className="mt-2 text-sm text-muted-foreground">{de ? "Jede Person mit diesem Link kann deine Antworten sehen. Gültig bis" : "Anyone with this link can read your answers. Expires"} {formatDateTime(expiresAt, de ? "de" : "en")}. {de ? "Bewahre den Link auf, wenn du ihn später weitergeben möchtest." : "Keep this link if you want to share it later."}</p><div className="mt-3 flex flex-col gap-2 sm:flex-row"><Input className="min-w-0 flex-1" readOnly value={absoluteUrl} aria-label={de ? "Link zur Antwort" : "Response link"} onFocus={(event) => event.currentTarget.select()} /><Button type="button" onClick={() => void copy()}>{copied ? (de ? "Kopiert" : "Copied") : (de ? "Link kopieren" : "Copy link")}</Button></div></div>;
+  useEffect(() => { if (failed) input.current?.select(); }, [failed]);
+  return <div className="mx-auto mt-8 max-w-lg rounded-xl border bg-card p-5 text-left">
+    <h2 className="font-semibold">{de ? "Deine Antwort weitergeben" : "Share your response"}</h2>
+    <p className="mt-2 text-sm text-muted-foreground">{de ? "Jede Person mit diesem Link kann deine Antworten sehen. Gültig bis" : "Anyone with this link can read your answers. Expires"} <LocalDateTime value={expiresAt} language={de ? "de" : "en"} />. {de ? "Bewahre den Link auf, wenn du ihn später weitergeben möchtest." : "Keep this link if you want to share it later."}</p>
+    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+      <Input ref={input} className="min-w-0 flex-1" readOnly value={absoluteUrl} aria-label={de ? "Link zur Antwort" : "Response link"} aria-describedby={failed ? "share-copy-status" : undefined} onFocus={(event) => event.currentTarget.select()} />
+      <Button type="button" onClick={() => void copy(absoluteUrl)}>{copied() ? (de ? "Kopiert" : "Copied") : (de ? "Link kopieren" : "Copy link")}</Button>
+    </div>
+    <p id="share-copy-status" role="status" aria-live="polite" className="mt-2 text-sm text-destructive empty:hidden">{failed ? (de ? "Kopieren fehlgeschlagen. Markiere den Link und kopiere ihn." : "Copy failed. Select the link and copy it.") : null}</p>
+  </div>;
 }

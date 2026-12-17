@@ -132,7 +132,7 @@ describe("TanStack Start public pages", () => {
     expect(html).toContain("notes.md expires in 1 h");
     expect(html).toContain("4 things need you");
     expect(html).not.toMatch(/files? expire/);
-    expect(html).toMatch(/142<\/strong> artifacts/);
+    expect(html).toMatch(/142<\/strong> published files/);
   });
 
   it("does not claim an all-clear when a tool could not be checked", () => {

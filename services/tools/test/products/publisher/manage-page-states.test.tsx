@@ -48,7 +48,7 @@ async function render(initial: ManagePageData) {
 it("filters type and expiry with single-choice groups that each have a clearing option", async () => {
   await render({ uploads: [upload], summary });
   expect(host.querySelector("[aria-pressed]")).toBeNull();
-  expect(radio("Artifact type", "Any type").getAttribute("aria-checked")).toBe("true");
+  expect(radio("File type", "Any type").getAttribute("aria-checked")).toBe("true");
   expect(radio("Expiry", "Any expiry").getAttribute("aria-checked")).toBe("true");
 
   await act(async () => radio("Expiry", "Permanent").click());
@@ -60,10 +60,10 @@ it("filters type and expiry with single-choice groups that each have a clearing 
   expect(requests.at(-1)!.url.searchParams.get("expiry")).toBe("all");
   await act(async () => requests.at(-1)!.finish(Response.json({ uploads: [upload] })));
 
-  await act(async () => radio("Artifact type", "Plans").click());
+  await act(async () => radio("File type", "Pages").click());
   expect(requests.at(-1)!.url.searchParams.get("kind")).toBe("html");
   await act(async () => requests.at(-1)!.finish(Response.json({ uploads: [upload] })));
-  await act(async () => radio("Artifact type", "Any type").click());
+  await act(async () => radio("File type", "Any type").click());
   expect(requests.at(-1)!.url.searchParams.get("kind")).toBe("all");
 });
 
@@ -77,18 +77,18 @@ it("welcomes a first-time user with a link to publish", async () => {
 
 it("offers to clear filters when nothing matches and resets every filter", async () => {
   await render({ uploads: [upload], summary });
-  await act(async () => radio("Artifact type", "Files").click());
+  await act(async () => radio("File type", "Downloads").click());
   await act(async () => requests.at(-1)!.finish(Response.json({ uploads: [] })));
   expect(host.textContent).toContain("No published files match");
   expect(host.textContent).not.toContain("Nothing published yet");
   await act(async () => button("Clear filters")!.click());
   expect(Object.fromEntries(requests.at(-1)!.url.searchParams)).toMatchObject({ kind: "all", expiry: "all", category: "all", project: "all", q: "" });
-  expect(radio("Artifact type", "Any type").getAttribute("aria-checked")).toBe("true");
+  expect(radio("File type", "Any type").getAttribute("aria-checked")).toBe("true");
 });
 
 it("shows a failed read as a failure with a retry, not as an empty library", async () => {
   await render({ uploads: [upload], summary });
-  await act(async () => radio("Artifact type", "Files").click());
+  await act(async () => radio("File type", "Downloads").click());
   await act(async () => requests.at(-1)!.finish(Response.json({}, { status: 400 })));
   expect(host.textContent).toContain("Published files could not be loaded");
   expect(host.textContent).not.toContain("No published files match");

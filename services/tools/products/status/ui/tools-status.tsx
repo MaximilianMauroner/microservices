@@ -11,7 +11,7 @@ import { PageHeader } from "../../../platform/ui/components/page-header.js";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { LocalDate, LocalTimeRange, LocalTimestamp } from "../../../platform/ui/components/local-time.js";
-import { useState } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { TooltipContent, TooltipTrigger } from "../../../platform/ui/components/ui/tooltip.js";
@@ -67,13 +67,17 @@ function ToolsStatusView({ snapshot, publicOrigin, view }: { snapshot: PublicSna
 }
 
 function ServiceRow({ entry, status, generatedAt, publicOrigin }: { entry: PublicCatalogEntry; status: PublicMonitorStatus | undefined; generatedAt: string; publicOrigin: string }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
   const state = serviceState(status);
   const uptime = uptimeSummary(status, generatedAt);
   const links = entry.links.flatMap((link) => {
     const destination = safeHttpUrl(link.url);
     return destination ? [{ ...link, destination }] : [];
   });
-  return <li><details className="status-service"><summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 marker:hidden lg:grid-cols-[minmax(9rem,1.2fr)_minmax(8rem,.8fr)_minmax(12rem,2fr)_5rem_5rem]"><span className="flex min-w-0 items-center gap-2"><StatusMark state={state} /><span className="min-w-0"><strong className="block truncate text-sm">{entry.name}</strong><span className="block truncate text-xs text-muted-foreground">{entry.description}</span></span></span><span className={`text-right text-xs lg:text-left ${state === "outage" ? "text-negative" : "text-muted-foreground"}`}>{serviceStateLabel(status)}</span><span className="col-span-2 lg:col-span-1"><UptimeBar status={status} generatedAt={generatedAt} summary={uptime} /></span><span className="hidden text-right text-xs tabular-nums lg:block">{uptime.percentage === null ? "—" : `${uptime.percentage.toFixed(2)}%`}</span><span className="hidden text-right text-xs tabular-nums text-muted-foreground lg:block">{status?.latencyMs == null ? "—" : `${status.latencyMs} ms`}</span></summary><div className="grid gap-3 border-t bg-muted/20 px-4 py-3 text-xs sm:grid-cols-2"><div><p><StatusDetails status={status} /></p><p className="mt-1 text-muted-foreground">{uptime.firstObservedDay ? `Observed since ${formatUptimeDate(uptime.firstObservedDay)} (UTC) across ${countLabel(uptime.totalChecks, "check")}` : "No checks recorded"}</p><DowntimeHistory status={status} generatedAt={generatedAt} /><DailyUptime status={status} generatedAt={generatedAt} /></div><div><p className="text-muted-foreground">Links</p><div className="service-links">{links.length ? links.map((link) => <ServiceLink key={link.id} href={link.destination} label={link.label} restricted={link.access === "restricted"} publicOrigin={publicOrigin} />) : <span>No links published</span>}</div></div></div></details></li>;
+  // The disclosure button holds the name and state. The history strip sits beside it, outside the button,
+  // so it can take keyboard focus; a click anywhere else on the row still toggles the details.
+  return <li><div className="status-service" data-open={open ? "" : undefined}><div className="status-service__row grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(9rem,1.2fr)_minmax(8rem,.8fr)_minmax(12rem,2fr)_5rem_5rem]" onClick={(event) => { if (!(event.target as Element).closest("button")) setOpen((value) => !value); }}><button type="button" className="status-service__toggle col-span-2 grid grid-cols-subgrid items-center text-left" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((value) => !value)}><span className="flex min-w-0 items-center gap-2"><StatusMark state={state} /><span className="min-w-0"><strong className="block truncate text-sm">{entry.name}</strong><span className="block truncate text-xs text-muted-foreground">{entry.description}</span></span></span><span className={`text-right text-xs lg:text-left ${state === "outage" ? "text-negative" : "text-muted-foreground"}`}>{serviceStateLabel(status)}</span></button><span className="col-span-2 lg:col-span-1"><UptimeBar name={entry.name} status={status} generatedAt={generatedAt} summary={uptime} /></span><span className="hidden text-right text-xs tabular-nums lg:block">{uptime.percentage === null ? "—" : `${uptime.percentage.toFixed(2)}%`}</span><span className="hidden text-right text-xs tabular-nums text-muted-foreground lg:block">{status?.latencyMs == null ? "—" : `${status.latencyMs} ms`}</span></div><div id={detailsId} hidden={!open} className="grid gap-3 border-t bg-muted/20 px-4 py-3 text-xs sm:grid-cols-2"><div><p><StatusDetails status={status} /></p><p className="mt-1 text-muted-foreground">{uptime.firstObservedDay ? `Observed since ${formatUptimeDate(uptime.firstObservedDay)} (UTC) across ${countLabel(uptime.totalChecks, "check")}` : "No checks recorded"}</p><DowntimeHistory status={status} generatedAt={generatedAt} /><DailyUptime status={status} generatedAt={generatedAt} /></div><div><p className="text-muted-foreground">Links</p><div className="service-links">{links.length ? links.map((link) => <ServiceLink key={link.id} href={link.destination} label={link.label} restricted={link.access === "restricted"} publicOrigin={publicOrigin} />) : <span>No links published</span>}</div></div></div></div></li>;
 }
 
 function ServiceLink({ href, label, restricted, publicOrigin }: { href: string; label: string; restricted: boolean; publicOrigin: string }) {
@@ -93,49 +97,103 @@ function ServiceLink({ href, label, restricted, publicOrigin }: { href: string; 
   );
 }
 
-type UptimeDayDetail = Readonly<{ day: string; state: "operational" | "attention" | "outage"; percentage: string; downtime: number | null; totalChecks: number; interruptions: string }>;
+type UptimeDayState = "operational" | "attention" | "outage" | "unknown";
+type UptimeDayDetail = Readonly<{ day: string; state: UptimeDayState; percentage: string | null; downtime: number | null; totalChecks: number; interruptions: string }>;
+
+const UPTIME_STATE_LABELS: Record<UptimeDayState, string> = { operational: "Operational", attention: "Partial outage", outage: "Outage", unknown: "No check data" };
+
+/** What the history strip announces for a day: "date · status", plus uptime when checks ran. */
+function uptimeDayText(detail: UptimeDayDetail) {
+  const base = `${formatUptimeDate(detail.day)} · ${UPTIME_STATE_LABELS[detail.state]}`;
+  return detail.percentage === null ? base : `${base} · ${detail.percentage} uptime`;
+}
+
+function uptimeDayDetails(status: PublicMonitorStatus | undefined, generatedAt: string): UptimeDayDetail[] {
+  const knownDays = new Map((status?.uptimeDays ?? []).map((day) => [day.day, day]));
+  return rollingDays(generatedAt).map((day) => {
+    const uptime = knownDays.get(day);
+    if (uptime === undefined) return { day, state: "unknown", percentage: null, downtime: null, totalChecks: 0, interruptions: "No checks ran this day" };
+    const dayRecords = status?.downtimeRecords === undefined ? null : downtimeRecordsForDay(day, status.downtimeRecords, generatedAt);
+    const downtime = dayRecords === null ? null : dayRecords.reduce((sum, record) => sum + downtimeForDay(day, record, generatedAt), 0);
+    const state = uptime.successfulChecks === uptime.totalChecks ? "operational" : uptime.successfulChecks === 0 ? "outage" : "attention";
+    const interruptions = dayRecords === null
+      ? "Interruption history unavailable"
+      : dayRecords.length === 0
+        ? "No interruptions recorded"
+        : `${countLabel(dayRecords.length, "interruption")} recorded`;
+    return { day, state, percentage: formatPercentage(uptime.successfulChecks, uptime.totalChecks), downtime, totalChecks: uptime.totalChecks, interruptions };
+  });
+}
 
 /**
- * Pointer users get a portaled tooltip per day, so the rounded service card cannot clip it. The bar sits
- * inside the service summary button, so its days stay out of the tab order; keyboard and screen reader
- * users get the summary label here and the full Daily uptime list when they open the service.
+ * Pointer users get a portaled tooltip per day, so the rounded service card cannot clip it. Keyboard users
+ * reach the strip as one tab stop: Left/Right/Home/End move a focus marker across the 90 days, the same
+ * tooltip follows the marker, and the slider value text announces the focused day.
  */
-function UptimeBar({ status, generatedAt, summary }: { status: PublicMonitorStatus | undefined; generatedAt: string; summary: UptimeSummary }) {
+function UptimeBar({ name, status, generatedAt, summary }: { name: string; status: PublicMonitorStatus | undefined; generatedAt: string; summary: UptimeSummary }) {
   const [handle] = useState(() => TooltipPrimitive.createHandle<UptimeDayDetail>());
-  const knownDays = new Map((status?.uptimeDays ?? []).map((day) => [day.day, day]));
-  const days = rollingDays(generatedAt);
+  const days = uptimeDayDetails(status, generatedAt);
+  const [active, setActive] = useState(days.length - 1);
+  const pointerFocus = useRef(false);
+  const idPrefix = useId();
+  const dayId = (index: number) => `${idPrefix}day-${index}`;
+  const current = days[active] ?? days.at(-1)!;
   const label = summary.percentage === null
     ? `Observed uptime is not available. 0 recorded days and ${countLabel(summary.noDataDays, "no-data day")}.`
     : `${summary.label} across ${countLabel(summary.totalChecks, "check")}; ${countLabel(summary.recordedDays, "recorded day")} and ${countLabel(summary.noDataDays, "no-data day")}.`;
+  const show = (index: number) => {
+    setActive(index);
+    handle.open(dayId(index));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const last = days.length - 1;
+    const next = event.key === "ArrowLeft" || event.key === "ArrowDown" ? Math.max(0, active - 1)
+      : event.key === "ArrowRight" || event.key === "ArrowUp" ? Math.min(last, active + 1)
+        : event.key === "Home" ? 0
+          : event.key === "End" ? last
+            : null;
+    if (next === null) {
+      if (event.key === "Escape" && handle.isOpen) { event.preventDefault(); handle.close(); }
+      return;
+    }
+    event.preventDefault();
+    show(next);
+  };
   return (
-    <div className="uptime-bar-scroll" role="region" aria-label="90-day uptime history">
-      <div className="uptime-bar" role="group" aria-label={label}>
-        <span className="visually-hidden">{label}</span>
-      {days.map((day) => {
-        const uptime = knownDays.get(day);
-        if (uptime === undefined) return <span key={day} className="uptime-day uptime-day--unknown" role="img" aria-label={`${formatUptimeDate(day)} · No check data`} title={`${formatUptimeDate(day)} · No check data`} />;
-        const dayRecords = status?.downtimeRecords === undefined
-          ? null
-          : downtimeRecordsForDay(day, status.downtimeRecords, generatedAt);
-        const downtime = dayRecords === null
-          ? null
-          : dayRecords.reduce((sum, record) => sum + downtimeForDay(day, record, generatedAt), 0);
-        const state = uptime.successfulChecks === uptime.totalChecks ? "operational" : uptime.successfulChecks === 0 ? "outage" : "attention";
-        const percentage = formatPercentage(uptime.successfulChecks, uptime.totalChecks);
-        const title = `${formatUptimeDate(day)} · ${percentage} uptime · ${downtime === null ? "Downtime unavailable" : `${formatDuration(downtime)} recorded downtime`} · ${countLabel(uptime.totalChecks, "check")}`;
-        const interruptions = dayRecords === null
-          ? "Interruption history unavailable"
-          : dayRecords.length === 0
-            ? "No interruptions recorded"
-            : `${countLabel(dayRecords.length, "interruption")} recorded`;
+    <div className="uptime-bar-scroll" role="group" aria-label={label}>
+      <div
+        className="uptime-bar"
+        role="slider"
+        tabIndex={0}
+        aria-label={`${name} 90-day uptime history`}
+        aria-orientation="horizontal"
+        aria-valuemin={1}
+        aria-valuemax={days.length}
+        aria-valuenow={active + 1}
+        aria-valuetext={uptimeDayText(current)}
+        onKeyDown={onKeyDown}
+        onPointerDown={() => { pointerFocus.current = true; }}
+        onFocus={() => {
+          if (!pointerFocus.current) show(active);
+          pointerFocus.current = false;
+        }}
+        onBlur={() => { if (handle.isOpen) handle.close(); }}
+      >
+      {days.map((detail, index) => {
+        const title = detail.state === "unknown"
+          ? `${formatUptimeDate(detail.day)} · No check data`
+          : `${formatUptimeDate(detail.day)} · ${detail.percentage} uptime · ${detail.downtime === null ? "Downtime unavailable" : `${formatDuration(detail.downtime)} recorded downtime`} · ${countLabel(detail.totalChecks, "check")}`;
         return (
           <TooltipTrigger
-            key={day}
+            key={detail.day}
+            id={dayId(index)}
             handle={handle}
-            payload={{ day, state, percentage, downtime, totalChecks: uptime.totalChecks, interruptions }}
+            payload={detail}
             delay={100}
             closeOnClick={false}
-            render={<span className={`uptime-day uptime-day--${state}`} role="img" aria-label={title} />}
+            // A hovered day becomes the active day, so the keyboard marker never points somewhere else than the tooltip.
+            onPointerEnter={() => setActive(index)}
+            render={<span className={`uptime-day uptime-day--${detail.state}`} data-active={index === active ? "" : undefined} role="img" aria-label={title} />}
           />
         );
       })}
@@ -144,9 +202,11 @@ function UptimeBar({ status, generatedAt, summary }: { status: PublicMonitorStat
         {({ payload }) => payload ? (
           <TooltipContent className="block w-60 max-w-[calc(100vw-2rem)] p-3">
             <span className="uptime-popover">
-              <span className="uptime-popover__header"><span>{formatUptimeDate(payload.day)}</span><span>{payload.state === "operational" ? "Operational" : payload.state === "outage" ? "Outage" : "Partial outage"}</span></span>
-              <strong className="uptime-popover__percentage">{payload.percentage} uptime</strong>
-              <span className="uptime-popover__metrics"><span><small>Recorded downtime</small><b>{payload.downtime === null ? "Unavailable" : formatDuration(payload.downtime)}</b></span><span><small>Checks</small><b>{payload.totalChecks.toLocaleString("en-GB")}</b></span></span>
+              <span className="uptime-popover__header"><span>{formatUptimeDate(payload.day)}</span><span>{UPTIME_STATE_LABELS[payload.state]}</span></span>
+              {payload.percentage === null ? null : <>
+                <strong className="uptime-popover__percentage">{payload.percentage} uptime</strong>
+                <span className="uptime-popover__metrics"><span><small>Recorded downtime</small><b>{payload.downtime === null ? "Unavailable" : formatDuration(payload.downtime)}</b></span><span><small>Checks</small><b>{payload.totalChecks.toLocaleString("en-GB")}</b></span></span>
+              </>}
               <span className="uptime-popover__footer">{payload.interruptions}</span>
             </span>
           </TooltipContent>

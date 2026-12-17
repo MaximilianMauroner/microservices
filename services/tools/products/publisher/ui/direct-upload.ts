@@ -1,7 +1,7 @@
 import type { UploadSummary } from "../../../platform/protected-data.js";
 import { isUploadCategory } from "../upload-list.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { friendlyUploadError, UploadCancelledError } from "./upload-errors.js";
+import { friendlyUploadError, toUploadError, UploadCancelledError, UploadError, uploadFailureKind } from "./upload-errors.js";
 
 type Session = { sessionId: string; partBytes: number; totalParts: number; state: string; uploaded: number[]; replaceId?: string };
 export type DirectUploadCallbacks = {
@@ -31,7 +31,8 @@ export async function uploadDirectFile(file: File, callbacks: DirectUploadCallba
             ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
         checkCancelled();
-        const payload: unknown = await response.json();
+        // A proxy can answer a failed request with an HTML page; its status still says what happened.
+        const payload: unknown = response.ok ? await response.json() : await response.json().catch(() => undefined);
         checkCancelled();
         if (response.ok) return payload;
         const error = errorPayload(payload);
@@ -39,14 +40,14 @@ export async function uploadDirectFile(file: File, callbacks: DirectUploadCallba
           await waitForRetry(1000 * (attempt + 1), callbacks.signal);
           continue;
         }
-        throw new UploadControlError(response.status, friendlyUploadError(response.status, error?.message));
+        throw new UploadControlError(response.status, error?.error, error?.message);
       } catch (error) {
         checkCancelled();
         if (error instanceof UploadControlError || attempt === 3) throw error;
         await waitForRetry(1000 * (attempt + 1), callbacks.signal);
       }
     }
-    throw new Error("The upload could not be resumed.");
+    throw new UploadError("server", undefined, "control request retries exhausted");
   };
   const initialize = () => control(base, { requestId, filename: file.name,
     contentType: file.type || "application/octet-stream", totalBytes: file.size,
@@ -61,7 +62,7 @@ export async function uploadDirectFile(file: File, callbacks: DirectUploadCallba
       saveId(savedKey, requestId);
       session = readSession(await initialize());
     }
-    if (options.replaceId && session.replaceId !== options.replaceId) throw new Error("The server does not support this HTML replacement.");
+    if (options.replaceId && session.replaceId !== options.replaceId) throw new UploadError("rejected", "This page cannot be replaced right now. Reload Library, then try again.", "session did not acknowledge replaceId");
     const sessionBase = `${base}/${session.sessionId}`;
     if (session.state === "uploading") {
       for (let number = 1; number <= session.totalParts; number += 1) {
@@ -79,7 +80,7 @@ export async function uploadDirectFile(file: File, callbacks: DirectUploadCallba
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const signed = await control(`${sessionBase}/parts`, { number, sha256 });
           checkCancelled();
-          if (!isRecord(signed) || typeof signed.url !== "string") throw new Error("Invalid upload response.");
+          if (!isRecord(signed) || typeof signed.url !== "string") throw unexpectedReply("invalid part signing response");
           if (session.uploaded.includes(number)) break;
           try {
             await sendPart(signed.url, bytes, callbacks, loaded => callbacks.onProgress(start + loaded, file.size));
@@ -98,10 +99,10 @@ export async function uploadDirectFile(file: File, callbacks: DirectUploadCallba
     const expectedSha256 = await hashFile(file, checkCancelled);
     const completed = await control(`${sessionBase}/complete`, { sha256: expectedSha256 });
     checkCancelled();
-    if (!isUploadSummary(completed)) throw new Error("Invalid upload completion response.");
-    if (options.replaceId && completed.id !== options.replaceId) throw new Error("The server did not replace the selected HTML page.");
+    if (!isUploadSummary(completed)) throw unexpectedReply("invalid completion response");
+    if (options.replaceId && completed.id !== options.replaceId) throw new UploadError("server", "Publisher did not replace the selected page. Reload Library to check it, then try again.", "completion id differs from replaceId");
     if (completed.sha256 !== expectedSha256 || completed.bytes !== file.size) {
-      throw new Error("The published file does not match the selected file. Keep the original source to resume.");
+      throw new UploadError("changed", "The published copy does not match the selected file. Keep the original file, then retry to resume.", "completion digest or size differs from the selected file");
     }
     removeSavedId(savedKey);
     return completed;
@@ -113,7 +114,10 @@ export async function uploadDirectFile(file: File, callbacks: DirectUploadCallba
     }
     // Leave the durable session available after interruption. Retry uses the
     // same request ID and skips parts the bucket has already accepted.
-    throw error;
+    // Only plain messages leave the client; the technical cause goes to the console.
+    const failure = toUploadError(error);
+    if (failure.detail) console.warn("Publisher upload failed:", failure.detail);
+    throw failure;
   }
 }
 
@@ -147,10 +151,10 @@ function sendPart(url: string, bytes: Blob, callbacks: DirectUploadCallbacks, pr
       callbacks.registerXhr(null);
     });
     xhr.addEventListener("load", () => xhr.status >= 200 && xhr.status < 300
-      ? resolve() : reject(new Error("The file transfer was interrupted. Retry to resume.")));
-    xhr.addEventListener("error", () => reject(new Error("The connection was interrupted. Retry to resume.")));
+      ? resolve() : reject(new UploadError("network", "The file transfer was interrupted. Retry to resume.", `storage answered ${xhr.status}`)));
+    xhr.addEventListener("error", () => reject(new UploadError("network", undefined, "part transfer network error")));
     xhr.addEventListener("abort", () => reject(new UploadCancelledError()));
-    xhr.addEventListener("timeout", () => reject(new Error("The upload timed out. Retry to resume.")));
+    xhr.addEventListener("timeout", () => reject(new UploadError("network", "The upload timed out. Check your network, then retry to resume.", "part transfer timed out")));
     xhr.open("PUT", url);
     xhr.timeout = 5 * 60_000;
     // Only the signed capability travels cross-origin. Browser cookies and the
@@ -169,7 +173,15 @@ function waitForRetry(milliseconds: number, signal?: AbortSignal) {
   });
 }
 
-class UploadControlError extends Error { constructor(readonly status: number, message: string) { super(message); } }
+class UploadControlError extends UploadError {
+  constructor(readonly status: number, code?: string, serverMessage?: string) {
+    super(uploadFailureKind(status, code), friendlyUploadError(status, code),
+      `status ${status}${code ? ` ${code}` : ""}${serverMessage ? `: ${serverMessage}` : ""}`);
+  }
+}
+function unexpectedReply(detail: string) {
+  return new UploadError("server", "Publisher sent an unexpected reply. Retry in a moment.", detail);
+}
 function isRecord(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
 function errorPayload(value: unknown) {
   if (!isRecord(value)) return undefined;
@@ -180,7 +192,7 @@ function readSession(value: unknown): Session {
   if (!isRecord(value) || typeof value.sessionId !== "string" || typeof value.partBytes !== "number"
     || value.partBytes < 1 || value.partBytes > 64 * 1024 * 1024 || typeof value.totalParts !== "number"
     || value.totalParts < 1 || value.totalParts > 250 || typeof value.state !== "string" || !Array.isArray(value.uploaded)
-    || !value.uploaded.every(number => typeof number === "number")) throw new Error("Invalid upload session response.");
+    || !value.uploaded.every(number => typeof number === "number")) throw unexpectedReply("invalid session response");
   return { sessionId: value.sessionId, partBytes: value.partBytes, totalParts: value.totalParts,
     state: value.state, uploaded: value.uploaded,
     ...(typeof value.replaceId === "string" ? { replaceId: value.replaceId } : {}) };

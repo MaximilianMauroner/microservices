@@ -508,6 +508,9 @@ html[data-theme="light"]:has([data-suite-accent]) {
   .status-wrap { width: min(1180px, calc(100% - 2rem)); margin-inline: auto; }
   .tools-page { width: min(1440px, calc(100% - 2.5rem)); margin-inline: auto; padding-block: 1.25rem 3rem; }
   .money-page { width: min(1440px, calc(100% - 2rem)); margin-inline: auto; padding-block: 1.25rem 3rem; }
+  /* Category badges: per-category tones come from MONEY_CATEGORY_TONES as inline custom properties. */
+  .money-category-badge { background: var(--money-category-bg); color: var(--money-category-fg); }
+  html[data-theme="light"] .money-category-badge { background: var(--money-category-bg-light); color: var(--money-category-fg-light); }
   .money-page > * + * { margin-top: .75rem; }
   .money-stack { display: grid; gap: .75rem; }
   .money-stack > *, .money-grid > * { min-width: 0; }
@@ -719,8 +722,12 @@ html[data-theme="light"]:has([data-suite-accent]) {
   .uptime-popover { display: grid; gap: .5rem; }
   .status-compact .uptime-bar { height: 1rem; margin-top: 0; }
   .status-compact .status-mark { width: 1rem; height: 1rem; font-size: .65rem; }
-  .status-compact .status-service summary::-webkit-details-marker { display: none; }
-  .status-compact .status-service[open] > summary { background: var(--accent); }
+  .status-compact .status-service[data-open] > .status-service__row { background: var(--accent); }
+  .status-service__toggle { min-width: 0; cursor: pointer; border-radius: calc(var(--radius) - 4px); }
+  /* One tab stop for the 90 days: the strip takes the ring, and the arrow-key day gets a marker. */
+  .uptime-bar { border-radius: 3px; }
+  .uptime-bar:focus-visible { outline-offset: 3px; }
+  .uptime-bar:focus-visible .uptime-day[data-active] { outline: 2px solid var(--foreground); outline-offset: 1px; z-index: 1; }
   .status-compact .uptime-bar-scroll { overflow: visible; }
   .status-stats > :nth-child(odd) { border-right: 1px solid var(--border); }
   .status-stats > :nth-child(n + 3) { border-top: 1px solid var(--border); }

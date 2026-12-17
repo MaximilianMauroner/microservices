@@ -32,6 +32,8 @@ export function AppShell({ product, accent, icon }: { product: string; accent?: 
                 key={page.to}
                 to={page.to}
                 preload="intent"
+                // The router marks a parent path active on its child pages, so "Publish" stayed highlighted on Library.
+                activeOptions={{ exact: true }}
                 aria-current={page.match(pathname) ? "page" : undefined}
                 className="inline-flex h-11 shrink-0 items-center rounded-md px-3 text-sm font-medium text-muted-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-secondary-foreground"
               >

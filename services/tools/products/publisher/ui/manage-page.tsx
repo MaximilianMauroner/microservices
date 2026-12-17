@@ -4,6 +4,7 @@ import { uploadDirectFile } from "./direct-upload.js";
 import type { RefObject } from "react";
 import { Link } from "@tanstack/react-router";
 import {
+  Check,
   Copy,
   CalendarClock,
   Download,
@@ -55,6 +56,9 @@ import { fetchPublisherRead, waitForPublisher } from "./publisher-request.js";
 import { formatDateTime } from "../../../platform/ui/lib/format-date.js";
 import { PageHeader } from "../../../platform/ui/components/page-header.js";
 import { toggleVisibleAll, toggleVisibleRange } from "../../../platform/ui/lib/range-selection.js";
+import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
+import { useCopyToClipboard } from "../../../platform/ui/lib/use-copy-to-clipboard.js";
+import { uploadErrorFallback } from "./upload-errors.js";
 
 type KindFilter = UploadListCriteria["kind"];
 type ExpiryFilter = UploadListCriteria["expiry"];
@@ -89,6 +93,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const replaceInput = useRef<HTMLInputElement>(null);
   const inspectorSheet = useRef<HTMLDivElement>(null);
+  const bulkCopy = useCopyToClipboard();
   const criteria = useMemo<UploadListCriteria>(() => ({
     q: searchQuery.trim().normalize("NFKC").toLowerCase(), kind, expiry, category, sort,
     project: projectFilter === ALL_PROJECTS ? { mode: "all" } : projectFilter === UNASSIGNED_PROJECT
@@ -150,12 +155,12 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
       await waitForPublisher();
       for (const upload of ids) {
         const response = await fetch(`/api/external-uploads/${upload.id}`, { method: "DELETE", credentials: "same-origin" });
-        if (!response.ok) await readPayload(response, `${upload.filename} could not be revoked.`);
+        if (!response.ok) await readPayload(response, `${upload.filename} could not be revoked. Refresh, then try again.`);
         revoked.push(upload.id);
       }
       setMessage({ text: `${countLabel(revoked.length, "share link")} revoked. ${revoked.length === 1 ? "It no longer works" : "They no longer work"}.`, tone: "success" });
     } catch (error) {
-      setMessage({ text: `${revoked.length} revoked. ${errorMessage(error)}`, tone: "error" });
+      setMessage({ text: `${countLabel(revoked.length, "file")} revoked. ${errorMessage(error, "The remaining files could not be revoked. Refresh, then try again.")}`, tone: "error" });
     } finally {
       setUploads((current) => current.filter((upload) => !revoked.includes(upload.id)));
       setSelectedIds(new Set());
@@ -175,7 +180,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
       const response = await fetchPublisherRead(uploadListPath(requestCriteria, cursor), {
         credentials: "same-origin", signal: controller.signal
       });
-      const payload = await readPayload<ManagePageData>(response, "Published files could not be loaded.");
+      const payload = await readPayload<ManagePageData>(response, LOAD_FAILED);
       if (controller.signal.aborted || criteriaKeyRef.current !== requestKey) return;
       setReadFailed(false);
       loadedCriteria.current = requestKey;
@@ -193,7 +198,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
     } catch (error) {
       if (!controller.signal.aborted && criteriaKeyRef.current === requestKey) {
         setReadFailed(true);
-        setMessage({ text: errorMessage(error), tone: "error" });
+        setMessage({ text: errorMessage(error, LOAD_FAILED), tone: "error" });
       }
     } finally {
       if (readController.current === controller) setBusy(false);
@@ -230,10 +235,10 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
         onProgress: () => {}, onProcessing: () => {}, registerXhr: () => {}, isCancelled: () => false
       }, { kind: "html", replaceId: selected.id });
       if (await refresh()) {
-        setMessage({ text: `${updated.filename} replaced the artifact without changing its URL.`, tone: "success" });
+        setMessage({ text: `${updated.filename} replaced the file without changing its link.`, tone: "success" });
       }
     } catch (error) {
-      setMessage({ text: errorMessage(error), tone: "error" });
+      setMessage({ text: errorMessage(error, uploadErrorFallback(error)), tone: "error" });
     } finally {
       setBusy(false);
       if (replaceInput.current) replaceInput.current.value = "";
@@ -252,7 +257,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project })
       });
-      await readPayload(response, "Project could not be changed.");
+      await readPayload(response, PROJECT_FAILED);
       setUploads((current) => current.map((upload) => upload.id === selected.id
         ? { ...upload, project }
         : upload));
@@ -260,7 +265,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
         setMessage({ text: `Moved ${selected.filename} to ${project}.`, tone: "success" });
       }
     } catch (error) {
-      setMessage({ text: errorMessage(error), tone: "error" });
+      setMessage({ text: errorMessage(error, PROJECT_FAILED), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -278,7 +283,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ expiresAt })
       });
-      const updated = await readPayload<{ expiresAt: string | null }>(response, "File expiry could not be changed.");
+      const updated = await readPayload<{ expiresAt: string | null }>(response, EXPIRY_FAILED);
       setUploads((current) => current.map((upload) => {
         if (upload.id !== selected.id) return upload;
         const { expiresAt: _oldExpiry, ...withoutExpiry } = upload;
@@ -294,7 +299,7 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
       }
       return true;
     } catch (error) {
-      setMessage({ text: errorMessage(error), tone: "error" });
+      setMessage({ text: errorMessage(error, EXPIRY_FAILED), tone: "error" });
       return false;
     } finally {
       setBusy(false);
@@ -311,33 +316,28 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
         method: "DELETE",
         credentials: "same-origin"
       });
-      if (!response.ok) await readPayload(response, "Artifact could not be revoked.");
+      if (!response.ok) await readPayload(response, REVOKE_FAILED);
       setUploads((current) => current.filter((upload) => upload.id !== selected.id));
       if (await refresh()) {
         setMessage({ text: `${selected.filename} was revoked. Its share link no longer works.`, tone: "success" });
       }
     } catch (error) {
-      setMessage({ text: errorMessage(error), tone: "error" });
+      setMessage({ text: errorMessage(error, REVOKE_FAILED), tone: "error" });
     } finally {
       setBusy(false);
     }
   }
 
-  async function copyUrl(upload: UploadSummary) {
-    try {
-      await navigator.clipboard.writeText(upload.url);
-      setMessage({ text: "Share link copied.", tone: "success" });
-    } catch {
-      setMessage({ text: "The link could not be copied. Open the artifact to copy it from the address bar.", tone: "error" });
-    }
+  function copySelectedLinks() {
+    const urls = visibleUploads.filter((upload) => selectedIds.has(upload.id)).map((upload) => upload.url);
+    if (urls.length) void bulkCopy.copy(urls.join("\n"));
   }
-  async function copySelectedUrl() { if (selected) await copyUrl(selected); }
 
   return (
     <>
       <AppShell product="Publisher" accent="violet" icon={favicons.publisher} />
       <main id="main" className="tools-page">
-        <PageHeader title="Library" facts={`${countLabel(summary.total, "artifact")} in ${countLabel(summary.projects.length, "project")} · ${formatBytes(summary.activeBytes)} active storage`} actions={<>
+        <PageHeader title="Library" facts={`${countLabel(summary.total, "file")} in ${countLabel(summary.projects.length, "project")} · ${formatBytes(summary.activeBytes)} active storage`} actions={<>
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refresh({ announce: true })}>
               <RefreshCw /> Refresh
             </Button>
@@ -348,23 +348,23 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
 
         {message ? <Alert className="mb-4" variant={message.tone === "error" ? "destructive" : "default"}>{message.text}</Alert> : null}
 
-        <section className="mb-3 grid gap-2" aria-label="Artifact filters">
+        <section className="mb-3 grid gap-2" aria-label="File filters">
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative block min-w-[16rem] flex-1">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <Input className="pl-9" value={query} maxLength={200} onChange={(event) => { setQuery(event.currentTarget.value); }} placeholder="Search names, IDs, or projects" aria-label="Search artifacts" />
+              <Input className="pl-9" value={query} maxLength={200} onChange={(event) => { setQuery(event.currentTarget.value); }} placeholder="Search names, IDs, or projects" aria-label="Search files" />
             </label>
             <div className="flex flex-wrap gap-2">
               <NativeSelect aria-label="Project" className="w-44" value={projectFilter} onChange={(event) => selectProject(event.currentTarget.value)}><option value={ALL_PROJECTS}>All projects</option>{projects.find(([value]) => value === UNASSIGNED_PROJECT) ? <option value={UNASSIGNED_PROJECT}>Unassigned ({projects.find(([value]) => value === UNASSIGNED_PROJECT)?.[1]})</option> : null}{groupProjectsByUsage(projects).map((group) => <optgroup key={group.label} label={group.label}>{group.projects.map(([value, count]) => <option key={value} value={value}>{value} ({count})</option>)}</optgroup>)}</NativeSelect>
               <NativeSelect aria-label="File category" className="w-36" value={category} onChange={(event) => { const value = event.currentTarget.value; if (value === "all" || isUploadCategory(value)) setCategory(value); }}><option value="all">All categories</option>{UPLOAD_CATEGORIES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</NativeSelect>
-              <AppSelect value={sort} onValueChange={(value) => { setSort(value as SortOrder); }} aria-label="Sort artifacts" className="w-40" options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "filename", label: "Filename" }, { value: "expiry", label: "Expiry" }, { value: "size", label: "Largest first" }]} />
+              <AppSelect value={sort} onValueChange={(value) => { setSort(value as SortOrder); }} aria-label="Sort files" className="w-40" options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "filename", label: "Filename" }, { value: "expiry", label: "Expiry" }, { value: "size", label: "Largest first" }]} />
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Segmented<KindFilter> label="Artifact type" value={kind} onValue={setKind} options={[
+            <Segmented<KindFilter> label="File type" value={kind} onValue={setKind} options={[
               ["all", <>Any type <FilterCount value={summary.total} /></>],
-              ["html", "Plans"],
-              ["file", "Files"]
+              ["html", "Pages"],
+              ["file", "Downloads"]
             ]} />
             <Segmented<ExpiryFilter> label="Expiry" value={expiry} onValue={setExpiry} options={[
               ["all", "Any expiry"],
@@ -375,9 +375,9 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
           </div>
         </section>
 
-        {selectedIds.size ? <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong><Button type="button" size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setBulkConfirmOpen(true)}><Trash2 />Revoke selected…</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear selection</Button></div> : null}
-        <section className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]" aria-label="Artifact library">
-          <ArtifactTable uploads={visibleUploads} loaded={uploads.length} total={summary.total} filtered={filtersActive} readFailed={readFailed} onRetry={() => void refresh()} onClearFilters={clearFilters} selectedId={selectedId} selectedIds={selectedIds} onToggle={toggleSelection} onToggleAll={() => setSelectedIds((current) => toggleVisibleAll(current, visibleUploads.map((upload) => upload.id)))} onSelect={(id) => { setSelectedId(id); setMobileInspectorOpen(true); }} onCopy={copyUrl} hasMore={Boolean(nextCursor)} busy={busy} onLoadMore={loadOlder} />
+        {selectedIds.size ? <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"><strong>{selectedIds.size} selected</strong><Button type="button" size="sm" variant="outline" onClick={copySelectedLinks}>{bulkCopy.copied() ? <><Check /> Copied</> : <><Copy /> {selectedIds.size === 1 ? "Copy link" : "Copy links"}</>}</Button><Button type="button" size="sm" variant="destructive-subtle" disabled={busy} onClick={() => setBulkConfirmOpen(true)}><Trash2 />Revoke selected…</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear selection</Button><span role="status" className="text-xs text-muted-foreground">{bulkCopy.copied() ? (selectedIds.size === 1 ? "Link copied." : `${countLabel(selectedIds.size, "link")} copied.`) : ""}</span>{bulkCopy.failed ? <span role="alert" className="text-xs text-destructive">Could not copy the links. Open each file to copy its address.</span> : null}</div> : null}
+        <section className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]" aria-label="File library">
+          <ArtifactTable uploads={visibleUploads} loaded={uploads.length} total={summary.total} filtered={filtersActive} readFailed={readFailed} onRetry={() => void refresh()} onClearFilters={clearFilters} selectedId={selectedId} selectedIds={selectedIds} onToggle={toggleSelection} onToggleAll={() => setSelectedIds((current) => toggleVisibleAll(current, visibleUploads.map((upload) => upload.id)))} onSelect={(id) => { setSelectedId(id); setMobileInspectorOpen(true); }} hasMore={Boolean(nextCursor)} busy={busy} onLoadMore={loadOlder} />
           {!isMobile ? <ArtifactInspector
             key={selected?.id ?? "none"}
             upload={selected}
@@ -387,12 +387,11 @@ export function ManagePage({ initial }: { initial: ManagePageData }) {
             onReplace={replaceSelected}
             onChangeProject={changeProject}
             onChangeExpiry={changeFileExpiry}
-            onCopy={copySelectedUrl}
             onRevoke={revokeSelected}
           /> : null}
         </section>
-        {isMobile ? <Sheet open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}><SheetContent ref={inspectorSheet} initialFocus={inspectorSheet} className="w-full overflow-y-auto"><SheetHeader className="border-b"><SheetTitle>Artifact details</SheetTitle><SheetDescription>Inspect and maintain one shared artifact.</SheetDescription></SheetHeader><div className="p-4 pt-0"><ArtifactInspector key={selected?.id ?? "none"} upload={selected} busy={busy} knownProjects={projects.map(([project]) => project)} replaceInput={replaceInput} onReplace={replaceSelected} onChangeProject={changeProject} onChangeExpiry={changeFileExpiry} onCopy={copySelectedUrl} onRevoke={revokeSelected} /></div></SheetContent></Sheet> : null}
-        <AlertDialog open={bulkConfirmOpen} onOpenChange={setBulkConfirmOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {countLabel(selectedIds.size, "selected artifact")}?</AlertDialogTitle><AlertDialogDescription>{selectedIds.size === 1 ? "Its share link stops" : "Their share links stop"} working immediately. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void revokeSelection()}>Revoke permanently</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+        {isMobile ? <Sheet open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}><SheetContent ref={inspectorSheet} initialFocus={inspectorSheet} className="w-full overflow-y-auto"><SheetHeader className="border-b"><SheetTitle>File details</SheetTitle><SheetDescription>Inspect and manage one shared file.</SheetDescription></SheetHeader><div className="p-4 pt-0"><ArtifactInspector key={selected?.id ?? "none"} upload={selected} busy={busy} knownProjects={projects.map(([project]) => project)} replaceInput={replaceInput} onReplace={replaceSelected} onChangeProject={changeProject} onChangeExpiry={changeFileExpiry} onRevoke={revokeSelected} /></div></SheetContent></Sheet> : null}
+        <AlertDialog open={bulkConfirmOpen} onOpenChange={setBulkConfirmOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {countLabel(selectedIds.size, "selected file")}?</AlertDialogTitle><AlertDialogDescription>{selectedIds.size === 1 ? "Its share link stops" : "Their share links stop"} working immediately. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void revokeSelection()}>Revoke permanently</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       </main>
     </>
   );
@@ -417,20 +416,22 @@ export function groupProjectsByUsage(projects: Array<[string, number]>): Project
     .filter((group) => group.projects.length > 0);
 }
 
-function ArtifactTable({ uploads, loaded, total, filtered, readFailed, onRetry, onClearFilters, selectedId, selectedIds, onToggle, onToggleAll, onSelect, onCopy, hasMore, busy, onLoadMore }: { uploads: UploadSummary[]; loaded: number; total: number; filtered: boolean; readFailed: boolean; onRetry: () => void; onClearFilters: () => void; selectedId?: string; selectedIds: Set<string>; onToggle: (id: string, shiftKey: boolean, additive?: boolean) => void; onToggleAll: () => void; onSelect: (id: string) => void; onCopy: (upload: UploadSummary) => Promise<void>; hasMore: boolean; busy: boolean; onLoadMore: () => Promise<void>; }) {
+function ArtifactTable({ uploads, loaded, total, filtered, readFailed, onRetry, onClearFilters, selectedId, selectedIds, onToggle, onToggleAll, onSelect, hasMore, busy, onLoadMore }: { uploads: UploadSummary[]; loaded: number; total: number; filtered: boolean; readFailed: boolean; onRetry: () => void; onClearFilters: () => void; selectedId?: string; selectedIds: Set<string>; onToggle: (id: string, shiftKey: boolean, additive?: boolean) => void; onToggleAll: () => void; onSelect: (id: string) => void; hasMore: boolean; busy: boolean; onLoadMore: () => Promise<void>; }) {
   const isMobile = useIsMobile();
   const [mobileLimit, setMobileLimit] = useState(50);
   const shown = isMobile ? uploads.slice(0, mobileLimit) : uploads;
   const allSelected = shown.length > 0 && shown.every((upload) => selectedIds.has(upload.id));
+  const { copy, copied, failed: copyFailed } = useCopyToClipboard();
+  const [copyTarget, setCopyTarget] = useState<UploadSummary>();
   const selectionBox = (upload: UploadSummary) => <input
     type="checkbox" className="size-4 shrink-0 accent-primary" aria-label={`Select ${upload.filename}`}
     checked={selectedIds.has(upload.id)} readOnly
     onClick={(event) => { event.stopPropagation(); onToggle(upload.id, event.shiftKey); }}
   />;
   return <Card className="gap-0 overflow-hidden py-0">
-    <div className="flex items-center justify-between border-b px-4 py-3"><h2 className="font-semibold">Artifacts</h2><span className="text-xs text-muted-foreground">{filtered ? `${countLabel(loaded, "match", "matches")}${hasMore ? " loaded" : ""}` : `${loaded.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")} loaded`}</span></div>
-    {uploads.length === 0 ? <EmptyLibrary busy={busy} readFailed={readFailed} filtered={filtered} total={total} onRetry={onRetry} onClearFilters={onClearFilters} /> : isMobile ? <div className="divide-y" role="list" aria-label="Artifacts">{shown.map((upload) => <article key={upload.id} role="listitem" className="flex items-center gap-2 px-3">{selectionBox(upload)}<button className={`grid min-h-16 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-2 text-left transition-colors hover:bg-muted${selectedId === upload.id ? " bg-secondary" : ""}`} type="button" aria-current={selectedId === upload.id ? "true" : undefined} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><span className="grid size-9 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="mt-1 block truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"} · {formatBytes(upload.bytes)} · {formatRelativeDate(upload.updatedAt)}</small></span><LifecycleBadge upload={upload} /></button></article>)}{shown.length < uploads.length ? <div className="p-3 text-center"><Button type="button" variant="outline" onClick={() => setMobileLimit((current) => current + 50)}>Show 50 more</Button></div> : null}</div> : <div className="overflow-x-auto"><Table className="a3-select-table"><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" className="size-4 accent-primary" aria-label="Select all visible artifacts" checked={allSelected} readOnly onClick={() => onToggleAll()} /></TableHead><TableHead>Artifact</TableHead><TableHead>Project</TableHead><TableHead>Lifecycle</TableHead><TableHead>Size</TableHead><TableHead>Updated</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{uploads.map((upload) => <TableRow key={upload.id} data-state={selectedId === upload.id ? "selected" : undefined} className={`cursor-pointer${selectedId === upload.id ? " shadow-[inset_2px_0_var(--primary)]" : ""}`} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><TableCell>{selectionBox(upload)}</TableCell><TableCell className="w-full max-w-0"><button className="flex w-full min-w-0 items-center gap-3 text-left" type="button" onClick={(event) => { event.stopPropagation(); if (event.shiftKey || event.ctrlKey || event.metaKey) onToggle(upload.id, event.shiftKey); else onSelect(upload.id); }}><span className="grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="block truncate font-mono text-xs text-muted-foreground">{shortUrl(upload.url)}</small></span></button></TableCell><TableCell className="max-w-36 truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"}</TableCell><TableCell><LifecycleBadge upload={upload} /></TableCell><TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatBytes(upload.bytes)}</TableCell><TableCell className="text-xs text-muted-foreground">{formatRelativeDate(upload.updatedAt)}</TableCell><TableCell><div className="flex gap-1"><Button size="icon-sm" variant="ghost" aria-label={`Copy link for ${upload.filename}`} onClick={(event) => { event.stopPropagation(); void onCopy(upload); }}><Copy /></Button><Button nativeButton={false} size="icon-sm" variant="ghost" aria-label={`Open ${upload.filename}`} render={<a href={upload.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} />}><ExternalLink /></Button></div></TableCell></TableRow>)}</TableBody></Table></div>}
-    {hasMore ? <div className="flex flex-wrap justify-center gap-2 border-t p-3"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void onLoadMore()}>{busy ? "Loading…" : "Load more artifacts"}</Button></div> : null}
+    <div className="flex items-center justify-between border-b px-4 py-3"><h2 className="font-semibold">Files</h2><span className="sr-only" role="status">{copyTarget && copied(copyTarget.id) ? `Link for ${copyTarget.filename} copied.` : ""}</span><span className="text-xs text-muted-foreground">{filtered ? `${countLabel(loaded, "match", "matches")}${hasMore ? " loaded" : ""}` : `${loaded.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")} loaded`}</span></div>
+    {uploads.length === 0 ? <EmptyLibrary busy={busy} readFailed={readFailed} filtered={filtered} total={total} onRetry={onRetry} onClearFilters={onClearFilters} /> : isMobile ? <div className="divide-y" role="list" aria-label="Files">{shown.map((upload) => <article key={upload.id} role="listitem" className="flex items-center gap-2 px-3">{selectionBox(upload)}<button className={`grid min-h-16 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-2 text-left transition-colors hover:bg-muted${selectedId === upload.id ? " bg-secondary" : ""}`} type="button" aria-current={selectedId === upload.id ? "true" : undefined} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><span className="grid size-9 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="mt-1 block truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"} · {formatBytes(upload.bytes)} · {formatRelativeDate(upload.updatedAt)}</small></span><LifecycleBadge upload={upload} /></button></article>)}{shown.length < uploads.length ? <div className="p-3 text-center"><Button type="button" variant="outline" onClick={() => setMobileLimit((current) => current + 50)}>Show 50 more</Button></div> : null}</div> : <div className="overflow-x-auto"><Table className="a3-select-table"><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" className="size-4 accent-primary" aria-label="Select all visible files" checked={allSelected} readOnly onClick={() => onToggleAll()} /></TableHead><TableHead>File</TableHead><TableHead>Project</TableHead><TableHead>Lifecycle</TableHead><TableHead>Size</TableHead><TableHead>Updated</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{uploads.map((upload) => <TableRow key={upload.id} data-state={selectedId === upload.id ? "selected" : undefined} className={`cursor-pointer${selectedId === upload.id ? " shadow-[inset_2px_0_var(--primary)]" : ""}`} onClick={(event) => event.shiftKey || event.ctrlKey || event.metaKey ? onToggle(upload.id, event.shiftKey) : onSelect(upload.id)}><TableCell>{selectionBox(upload)}</TableCell><TableCell className="w-full max-w-0"><button className="flex w-full min-w-0 items-center gap-3 text-left" type="button" onClick={(event) => { event.stopPropagation(); if (event.shiftKey || event.ctrlKey || event.metaKey) onToggle(upload.id, event.shiftKey); else onSelect(upload.id); }}><span className="grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground">{upload.kind === "html" ? <FileText /> : <Download />}</span><span className="min-w-0"><strong className="block truncate text-sm">{upload.filename}</strong><small className="block truncate font-mono text-xs text-muted-foreground">{shortUrl(upload.url)}</small></span></button></TableCell><TableCell className="max-w-36 truncate text-xs text-muted-foreground">{upload.project ?? "Unassigned"}</TableCell><TableCell><LifecycleBadge upload={upload} /></TableCell><TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatBytes(upload.bytes)}</TableCell><TableCell className="text-xs text-muted-foreground">{formatRelativeDate(upload.updatedAt)}</TableCell><TableCell><div className="flex gap-1"><Button size="icon-sm" variant="ghost" aria-label={`Copy link for ${upload.filename}`} onClick={(event) => { event.stopPropagation(); setCopyTarget(upload); void copy(upload.url, upload.id); }}>{copied(upload.id) ? <Check /> : <Copy />}</Button><Button nativeButton={false} size="icon-sm" variant="ghost" aria-label={`Open ${upload.filename}`} render={<a href={upload.url} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} />}><ExternalLink /></Button></div>{copyFailed && copyTarget?.id === upload.id ? <p role="alert" className="mt-1 w-36 text-xs text-destructive">Could not copy. Open the file to copy its address.</p> : null}</TableCell></TableRow>)}</TableBody></Table></div>}
+    {hasMore ? <div className="flex flex-wrap justify-center gap-2 border-t p-3"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void onLoadMore()}>{busy ? "Loading…" : "Load more files"}</Button></div> : null}
   </Card>;
 }
 
@@ -445,7 +446,7 @@ function EmptyLibrary({ busy, readFailed, filtered, total, onRetry, onClearFilte
     loading: { title: "Loading published files…", detail: "This takes a moment." },
     failed: { title: "Published files could not be loaded", detail: "Your files are safe. Check your connection and try again." },
     "no-match": { title: "No published files match", detail: "Try another search, project, or expiry filter, or clear the filters." },
-    "first-use": { title: "Nothing published yet", detail: "Plans and files you publish appear here with their share links." }
+    "first-use": { title: "Nothing published yet", detail: "Files you publish appear here with their share links." }
   }[state];
   return <div className="grid min-h-72 place-items-center p-8 text-center" role={state === "loading" ? "status" : undefined}>
     <div>
@@ -458,18 +459,19 @@ function EmptyLibrary({ busy, readFailed, filtered, total, onRetry, onClearFilte
   </div>;
 }
 
-function ArtifactInspector({ upload, busy, knownProjects, replaceInput, onReplace, onChangeProject, onChangeExpiry, onCopy, onRevoke }: { upload?: UploadSummary; busy: boolean; knownProjects: string[]; replaceInput: RefObject<HTMLInputElement | null>; onReplace: (file: File) => Promise<void>; onChangeProject: (project: string) => Promise<void>; onChangeExpiry: (expiresAt: string | null) => Promise<boolean>; onCopy: () => Promise<void>; onRevoke: () => Promise<void> }) {
+function ArtifactInspector({ upload, busy, knownProjects, replaceInput, onReplace, onChangeProject, onChangeExpiry, onRevoke }: { upload?: UploadSummary; busy: boolean; knownProjects: string[]; replaceInput: RefObject<HTMLInputElement | null>; onReplace: (file: File) => Promise<void>; onChangeProject: (project: string) => Promise<void>; onChangeExpiry: (expiresAt: string | null) => Promise<boolean>; onRevoke: () => Promise<void> }) {
   const [project, setProject] = useState(upload?.project ?? "");
   const currentProject = upload?.project ?? "";
-  if (!upload) return <Card className="grid min-h-64 place-items-center p-6 text-center text-sm text-muted-foreground">Select an artifact.</Card>;
+  const { copy, copied, failed: copyFailed } = useCopyToClipboard();
+  if (!upload) return <Card className="grid min-h-64 place-items-center p-6 text-center text-sm text-muted-foreground">Select a file to see its details.</Card>;
   const canUpdate = upload.kind === "html";
   const projectChanged = project.trim() !== currentProject && project.trim().length > 0;
   return <Card key={upload.id} className="gap-0 py-0 lg:sticky lg:top-[4.5rem]">
     <div className="border-b p-4"><LifecycleBadge upload={upload} /><h2 className="mt-3 break-words font-semibold">{upload.filename}</h2><p className="mt-1 text-xs text-muted-foreground">{formatBytes(upload.bytes)} · updated <LocalTimestamp value={upload.updatedAt} fallback={formatDateTime(upload.updatedAt)} /></p></div>
     <dl className="grid gap-0"><InspectorDetail label="Share link" value={upload.url} mono /><InspectorDetail label="Content type" value={upload.contentType} /><InspectorDetail label="Identifier" value={upload.id} mono /></dl>
-    <div className="grid grid-cols-1 gap-2 border-t p-3 min-[22rem]:grid-cols-2"><Input ref={replaceInput} className="hidden" type="file" accept=".html,.htm,text/html,application/xhtml+xml" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void onReplace(file); }} aria-label="Choose replacement HTML file" tabIndex={-1} /><Button type="button" variant="outline" size="sm" disabled={!canUpdate || busy} onClick={() => replaceInput.current?.click()}><Upload /> Replace file</Button><Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.url} target="_blank" rel="noreferrer" />}><ExternalLink /> Open</Button>{upload.downloadUrl ? <Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.downloadUrl} />}><Download /> Download</Button> : null}<Button type="button" variant="outline" size="sm" onClick={() => void onCopy()}><Copy /> Copy link</Button></div>
+    <div className="grid grid-cols-1 gap-2 border-t p-3 min-[22rem]:grid-cols-2"><Input ref={replaceInput} className="hidden" type="file" accept=".html,.htm,text/html,application/xhtml+xml" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void onReplace(file); }} aria-label="Choose replacement HTML file" tabIndex={-1} /><Button type="button" variant="outline" size="sm" disabled={!canUpdate || busy} onClick={() => replaceInput.current?.click()}><Upload /> Replace file</Button><Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.url} target="_blank" rel="noreferrer" />}><ExternalLink /> Open</Button>{upload.downloadUrl ? <Button nativeButton={false} variant="outline" size="sm" render={<a href={upload.downloadUrl} />}><Download /> Download</Button> : null}<Button type="button" variant="outline" size="sm" onClick={() => void copy(upload.url)}>{copied() ? <><Check /> Copied</> : <><Copy /> Copy link</>}</Button><span className="sr-only" role="status">{copied() ? "Link copied." : ""}</span>{copyFailed ? <p role="alert" className="col-span-full text-xs text-destructive">Could not copy the link. Select it under Share link and copy it manually.</p> : null}</div>
     {canUpdate ? <div className="border-t p-3"><label className="text-xs font-medium" htmlFor="artifact-project">Project</label><div className="mt-2 flex gap-2"><Input id="artifact-project" list="artifact-projects" value={project} onChange={(event) => setProject(event.currentTarget.value)} placeholder="Project name" /><datalist id="artifact-projects">{knownProjects.filter((value) => value !== UNASSIGNED_PROJECT).map((value) => <option key={value} value={value} />)}</datalist><Button type="button" variant="outline" size="sm" disabled={!projectChanged || busy} onClick={() => void onChangeProject(project.trim())}><Folder /> Save</Button></div></div> : <FileExpiryControl upload={upload} busy={busy} onChange={onChangeExpiry} />}
-    <div className="border-t border-destructive/30 p-3"><h3 className="text-xs font-semibold text-destructive">Revoke artifact</h3><p className="mt-1 text-xs text-muted-foreground">Its share link will stop working immediately.</p><AlertDialog><AlertDialogTrigger className="mt-3" render={<Button type="button" variant="destructive-outline" size="sm" disabled={busy} />}><Trash2 /> Revoke…</AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {upload.filename}?</AlertDialogTitle><AlertDialogDescription>This permanently removes the stored artifact. Anyone who opens its share link will see a not-found page.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void onRevoke()}>Revoke artifact</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>
+    <div className="border-t border-destructive/30 p-3"><h3 className="text-xs font-semibold text-destructive">Revoke file</h3><p className="mt-1 text-xs text-muted-foreground">Its share link will stop working immediately.</p><AlertDialog><AlertDialogTrigger className="mt-3" render={<Button type="button" variant="destructive-outline" size="sm" disabled={busy} />}><Trash2 /> Revoke…</AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revoke {upload.filename}?</AlertDialogTitle><AlertDialogDescription>This permanently removes the stored file. Anyone who opens its share link will see a not-found page.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => void onRevoke()}>Revoke file</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>
   </Card>;
 }
 
@@ -558,8 +560,14 @@ async function readPayload<T = unknown>(response: Response, fallback: string): P
   return payload as T;
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "The artifact operation failed.";
+const LOAD_FAILED = "Published files could not be loaded. Check your connection, then refresh.";
+const PROJECT_FAILED = "The project could not be changed. Try again in a moment.";
+const EXPIRY_FAILED = "The expiry could not be changed. Try again in a moment.";
+const REVOKE_FAILED = "The file could not be revoked. Refresh, then try again.";
+
+/** A server's plain sentence passes through; network, parser, and other technical text becomes `fallback`. */
+function errorMessage(error: unknown, fallback: string) {
+  return safeErrorMessage(error, fallback);
 }
 
 function shortUrl(value: string) {

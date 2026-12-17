@@ -188,6 +188,18 @@ export function signed(value: number | null | undefined, digits = 0): string {
   return `${value > 0 ? "+" : value < 0 ? "−" : ""}${fmt(Math.abs(value), digits)}`;
 }
 
+/** What a person should do about an entry check, in plain words. The stored check names come from the workbook. */
+const CHECK_LABELS: Readonly<Record<string, string>> = {
+  "Reference missing / mismatch": "Pick the saved food again",
+  "Quantity / unit check": "Check the amount and unit",
+  "Estimate % missing": "Add how sure the estimate is (± %)",
+  "Fiber estimate missing": "Add a fiber estimate",
+};
+
+export function checkLabel(check: string): string {
+  return CHECK_LABELS[check] ?? check;
+}
+
 export function percent(share: number | null | undefined): string {
   return share === null || share === undefined ? "–" : `±${fmt(share * 100)} %`;
 }

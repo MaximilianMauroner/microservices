@@ -11,13 +11,14 @@ import { Card } from "../../../platform/ui/components/ui/card.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import type { UploadSummary } from "../../../platform/protected-data.js";
 import { fetchPublisherRead, waitForPublisher } from "./publisher-request.js";
-import { UploadCancelledError } from "./upload-errors.js";
+import { UploadCancelledError, uploadErrorFallback } from "./upload-errors.js";
 import { uploadDirectFile } from "./direct-upload.js";
 import { PageHeader } from "../../../platform/ui/components/page-header.js";
 import { Segmented } from "../../../platform/ui/components/segmented.js";
 import { formatDateTime } from "../../../platform/ui/lib/format-date.js";
 import { LocalTimestamp } from "../../../platform/ui/components/local-time.js";
 import { countLabel } from "../../../platform/ui/lib/count-label.js";
+import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 import { useCopyToClipboard } from "../../../platform/ui/lib/use-copy-to-clipboard.js";
 
 type ItemStatus = "queued" | "checking" | "uploading" | "processing" | "done" | "error" | "cancelled";
@@ -97,8 +98,8 @@ export function PublishPage() {
         updateItem(key, { status: "cancelled", note: "Cancelled before upload started." });
         return { outcome: "cancelled" as const };
       }
-      const reason = error instanceof Error ? error.message : "Publisher check failed.";
-      updateItem(key, { status: "error", error: reason, note: "Publisher check failed." });
+      const reason = safeErrorMessage(error, "Publisher is not responding. Check your connection, then retry.");
+      updateItem(key, { status: "error", error: reason, note: "Could not reach Publisher." });
       return { outcome: "error" as const, reason };
     }
 
@@ -152,7 +153,7 @@ export function PublishPage() {
         updateItem(key, { status: "cancelled", note: "Cancelled." });
         return { outcome: "cancelled" as const };
       }
-      const reason = error instanceof Error ? error.message : "The upload failed.";
+      const reason = safeErrorMessage(error, uploadErrorFallback(error));
       updateItem(key, { status: "error", error: reason, note: "Failed." });
       return { outcome: "error" as const, reason };
     }
@@ -223,7 +224,7 @@ export function PublishPage() {
         }
         const file = fileByKey.current.get(item.key);
         if (!file) {
-          updateItem(item.key, { status: "error", error: "File reference lost.", note: "Failed." });
+          updateItem(item.key, { status: "error", error: "This file is no longer available. Choose it again.", note: "Failed." });
           failed += 1;
           continue;
         }
@@ -363,8 +364,8 @@ export function PublishPage() {
     <>
       <AppShell product="Publisher" accent="violet" icon={favicons.publisher} />
       <main id="main" className="tools-page">
-        <PageHeader title="Publish" facts="Drop a file to get an unlisted link. HTML plans are permanent until revoked. Other files expire after 3 days unless you choose otherwise." actions={<Button nativeButton={false} variant="outline" size="sm" render={<Link to="/publisher/artifacts" preload="intent" />}>
-            <FolderOpen /> Manage artifacts
+        <PageHeader title="Publish" facts="Drop a file to get an unlisted link. HTML pages are permanent until revoked. Other files expire after 3 days unless you choose otherwise." actions={<Button nativeButton={false} variant="outline" size="sm" render={<Link to="/publisher/artifacts" preload="intent" />}>
+            <FolderOpen /> Manage files
           </Button>} />
 
         {message ? <Alert className="mb-4" variant={message.tone === "error" ? "destructive" : "default"}>{message.text}</Alert> : null}
@@ -376,7 +377,7 @@ export function PublishPage() {
               <div className="max-w-md p-6">
                 <div className="mx-auto mb-4 grid size-11 place-items-center rounded-full border text-muted-foreground" aria-hidden="true"><Upload /></div>
                 <strong className="text-lg">Drop files here</strong>
-                <p className="mt-2 text-sm text-muted-foreground">HTML plans stay until revoked. Other files use the expiry selected below. Anyone with the link can open it.</p>
+                <p className="mt-2 text-sm text-muted-foreground">HTML pages stay until revoked. Other files use the expiry selected below. Anyone with the link can open it.</p>
                 <Input className="hidden" ref={fileInput} type="file" multiple onChange={chooseFile} aria-label="Choose files to upload" tabIndex={-1} />
                 <Button className="mt-5" type="button" size="sm" onClick={() => fileInput.current?.click()} disabled={busy}>
                   {busy ? "Working…" : "Choose files"}

@@ -4,6 +4,7 @@ import { PageHeader } from "../../../platform/ui/components/page-header.js";
 import { Alert } from "../../../platform/ui/components/ui/alert.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { Card } from "../../../platform/ui/components/ui/card.js";
+import { FilePicker } from "../../../platform/ui/components/file-picker.js";
 import { Input } from "../../../platform/ui/components/ui/input.js";
 import { formatDateTime } from "../../../platform/ui/lib/format-date.js";
 import { LocalTimestamp } from "../../../platform/ui/components/local-time.js";
@@ -73,15 +74,14 @@ export function FamilyQrPage({ initial }: { initial: UploadSummary | null }) {
         <p>Open the family verification QR in Spotify. Take a screenshot and upload it here. Each upload replaces the image at your existing share link.</p>
         <Alert>Spotify changes its code every few seconds. A screenshot may expire before someone scans it. Uploading does not extend its life.</Alert>
         <p className="text-sm text-muted-foreground">Anyone with the link can see the screenshot. Crop out private information first. PNG, JPEG, or WebP, up to 4 MB.</p>
-        <label htmlFor="family-qr-image" className="text-sm font-medium">QR screenshot</label>
-        <Input id="family-qr-image" ref={input} type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
-          onChange={event => choose(event.currentTarget.files?.[0])} />
+        <FilePicker label={pending ? "Choose a different screenshot" : "Choose QR screenshot"} inputRef={input} accept="image/png,image/jpeg,image/webp" disabled={busy}
+          fileName={pending?.file.name} emptyText="No screenshot chosen" onChoose={choose} />
         {pending ? <div className="grid gap-3 rounded-lg border p-3">
           <img src={pending.preview} alt="Screenshot to publish" className="max-h-72 w-auto justify-self-start rounded-md object-contain" />
           <p className="text-sm text-muted-foreground">{shared ? "Publishing replaces the image at your existing link." : "Publishing creates your permanent share link."}</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" disabled={busy} onClick={() => void upload(pending.file)}>{busy ? "Publishing…" : "Publish screenshot"}</Button>
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => { choose(undefined); if (input.current) input.current.value = ""; }}>Choose another</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => { choose(undefined); if (input.current) input.current.value = ""; }}>Remove</Button>
           </div>
         </div> : null}
         <p role="status" aria-live="polite">{busy ? "Publishing screenshot…" : message}</p>

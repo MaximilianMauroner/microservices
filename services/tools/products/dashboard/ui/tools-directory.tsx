@@ -139,7 +139,7 @@ function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: D
   const strong = (value: ReactNode, tone = "") => <strong className={`font-semibold tabular-nums ${tone || "text-foreground"}`}>{value}</strong>;
   switch (id) {
     case "publisher":
-      return facts.artifacts === undefined ? <span>Publish plans and files</span> : <span>{strong(facts.artifacts.toLocaleString("en-GB"))} {facts.artifacts === 1 ? "artifact" : "artifacts"}</span>;
+      return facts.artifacts === undefined ? <span>Publish pages and files</span> : <span>{strong(facts.artifacts.toLocaleString("en-GB"))} published {facts.artifacts === 1 ? "file" : "files"}</span>;
     case "money":
       return attention.moneyReview === undefined ? <span>Accounts, spending and plans</span> : attention.moneyReview ? <span>{strong(attention.moneyReview, "text-warning")} to review</span> : <span>Nothing to review</span>;
     case "feedback":

@@ -622,8 +622,14 @@
 
 .action-menu button:hover,
 .action-menu button:focus-visible {
-  outline: none;
   background: var(--markdown-share-hover-wash);
+}
+
+/* Every menu control keeps the shared ring, matching the theme control and source pane. */
+.action-menu button:focus-visible,
+.action-menu input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .action-menu button:disabled {

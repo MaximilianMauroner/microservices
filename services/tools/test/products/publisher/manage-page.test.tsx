@@ -42,7 +42,7 @@ const initial: ManagePageData = {
   ]
 };
 
-describe("Manage artifact library", () => {
+describe("Manage file library", () => {
   it("renders a compact, selectable library with lifecycle and inspector actions", () => {
     const html = renderToStaticMarkup(<ManagePage initial={initial} />);
 
@@ -54,9 +54,9 @@ describe("Manage artifact library", () => {
     expect(html).toContain("Permanent");
     expect(html).toContain("Replace file");
     expect(html).toContain("Copy link");
-    expect(html).toContain("Revoke artifact");
-    expect(html).toContain("142 artifacts in 2 projects");
-    expect(html).toContain('aria-label="Select all visible artifacts"');
+    expect(html).toContain("Revoke file");
+    expect(html).toContain("142 files in 2 projects");
+    expect(html).toContain('aria-label="Select all visible files"');
     expect(html).toContain('aria-label="Select plan.html"');
     expect(html).toContain("2 of 142 loaded");
     expect(html).toContain("1.0 GB active storage");
@@ -122,7 +122,7 @@ describe("Manage artifact library", () => {
 
     expect(html).toContain('aria-label="Project"');
     expect(html).toContain("All projects");
-    expect(html).toContain("142 artifacts in 4 projects");
+    expect(html).toContain("142 files in 4 projects");
     expect(html).toContain('label="100+ uses"');
     expect(html).toContain('label="One-off projects"');
     expect(html).not.toContain("Show one-off projects");
