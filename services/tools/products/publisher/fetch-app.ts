@@ -1402,7 +1402,7 @@ class ByteLimitTransform extends Transform {
   }
 }
 
-/** Adds the Publisher favicon without changing the artifact stored in object storage. */
+/** Serves the Publisher favicon without changing the artifact stored in object storage. */
 class PublisherFaviconTransform extends Transform {
   private buffered = Buffer.alloc(0);
   private injected = false;
@@ -1432,9 +1432,9 @@ class PublisherFaviconTransform extends Transform {
     }
 
     this.buffered = Buffer.concat([this.buffered, buffer]);
-    const closingHead = this.buffered.toString("latin1").toLowerCase().indexOf("</head");
+    const closingHead = indexOfAsciiCaseInsensitive(this.buffered.toString("latin1"), "</head");
     if (closingHead >= 0) {
-      this.push(this.buffered.subarray(0, closingHead));
+      this.push(stripHeadIconLinks(this.buffered.subarray(0, closingHead)));
       this.push(this.favicon);
       this.push(this.buffered.subarray(closingHead));
       this.buffered = Buffer.alloc(0);
@@ -1466,8 +1466,8 @@ function injectPublisherFavicon(html: Buffer, favicon: Buffer) {
     const insertion = openingHead.index + openingHead[0].length;
     return Buffer.concat([
       html.subarray(0, insertion),
-      favicon,
-      html.subarray(insertion)
+      stripHeadIconLinks(html.subarray(insertion)),
+      favicon
     ]);
   }
 
@@ -1857,11 +1857,118 @@ function matchPath(pathname: string, prefix: string) {
   return pathname.startsWith(prefix) ? pathname.slice(prefix.length) : undefined;
 }
 
+const ICON_REL_TOKENS = new Set([
+  "icon",
+  "apple-touch-icon",
+  "apple-touch-icon-precomposed",
+  "mask-icon"
+]);
+
+function stripHeadIconLinks(html: Buffer) {
+  const source = html.toString("latin1");
+  const out = Buffer.from(html);
+  let index = 0;
+  while (index < source.length) {
+    const open = source.indexOf("<", index);
+    if (open < 0) break;
+    if (source.startsWith("<!--", open)) {
+      const commentEnd = source.indexOf("-->", open + 4);
+      index = commentEnd < 0 ? source.length : commentEnd + 3;
+      continue;
+    }
+    const tagName = readTagName(source, open);
+    if (!tagName) {
+      index = open + 1;
+      continue;
+    }
+    const tagEnd = indexAfterTag(source, open);
+    if (tagEnd < 0) break;
+    const name = asciiLower(tagName);
+    if (name === "script" || name === "style") {
+      const close = indexAfterCloseTag(source, name, tagEnd);
+      index = close < 0 ? source.length : close;
+      continue;
+    }
+    if (name === "link" && isIconLinkTag(source.slice(open, tagEnd))) out.fill(0x20, open, tagEnd);
+    index = tagEnd;
+  }
+  return out;
+}
+
+function readTagName(source: string, open: number) {
+  let index = open + 1;
+  if (source[index] === "/" || source[index] === "!") return undefined;
+  const start = index;
+  while (index < source.length && /[A-Za-z0-9:-]/.test(source[index] ?? "")) index += 1;
+  return index > start ? source.slice(start, index) : undefined;
+}
+
+function indexAfterTag(source: string, open: number) {
+  let quote = "";
+  for (let index = open + 1; index < source.length; index += 1) {
+    const char = source[index];
+    if (quote) {
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === "\"" || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === ">") return index + 1;
+  }
+  return -1;
+}
+
+function indexAfterCloseTag(source: string, name: string, from: number) {
+  const close = indexOfAsciiCaseInsensitive(source, `</${name}`, from);
+  if (close < 0) return -1;
+  return indexAfterTag(source, close);
+}
+
+function indexOfAsciiCaseInsensitive(source: string, needle: string, from = 0) {
+  const folded = asciiLower(needle);
+  const limit = source.length - folded.length;
+  for (let index = Math.max(0, from); index <= limit; index += 1) {
+    let matched = true;
+    for (let offset = 0; offset < folded.length; offset += 1) {
+      if (asciiLower(source[index + offset] ?? "") !== folded[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return index;
+  }
+  return -1;
+}
+
+function isIconLinkTag(tag: string) {
+  return linkAttribute(tag, "rel").split(/\s+/).some(token => ICON_REL_TOKENS.has(asciiLower(token)));
+}
+
+function linkAttribute(tag: string, name: string) {
+  const match = new RegExp(
+    `\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`,
+    "i"
+  ).exec(tag);
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? "";
+}
+
+function asciiLower(value: string) {
+  let lowered = "";
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    lowered += String.fromCharCode(code >= 65 && code <= 90 ? code + 32 : code);
+  }
+  return lowered;
+}
+
 function htmlRepresentationSha256(storedSha256: string | undefined, favicon: Buffer) {
   if (!storedSha256 || !/^[a-f0-9]{64}$/i.test(storedSha256)) return undefined;
   return crypto
     .createHash("sha256")
-    .update("publisher-favicon-v2\0")
+    // v3 removes icon links the artifact declared. v2 only appended the Publisher icon.
+    .update("publisher-favicon-v3\0")
     .update(favicon)
     .update("\0")
     .update(storedSha256.toLowerCase())
