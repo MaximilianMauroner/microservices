@@ -994,6 +994,47 @@ describe("native artifact fetch handler", () => {
     expect(storage.pages.get(created.id)?.body.toString()).toBe(source);
   });
 
+  it("replaces icon links an artifact already declared", async () => {
+    const storage = new MemoryUploadStorage();
+    const app = createFetchApp({
+      storage,
+      uploadToken: "upload-token", adminSubject: "admin-subject",
+      publisherFaviconUrl: "/assets/publisher-build-hash.png"
+    });
+    const storedHtml = [
+      "<!doctype html><html><head><title>Plan</title>",
+      "<link rel=\"stylesheet\" title=\"a>b\" href=\"/ok.css\">",
+      "<script>const sample = '<link rel=\"icon\" href=\"/from-script.svg\">';</script>",
+      "<link rel=\"icon\" href=\"data:image/svg+xml;base64,TEAL\">",
+      "<link rel=\"apple-touch-icon\" href=\"/teal-touch.png\">",
+      "<link href=\"/teal-shortcut.svg\" rel=\"shortcut icon\">",
+      "</head><body>ok</body></html>"
+    ].join("");
+    const createdResponse = await app(
+      new Request("https://tools.example.test/api/uploads", {
+        method: "POST",
+        headers: { Authorization: "Bearer upload-token" },
+        body: multipart("index.html", storedHtml, "text/html")
+      })
+    );
+    const created = await createdResponse.json() as { id: string };
+    const response = await app(new Request(`https://tools.example.test/artifacts/${created.id}`));
+    const html = await response.text();
+    const head = html.slice(0, html.toLowerCase().indexOf("</head>"));
+
+    expect(response.status).toBe(200);
+    expect(Number(response.headers.get("content-length"))).toBe(Buffer.byteLength(html));
+    expect(head).toContain('<link rel="stylesheet" title="a>b" href="/ok.css">');
+    expect(head).toContain('href="/from-script.svg"');
+    expect(head).not.toContain("data:image/svg+xml");
+    expect(head).not.toContain("/teal-touch.png");
+    expect(head).not.toContain("/teal-shortcut.svg");
+    expect(head).toContain(
+      '<link rel="icon" href="/assets/publisher-build-hash.png" type="image/png" sizes="96x96">'
+    );
+    expect(storage.pages.get(created.id)?.body.toString()).toBe(storedHtml);
+  });
+
   it("enforces the HTML limit while staging the multipart stream", async () => {
     const app = createFetchApp({
       storage: new MemoryUploadStorage(),
