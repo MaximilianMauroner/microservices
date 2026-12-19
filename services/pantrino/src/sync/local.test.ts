@@ -97,3 +97,21 @@ describe("local kitchen", () => {
     expect(engine.getState().status.kind).not.toBe("local");
   });
 });
+
+it("only undoes an applied stock change once", async () => {
+  const { engine, newId } = setup();
+  await engine.load();
+  const home = () => engine.getState().view!.kitchens[0]!;
+  const kitchenId = home().kitchen.id;
+  await engine.change(kitchenId, ingredient);
+  const ingredientId = home().ingredients[0]!.id;
+  await engine.change(kitchenId, { type: "stock.set", ingredientId, amount: 100 });
+  for (const amount of [150, 100]) {
+    const operationId = newId();
+    await engine.change(kitchenId, { type: "stock.subtract", unit: "g", amount, ingredientId, operationId });
+    const undo = { type: "stock.add", unit: "g", amount, ingredientId, undoOf: operationId } as const;
+    await engine.change(kitchenId, undo);
+    await engine.change(kitchenId, undo);
+    expect(home().stock[0]?.amount).toBe(100);
+  }
+});

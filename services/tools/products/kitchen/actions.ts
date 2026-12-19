@@ -15,6 +15,7 @@ const amount = z.number().finite();
 const nutrient = z.number().finite().nullable();
 const lines = z.array(z.object({ ingredientId: id, amount, note: z.string().max(400) })).max(200);
 
+const stockReceipt = { operationId: z.uuid().optional(), undoOf: z.uuid().optional() };
 const productIdentity = z.object({ code: z.string().min(1).max(64), brand: z.string().max(200), quantity: z.string().max(100) });
 export const scannedProduct = z.object({
   confirmedId: z.string().min(1).max(64).optional(),
@@ -77,9 +78,9 @@ export const kitchenAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("plan.reset"), id }),
   z.object({ type: z.literal("plan.uncook"), id, batchId: id }),
   z.object({ type: z.literal("plan.cook"), id, cookedGrams: z.number().positive().optional(), leftover: z.object({ servings: amount.optional(), useBy: day, createId }).optional() }),
-  z.object({ type: z.literal("stock.set"), ingredientId: id, amount, expected: z.object({ amount, unit: z.enum(INGREDIENT_UNITS) }).optional() }),
-  z.object({ type: z.literal("stock.subtract"), ingredientId: id, amount: z.number().positive(), unit: z.enum(INGREDIENT_UNITS) }),
-  z.object({ type: z.literal("stock.add"), ingredientId: id, amount, unit: z.enum(INGREDIENT_UNITS).optional() }),
+  z.object({ type: z.literal("stock.set"), ...stockReceipt, ingredientId: id, amount, expected: z.object({ amount, unit: z.enum(INGREDIENT_UNITS) }).optional() }),
+  z.object({ type: z.literal("stock.subtract"), ...stockReceipt, ingredientId: id, amount: z.number().positive(), unit: z.enum(INGREDIENT_UNITS) }),
+  z.object({ type: z.literal("stock.add"), ...stockReceipt, ingredientId: id, amount, unit: z.enum(INGREDIENT_UNITS).optional() }),
   z.object({ type: z.literal("leftover.add"), createId, name: z.string().max(200), servings: amount, useBy: day, kcal: batchValue.optional() }),
   z.object({ type: z.literal("batch.correct"), ...correctionFields }),
   z.object({ type: z.literal("leftover.eat"), id, undoId: createId, servings: amount }),
@@ -188,6 +189,10 @@ export async function applyAppActions(store: KitchenStore, who: Who, batch: z.in
   for (const { clientActionId, kitchenId, queuedAt, action: raw } of batch.actions) {
     const parsed = nativeKitchenAction.safeParse(raw);
     const age = now.getTime() - Date.parse(queuedAt);
+    const stock = parsed.success && ("operationId" in parsed.data || "undoOf" in parsed.data) ? parsed.data : undefined;
+    const identity = stock && [kitchenId, stock.ingredientId, stock.type === "stock.set" ? stock.expected?.unit : stock.unit];
+    const receipt = stock?.operationId ? JSON.stringify([...identity!, stock.type, stock.amount,
+      stock.type === "stock.set" ? stock.expected?.amount : null]) : undefined;
     const outcome: AppliedOutcome = !parsed.success
       ? { status: "rejected", message: "The app sent a change that the server does not understand. Update the app." }
       : parsed.data.type === "recipe.copy"
@@ -196,6 +201,19 @@ export async function applyAppActions(store: KitchenStore, who: Who, batch: z.in
           if (age > MAX_QUEUE_AGE_MS) throw new KitchenError("This change waited on the phone for more than four weeks. Make it again if you still need it.");
           if (age < -MAX_CLOCK_AHEAD_MS) throw new KitchenError("The phone's date is wrong. Correct it, then make this change again.");
           const action = parsed.data;
+          if (stock?.operationId && (stock.operationId !== clientActionId || stock.undoOf)) throw new KitchenError("Invalid stock operation.");
+          if (stock?.undoOf) {
+            // Consume the original receipt in the same transaction as the inverse, even across separate uploads.
+            const original = stock.type === "stock.set" ? "stock.set" : stock.type === "stock.add" ? "stock.subtract" : "stock.add";
+            const expected = JSON.stringify([...identity!, original, stock.type === "stock.set" ? stock.expected?.amount : stock.amount,
+              stock.type === "stock.set" ? stock.amount : null]);
+            const [receipt] = await tx`update tools.kitchen_applied_actions
+              set outcome = outcome || '{"undone":true}'::jsonb
+              where subject = ${who.subject} and client_action_id = ${stock.undoOf}
+                and outcome->>'status' = 'applied' and outcome->>'fingerprint' = ${expected}
+                and not (outcome ? 'undone') returning subject`;
+            if (!receipt) throw new KitchenError("The original stock change was not applied or was already undone.", "conflict");
+          }
           if (action.type === "batch.log" || action.type === "batch.correctDiary") {
             if (!diary) throw new KitchenError("Bodyshop access is required.", "forbidden");
             const owner = diary(tx);
@@ -210,7 +228,7 @@ export async function applyAppActions(store: KitchenStore, who: Who, batch: z.in
           }
           if (action.type === "plan.cook" && !action.leftover) return apply(kitchen, { ...action, leftover: { useBy: addDays(queuedAt.slice(0, 10), 3) } });
           if (action.type !== "recipe.copy") return apply(kitchen, action);
-        });
+        }, receipt);
     results.push({ clientActionId, ...outcome });
   }
   return results;

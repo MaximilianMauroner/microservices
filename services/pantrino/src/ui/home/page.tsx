@@ -1,4 +1,5 @@
 import { parseStockAmount, formatAmount, type StockItem } from "@tools-platform/service/kitchen-contract";
+import { randomUUID } from "expo-crypto";
 import { Check, Info, Plus, Utensils } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -17,7 +18,8 @@ import { pantryShelves } from "./view";
 import { compareText } from "../../compare";
 
 type OpenSheet = { type: "stock" } | { type: "leftover" } | { type: "ingredient"; id: string } | { type: "amount"; item: StockItem };
-type Run = (action: QueuedAction, title: string, undo?: QueuedAction) => void;
+type StockChange = Extract<QueuedAction, { type: "stock.set" | "stock.subtract" | "stock.add" }>;
+type Run = (action: StockChange, title: string, undo: StockChange) => void;
 
 export function Pantry(data: OpenKitchen & { top?: React.ReactNode }) {
   const { kitchen, today, change } = data;
@@ -37,8 +39,9 @@ export function Pantry(data: OpenKitchen & { top?: React.ReactNode }) {
   }
   const run: Run = (action, title, undo) => {
     if (stale(action)) return setNotice({ message: stockConflict });
-    change(action);
-    setNotice({ message: title, undo: undo && [undo] });
+    const operationId = randomUUID();
+    change({ ...action, operationId });
+    setNotice({ message: title, undo: [{ ...undo, undoOf: operationId }] });
   };
   const viewing = sheet?.type === "ingredient" ? kitchen.ingredients.find((one) => one.id === sheet.id) : undefined;
   const empty = !kitchen.stock.length && !leftovers.length;
@@ -91,7 +94,7 @@ export function Pantry(data: OpenKitchen & { top?: React.ReactNode }) {
       {sheet?.type === "leftover" ? <AddLeftoverSheet {...data} onClose={() => setSheet(undefined)} /> : null}
       {sizing ? (
         <AmountSheet key={sizing.ingredientId} item={sizing} onClose={() => setSheet(undefined)}
-          onSave={(amount) => run({ type: "stock.set", ingredientId: sizing.ingredientId, amount, expected: { unit: sizing.unit, amount: sizing.amount } }, text.updated(sizing.ingredient), { type: "stock.set", ingredientId: sizing.ingredientId, amount: sizing.amount, expected: { unit: sizing.unit, amount: parseStockAmount(amount) } })} />
+          onSave={(amount) => run({ type: "stock.set", ingredientId: sizing.ingredientId, amount: parseStockAmount(amount), expected: { unit: sizing.unit, amount: sizing.amount } }, text.updated(sizing.ingredient), { type: "stock.set", ingredientId: sizing.ingredientId, amount: sizing.amount, expected: { unit: sizing.unit, amount: parseStockAmount(amount) } })} />
       ) : null}
       {viewing ? (
         <IngredientSheet key={viewing.id} kitchen={kitchen} change={data.change} existing={viewing} newName="" onClose={() => setSheet(undefined)} />

@@ -210,7 +210,7 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
     async change(kitchenId: string, action: QueuedAction) {
       if (stopped) return;
       const mine = epoch;
-      const item: OutboxItem = { seq: (outbox.at(-1)?.seq ?? 0) + 1, clientActionId: newId(), kitchenId, queuedAt: now().toISOString(), action: withCreateId(action, newId) };
+      const item: OutboxItem = { seq: (outbox.at(-1)?.seq ?? 0) + 1, clientActionId: ("operationId" in action && action.operationId) || newId(), kitchenId, queuedAt: now().toISOString(), action: withCreateId(action, newId) };
       outbox = [...outbox, item];
       storing.add(item.clientActionId);
       publish({ view: state.view && project(state.view, [item]), pending: outbox.length });

@@ -60,9 +60,9 @@ export function createLocalEngine({ vault, newId }: { vault: Pick<LocalVault, "s
       const mine = epoch;
       const item: OutboxItem = { seq: 0, kitchenId, clientActionId: newId(), queuedAt: new Date().toISOString(), action: withCreateId(action, newId) };
       pending = [...pending, item];
-      publish({ view: project(snapshot, pending), status: { kind: "local", persistence: "saving" } });
+      publish({ view: project(snapshot, pending, true), status: { kind: "local", persistence: "saving" } });
       writes = writes.then(async () => {
-        const fresh = project(snapshot!, [item]);
+        const fresh = project(snapshot!, [item], true);
         try {
           await vault.saveSnapshot(fresh);
           snapshot = fresh;
@@ -72,7 +72,7 @@ export function createLocalEngine({ vault, newId }: { vault: Pick<LocalVault, "s
         pending = pending.filter((one) => one !== item);
         if (mine !== epoch) return;
         publish({
-          view: project(snapshot!, pending),
+          view: project(snapshot!, pending, true),
           status: { kind: "local", persistence: pending.length ? "saving" : state.notices.length ? "failed" : "saved" },
         });
       });

@@ -312,7 +312,7 @@ const createdItems = {
   "extra.add": (kitchen: KitchenSnapshot) => kitchen.extras,
 };
 
-export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[]): KitchenSync {
+export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[], local = false): KitchenSync {
   let kitchens = snapshot.kitchens;
   for (const item of [...outbox].sort((a, b) => a.seq - b.seq)) {
     const index = kitchens.findIndex((kitchen) => kitchen.kitchen.id === item.kitchenId);
@@ -330,8 +330,16 @@ export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[]): K
       createId: ("createId" in parsed.data ? parsed.data.createId : undefined) ?? `local:${item.clientActionId}`,
     };
     try {
+      // A local vault has no server receipt. Record only actions that actually changed its snapshot.
+      const receipts = kitchens[index]!.stockUndo ?? [];
+      if (local && "undoOf" in action && action.undoOf && !receipts.includes(action.undoOf)) continue;
       let kitchen = apply(kitchens[index]!, action.type === "plan.cook" && !action.leftover
         ? { ...action, leftover: { useBy: addDays(item.queuedAt.slice(0, 10), 3) } } : action);
+      if (local && "operationId" in action && action.operationId) {
+        kitchen = { ...kitchen, stockUndo: [...receipts, action.operationId].slice(-20) };
+      } else if (local && "undoOf" in action && action.undoOf) {
+        kitchen = { ...kitchen, stockUndo: receipts.filter(id => id !== action.undoOf) };
+      }
       if (action.type === "plan.cook") {
         kitchen = { ...kitchen, plan: kitchen.plan.map(entry => entry.id === action.id ? { ...entry, cookedAt: item.queuedAt } : entry) };
       }

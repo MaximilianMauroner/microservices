@@ -84,11 +84,12 @@ export function rowChanges(
 ): Partial<Record<RowGesture, RowChange>> {
   if (row.kind === "line") {
     const { line } = row;
+    const operationId = newId();
     return {
       check: {
-        action: { type: "stock.add", ingredientId: line.ingredientId, amount: line.toBuy },
+        action: { type: "stock.add", operationId, unit: line.unit, ingredientId: line.ingredientId, amount: line.toBuy },
         message: text.addedToHome(formatAmount(line.toBuy, line.unit, language), line.ingredient),
-        undo: [{ type: "stock.subtract", ingredientId: line.ingredientId, amount: line.toBuy, unit: line.unit }],
+        undo: [{ type: "stock.subtract", undoOf: operationId, ingredientId: line.ingredientId, amount: line.toBuy, unit: line.unit }],
       },
     };
   }

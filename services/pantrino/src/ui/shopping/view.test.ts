@@ -235,7 +235,7 @@ it("undoes only the purchase and excludes planned purchases from quick picks", (
   const data = kitchen();
   const view = shoppingView(data, start);
   expect(frequentItems(data, "rice", 8, view.toBuy)).toEqual([]);
-  const buy = rowChanges({ kind: "line", line: view.toBuy[0]! }, TEXT.en, "en", () => "unused").check!;
+  const buy = rowChanges({ kind: "line", line: view.toBuy[0]! }, TEXT.en, "en", () => "00000000-0000-4000-8000-000000000099").check!;
   const after = apply(data, [buy.action, { type: "stock.add", ingredientId: "rice", amount: 25 }, ...buy.undo!]);
   expect(after.stock[0]?.amount).toBe(25);
 });

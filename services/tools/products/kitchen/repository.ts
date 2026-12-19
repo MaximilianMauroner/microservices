@@ -296,10 +296,10 @@ export function kitchenStore(sql: Sql): KitchenStore {
     },
     async applyOnce(who, clientActionId, kitchenId, work, fingerprint) {
       const stored = async (db: Db): Promise<AppliedOutcome | undefined> => {
-        const row = (await db<{ outcome: AppliedOutcome & { fingerprint?: string } }[]>`select outcome from tools.kitchen_applied_actions
+        const row = (await db<{ outcome: AppliedOutcome & { fingerprint?: string; undone?: boolean } }[]>`select outcome from tools.kitchen_applied_actions
           where subject = ${who.subject} and client_action_id = ${clientActionId}`)[0];
         if (!row) return undefined;
-        const { fingerprint: previous, ...result } = row.outcome;
+        const { fingerprint: previous, undone: _undone, ...result } = row.outcome;
         if (previous !== fingerprint) return { status: "rejected", message: "This request was already used. Check the original entry before saving again." };
         return result;
       };
@@ -676,9 +676,11 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     },
     async addStock(ingredientId, amount, unit) {
       if (unit) {
-        const [updated] = await sql`update tools.kitchen_stock s set amount = s.amount + ${parseStockAmount(amount)}, updated_at = now()
-          from tools.kitchen_ingredients i where s.kitchen_id = ${k} and s.ingredient_id = ${ingredientId}
-          and i.id = s.ingredient_id and i.unit = ${unit} returning s.ingredient_id`;
+        const [updated] = await sql`insert into tools.kitchen_stock (kitchen_id, ingredient_id, amount, updated_at)
+          select kitchen_id, id, ${parseStockAmount(amount)}, now() from tools.kitchen_ingredients
+          where kitchen_id = ${k} and id = ${ingredientId} and unit = ${unit} for share
+          on conflict (kitchen_id, ingredient_id) do update set amount = tools.kitchen_stock.amount + excluded.amount, updated_at = now()
+          returning ingredient_id`;
         if (!updated) throw new KitchenError("The ingredient changed. Cannot restore stock.", "conflict");
         return;
       }
