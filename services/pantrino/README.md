@@ -87,6 +87,9 @@ ignore it.
 
 ## Release
 
+Use `eas build --profile installable --platform android` for a signed APK.
+It inherits the production server and automatic version increment.
+
 `eas build --profile production --platform ios` builds against
 `https://tools.mauroner.net`. `eas submit --profile production --platform ios`
 sends the build to TestFlight. Before the first release, Tools in
