@@ -26,7 +26,8 @@ export function shoppingView(kitchen: KitchenSnapshot, day: string) {
     id: extra.id,
     name: extra.name,
     everyWeek: extra.everyWeek,
-    bought: extra.everyWeek && extra.boughtWeek === start,
+    boughtWeeks: extra.boughtWeeks ?? (extra.boughtWeek ? [extra.boughtWeek] : []),
+    bought: extra.everyWeek && (extra.boughtWeeks?.includes(start) ?? extra.boughtWeek === start),
   }));
   const toBuy = lines.filter((line) => line.toBuy > 0);
   const covered = lines.filter((line) => line.toBuy === 0);
@@ -48,8 +49,9 @@ export function shoppingView(kitchen: KitchenSnapshot, day: string) {
  * the most stored meals use, then those in the most recipes. Names on the list already are left out. While the person
  * types, only matching names stay.
  */
-export function frequentItems(kitchen: Pick<KitchenSnapshot, "ingredients" | "plan" | "extras">, typed: string, limit = 8): string[] {
+export function frequentItems(kitchen: Pick<KitchenSnapshot, "ingredients" | "plan" | "extras">, typed: string, limit = 8, planned: readonly ShoppingLine[] = []): string[] {
   const listed = new Set(kitchen.extras.map((extra) => extra.name.toLowerCase()));
+  for (const line of planned) listed.add(line.ingredient.toLowerCase());
   const uses = new Map<string, number>();
   for (const entry of kitchen.plan) for (const id of new Set(entry.lines.map((line) => line.ingredientId))) uses.set(id, (uses.get(id) ?? 0) + 1);
   const query = typed.trim().toLowerCase();
@@ -86,7 +88,7 @@ export function rowChanges(
       check: {
         action: { type: "stock.add", ingredientId: line.ingredientId, amount: line.toBuy },
         message: text.addedToHome(formatAmount(line.toBuy, line.unit, language), line.ingredient),
-        undo: [{ type: "stock.set", ingredientId: line.ingredientId, amount: line.inStock }],
+        undo: [{ type: "stock.subtract", ingredientId: line.ingredientId, amount: line.toBuy, unit: line.unit }],
       },
     };
   }
@@ -101,7 +103,8 @@ export function rowChanges(
   const { week } = row;
   const mark = (bought: boolean, itemId = id): QueuedAction => ({ type: "extra.mark", id: itemId, week, bought });
   const createId = newId();
-  const addAgain: QueuedAction = { type: "extra.add", createId, name, everyWeek: true };
+  const boughtWeeks = [...(row.extra.boughtWeeks ?? (row.extra.bought ? [week] : []))];
+  const addAgain: QueuedAction = { type: "extra.add", createId, name, everyWeek: true, boughtWeeks, boughtWeek: boughtWeeks.at(-1) };
   return {
     check: row.extra.bought
       ? { action: mark(false), message: text.notBought(name) }
@@ -109,7 +112,7 @@ export function rowChanges(
     remove: {
       action: { type: "extra.remove", id },
       message: text.stopped(name),
-      undo: row.extra.bought ? [addAgain, mark(true, createId)] : [addAgain],
+      undo: [addAgain],
     },
   };
 }

@@ -62,11 +62,12 @@ export function changeSize(draft: IngredientDraft, existing: Ingredient, size: s
 }
 
 type SaveAction = Extract<QueuedAction, { type: "ingredient.save" }>;
-type FormIssue = "nameIngredient" | "duplicateName" | "nutritionNeeded" | "conversionNeeded" | "amountsNeeded" | "groupLimit";
+type FormIssue = "nameIngredient" | "nameTooLong" | "duplicateName" | "nutritionNeeded" | "conversionNeeded" | "amountsNeeded" | "groupLimit";
 
 export function ingredientSave(draft: IngredientDraft, existing: Ingredient | undefined, kitchen: KitchenSnapshot):
   { action: SaveAction; issue?: never } | { issue: FormIssue; action?: never } {
-  const name = draft.name.trim();
+  const name = draft.name.trim().replace(/\s+/g, " ");
+  if (name.length > 120) return { issue: "nameTooLong" };
   if (!name) return { issue: "nameIngredient" };
   if (kitchen.ingredients.some((one) => one.id !== existing?.id && one.name.toLowerCase() === name.toLowerCase())) return { issue: "duplicateName" };
   const nutrition = { kcal: fieldValue(draft.values.kcal), protein: fieldValue(draft.values.protein), carbs: fieldValue(draft.values.carbs), fat: fieldValue(draft.values.fat), fiber: fieldValue(draft.values.fiber) };
@@ -79,7 +80,7 @@ export function ingredientSave(draft: IngredientDraft, existing: Ingredient | un
     || kitchen.plan.some((entry) => entry.custom && entry.lines.some((line) => line.ingredientId === existing.id)));
   if (existing && draft.unit !== existing.unit && (referenced || draft.size.trim()) && factor === undefined) return { issue: "conversionNeeded" };
   const addToRecipes = [...draft.uses].map(([recipeId, amount]) => ({ recipeId, amount: fieldValue(amount) ?? Number.NaN }));
-  if (addToRecipes.some((use) => !Number.isFinite(use.amount) || use.amount <= 0 || use.amount > 1_000_000)) return { issue: "amountsNeeded" };
+  if (addToRecipes.some((use) => !Number.isFinite(use.amount) || use.amount < 0.001 || use.amount > 1_000_000)) return { issue: "amountsNeeded" };
   const [section = "", ...otherGroups] = groups;
   return { action: { type: "ingredient.save", id: existing?.id, name, unit: draft.unit, section, otherGroups, notes: draft.notes, product: draft.product, ...nutrition, oldPerNew: factor, addToRecipes } };
 }
@@ -100,7 +101,12 @@ export function withScan(draft: IngredientDraft, existing: Ingredient | undefine
   { draft: IngredientDraft; result: "filled" | "otherUnit" } {
   if (!existing) return { draft: { ...withUnit(draft, scanned.unit, language), name: scanned.name ?? draft.name, size: "", values: nutritionFields(scanned.nutrition, language) }, result: "filled" };
   if (draft.unit !== scanned.unit) return { draft, result: "otherUnit" };
-  return { draft: { ...draft, values: nutritionFields(scanned.nutrition, language) }, result: "filled" };
+  const values = { ...draft.values };
+  const scannedValues = nutritionFields(scanned.nutrition, language);
+  for (const key of Object.keys(values) as (keyof typeof values)[]) {
+    if (scanned.nutrition[key] != null) values[key] = scannedValues[key];
+  }
+  return { draft: { ...draft, values }, result: "filled" };
 }
 
 /** The amount a quick add to a recipe starts with, so one tap is enough for the usual case. */

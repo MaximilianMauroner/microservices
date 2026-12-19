@@ -1,5 +1,5 @@
 import {
-  editedFiber, matchScannedIngredient, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
+  editedFiber, matchScannedIngredient, scannedInput, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
   parseIngredientInput, cookedRemaining, parseLeftoverServings, parseLines, parseMeal, parseRecipeInput,
   parseRecipeUses, parseServings, parseStockAmount, requiredName, scaledLines, weekStart,
   type KitchenSnapshot, type KitchenSync, type RecipeLine, type RecipeLineInput,
@@ -122,14 +122,14 @@ const reducers = {
         const lines = recipe.lines.map(convertLine);
         return { ...recipe, lines: use ? [...lines, { ingredientId: id, ingredient: input.name, unit: input.unit, amount: use.amount, note: "" }] : lines };
       }),
-      plan: kitchen.plan.map((entry) => entry.custom ? { ...entry, lines: entry.lines.map(convertLine) } : entry),
+      plan: kitchen.plan.map((entry) => entry.custom ? { ...entry, lines: entry.lines.map(convertLine), customBasis: entry.customBasis && { ...entry.customBasis, lines: entry.customBasis.lines.map(convertLine) } } : entry),
       stock: kitchen.stock.map((item) => convert && item.ingredientId === id
         ? { ...item, amount: round(item.amount / action.oldPerNew!) } : item),
     };
   },
   "ingredient.scan": (kitchen, action) => {
     const existing = matchScannedIngredient(kitchen.ingredients, action.scan);
-    const input = parseIngredientInput({ section: "", notes: "", ...existing, ...action.scan, name: existing?.name ?? action.scan.name });
+    const input = scannedInput(existing, action.scan);
     const id = existing?.id ?? action.createId;
     const updated = { ...kitchen, ingredients: [...kitchen.ingredients.filter((one) => one.id !== id), { ...input, id, recipeCount: existing?.recipeCount ?? 0 }] };
     return action.stock === undefined ? updated : stockAmount(updated, id, parseStockAmount((kitchen.stock.find((one) => one.ingredientId === id)?.amount ?? 0) + action.stock));
@@ -140,7 +140,7 @@ const reducers = {
       ...kitchen,
       ingredients: kitchen.ingredients.filter((item) => item.id !== action.id),
       stock: kitchen.stock.filter((item) => item.ingredientId !== action.id),
-      plan: kitchen.plan.map((entry) => ({ ...entry, lines: entry.lines.filter((line) => line.ingredientId !== action.id) })),
+      plan: kitchen.plan.map((entry) => ({ ...entry, lines: entry.lines.filter((line) => line.ingredientId !== action.id), customBasis: entry.customBasis && { ...entry.customBasis, lines: entry.customBasis.lines.filter(line => line.ingredientId !== action.id) } })),
     };
   },
   "recipe.save": (kitchen, action) => {
@@ -157,9 +157,14 @@ const reducers = {
   },
   "plan.add": (kitchen, action) => {
     const recipe = find(kitchen.recipes, action.recipeId);
+    const basis = action.restore?.lines && {
+      servings: action.restore.basisServings ?? action.servings, lines: linesFor(kitchen, parseLines(action.restore.lines)),
+    };
     const entry = {
       id: unusedId(kitchen.plan, action.createId), day: parseDay(action.day), meal: parseMeal(action.meal),
-      recipeId: recipe.id, recipe: recipe.name, servings: parseServings(action.servings), cooked: false, custom: false, lines: [],
+      recipeId: recipe.id, recipe: recipe.name, servings: parseServings(action.servings),
+      cooked: !!action.restore?.cookedAt, ...(action.restore && { cookedAt: action.restore.cookedAt }),
+      custom: !!basis, ...(basis && { customBasis: basis }), lines: basis ? scaledLines(basis, action.servings) : [],
     };
     return { ...kitchen, plan: [...kitchen.plan, entry] };
   },
@@ -170,7 +175,8 @@ const reducers = {
     const servings = parseServings(action.servings);
     return { ...kitchen, plan: kitchen.plan.map((entry) => entry.id === current.id ? {
       ...entry, day, meal, servings,
-      lines: entry.custom ? scaledLines({ servings: entry.servings, lines: entry.lines }, servings) : entry.lines,
+      ...(entry.custom && { customBasis: entry.customBasis ?? { servings: entry.servings, lines: entry.lines } }),
+      lines: entry.custom ? scaledLines(entry.customBasis ?? entry, servings) : entry.lines,
     } : entry) };
   },
   "plan.remove": (kitchen, action) => {
@@ -180,11 +186,11 @@ const reducers = {
   "plan.customize": (kitchen, action) => {
     const lines = linesFor(kitchen, parseLines(action.lines));
     if (find(kitchen.plan, action.id).cooked) throw new KitchenError("A cooked meal cannot change its ingredients.");
-    return { ...kitchen, plan: kitchen.plan.map((entry) => entry.id === action.id ? { ...entry, custom: true, lines } : entry) };
+    return { ...kitchen, plan: kitchen.plan.map((entry) => entry.id === action.id ? { ...entry, custom: true, lines, customBasis: { servings: entry.servings, lines } } : entry) };
   },
   "plan.reset": (kitchen, action) => {
     find(kitchen.plan, action.id);
-    return { ...kitchen, plan: kitchen.plan.map((entry) => entry.id === action.id ? { ...entry, custom: false } : entry) };
+    return { ...kitchen, plan: kitchen.plan.map((entry) => entry.id === action.id ? { ...entry, custom: false, customBasis: undefined } : entry) };
   },
   "plan.cook": (kitchen, action) => {
     const entry = find(kitchen.plan, action.id);
@@ -218,9 +224,24 @@ const reducers = {
     return { ...next, leftovers: next.leftovers.filter((one) => one.id !== action.batchId),
       plan: next.plan.map((entry) => entry.id === action.id ? { ...entry, cooked: false, cookedAt: null } : entry) };
   },
-  "stock.set": (kitchen, action) => stockAmount(kitchen, action.ingredientId, parseStockAmount(action.amount)),
-  "stock.add": (kitchen, action) => stockAmount(kitchen, action.ingredientId,
-    (kitchen.stock.find((item) => item.ingredientId === action.ingredientId)?.amount ?? 0) + parseStockAmount(action.amount)),
+  "stock.set": (kitchen, action) => {
+    const expected = action.expected;
+    if (expected && (find(kitchen.ingredients, action.ingredientId).unit !== expected.unit ||
+      Math.abs((kitchen.stock.find(row => row.ingredientId === action.ingredientId)?.amount ?? 0) - expected.amount) >= 1e-7)) {
+      throw new KitchenError("Stock changed.");
+    }
+    return stockAmount(kitchen, action.ingredientId, parseStockAmount(action.amount));
+  },
+  "stock.subtract": (kitchen, action) => {
+    const item = kitchen.stock.find(one => one.ingredientId === action.ingredientId);
+    if (!item || item.unit !== action.unit || item.amount < action.amount) throw new KitchenError("Stock changed.");
+    return stockAmount(kitchen, action.ingredientId, Math.round((item.amount - action.amount) * 1000) / 1000);
+  },
+  "stock.add": (kitchen, action) => {
+    if (action.unit && find(kitchen.ingredients, action.ingredientId).unit !== action.unit) throw new KitchenError("Stock unit changed.");
+    return stockAmount(kitchen, action.ingredientId,
+      (kitchen.stock.find(item => item.ingredientId === action.ingredientId)?.amount ?? 0) + parseStockAmount(action.amount));
+  },
   "leftover.add": (kitchen, action) => {
     const id = unusedId(kitchen.leftovers, action.createId);
     const name = requiredName(action.name, "leftover");
@@ -238,22 +259,30 @@ const reducers = {
   "batch.correctDiary": correct,
   "leftover.restore": (kitchen, action) => {
     const item = action.preview;
-    if (!item || item.id !== action.id || kitchen.leftovers.some((one) => one.id === action.id)) return kitchen;
+    if (!item || item.id !== action.id || !kitchen.portionUndo?.some(row => row.id === action.id && row.token === action.undoId)) return kitchen;
+    const existing = kitchen.leftovers.find(one => one.id === action.id);
+    if (existing) {
+      if (existing.servings !== remainingServings(item.servings, 1) || existing.batch?.revision !== action.revision) return kitchen;
+      return { ...kitchen, leftovers: kitchen.leftovers.map(one => one.id === action.id ? { ...one, servings: item.servings } : one) };
+    }
     return { ...kitchen, leftovers: [...kitchen.leftovers, item] };
   },
   "leftover.remove": (kitchen, action) => ({ ...kitchen, leftovers: kitchen.leftovers.filter((item) => item.id !== action.id) }),
   "extra.add": (kitchen, action) => ({
     ...kitchen, extras: [...kitchen.extras, {
       id: unusedId(kitchen.extras, action.createId), name: requiredName(action.name, "item"),
-      everyWeek: action.everyWeek ?? false, boughtWeek: null,
+      everyWeek: action.everyWeek ?? false, boughtWeek: action.boughtWeek ?? null, boughtWeeks: action.boughtWeeks,
     }],
   }),
   "extra.mark": (kitchen, action) => {
     const extra = find(kitchen.extras, action.id);
     if (!extra.everyWeek) throw new KitchenError("This item is not an every-week item.");
     const week = weekStart(action.week);
+    const weeks = new Set(extra.boughtWeeks ?? (extra.boughtWeek ? [extra.boughtWeek] : []));
+    if (action.bought) weeks.add(week);
+    else weeks.delete(week);
     return { ...kitchen, extras: kitchen.extras.map((item) => item.id === action.id ? {
-      ...item, boughtWeek: action.bought ? week : item.boughtWeek === week ? null : item.boughtWeek,
+      ...item, boughtWeeks: [...weeks], boughtWeek: action.bought ? week : item.boughtWeek === week ? null : item.boughtWeek,
     } : item) };
   },
   "extra.remove": (kitchen, action) => ({ ...kitchen, extras: kitchen.extras.filter((item) => item.id !== action.id) }),
@@ -262,7 +291,15 @@ const reducers = {
 
 function apply<Type extends QueuedAction["type"]>(kitchen: KitchenSnapshot, action: Extract<QueuedAction, { type: Type }>): KitchenSnapshot {
   const table: Reducers = reducers;
-  return derived(table[action.type](kitchen, action));
+  const next = table[action.type](kitchen, action);
+  const event: QueuedAction = action;
+  if (next !== kitchen && (event.type === "leftover.eat" || event.type === "leftover.remove" ||
+      event.type === "leftover.restore" || event.type === "batch.log" || event.type === "batch.correct" || event.type === "batch.correctDiary")) {
+    const portionUndo = (kitchen.portionUndo ?? []).filter(row => row.id !== event.id);
+    if ("undoId" in event && event.type !== "leftover.restore" && event.undoId) portionUndo.push({ id: event.id, token: event.undoId });
+    return derived({ ...next, portionUndo: portionUndo.slice(-20) });
+  }
+  return derived(next);
 }
 
 const byName = (a: { name: string }, b: { name: string }): number => compareText(a.name.toLowerCase(), b.name.toLowerCase());
@@ -293,8 +330,11 @@ export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[]): K
       createId: ("createId" in parsed.data ? parsed.data.createId : undefined) ?? `local:${item.clientActionId}`,
     };
     try {
-      const kitchen = apply(kitchens[index]!, action.type === "plan.cook" && !action.leftover
+      let kitchen = apply(kitchens[index]!, action.type === "plan.cook" && !action.leftover
         ? { ...action, leftover: { useBy: addDays(item.queuedAt.slice(0, 10), 3) } } : action);
+      if (action.type === "plan.cook") {
+        kitchen = { ...kitchen, plan: kitchen.plan.map(entry => entry.id === action.id ? { ...entry, cookedAt: item.queuedAt } : entry) };
+      }
       kitchens = kitchens.map((current, position) => position === index ? kitchen : current);
     } catch (error) {
       if (!(error instanceof KitchenError)) throw error;

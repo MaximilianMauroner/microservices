@@ -48,6 +48,7 @@ const light: typeof dark = {
 export type Colors = typeof dark;
 
 export const RADIUS = 12;
+export const TYPE_SIZE = { page: 32, compactPage: 26, sheet: 20, section: 18, body: 15, meta: 14 } as const;
 export const FONT = { regular: "InstrumentSans_400Regular", medium: "InstrumentSans_500Medium", semibold: "InstrumentSans_600SemiBold", bold: "InstrumentSans_700Bold" };
 
 export type Scheme = "light" | "dark";

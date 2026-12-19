@@ -18,6 +18,8 @@ export type KitchenSnapshot = Readonly<{
   plan: readonly PlanEntry[];
   stock: readonly StockItem[];
   leftovers: readonly Leftover[];
+  /** Local projection only. A server refresh replaces these with authoritative stock. */
+  portionUndo?: readonly { id: string; token: string }[];
   extras: readonly StoredExtra[];
 }>;
 

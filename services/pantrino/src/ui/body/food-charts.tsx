@@ -1,7 +1,7 @@
 import { type BodyshopAppSnapshot, MEALS, type SavedFood } from "@tools-platform/service/bodyshop-contract";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { Press, T } from "../kit";
+import { SectionTitle, Press, T } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
 import { TEXT } from "./text";
@@ -52,7 +52,7 @@ export function FoodCharts({ entries }: Pick<BodyshopAppSnapshot, "entries">) {
 
   return (
     <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}>
-      <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{copy.title}</T>
+      <SectionTitle label={copy.title} />
       <View accessibilityRole="radiogroup" style={styles.controls}>
         {VIEWS.map((key) => (
           <Press key={key} accessibilityRole="radio" accessibilityState={{ selected: view === key }}
@@ -103,7 +103,7 @@ export function SavedFoodComparison({ foods }: { foods: readonly Pick<SavedFood,
 
   return (
     <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}>
-      <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{copy.title}</T>
+      <SectionTitle label={copy.title} />
       <T muted style={styles.detail}>{copy.basis}</T>
       <View accessibilityRole="radiogroup" style={styles.controls}>
         {LIBRARY_METRICS.map((key) => (
@@ -134,7 +134,7 @@ export function SavedFoodComparison({ foods }: { foods: readonly Pick<SavedFood,
 const styles = StyleSheet.create({
   card: { gap: 12, padding: 16, borderRadius: 16, borderWidth: 1 },
   controls: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  option: { minHeight: 44, paddingHorizontal: 10, justifyContent: "center", alignItems: "center", borderWidth: 1, borderRadius: 9 },
+  option: { minHeight: 48, paddingHorizontal: 10, justifyContent: "center", alignItems: "center", borderWidth: 1, borderRadius: 9 },
   track: { borderRadius: 8, overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 9, height: 9, borderRadius: 5 },

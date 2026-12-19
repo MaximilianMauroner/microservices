@@ -3,6 +3,8 @@ import type { KitchenLanguage } from "../language";
 
 const en = {
   ...ingredientText.en,
+  nameTooLong: "Use up to 120 characters for the ingredient name.",
+  amountsNeeded: "Use amounts from 0.001 to 1,000,000.",
   arrangeGroups: "Groups",
   findPlaceholder: "Search ingredients",
   quickAdd: "Tap a recipe to add it with a usual amount. You can change the amount.",
@@ -22,6 +24,8 @@ export const TEXT: Record<KitchenLanguage, KitText> = {
   en,
   de: {
     ...ingredientText.de,
+    nameTooLong: "Der Zutatenname darf höchstens 120 Zeichen haben.",
+    amountsNeeded: "Verwende Mengen von 0,001 bis 1.000.000.",
     arrangeGroups: "Gruppen",
     findPlaceholder: "Zutaten suchen",
     quickAdd: "Tippe auf ein Rezept, um sie mit einer üblichen Menge hinzuzufügen. Du kannst die Menge ändern.",

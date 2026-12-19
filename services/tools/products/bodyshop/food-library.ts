@@ -11,8 +11,8 @@ const line = z.object({
 });
 const request = { kitchenId: z.string().uuid(), requestId: z.string().uuid(), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) };
 export const foodLibraryAction = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("template.convert"), ...request, template: z.string().max(200), name: z.string().min(1).max(200), lines: z.array(line).min(1).max(200) }),
-  z.object({ type: z.literal("scan.log"), ...request, scan: scannedProduct, amount: z.number().positive().max(100_000), stock: z.number().positive().max(1_000_000).optional(),
+  z.object({ type: z.literal("template.convert"), ...request, removeVersions: z.array(z.string()).min(1).optional(), template: z.string().max(200), name: z.string().min(1).max(200), lines: z.array(line).min(1).max(200) }),
+  z.object({ type: z.literal("scan.log"), ...request, scan: scannedProduct, amount: z.number().positive().max(100_000), stock: z.number().min(0.001).max(1_000_000).optional(),
     meal: z.enum(MEALS), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(), range: z.number().min(0).max(5).nullable(), notes: z.string().max(2000) }),
 ]);
 
@@ -43,7 +43,7 @@ export function templateRecipe(parts: readonly { part: string; amount: number; u
         nutrition[key] = value === null ? null : value * (isCountedUnit(targetUnit) ? 1 : 100) / food.amount;
       }
     }
-    let name = label.slice(0, 200);
+    let name = label.slice(0, 120).trim();
     for (let suffix = 2; ; suffix++) {
       const existing = ingredients.find((one) => sameName(one.name, name));
       const prior = lines.find((one) => sameName(one.name, name));
@@ -53,7 +53,7 @@ export function templateRecipe(parts: readonly { part: string; amount: number; u
         else lines.push({ name: existing?.name ?? name, unit: targetUnit, amount, nutrition: existing ? { ...empty, ...existing.nutrition } : nutrition, ...(existing && { ingredientId: existing.id }) });
         break;
       }
-      name = `${label.slice(0, 190)} (${suffix})`;
+      name = `${label.slice(0, 110)} (${suffix})`;
     }
   }
   return lines;

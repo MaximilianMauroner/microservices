@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppState, Linking, Platform, StyleSheet, View } from "react-native";
 import { deviceMetricDays, DEVICE_METRIC_GROUPS as GROUPS, readDeviceMetricHistory, type DeviceMetric, type DeviceMetricPoint } from "../../health/device-metrics";
 import { deviceMetricGranted, deviceMetricsAvailability, openDeviceMetricsSettings, readDeviceMetric, requestDeviceMetrics } from "../../health/device-metrics-reader";
-import { Button, dayParts, Press, Sheet, StepNav, T } from "../kit";
+import { SectionTitle, Button, dayParts, Press, Sheet, StepNav, T } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { DayPlot } from "./day-plot";
 import { tint, useColors } from "../theme";
@@ -16,7 +16,7 @@ const UNITS: Record<DeviceMetric, string> = {
   totalCalories: "kcal", bodyFat: "%", heartRate: "bpm", restingHeartRate: "bpm",
 };
 
-export function HealthMetrics({ range }: { range: 7 | 30 }) {
+export function HealthMetrics({ range }: { range: 7 | 30 | 90 }) {
   const text = useText(COPY);
   const colors = useColors();
   const [choosing, setChoosing] = useState(false);
@@ -34,7 +34,7 @@ export function HealthMetrics({ range }: { range: 7 | 30 }) {
           <Icon size={20} color={colors.pageInk.insights} />
         </View>
         <View style={{ flex: 1, gap: 2 }}>
-          <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{text.title}</T>
+          <SectionTitle label={text.title} />
           <T muted style={styles.small}>{text.intro}</T>
         </View>
       </View>
@@ -192,6 +192,6 @@ const styles = StyleSheet.create({
   small: { fontSize: 12 },
   selector: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12 },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  option: { minHeight: 44, borderRadius: 9, paddingHorizontal: 10, alignItems: "center", justifyContent: "center" },
+  option: { minHeight: 48, borderRadius: 9, paddingHorizontal: 10, alignItems: "center", justifyContent: "center" },
   history: { gap: 8 },
 });

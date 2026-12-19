@@ -36,7 +36,7 @@ export function searchIndex(kitchen: KitchenSnapshot | null, body: BodyshopAppSn
  * The hits whose name or brand holds every typed word. A name that is the query comes first, then names that start with
  * its first word, then the rest by name. Both products mix in one list, so the open product never hides a match.
  */
-export function search(hits: readonly SearchHit[], query: string, limit = 40): SearchHit[] {
+export function search(hits: readonly SearchHit[], query: string, limit = Infinity): SearchHit[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const typed = words.join(" ");

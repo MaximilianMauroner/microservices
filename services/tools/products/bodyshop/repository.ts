@@ -34,7 +34,7 @@ export type StoredImport<Receipt> = Readonly<{ id: string; digest: string; creat
 export interface BodyshopScope {
   readonly owner: string;
   /** The current records of a kind, oldest day first. `from` and `to` limit records that have a day. */
-  list<K extends BodyshopKind>(kind: K, range?: { from?: string; to?: string }): Promise<BodyshopKinds[K][]>;
+  list<K extends BodyshopKind>(kind: K, range?: { from?: string; to?: string; latestDays?: number }): Promise<BodyshopKinds[K][]>;
   /** The current records of a kind that were made in Bodyshop, not by an import. */
   native<K extends BodyshopKind>(kind: K): Promise<BodyshopKinds[K][]>;
   get<K extends BodyshopKind>(kind: K, id: string): Promise<BodyshopKinds[K] | undefined>;
@@ -104,6 +104,13 @@ export function bodyshopStore(sql: Sql, sealer: Sealer): BodyshopStore {
         const rows = await db<Row[]>`select id, record_id, revision, removed, payload, created_at from tools.bodyshop_records
           where owner_subject = ${owner} and kind = ${kind} and current and not removed
             ${range.from ? db`and day >= ${range.from}` : db``} ${range.to ? db`and day <= ${range.to}` : db``}
+            ${range.latestDays ? db`and day in (
+              select distinct day from tools.bodyshop_records where owner_subject = ${owner} and kind = ${kind}
+                and current and not removed and day is not null
+                ${range.to ? db`and day <= ${range.to}` : db``}
+                ${range.from ? db`and day >= ${range.from}` : db``}
+              order by day desc limit ${range.latestDays}
+            )` : db``}
           order by day nulls first, created_at, id`;
         return rows.map((row) => open(kind, row));
       },

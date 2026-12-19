@@ -1,4 +1,5 @@
-import { type Meal } from "@tools-platform/service/bodyshop-contract";
+import { Results } from "../search/results";
+import { addDays, type Meal } from "@tools-platform/service/bodyshop-contract";
 import { fieldNumber, formatNumber, unitName, type IngredientUnit, INGREDIENT_UNITS } from "@tools-platform/service/kitchen-contract";
 import * as Crypto from "expo-crypto";
 import { ScanBarcode } from "lucide-react-native";
@@ -7,7 +8,7 @@ import { View } from "react-native";
 import { bodyStore, useBody } from "../../body/store";
 import { fromRecipe, fromScan, type Loggable, logAction, mealAt, scaled } from "../../body/model";
 import { useKitchen } from "../../state";
-import { Button, Field, type Notice, Press, SearchField, Sheet, T, usePageColor } from "../kit";
+import { Button, dayParts, StepNav, Field, type Notice, Press, SearchField, Sheet, T, usePageColor } from "../kit";
 import { type KitchenLanguage, useLanguage, useText } from "../language";
 import { Scanner } from "../scan/scanner";
 import { search, type SearchHit, searchIndex, usualFoods } from "../search/model";
@@ -48,9 +49,15 @@ export function LogSheet({ initial, meal: startMeal, day, onClose, notify }: {
   const [food, setFood] = useState<Loggable | undefined>(initial);
   const [meal, setMeal] = useState(startMeal ?? mealAt(new Date()));
   const body = useBody();
-  const logDay = day ?? body.snapshot?.day ?? body.snapshot?.today;
+  const language = useLanguage();
+  const [selected, select] = useState(day);
+  const logDay = selected ?? body.snapshot?.today;
   return (
     <Sheet open onClose={onClose} title={food?.name || text.logFood} description={food ? origin(food) : undefined}>
+      {logDay && body.snapshot && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <T weight="semibold" style={{ flex: 1 }}>{logDay === body.snapshot.today ? text.today + " · " : ""}{dayParts(logDay, language).dayMonth} {logDay.slice(0, 4)}</T>
+        <StepNav labels={[text.previousDay, text.nextDay]} canGoForward={logDay < body.snapshot.today} onStep={step => select(addDays(logDay, step))} />
+      </View>}
       {!logDay ? <T muted>{text.loading}</T>
         : food?.scan ? <ScanFood scan={food.scan} day={logDay} initialMeal={meal} onDone={(message) => { notify({ message }); onClose(); }} />
         : food ? <Amount key={`${food.origin}:${food.name}`} food={food} meal={meal} day={logDay} onBack={initial ? undefined : () => setFood(undefined)} onClose={onClose} notify={notify} />
@@ -88,7 +95,7 @@ function Pick({ meal, onMeal, onFood, onClose, notify }: { meal: Meal; onMeal: (
       </View> : null}
       {!query.trim() && hits.length > 0 && <T weight="medium">{labels.usual}</T>}
       <View style={{ gap: 2 }}>
-        {hits.map((hit) => <HitRow key={hit.key} hit={hit} onPress={() => hit.loggable ? onFood(hit.loggable) : setTemplate(hit.id)} />)}
+        <Results key={query} items={hits} render={hit => <HitRow key={hit.key} hit={hit} onPress={() => hit.loggable ? onFood(hit.loggable) : setTemplate(hit.id)} />} />
         {query.trim() && !kitchen && !hits.length ? <T muted style={{ padding: 16, textAlign: "center" }}>{text.noMatch(query.trim())}</T> : null}
       </View>
       {kitchen && !!query.trim() && <CatalogProducts query={query} empty={!hits.length && <T muted>{text.noMatch(query.trim())}</T>} onPick={(product) => onFood(fromScan({ kind: "product", product }))} />}
@@ -141,7 +148,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
   const recipe = initialFood.recipe;
   const [amounts, setAmounts] = useState(() => recipe?.lines.map((line) => fieldNumber(line.amount, language)) ?? []);
   const quantities = amounts.map((value) => Number(value.replace(",", ".")));
-  const validLines = !recipe?.lines.length || (amounts.every((value, i) => value.trim() && quantities[i]! >= 0 && quantities[i]! <= 1_000_000) && quantities.some((value) => value > 0));
+  const validLines = !recipe?.lines.length || (amounts.every((value, i) => value.trim() && (quantities[i] === 0 || quantities[i]! >= 0.001) && quantities[i]! <= 1_000_000) && quantities.some((value) => value > 0));
   const recipeFood = recipe && initialFood.ingredients ? { ...initialFood, nutrients: fromRecipe({ ...recipe,
     lines: recipe.lines.map((line, i) => ({ ...line, amount: quantities[i]! })).filter((line) => line.amount > 0),
   }, initialFood.ingredients).nutrients } : initialFood;
@@ -197,7 +204,7 @@ function Amount({ food: initialFood, meal: startMeal, day, onBack, onClose, noti
       return;
     }
     if (save && canSave && !keepBoth) {
-      const libraryEdit = { type: "food.save" as const, id: defaults?.id, kitchenFoodKey: food.foodKey, name: name.trim(), amount: food.per, unit: food.unit,
+      const libraryEdit = { type: "food.save" as const, createOnly: !defaults, id: defaults?.id, kitchenFoodKey: food.foodKey, name: name.trim(), amount: food.per, unit: food.unit,
         nutrients: { ...initialFood.nutrients, kcal: initialFood.nutrients.kcal! }, source: origin(food), range: rangeValue(range), notes };
       const key = JSON.stringify(libraryEdit);
       if (lastSaved.current !== key) {

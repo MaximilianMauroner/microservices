@@ -9,7 +9,7 @@ export type Draft = {
   sets: WorkoutSet[];
 };
 
-export type Journal = { draft: Draft | null; history: Workout[] };
+export type Journal = { draft: Draft | null; history: Workout[]; originals?: Workout[] };
 
 const draftSchema = workoutSession.extend({
   sets: workoutSet.array().max(200),
@@ -20,12 +20,28 @@ export function readJournal(raw: string | null): Journal {
   if (!raw) return { draft: null, history: [] };
   const data = JSON.parse(raw);
   const history = workoutSession.array().parse(data.history);
-  if (data.draft === null) return { draft: null, history };
+  const originals = workoutSession.array().optional().parse(data.originals);
+  const saved = originals?.length ? { history, originals } : { history };
+  if (data.draft === null) return { draft: null, ...saved };
   const draft = draftSchema.parse(data.draft);
   if (Boolean(draft.single) === Boolean(draft.program)) {
     throw new Error("Invalid workout draft.");
   }
-  return { history, draft };
+  return { ...saved, draft };
+}
+
+/** Salvage independently valid records. The vault keeps the unreadable original. */
+export function recoverJournal(raw: string): Journal {
+  let data;
+  try { data = JSON.parse(raw); } catch { return { draft: null, history: [] }; }
+  const history: Workout[] = [];
+  if (Array.isArray(data?.history)) for (const entry of data.history) {
+    const result = workoutSession.safeParse(entry);
+    if (result.success) history.push(result.data);
+  }
+  const draft = draftSchema.safeParse(data?.draft);
+  const originals = workoutSession.array().safeParse(data?.originals);
+  return { history, ...(originals.success && { originals: originals.data }), draft: draft.success && Boolean(draft.data.single) !== Boolean(draft.data.program) ? draft.data : null };
 }
 
 export function stepsFor(draft: Pick<Draft, "program" | "single">): readonly ProgramStep[] {
@@ -50,6 +66,20 @@ function numeric(input: string): number {
 export function makeSet(exercise: ExerciseId, count: string, kg: string, rir: string): WorkoutSet | null {
   const values = { exercise, count: numeric(count), kg: kg.trim() ? numeric(kg) : null, rir: rir.trim() ? numeric(rir) : null };
   return workoutSet.safeParse(values).success ? values : null;
+}
+
+export async function previousExercise(exercise: ExerciseId, through: string,
+  load: (day: string) => Promise<{ workouts?: readonly Workout[]; olderWorkoutsThrough?: string }>,
+  cancelled: () => boolean) {
+  while (!cancelled()) {
+    const page = await load(through);
+    if (!page.workouts) throw new Error("Missing workouts");
+    const previous = [...page.workouts].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .find(row => row.sets.some(set => set.exercise === exercise));
+    if (previous || !page.olderWorkoutsThrough) return previous;
+    if (page.olderWorkoutsThrough >= through) throw new Error("Invalid workout cursor");
+    through = page.olderWorkoutsThrough;
+  }
 }
 
 export function progression(history: readonly Workout[], step: ProgramStep) {

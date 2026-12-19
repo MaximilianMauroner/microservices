@@ -24,3 +24,30 @@ export function rollingWeightAverages(days: readonly DailyWeight[]): readonly Da
     return { day, kg: week.reduce((sum, one) => sum + one.kg, 0) / week.length };
   });
 }
+
+/** Match the service's exclusive bounds and accept either decimal separator. */
+export function parseWeight(input: string): number | undefined {
+  const value = input.trim().replace(",", ".");
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return undefined;
+  const kg = Number(value);
+  return kg > 20 && kg < 400 ? kg : undefined;
+}
+
+function measuredAt(reading: WeightReading): number {
+  const timestamp = reading.external?.measuredAt ?? reading.loggedAt;
+  return timestamp ? Date.parse(timestamp) : 0;
+}
+
+/** Older imports may have only a day. Keep reverse snapshot order for ties. */
+export function newestFirst(history: readonly WeightReading[]): WeightReading[] {
+  return [...history].reverse().sort((a, b) =>
+    b.day.localeCompare(a.day) || measuredAt(b) - measuredAt(a) || (b.time ?? "").localeCompare(a.time ?? ""));
+}
+
+export function isMeasurement(one: WeightReading): boolean {
+  return one.kg > 0 && one.source !== "Estimated";
+}
+
+export function readingKg(value: number, language: "en" | "de"): string {
+  return value.toLocaleString(language === "de" ? "de-AT" : "en-US", { minimumFractionDigits: 1, maximumFractionDigits: 15 });
+}

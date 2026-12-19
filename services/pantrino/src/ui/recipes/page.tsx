@@ -15,12 +15,9 @@ import { RecipeMenu } from "../week/sheets";
 
 const en = {
   selectRecipe: "Select a recipe to see its ingredients and steps.",
-  recipes: (count: number) => count === 1 ? "1 recipe" : `${count} recipes`,
-  stillIdeas: (count: number) => count === 1 ? ", 1 still an idea without ingredients" : `, ${count} still ideas without ingredients`,
-  intro: "Collect the dishes you cook. A name is enough to start.",
   newRecipe: "New recipe",
   findRecipe: "Search recipes",
-  fromHome: "Ready to cook",
+  fromHome: "Fewest missing ingredients",
   withIngredient: "By ingredient",
   removeFilter: (name: string) => `Remove ${name}`,
   allAtHome: "All at home",
@@ -28,26 +25,21 @@ const en = {
   noFit: "No recipe fits these filters",
   removeAFilter: "Remove a filter to see more.",
   addIdea: (name: string) => `Add “${name}” as an idea`,
-  idea: "Idea. Add ingredients when you cook it.",
+  idea: "Idea",
   kcal: "kcal",
   protein: "Protein",
   minutes: (count: number) => `${count} min`,
   noMatch: (query: string) => `No recipe matches “${query}”`,
   noRecipes: "No recipes yet",
-  tryAnother: "Try another word, or select + to keep it as an idea.",
   recipeActions: "Recipe actions",
-  addIdeaHint: "Select “New recipe” to write one down. Or type a name in the search and select the + to keep it as an idea for later."
 };
 const TEXT: Record<KitchenLanguage, typeof en> = {
   en,
   de: {
     selectRecipe: "Wähle ein Rezept für Zutaten und Zubereitung.",
-    recipes: (count: number) => count === 1 ? "1 Rezept" : `${count} Rezepte`,
-    stillIdeas: (count: number) => count === 1 ? ", 1 noch eine Idee ohne Zutaten" : `, ${count} noch Ideen ohne Zutaten`,
-    intro: "Sammle die Gerichte, die du kochst. Ein Name reicht zum Start.",
     newRecipe: "Neues Rezept",
     findRecipe: "Rezepte suchen",
-    fromHome: "Kochbereit",
+    fromHome: "Wenigste fehlende Zutaten",
     withIngredient: "Nach Zutat",
     removeFilter: (name: string) => `${name} entfernen`,
     allAtHome: "Alles im Vorrat",
@@ -55,15 +47,13 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     noFit: "Kein Rezept passt zu diesen Filtern",
     removeAFilter: "Entferne einen Filter, um mehr zu sehen.",
     addIdea: (name: string) => `„${name}“ als Idee hinzufügen`,
-    idea: "Idee. Füge Zutaten hinzu, wenn du es kochst.",
+    idea: "Idee",
     kcal: "kcal",
     protein: "Eiweiß",
     minutes: (count: number) => `${count} Min.`,
     noMatch: (query: string) => `Kein Rezept passt zu „${query}“`,
     noRecipes: "Noch keine Rezepte",
-    tryAnother: "Probier ein anderes Wort, oder tippe auf +, um es als Idee zu behalten.",
     recipeActions: "Rezeptaktionen",
-    addIdeaHint: "Mit „Neues Rezept“ schreibst du eins auf. Oder tippe einen Namen in die Suche und behalte ihn mit dem + als Idee für später."
   }
 };
 
@@ -94,7 +84,6 @@ export function Recipes({ data, top, initialRecipeId }: { data: OpenKitchen; top
   const recipes = useMemo(() => recipeSummaries(kitchen), [kitchen]);
   const selected = kitchen.ingredients.filter((one) => wanted.includes(one.id));
   const matches = filterRecipes(recipes, query, selected.map((one) => one.id), fromHome);
-  const ideas = recipes.filter((recipe) => !recipe.ingredientCount).length;
   const filtered = fromHome || selected.length > 0;
   const idea = query.trim().replace(/\s+/g, " ");
   const isNew = idea.length > 0 && idea.length <= 120 && !recipes.some((recipe) => recipe.name.toLowerCase() === idea.toLowerCase());
@@ -109,7 +98,7 @@ export function Recipes({ data, top, initialRecipeId }: { data: OpenKitchen; top
     : wide ? <Pane title={kitText.tabs.kitchen[0]}><T muted>{text.selectRecipe}</T></Pane> : null;
   return (
     <Workspace detail={detail} replace selected={Boolean(selectedRecipeId)} onBack={selectedRecipeId ? closeRecipe : undefined}>
-      <Screen title={kitText.tabs.kitchen[0]} top={top} facts={recipes.length ? `${text.recipes(recipes.length)}${ideas ? text.stillIdeas(ideas) : ""}` : text.intro}
+      <Screen title={kitText.tabs.kitchen[0]} top={top}
         fab={<FloatingButton icon={Plus} label={text.newRecipe} onPress={() => select("new")} />}
         floating={<Snackbar notice={notice} onUndo={change} onDone={() => setNotice(null)} />}>
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
@@ -174,7 +163,7 @@ export function Recipes({ data, top, initialRecipeId }: { data: OpenKitchen; top
                 </View>
             </Press>
           );
-        })}</View> : <Empty title={!recipes.length ? text.noRecipes : filtered ? text.noFit : text.noMatch(query)} body={!recipes.length ? text.addIdeaHint : filtered ? text.removeAFilter : text.tryAnother} />}
+        })}</View> : <Empty title={!recipes.length ? text.noRecipes : filtered ? text.noFit : text.noMatch(query)} body={filtered ? text.removeAFilter : undefined} />}
         {menuRecipe ? <RecipeMenu key={menuRecipe.id} recipe={menuRecipe} data={data} onClose={() => setHeld(undefined)} notify={setNotice} /> : null}
       </Screen>
     </Workspace>

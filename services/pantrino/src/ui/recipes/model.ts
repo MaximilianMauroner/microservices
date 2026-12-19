@@ -36,13 +36,24 @@ export function recipeDraftError(name: string, minutes: string, lines: readonly 
   if (cleanName.length > 120) return "nameTooLong";
   if (recipes.some((recipe) => recipe.id !== recipeId && recipe.name.toLowerCase() === cleanName.toLowerCase())) return "nameInUse";
   if (minutes && (!Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 10_000)) return "minutesInvalid";
+  return lineDraftError(lines)?.reason;
+}
+
+export function lineDraftError(lines: readonly DraftLine[]) {
   const seen = new Set<string>();
-  for (const line of lines.filter((one) => one.name.trim())) {
-    const keys = [`name:${line.name.trim().replace(/\s+/g, " ").toLowerCase()}`, ...(line.ingredientId ? [`id:${line.ingredientId}`] : [])];
-    if (keys.some((key) => seen.has(key))) return "duplicateIngredient";
-    keys.forEach((key) => seen.add(key));
+  const filled = lines.flatMap((line, index) => line.name.trim() ? [index] : []);
+  if (filled.length > 200) return { index: filled[200]!, reason: "tooManyLines" } as const;
+  for (const [index, line] of lines.entries()) {
+    const name = line.name.trim().replace(/\s+/g, " ");
+    if (!name) {
+      if (line.amount.trim() || line.note.trim()) return { index, reason: "missingName" } as const;
+      continue;
+    }
+    if (line.note.length > 200 || name.length > 120) return { index, reason: "lineTooLong" } as const;
+    const keys = ["name:" + name.toLowerCase(), ...(line.ingredientId ? ["id:" + line.ingredientId] : [])];
+    if (keys.some(key => seen.has(key))) return { index, reason: "duplicateIngredient" } as const;
+    keys.forEach(key => seen.add(key));
     const amount = Number(line.amount.replace(",", "."));
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) return "amountInvalid";
+    if (!Number.isFinite(amount) || amount < 0.001 || amount > 1_000_000) return { index, reason: "amountInvalid" } as const;
   }
-  return undefined;
 }

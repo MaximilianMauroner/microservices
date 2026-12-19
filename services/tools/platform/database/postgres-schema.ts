@@ -692,6 +692,7 @@ export const kitchenExtras = toolsSchema.table("kitchen_extras", {
   kitchenId: uuid("kitchen_id").notNull().references(() => kitchens.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   everyWeek: boolean("every_week").notNull().default(false),
+  boughtWeeks: jsonb("bought_weeks").$type<string[]>(),
   boughtWeek: date("bought_week", { mode: "string" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 }, (table) => [index("kitchen_extras_kitchen_idx").on(table.kitchenId, table.createdAt)]);

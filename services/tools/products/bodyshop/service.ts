@@ -16,9 +16,16 @@ import { dailyMeanWeights } from "./model/weight.js";
 import { coachingSetting, dailyTargets, readCoachingPlan, startCoaching, weeklyCheckIn } from "./coaching.js";
 import { coachingTargets } from "./model/targets.js";
 import type { HealthCheckIn } from "./health-contract.js";
+import type { Workout } from "./training.js";
 import type { BodyshopAction } from "./actions.js";
 import type { BodyshopChange, BodyshopKind, BodyshopScope } from "./repository.js";
 import { ageOn, PROFILE_LABELS, type Profile, readProfile, readSettings, SETTING_LABELS, SEXES, type SettingKey, type Settings } from "./settings.js";
+
+export class WorkoutConflict extends BodyshopError {
+  constructor(readonly current: Workout) {
+    super("This workout was already saved with different sets.", "conflict");
+  }
+}
 
 /** A second log of the same food, meal, and amount within this time returns the first entry. */
 const REPEAT_WINDOW_MS = 10 * 60 * 1000;
@@ -253,13 +260,14 @@ export async function saveFood(scope: BodyshopScope, input: FoodInput): Promise<
   return scope.exclusive((locked) => saveFoodLocked(locked, input));
 }
 
-async function saveFoodLocked(scope: BodyshopScope, input: FoodInput): Promise<SavedFood> {
+async function saveFoodLocked(scope: BodyshopScope, input: FoodInput, createOnly = false): Promise<SavedFood> {
   const name = input.name.trim();
   if (!name) throw new BodyshopError("A food needs a name.");
   checkRange(input.range, "The range");
   checkRange(input.fiberRange, "The fiber range");
   const foods = await scope.list("food");
   const existing = input.id ? foods.find((food) => food.id === input.id) : input.kitchenFoodKey ? foods.find((food) => food.kitchenFoodKey === input.kitchenFoodKey) : findFood(foods, name);
+  if (existing && createOnly) throw new BodyshopError("A food with this name already exists. Choose a different name or edit the existing food.", "conflict");
   if (input.id && !existing) throw new BodyshopError("This saved food does not exist.", "not_found");
   const clash = foods.find((food) => food.id !== existing?.id && sameName(food.name, name));
   if (clash) throw new BodyshopError(`A saved food named ${clash.name} exists already.`, "conflict");
@@ -278,15 +286,19 @@ async function saveFoodLocked(scope: BodyshopScope, input: FoodInput): Promise<S
 
 /** Logs a weight. The same weight sent again within ten minutes returns the first reading. */
 export async function logWeight(scope: BodyshopScope, input: { kg: number; day?: string; time?: string | null; notes?: string; source?: string }, now = new Date()): Promise<WeightReading> {
+  return (await saveWeight(scope, input, now)).reading;
+}
+
+async function saveWeight(scope: BodyshopScope, input: { kg: number; day?: string; time?: string | null; notes?: string; source?: string; repeat?: boolean }, now = new Date()) {
   if (!(input.kg > 20 && input.kg < 400)) throw new BodyshopError("Give the weight in kg, between 20 and 400.");
   const day = input.day ? parseDay(input.day) : await currentDay(scope, now);
   return scope.exclusive(async (locked) => {
     const existing = (await locked.list("weight", { from: day, to: day }))
       .find((one) => one.kg === input.kg && one.loggedAt !== undefined && now.getTime() - Date.parse(one.loggedAt) <= REPEAT_WINDOW_MS);
-    if (existing) return existing;
+    if (existing && !input.repeat) return { reading: existing, repeated: 1 };
     const reading: WeightReading = { id: randomUUID(), day, kg: input.kg, time: input.time ?? null, notes: input.notes?.trim() ?? "", source: input.source?.trim() || "Reported", loggedAt: now.toISOString() };
     await locked.save([{ kind: "weight", record: reading }]);
-    return reading;
+    return { reading, repeated: 0 };
   });
 }
 
@@ -607,8 +619,11 @@ export async function applyAction(scope: BodyshopScope, data: BodyshopAction): P
       return scope.exclusive(async (locked) => {
         const previous = await locked.get("workout", workout.id);
         if (previous) {
-          if (!isDeepStrictEqual(previous, workout)) throw new BodyshopError("This workout was already saved with different sets.", "conflict");
-          return { id: workout.id, repeated: 1 };
+          if (isDeepStrictEqual(previous, workout)) return { id: workout.id, repeated: 1 };
+          // An edited offline workout may already have reached the server before its reply was lost.
+          if (!isDeepStrictEqual(previous, data.original) || !isDeepStrictEqual(previous, { ...workout, sets: previous.sets })) {
+            throw new WorkoutConflict(previous);
+          }
         }
         await locked.save([{ kind: "workout", record: workout }]);
         return { id: workout.id };
@@ -618,9 +633,29 @@ export async function applyAction(scope: BodyshopScope, data: BodyshopAction): P
     case "meal.log": { const result = await logMeal(scope, data); return { repeated: result.repeated.length }; }
     case "entry.correct": { const { type: _, id: entryId, ...patch } = data; return { id: (await correctEntry(scope, entryId, patch)).id }; }
     case "remove": await removeRecord(scope, data.kind, data.id); return {};
-    case "weight.log": return { id: (await logWeight(scope, data)).id };
+    case "weight.log": {
+      const { reading, repeated } = await saveWeight(scope, data);
+      return { id: reading.id, repeated };
+    }
+    case "weight.correct": return scope.exclusive(async locked => {
+      const reading = await locked.get("weight", data.id);
+      if (!reading || reading.external || reading.source === "Estimated" || reading.kg !== data.original) {
+        throw new BodyshopError("This reading changed or is managed by another source.", "conflict");
+      }
+      await locked.save([{ kind: "weight", record: { ...reading, kg: data.kg } }]);
+      return { id: reading.id };
+    });
+    case "workout.correct": return scope.exclusive(async locked => {
+      const current = await locked.get("workout", data.original.id);
+      if (!current || !isDeepStrictEqual(current, data.original)) throw new BodyshopError("This workout changed. Refresh first.", "conflict");
+      await locked.save([{ kind: "workout", record: { ...current, sets: data.workout.sets } }]);
+      return { id: current.id };
+    });
     case "day.update": { const { type: _, ...input } = data; return { id: (await updateDay(scope, input)).id }; }
-    case "food.save": { const { type: _, ...input } = data; return { id: (await saveFood(scope, input)).id }; }
+    case "food.save": {
+      const { type: _, createOnly, ...input } = data;
+      return scope.exclusive(async locked => ({ id: (await saveFoodLocked(locked, input, createOnly)).id }));
+    }
     case "coaching.goal": return scope.exclusive(async (locked) => {
       const rows = await locked.list("setting");
       const today = loggingDay(new Date(), readSettings(rows).dayStartHour);
@@ -667,7 +702,8 @@ function withLibrary(view: DayView, foods: SavedFood[], templates: TemplateCompo
   const names = [...new Set(templates.map((one) => one.template))];
   const meals = names.map((name) => {
     const parts = templateOn(templates, name, view.day).map((part) => ({ ...part, saved: findFood(foods, part.food) }));
-    return { name, meal: parts[0]?.meal ?? "Other", parts: parts.map((part) => ({ part: part.food, amount: part.amount, unit: part.unit, saved: Boolean(part.saved), variable: part.quantity === "Variable" })) };
+    const versions = [...new Set(templates.filter(part => sameName(part.template, name)).map(part => part.effectiveFrom))].sort();
+    return { name, versions, meal: parts[0]?.meal ?? "Other", parts: parts.map((part) => ({ part: part.food, amount: part.amount, unit: part.unit, saved: Boolean(part.saved), variable: part.quantity === "Variable" })) };
   });
   return { ...view, foods: foods.sort((a, b) => a.name.localeCompare(b.name)), templates: meals.filter((meal) => meal.parts.length && findTemplate(templates, meal.name)) };
 }

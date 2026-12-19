@@ -3,7 +3,7 @@ import { HeartPulse, Scale, Footprints, Moon, Utensils, ChevronRight } from "luc
 import { Alert, Linking, Platform, StyleSheet, Switch, View } from "react-native";
 import { healthSync } from "../../health/sync";
 import type { HealthFeature } from "../../health/contract";
-import { Button, Press, T } from "../kit";
+import { SectionTitle, Button, Press, T } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import privacy from "../../../assets/health-connect-privacy.json";
 import applePrivacy from "../../../assets/healthkit-privacy.json";
@@ -118,7 +118,7 @@ export function HealthSettings() {
             <HeartPulse size={22} color={colors.pageInk.kitchen} />
           </View>
           <View style={{ flex: 1, gap: 2 }}>
-            <T accessibilityRole="header" weight="semibold" style={{ fontSize: 19 }}>{provider}</T>
+            <SectionTitle label={provider} />
             <T muted style={{ color: available && enabled ? needsAccess ? colors.warning : colors.positive : colors.mutedForeground }}>
               {statusText}
             </T>
@@ -197,6 +197,6 @@ const styles = StyleSheet.create({
   icon: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   group: { paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 6 },
-  repair: { minHeight: 44, marginLeft: 32, justifyContent: "center", alignSelf: "flex-start" },
+  repair: { minHeight: 48, marginLeft: 32, justifyContent: "center", alignSelf: "flex-start" },
   detail: { fontSize: 13 },
 });

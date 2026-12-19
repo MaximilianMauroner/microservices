@@ -1,4 +1,3 @@
-import { recognizeText } from "@infinitered/react-native-mlkit-text-recognition";
 import type { CatalogProduct } from "@tools-platform/service/kitchen-contract";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { File } from "expo-file-system";
@@ -17,6 +16,9 @@ import { useColors } from "../theme";
 import { LABEL_NUTRIENTS, labelDisagrees, type LabelValues, readLabel } from "./label";
 
 const en = {
+  captureFailed: "Couldn’t take the photo. Try again or enter the values manually.",
+  readFailed: "Couldn’t read this photo. Enter the values or retake it.",
+  manual: "Enter manually",
   scanTitle: "Scan a barcode",
   labelTitle: "Photograph the nutrition table",
   scanHint: "Hold the barcode on the package inside the frame.",
@@ -49,6 +51,9 @@ const en = {
 const TEXT: Record<KitchenLanguage, typeof en> = {
   en,
   de: {
+    captureFailed: "Foto fehlgeschlagen. Versuche es erneut oder gib die Werte ein.",
+    readFailed: "Foto konnte nicht gelesen werden. Gib die Werte ein oder fotografiere erneut.",
+    manual: "Manuell eingeben",
     scanTitle: "Barcode scannen",
     labelTitle: "Nährwerttabelle fotografieren",
     scanHint: "Halte den Barcode der Packung in den Rahmen.",
@@ -91,7 +96,7 @@ type Step =
   | { kind: "missed"; reason: "missing" | "offline" | "failed"; code: string }
   | { kind: "aiming" }
   | { kind: "reading" }
-  | { kind: "review"; photo: string; fields: Record<keyof LabelValues, string>; unit: "g" | "ml"; found: number };
+  | { kind: "review"; photo?: string; failed?: boolean; fields: Record<keyof LabelValues, string>; unit: "g" | "ml"; found: number };
 
 const BARCODES = ["ean13", "ean8", "upc_a", "upc_e"] as const;
 
@@ -138,18 +143,29 @@ export function Scanner({ onResult, onClose }: { onResult: (result: ScanResult) 
     }
   }
 
+  const capturing = useRef(false);
+  const [captureFailed, setCaptureFailed] = useState(false);
+  const [taking, setTaking] = useState(false);
   async function photograph() {
+    if (capturing.current) return;
+    capturing.current = true;
+    setTaking(true);
+    setCaptureFailed(false);
     const shot = await camera.current?.takePictureAsync({ quality: 0.85 }).catch(() => undefined);
-    if (!shot) return;
+    capturing.current = false;
+    if (mounted.current) setTaking(false);
+    if (!shot) { if (mounted.current) setCaptureFailed(true); return; }
     if (!mounted.current) { discardPhoto(shot.uri); return; }
     haptic("tap");
     setStep({ kind: "reading" });
-    const reading = await recognizeText(shot.uri)
+    let failed = false;
+    const reading = await import("@infinitered/react-native-mlkit-text-recognition")
+      .then(module => module.recognizeText(shot.uri))
       .then((found) => readLabel(found.blocks.flatMap((block) => block.lines)))
-      .catch(() => readLabel([]));
+      .catch(() => { failed = true; return readLabel([]); });
     if (!mounted.current) { discardPhoto(shot.uri); return; }
     const fields = Object.fromEntries(LABEL_NUTRIENTS.map((key) => [key, reading.values[key] === null ? "" : String(reading.values[key]).replace(".", ",")])) as Record<keyof LabelValues, string>;
-    setStep({ kind: "review", photo: shot.uri, fields, unit: reading.unit ?? "g", found: reading.found });
+    setStep({ kind: "review", photo: shot.uri, failed, fields, unit: reading.unit ?? "g", found: reading.found });
   }
 
   function barcodeAgain() {
@@ -200,7 +216,10 @@ export function Scanner({ onResult, onClose }: { onResult: (result: ScanResult) 
               : step.kind === "aiming" ? <>
                 {lookup ? null : <T style={styles.light}>{text.needsAccount}</T>}
                 <T style={styles.light}>{text.labelHint}</T>
-                <Press accessibilityRole="button" accessibilityLabel={text.takePhoto} onPress={() => void photograph()} style={styles.shutter}>
+                {captureFailed && <T accessibilityRole="alert" style={styles.light}>{text.captureFailed}</T>}
+                <Button label={text.manual} disabled={taking} onPress={() => setStep({ kind: "review", unit: "g", found: 0,
+                  fields: Object.fromEntries(LABEL_NUTRIENTS.map(key => [key, ""])) as Record<keyof LabelValues, string> })} />
+                <Press disabled={taking} accessibilityRole="button" accessibilityLabel={text.takePhoto} onPress={() => void photograph()} style={styles.shutter}>
                   <Camera size={28} color="#000000" />
                 </Press>
               </>
@@ -238,10 +257,10 @@ function Review({ step, onStep, onRetake, onUse, onClose }: {
         <Button tone="ghost" icon={X} accessibilityLabel={text.cancel} onPress={onClose} />
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 16, flexDirection: "row", flexWrap: "wrap" }} keyboardShouldPersistTaps="handled">
-        <Image source={{ uri: step.photo }} accessibilityLabel={text.photo} contentFit="contain"
-          style={{ flexGrow: 1, flexBasis: 280, minHeight: 240, maxHeight: 420, borderRadius: 16, backgroundColor: colors.muted }} />
+        {step.photo && <Image source={{ uri: step.photo }} accessibilityLabel={text.photo} contentFit="contain"
+          style={{ flexGrow: 1, flexBasis: 280, minHeight: 240, maxHeight: 420, borderRadius: 16, backgroundColor: colors.muted }} />}
         <View style={{ flexGrow: 1, flexBasis: 280, gap: 12 }}>
-          <T accessibilityRole="alert" muted>{step.found ? text.checkValues : text.nothingRead}</T>
+          <T accessibilityRole="alert" muted>{!step.photo ? text.manual : step.failed ? text.readFailed : step.found ? text.checkValues : text.nothingRead}</T>
           {labelDisagrees(values) ? <T style={{ color: colors.destructive }}>{text.disagree}</T> : null}
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <T weight="medium">{text.per100}</T>

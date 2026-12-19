@@ -17,6 +17,7 @@ const lines = z.array(z.object({ ingredientId: id, amount, note: z.string().max(
 
 const productIdentity = z.object({ code: z.string().min(1).max(64), brand: z.string().max(200), quantity: z.string().max(100) });
 export const scannedProduct = z.object({
+  confirmedId: z.string().min(1).max(64).optional(),
   name: z.string().trim().min(1).max(200), unit: z.enum(["g", "ml"]),
   nutrition: z.object({ kcal: nutrient, protein: nutrient, carbs: nutrient, fat: nutrient, fiber: nutrient.optional() }),
   product: productIdentity.optional(),
@@ -58,7 +59,7 @@ export const kitchenAction = z.discriminatedUnion("type", [
     oldPerNew: z.number().finite().positive().optional(),
     addToRecipes: z.array(z.object({ recipeId: id, amount })).max(200).optional()
   }),
-  z.object({ type: z.literal("ingredient.scan"), createId: z.string().uuid(), scan: scannedProduct, stock: z.number().positive().max(1_000_000).optional() }),
+  z.object({ type: z.literal("ingredient.scan"), createId: z.string().uuid(), scan: scannedProduct, stock: z.number().min(0.001).max(1_000_000).optional() }),
   z.object({ type: z.literal("ingredient.delete"), id }),
   z.object({
     type: z.literal("recipe.save"),
@@ -69,21 +70,22 @@ export const kitchenAction = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("recipe.delete"), id }),
   z.object({ type: z.literal("recipe.copy"), id, toKitchenId: id }),
-  z.object({ type: z.literal("plan.add"), createId, day, meal: z.enum(MEALS), recipeId: id, servings: z.number().int(), restore: z.object({ cookedAt: z.string().datetime().nullable(), lines: lines.optional() }).optional() }),
+  z.object({ type: z.literal("plan.add"), createId, day, meal: z.enum(MEALS), recipeId: id, servings: z.number().int(), restore: z.object({ basisServings: z.number().int().min(1).max(100).optional(), cookedAt: z.string().datetime().nullable(), lines: lines.optional() }).optional() }),
   z.object({ type: z.literal("plan.update"), id, day, meal: z.enum(MEALS), servings: z.number().int() }),
   z.object({ type: z.literal("plan.remove"), id }),
-  z.object({ type: z.literal("plan.customize"), id, lines }),
+  z.object({ type: z.literal("plan.customize"), id, lines: lines.refine(rows => rows.every(row => row.note.length <= 200), "Use up to 200 characters per note.") }),
   z.object({ type: z.literal("plan.reset"), id }),
   z.object({ type: z.literal("plan.uncook"), id, batchId: id }),
   z.object({ type: z.literal("plan.cook"), id, cookedGrams: z.number().positive().optional(), leftover: z.object({ servings: amount.optional(), useBy: day, createId }).optional() }),
-  z.object({ type: z.literal("stock.set"), ingredientId: id, amount }),
-  z.object({ type: z.literal("stock.add"), ingredientId: id, amount }),
+  z.object({ type: z.literal("stock.set"), ingredientId: id, amount, expected: z.object({ amount, unit: z.enum(INGREDIENT_UNITS) }).optional() }),
+  z.object({ type: z.literal("stock.subtract"), ingredientId: id, amount: z.number().positive(), unit: z.enum(INGREDIENT_UNITS) }),
+  z.object({ type: z.literal("stock.add"), ingredientId: id, amount, unit: z.enum(INGREDIENT_UNITS).optional() }),
   z.object({ type: z.literal("leftover.add"), createId, name: z.string().max(200), servings: amount, useBy: day, kcal: batchValue.optional() }),
   z.object({ type: z.literal("batch.correct"), ...correctionFields }),
   z.object({ type: z.literal("leftover.eat"), id, undoId: createId, servings: amount }),
   z.object({ type: z.literal("leftover.remove"), id, undoId: createId }),
   z.object({ type: z.literal("leftover.restore"), id, undoId: z.uuid(), revision: z.number().int().positive() }),
-  z.object({ type: z.literal("extra.add"), createId, name: z.string().max(200), everyWeek: z.boolean().optional(), boughtWeek: day.nullable().optional() }),
+  z.object({ type: z.literal("extra.add"), createId, name: z.string().max(200), everyWeek: z.boolean().optional(), boughtWeek: day.nullable().optional(), boughtWeeks: z.array(day).optional() }),
   z.object({ type: z.literal("extra.mark"), id, week: day, bought: z.boolean() }),
   z.object({ type: z.literal("extra.remove"), id }),
   z.object({ type: z.literal("groups.set"), groups: z.array(z.string().max(100)).max(100) })
@@ -148,14 +150,15 @@ function apply(kitchen: KitchenScope, action: Exclude<KitchenAction, { type: "re
     case "plan.reset": return kitchen.resetPlan(action.id);
     case "plan.uncook": return kitchen.uncook(action.id, action.batchId);
     case "plan.cook": return kitchen.cook(action.id, action.leftover && { servings: action.leftover.servings, useBy: action.leftover.useBy, newId: action.leftover.createId }, action.cookedGrams);
-    case "stock.set": return kitchen.setStock(action.ingredientId, action.amount);
-    case "stock.add": return kitchen.addStock(action.ingredientId, action.amount);
+    case "stock.set": return kitchen.setStock(action.ingredientId, action.amount, action.expected);
+    case "stock.subtract": return kitchen.subtractStock(action.ingredientId, action.amount, action.unit);
+    case "stock.add": return kitchen.addStock(action.ingredientId, action.amount, action.unit);
     case "leftover.add": return kitchen.addLeftover({ ...action, newId: action.createId });
     case "batch.correct": return kitchen.correctBatch(action.id, action);
     case "leftover.eat": return kitchen.eatLeftover(action.id, action.servings, action.undoId);
     case "leftover.restore": return kitchen.restoreLeftover(action.id, action.undoId, action.revision);
     case "leftover.remove": return kitchen.removeLeftover(action.id, action.undoId);
-    case "extra.add": return kitchen.addExtra(action.name, action.everyWeek, action.createId, action.boughtWeek);
+    case "extra.add": return kitchen.addExtra(action.name, action.everyWeek, action.createId, action.boughtWeek, action.boughtWeeks);
     case "extra.mark": return kitchen.markExtra(action.id, weekStart(action.week), action.bought);
     case "extra.remove": return kitchen.removeExtra(action.id);
     case "groups.set": return kitchen.setGroups(action.groups);

@@ -36,7 +36,7 @@ export const CATALOG_SOURCE_NAMES: Readonly<Record<CatalogSource, string>> = { "
 export type CatalogProduct = Readonly<{ source: CatalogSource; code: string; name: string; brand: string; quantity: string; unit: "g" | "ml"; nutrition: Nutrition }>;
 
 export type ProductIdentity = Pick<CatalogProduct, "code" | "brand" | "quantity">;
-export type ScannedIngredient = Readonly<{ name: string; unit: "g" | "ml"; nutrition: Nutrition; product?: ProductIdentity }>;
+export type ScannedIngredient = Readonly<{ confirmedId?: string; name: string; unit: "g" | "ml"; nutrition: Nutrition; product?: ProductIdentity }>;
 
 export type KitchenMember = Readonly<{ personId: string; email: string }>;
 /** `groups` is the kitchen's order of ingredient groups, such as the order of a shop or of a food list. */
@@ -79,6 +79,8 @@ export type PlanEntry = Readonly<{
   cookedAt?: string | null;
   /** True when this one meal has its own ingredients. Its recipe stays as it is. */
   custom: boolean;
+  /** Keep original amounts when scaling a customized plan more than once. */
+  customBasis?: { servings: number; lines: readonly RecipeLine[] };
   /** What this meal uses for its servings: its own ingredients, or else the recipe's, scaled. */
   lines: readonly RecipeLine[];
 }>;
@@ -148,9 +150,9 @@ export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): 
  * An item on the shopping list that no meal needs. A one-time item leaves the list when you buy it.
  * An every-week item stays: `bought` says if it is bought for the week the list shows.
  */
-export type ExtraItem = Readonly<{ id: string; name: string; everyWeek: boolean; bought: boolean; boughtWeek?: string | null }>;
-/** An extra item as stored. `boughtWeek` is the start of the week an every-week item is bought for. */
-export type StoredExtra = Readonly<{ id: string; name: string; everyWeek: boolean; boughtWeek: string | null }>;
+export type ExtraItem = Readonly<{ id: string; name: string; everyWeek: boolean; boughtWeeks?: readonly string[]; bought: boolean; boughtWeek?: string | null }>;
+/** An extra item as stored. Older snapshots carry just the last boughtWeek. */
+export type StoredExtra = Readonly<{ id: string; name: string; everyWeek: boolean; boughtWeeks?: readonly string[]; boughtWeek: string | null }>;
 
 export type ShoppingLine = Readonly<{
   ingredientId: string;
@@ -231,11 +233,28 @@ export function ingredientGroups(ingredient: Pick<Ingredient, "section" | "other
 export function matchScannedIngredient(ingredients: readonly Ingredient[], scan: ScannedIngredient): Ingredient | undefined {
   const code = scan.product?.code;
   const match = (code && ingredients.find((one) => one.product?.code === code))
-    || ingredients.find((one) => one.name.toLowerCase() === scan.name.trim().toLowerCase());
+    || ingredients.find((one) => one.name.toLowerCase() === scan.name.trim().replace(/\s+/g, " ").toLowerCase());
   if (match && (match.unit !== scan.unit || (match.product && scan.product && match.product.code !== scan.product.code))) {
     throw new KitchenError("Another ingredient uses this name. Choose a different product name.", "conflict");
   }
   return match;
+}
+
+export function scannedInput(existing: Ingredient | undefined, scan: ScannedIngredient) {
+  if ((scan.confirmedId && scan.confirmedId !== existing?.id) ||
+      (existing && !scan.confirmedId && (!scan.product || !existing.product))) {
+    throw new KitchenError("Review the matching ingredient before saving.", "conflict");
+  }
+  const old = existing?.nutrition;
+  const n = scan.nutrition;
+  return parseIngredientInput({
+    section: "", notes: "", ...existing, ...scan, name: existing?.name ?? scan.name,
+    nutrition: {
+      kcal: n.kcal ?? old?.kcal ?? null, protein: n.protein ?? old?.protein ?? null,
+      carbs: n.carbs ?? old?.carbs ?? null, fat: n.fat ?? old?.fat ?? null,
+      fiber: n.fiber ?? old?.fiber ?? null,
+    },
+  });
 }
 
 export function parseIngredientInput(input: IngredientInput): IngredientInput & { otherGroups: readonly string[] } {
@@ -303,6 +322,7 @@ export function parseServings(value: number): number {
 }
 
 export function parseStockAmount(value: number): number {
+  if (value > 0 && value < 0.001) throw new KitchenError("Use at least 0.001 or zero.");
   if (!Number.isFinite(value) || value < 0 || value > 1_000_000) throw new KitchenError("Enter an amount of 0 or more.");
   return round(value);
 }
@@ -332,7 +352,7 @@ export function requiredName(value: string, what: string): string {
 /** Scales a recipe's lines from its own servings to the planned servings. */
 export function scaledLines(recipe: Pick<Recipe, "servings" | "lines">, servings: number): readonly RecipeLine[] {
   const factor = servings / recipe.servings;
-  return recipe.lines.map((line) => ({ ...line, amount: round(line.amount * factor) }));
+  return recipe.lines.map((line) => ({ ...line, amount: Math.max(0.001, round(line.amount * factor)) }));
 }
 
 /** The ingredients of a recipe, as written, that are not fully at home. */
@@ -381,7 +401,7 @@ export function shoppingList(
 }
 
 /** Nutrition of one serving. A value is null when any ingredient lacks it. */
-export function nutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, ingredients: ReadonlyMap<string, Pick<Ingredient, "unit" | "nutrition">>): Nutrition {
+export function exactNutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, ingredients: ReadonlyMap<string, Pick<Ingredient, "unit" | "nutrition">>): Nutrition {
   const total = (key: keyof Nutrition) => {
     let sum = 0;
     for (const line of recipe.lines) {
@@ -390,9 +410,16 @@ export function nutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, 
       if (value === null || value === undefined || !ingredient) return null;
       sum += (value * line.amount) / UNITS[ingredient.unit].basis;
     }
-    return recipe.lines.length ? Math.round(sum / recipe.servings) : null;
+    return recipe.lines.length ? sum / recipe.servings : null;
   };
   return { kcal: total("kcal"), protein: total("protein"), carbs: total("carbs"), fat: total("fat"), fiber: total("fiber") };
+}
+
+/** Rounded values for recipe cards only. */
+export function nutritionPerServing(recipe: Pick<Recipe, "servings" | "lines">, ingredients: ReadonlyMap<string, Pick<Ingredient, "unit" | "nutrition">>): Nutrition {
+  const values = exactNutritionPerServing(recipe, ingredients);
+  const display = (value: number | null | undefined) => value == null ? null : Math.round(value);
+  return { kcal: display(values.kcal), protein: display(values.protein), carbs: display(values.carbs), fat: display(values.fat), fiber: display(values.fiber) };
 }
 
 /**
@@ -425,9 +452,9 @@ export function formatNumber(value: number, language: "en" | "de" = "en"): strin
 
 /** An amount for people: "1.5 kg" and "2 cans", or "1,5 kg" and "2 Dosen" in German. */
 export function formatAmount(amount: number, unit: IngredientUnit, language: "en" | "de" = "en"): string {
-  if (isCountedUnit(unit)) return `${formatNumber(amount, language)} ${unitName(unit, language, amount)}`;
+  if (isCountedUnit(unit)) return `${fieldNumber(round(amount), language)} ${unitName(unit, language, amount)}`;
   if (amount >= 1000) return `${formatNumber(amount / 1000, language)} ${unit === "g" ? "kg" : "l"}`;
-  return `${formatNumber(amount, language)} ${unit}`;
+  return `${fieldNumber(round(amount), language)} ${unit}`;
 }
 
 function round(value: number): number {
@@ -441,6 +468,7 @@ function positiveInteger(value: number, label: string, max: number): number {
 
 function positiveAmount(value: number): number {
   if (!Number.isFinite(value) || value <= 0 || value > 1_000_000) throw new KitchenError("Each amount must be more than 0.");
+  if (value < 0.001) throw new KitchenError("Each amount must be at least 0.001.");
   return round(value);
 }
 

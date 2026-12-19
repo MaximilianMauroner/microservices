@@ -1,11 +1,12 @@
-import { addDays, type BodyshopAppSnapshot, dailyMeanWeights, nutrientTotal, MEALS } from "@tools-platform/service/bodyshop-contract";
+import { addDays, type BodyshopAppSnapshot, nutrientTotal, MEALS } from "@tools-platform/service/bodyshop-contract";
 import { formatNumber } from "@tools-platform/service/kitchen-contract";
 import { router } from "expo-router";
 import { ChevronRight, Footprints, Moon, Plus, Scale } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { isMeasurement, newestFirst, readingKg } from "../../body/weight";
 import { bodyStore, useBody } from "../../body/store";
-import { Button, dayParts, Empty, FloatingButton, type Notice, Press, Screen, Sheet, Snackbar, StepNav, T } from "../kit";
+import { SectionTitle, Button, dayParts, Empty, FloatingButton, type Notice, Press, Screen, Sheet, Snackbar, StepNav, T } from "../kit";
 import { SwipeStepArea } from "../swipe-step-area";
 import { useContentLayout } from "../responsive";
 import { useLanguage, useText } from "../language";
@@ -69,7 +70,6 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
                   </View>;
                 })}
               </View>
-              <T muted style={{ fontSize: 12 }}>{text.swipeDay}</T>
               {entries.some((one) => one.check !== "Ready") ? <T muted style={{ fontSize: 12 }}>{text.checks}</T> : null}
             </View>
           </SwipeStepArea>
@@ -83,7 +83,7 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
             return (
               <View key={meal} style={{ gap: 4 }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                  <T weight="semibold" style={{ fontSize: 18 }}>{text.meals[meal]}</T>
+                  <SectionTitle label={text.meals[meal]} />
                   <T muted>{mealKcal === null ? "?" : formatNumber(Math.round(mealKcal), language)} {text.kcal}</T>
                 </View>
                 {rows.map((one) => (
@@ -98,7 +98,7 @@ export function Today({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
                 ))}
               </View>
             );
-          }) : <Empty title={text.nothingLogged} body={text.nothingLoggedBody} />}
+          }) : <Empty title={text.nothingLogged} />}
         </View>
       </View>
       {logging ? <LogSheet day={day} onClose={() => setLogging(false)} notify={setNotice} /> : null}
@@ -111,23 +111,24 @@ function DayCheckIn({ checkIn, weights }: Pick<BodyshopAppSnapshot, "checkIn" | 
   const language = useLanguage();
   const text = useText(TEXT);
   const colors = useColors();
-  const weight = dailyMeanWeights(weights)[0]?.kg;
+  const weight = newestFirst(weights).find(isMeasurement)?.kg;
+  const metric = (value: number | null | undefined) => value == null ? "—" : formatNumber(Math.round(value * 10) / 10, language);
   const metrics = [
-    { label: text.stepMetric, icon: Footprints, value: checkIn?.steps, unit: "", color: colors.positive },
-    { label: text.sleepMetric, icon: Moon, value: checkIn?.sleep, unit: " h", color: colors.pageInk.kitchen },
-    { label: text.weightMetric, icon: Scale, value: weight, unit: " kg", color: colors.pageInk.weight },
+    { label: text.stepMetric, icon: Footprints, value: metric(checkIn?.steps), color: colors.positive },
+    { label: text.sleepMetric, icon: Moon, value: checkIn?.sleep == null ? "—" : `${metric(checkIn.sleep)} h`, color: colors.pageInk.kitchen },
+    { label: text.weightMetric, icon: Scale, value: weight == null ? "—" : `${readingKg(weight, language)} kg`, color: colors.pageInk.weight },
   ];
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{text.checkIn}</T>
+      <SectionTitle label={text.checkIn} />
       <View style={styles.metrics}>
-        {metrics.map(({ label, icon: Icon, value, unit, color }) => (
+        {metrics.map(({ label, icon: Icon, value, color }) => (
           <View key={label} style={[styles.metric, { backgroundColor: colors.muted }]}>
             <Icon size={17} color={color} />
             <T muted style={{ fontSize: 12 }}>{label}</T>
             <T weight="semibold" style={{ fontSize: 16, fontVariant: ["tabular-nums"] }}>
-              {value == null ? "—" : `${formatNumber(Math.round(value * 10) / 10, language)}${unit}`}
+              {value}
             </T>
           </View>
         ))}

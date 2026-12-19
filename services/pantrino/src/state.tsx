@@ -1,15 +1,16 @@
 import NetInfo from "@react-native-community/netinfo";
-import { type KitchenSnapshot, today as kitchenToday } from "@tools-platform/service/kitchen-contract";
+import { type KitchenSnapshot, parseLines, scannedInput, matchScannedIngredient, parseStockAmount, parseRecipeInput, nativeKitchenAction, today as kitchenToday } from "@tools-platform/service/kitchen-contract";
 import * as Crypto from "expo-crypto";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
-import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
+import { loggingDay, type BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { bodyStore, useBody } from "./body/store";
 import { healthSync } from "./health/sync";
 import { Offline, signIn as openSignIn, signOut as endSession, SignedOut, storedAccount } from "./auth/session";
 import { localVault, wipeVault, vault } from "./storage/vault";
 import { allowKitchenNetwork, kitchenApi } from "./sync/api";
 import { createSyncEngine, type SyncState } from "./sync/engine";
+import type { DraftLine } from "./ui/lines";
 import type { QueuedAction } from "./sync/model";
 import { project } from "./sync/project";
 import { createLocalEngine } from "./sync/local";
@@ -46,8 +47,63 @@ kitchenSession.subscribe(() => {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+type RecipeDraft = { name: string; servings: number; minutes: string; instructions: string; lines: DraftLine[] };
+const Drafts = createContext<Map<string, RecipeDraft> | null>(null);
+export function useRecipeDrafts() {
+  const drafts = useContext(Drafts);
+  if (!drafts) throw new Error("Recipe drafts require an open session.");
+  return drafts;
+}
+
+export async function saveKitchenEdit(kitchenId: string, action: Extract<QueuedAction, { type: "plan.customize" | "ingredient.scan" }>) {
+  const before = kitchenSession.getSyncState();
+  const original = before.view?.kitchens.find(k => k.kitchen.id === kitchenId);
+  if (!original || !nativeKitchenAction.safeParse(action).success) return false;
+  const check = (kitchen: KitchenSnapshot) => {
+    if (action.type === "plan.customize") {
+      const expected = parseLines(action.lines);
+      const meal = kitchen.plan.find(row => row.id === action.id);
+      return meal?.custom && !meal.cooked && meal.lines.length === expected.length && meal.lines.every((row, i) => {
+        const input = expected[i]!;
+        return row.ingredientId === input.ingredientId && row.amount === input.amount && row.note === input.note;
+      });
+    }
+    const match = matchScannedIngredient(original.ingredients, action.scan);
+    const input = scannedInput(match, action.scan);
+    const id = match?.id ?? action.createId;
+    const saved = kitchen.ingredients.find(row => row.id === id);
+    const stock = (snapshot: KitchenSnapshot) => snapshot.stock.find(row => row.ingredientId === id)?.amount ?? 0;
+    return saved && saved.name === input.name && saved.unit === input.unit && saved.product?.code === input.product?.code
+      && Object.entries(input.nutrition).every(([key, value]) => (saved.nutrition[key as keyof typeof input.nutrition] ?? null) === value)
+      && (action.stock === undefined || stock(kitchen) === parseStockAmount(stock(original) + action.stock));
+  };
+  await kitchenSession.change(kitchenId, action);
+  const after = kitchenSession.getSyncState();
+  const saved = after.view?.kitchens.find(k => k.kitchen.id === kitchenId);
+  return !!saved && !after.notices.some(n => "unsaved" in n && !before.notices.includes(n)) && !!check(saved);
+}
+
+/** Wait for the vault before closing the editor. Invalid projections never create a recipe. */
+export async function saveRecipe(kitchenId: string, action: Extract<QueuedAction, { type: "recipe.save" }>) {
+  const before = kitchenSession.getSyncState();
+  if (!nativeKitchenAction.safeParse(action).success) return false;
+  const expected = parseRecipeInput(action);
+  await kitchenSession.change(kitchenId, action);
+  const after = kitchenSession.getSyncState();
+  if (after.notices.some(n => "unsaved" in n && !before.notices.includes(n))) return false;
+  const kitchen = after.view?.kitchens.find(k => k.kitchen.id === kitchenId);
+  const saved = kitchen?.recipes.find(recipe => recipe.id === (action.id ?? action.createId));
+  return !!saved && saved.name === expected.name && saved.servings === expected.servings
+    && saved.minutes === expected.minutes && saved.instructions === expected.instructions
+    && saved.lines.length === expected.lines.length && saved.lines.every((line, index) => {
+      const input = expected.lines[index]!;
+      return line.ingredientId === input.ingredientId && line.amount === input.amount && line.note === input.note;
+    });
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const state = useSyncExternalStore(kitchenSession.subscribe, kitchenSession.getState);
+  const drafts = useMemo(() => new Map<string, RecipeDraft>(), [state.session]);
   const [language, setLanguage] = useState<KitchenLanguage>(() => pickLanguage(null));
   const [vibration, setVibrationState] = useState<Vibration>("on");
   const [bodyshopShown, setBodyshopShown] = useState(true);
@@ -77,6 +133,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         void healthSync.sync();
       }
     });
+    let lastBoundary: string | undefined;
+    const rollover = setInterval(() => {
+      const { snapshot } = bodyStore.getState();
+      if (!snapshot) return;
+      const day = loggingDay(new Date(), snapshot.dayStartHour);
+      if (day !== snapshot.today && day !== lastBoundary) {
+        lastBoundary = day;
+        void bodyStore.refresh();
+      }
+    }, 60_000);
     let online: boolean | null = null;
     const net = NetInfo.addEventListener(({ isConnected }) => {
       kitchenSession.onConnectivity(isConnected);
@@ -86,7 +152,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       online = isConnected;
     });
-    return () => { app.remove(); net(); };
+    return () => { clearInterval(rollover); app.remove(); net(); };
   }, [state.session]);
 
   const value = useMemo<AppContextValue>(() => ({
@@ -132,9 +198,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }), [demoBodyChoice]);
 
   return (
-    <AppContext.Provider value={value}>
+    <AppContext.Provider value={value}><Drafts.Provider value={drafts}>
       <LanguageContext.Provider value={languageValue}><HapticsContext.Provider value={hapticsValue}><BodyshopContext.Provider value={bodyshopValue}><DemoBodyContext.Provider value={demoBodyValue}>{children}</DemoBodyContext.Provider></BodyshopContext.Provider></HapticsContext.Provider></LanguageContext.Provider>
-    </AppContext.Provider>
+    </Drafts.Provider></AppContext.Provider>
   );
 }
 

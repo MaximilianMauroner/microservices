@@ -151,3 +151,18 @@ it.each(["2026-11-02", "2026-10-26"])("restores a weekly item's bought week %s a
   } } });
   expect(button("Bought Yoghurt")!.getAttribute("aria-pressed")).toBe(String(boughtWeek === "2026-11-02"));
 }));
+
+it("restores all weekly checks in one action", () => {
+  const boughtWeeks = ["2026-11-02", "2026-11-09"];
+  return show([{ ...item, everyWeek: true, boughtWeek: boughtWeeks[1], boughtWeeks, bought: true }], async () => {
+    await act(async () => button("Remove Yoghurt")!.click());
+    await act(async () => button("Undo")!.click());
+    expect(mocks.run.mock.lastCall?.[0].data.action).toMatchObject({ type: "extra.add", boughtWeeks });
+  });
+});
+
+it("undoes only the amount purchased in the original unit", () => show([], async () => {
+  await act(async () => button("Bought Rice, 100 g")!.click());
+  await act(async () => button("Undo")!.click());
+  expect(mocks.run.mock.lastCall?.[0].data.action).toEqual({ type: "stock.subtract", ingredientId: "rice", amount: 100, unit: "g" });
+}, [{ ingredientId: "rice", ingredient: "Rice", unit: "g", section: "Grains", needed: 125, inStock: 25, toBuy: 100, recipes: ["Curry"] }]));

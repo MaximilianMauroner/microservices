@@ -1,4 +1,4 @@
-import { supportsCommandReceipt, type BodyshopAction, type FoodLibraryAction, type BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
+import { parseDay, workoutSession, type Workout, supportsCommandReceipt, type BodyshopAction, type FoodLibraryAction, type BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
 import { useSyncExternalStore } from "react";
 import { Offline, SignedOut } from "../auth/session";
 import { healthSync } from "../health/sync";
@@ -11,7 +11,7 @@ import { bodyshopApi, NoAccess, Refused } from "../sync/api";
  */
 export type BodyStatus = "unknown" | "ready" | "loading" | "offline" | "no-access" | "failed";
 export type BodyState = Readonly<{ snapshot: BodyshopAppSnapshot | null; status: BodyStatus; savedAwaitingRefresh?: boolean }>;
-export type BodyResult = { ok: true; repeated: boolean; id?: string } | { ok: false; reason: "offline" | "refused" | "failed" | "cancelled"; message?: string };
+export type BodyResult = { ok: true; repeated: boolean; id?: string } | { ok: false; reason: "offline" | "refused" | "failed" | "cancelled"; message?: string; currentWorkout?: Workout };
 
 const CACHE = "bodyshop";
 const DENIED = "no-access";
@@ -19,6 +19,13 @@ let state: BodyState = { snapshot: null, status: "unknown" };
 /** Goes up at each reset. An answer that arrives after a sign-out or an account change is dropped. */
 let epoch = 0;
 let readVersion = 0;
+let requestedDay: string | undefined;
+function activeDay(): string | undefined {
+  if (state.status === "loading") return requestedDay;
+  const snapshot = state.snapshot;
+  if (snapshot?.day === snapshot?.today) return undefined;
+  return snapshot?.day;
+}
 const listeners = new Set<() => void>();
 
 function set(next: Partial<BodyState>) {
@@ -50,16 +57,30 @@ export const bodyStore = {
   /** Shows the last day from the vault at once, then asks Tools for a fresh one. */
   async load() {
     const mine = epoch;
-    const cached = await vault.setting(CACHE);
+    const cached = await vault.setting(CACHE).catch(() => null);
     if (mine !== epoch) return;
     if (cached === DENIED) set({ snapshot: null, status: "no-access" });
-    else if (cached) set({ snapshot: JSON.parse(cached) as BodyshopAppSnapshot });
+    else if (cached) {
+      try {
+        const snapshot = JSON.parse(cached) as BodyshopAppSnapshot;
+        if (parseDay(snapshot.day) === snapshot.day && parseDay(snapshot.today) === snapshot.today &&
+          snapshot.targets && typeof snapshot.targets === "object" &&
+          [snapshot.entries, snapshot.foods, snapshot.templates, snapshot.weights, snapshot.history].every(Array.isArray) &&
+          snapshot.foods.every(food => typeof food?.name === "string" && food.nutrients) &&
+          snapshot.templates.every(template => typeof template?.name === "string" && Array.isArray(template.parts)) &&
+          snapshot.entries.every(entry => entry?.nutrients && typeof entry.food === "string") &&
+          snapshot.history.every(row => Number.isFinite(row?.kg) && parseDay(row.day) === row.day) &&
+          (!snapshot.trends || Array.isArray(snapshot.trends) && snapshot.trends.every(row => parseDay(row.day) === row.day)) &&
+          (!snapshot.workouts || workoutSession.array().safeParse(snapshot.workouts).success)) set({ snapshot });
+      } catch { /* A damaged cache must not prevent online recovery. */ }
+    }
     await bodyStore.refresh();
   },
 
   /** Reads `day`, or the shown day, or today. A signed-out error is left to the Kitchen sync, which owns the session. */
-  async refresh(day = state.snapshot?.day, mode: "full" | "day" | "after-save" = "full") {
+  async refresh(day = activeDay(), mode: "full" | "day" | "after-save" = "full") {
     const mine = epoch;
+    requestedDay = day;
     const version = ++readVersion;
     if (state.status !== "no-access") set({ status: "loading" });
     try {
@@ -67,7 +88,7 @@ export const bodyStore = {
         const panel = await bodyshopApi.day(day);
         if (mine !== epoch || version !== readVersion) return;
         const snapshot = { ...state.snapshot, ...panel };
-        if (mode === "day") return set({ snapshot, status: "ready" });
+        if (mode === "day" && !state.savedAwaitingRefresh) return set({ snapshot, status: "ready" });
         set({ snapshot });
       }
       const snapshot = await bodyshopApi.today(day);
@@ -85,20 +106,22 @@ export const bodyStore = {
   async act(action: BodyshopAction | FoodLibraryAction, mine = epoch, clientActionId?: string): Promise<BodyResult> {
     if (mine !== epoch) return { ok: false, reason: "cancelled" };
     try {
-      const { result, snapshot } = await bodyshopApi.act(action, state.snapshot?.day, clientActionId);
+      const version = readVersion;
+      const { result, snapshot } = await bodyshopApi.act(action, state.status === "loading" ? requestedDay : activeDay(), clientActionId);
       if (mine !== epoch) return { ok: false, reason: "cancelled" };
-      if (snapshot) {
+      if (snapshot && version === readVersion) {
         readVersion += 1;
         set({ snapshot, status: "ready" });
       } else {
         set({ savedAwaitingRefresh: true });
-        void bodyStore.refresh(state.snapshot?.day, "after-save");
+        const day = state.status === "loading" ? requestedDay : state.snapshot?.day;
+        void bodyStore.refresh(day, snapshot ? "full" : "after-save");
       }
       void healthSync.sync();
       return { ok: true, repeated: Boolean(result.repeated), id: result.id };
     } catch (error) {
       if (mine !== epoch) return { ok: false, reason: "cancelled" };
-      if (error instanceof Refused) return { ok: false, reason: "refused", message: error.message };
+      if (error instanceof Refused) return { ok: false, reason: "refused", message: error.message, currentWorkout: error.currentWorkout };
       const status = failed(error);
       if (status === "no-access") await denyAccess();
       return { ok: false, reason: status === "offline" ? "offline" : "failed" };

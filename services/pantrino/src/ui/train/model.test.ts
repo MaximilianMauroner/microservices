@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeSet, nextStep, progression, readJournal, type Draft } from "./model";
+import { makeSet, nextStep, previousExercise, progression, readJournal, type Draft } from "./model";
 
 const draft: Draft = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z", program: "walkRun", single: null, sets: [] };
 
@@ -28,4 +28,16 @@ describe("training journal", () => {
       expect(progression([{ ...workout, sets }], step)?.addLoad).toBe(false);
     }
   });
+});
+
+it("finds the latest matching exercise across unopened history pages", async () => {
+  const squat = { ...draft, sets: [makeSet("squat", "8", "50", "")!] };
+  const pages: string[] = [];
+  const previous = await previousExercise("squat", "2026-12-10", async day => {
+    pages.push(day);
+    return pages.length === 1 ? { workouts: Array(20).fill(draft), olderWorkoutsThrough: "2026-12-01" }
+      : { workouts: [{ ...squat, startedAt: "2026-11-30T14:00:00.000Z" }, squat] };
+  }, () => false);
+  expect(pages).toEqual(["2026-12-10", "2026-12-01"]);
+  expect(previous).toBe(squat);
 });

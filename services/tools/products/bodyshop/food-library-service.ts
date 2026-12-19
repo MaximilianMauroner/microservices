@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PlatformPrincipal } from "#security";
 import type { KitchenStore } from "../kitchen/repository.js";
@@ -23,6 +24,10 @@ export async function applyFoodLibraryAction(bodyshop: BodyshopStore, kitchens: 
         return { id: entries[0]!.id };
       }
       const components = (await body.list("template")).filter((part) => sameName(part.template, action.template));
+      if (action.removeVersions) {
+        const versions = [...new Set(components.map(part => part.effectiveFrom))].sort();
+        if (!isDeepStrictEqual(versions, action.removeVersions)) throw new BodyshopError("Template versions changed. Review them again.", "conflict");
+      }
       const parts = templateOn(components, action.template, day).map((part) => ({ part: part.food, amount: part.amount, unit: part.unit }));
       const preview = templateRecipe(parts, await body.list("food"), await kitchen.ingredients());
       if (!isDeepStrictEqual(preview, action.lines)) throw new BodyshopError("The ingredients changed. Open the template again to review it.", "conflict");
@@ -32,9 +37,9 @@ export async function applyFoodLibraryAction(bodyshop: BodyshopStore, kitchens: 
         lines.push({ ingredientId, amount: item.amount, note: "" });
       }
       const recipe = await kitchen.saveRecipe(undefined, { name: action.name, servings: 1, minutes: null, instructions: "", lines });
-      await body.save(components.map((part) => ({ kind: "template", remove: part.id })));
+      if (action.removeVersions) await body.save(components.map((part) => ({ kind: "template", remove: part.id })));
       return { id: recipe.id };
-    }));
+    }), createHash("sha256").update(JSON.stringify(action)).digest("hex"));
   if (outcome.status === "rejected") throw new BodyshopError(outcome.message, "conflict");
   return { id: outcome.id };
 }

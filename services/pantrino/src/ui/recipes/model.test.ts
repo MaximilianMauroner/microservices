@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Ingredient, KitchenSnapshot, Recipe } from "@tools-platform/service/kitchen-contract";
-import { filterRecipes, recipeDraftError, recipeSummaries } from "./model";
+import { filterRecipes, lineDraftError, recipeDraftError, recipeSummaries } from "./model";
 
 const rice: Ingredient = {
   id: "rice", name: "Rice", unit: "g", section: "Grains", otherGroups: [],
@@ -86,8 +86,17 @@ describe("recipe drafts", () => {
   });
 
   it("rejects missing, infinite, and excessive ingredient amounts", () => {
-    for (const amount of ["", "0", "-1", "Infinity", "1000001"]) {
+    for (const amount of ["", "0", "0.0004", "-1", "Infinity", "1000001"]) {
       expect(recipeDraftError("Curry", "", [{ ...line, amount }], snapshot.recipes)).toBe("amountInvalid");
     }
   });
+});
+
+it("blocks partial and oversized lines before creating ingredients", () => {
+  const line = { key: "one", name: "Rice", unit: "g" as const, amount: "12", note: "" };
+  expect(recipeDraftError("Soup", "", [{ ...line, name: "" }], [])).toBe("missingName");
+  expect(recipeDraftError("Soup", "", [{ ...line, name: "", amount: "", note: "Dry" }], [])).toBe("missingName");
+  expect(recipeDraftError("Soup", "", [{ ...line, note: "a".repeat(201) }], [])).toBe("lineTooLong");
+  expect(lineDraftError([line, { ...line, name: "Salt", note: "x".repeat(201) }])).toEqual({ index: 1, reason: "lineTooLong" });
+  expect(recipeDraftError("Soup", "", Array(201).fill(line), [])).toBe("tooManyLines");
 });
