@@ -6,10 +6,11 @@ import { router } from "expo-router";
 import { ChevronRight, Play } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, View } from "react-native";
+import { bodyshopApi } from "../../sync/api";
 import { bodyStore } from "../../body/store";
 import { localVault, vault } from "../../storage/vault";
 import { DeviceWorkouts } from "../body/device-workouts";
-import { Button, dayParts, Empty, Press, Screen, SearchField, T } from "../kit";
+import { Meta, Button, dayParts, Empty, Press, Screen, SearchField, T } from "../kit";
 import { useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
 import { openJournal, readTraining, visibleWorkouts } from "./journal";
@@ -28,15 +29,16 @@ function openDemo(id: ExerciseId) {
 function Row({ title, detail, open }: { title: string; detail: string; open: () => void }) {
   const colors = useColors();
   return <Press accessibilityRole="button" onPress={open} style={{
-    flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12,
+    flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 10,
     borderBottomWidth: 1, borderColor: colors.border,
   }}>
-    <View style={{ flex: 1, gap: 3 }}><T weight="semibold">{title}</T><T muted>{detail}</T></View>
+    <T weight="medium" style={{ flex: 1 }}>{title}</T>
+    <Meta style={{ maxWidth: "44%", textAlign: "right" }}>{detail}</Meta>
     <ChevronRight size={18} color={colors.mutedForeground} />
   </Press>;
 }
 
-export function Train({ local, history = [], trends, dayStartHour }: { local: boolean; history?: readonly Workout[]; trends?: BodyshopAppSnapshot["trends"]; dayStartHour?: number }) {
+export function Train({ local, history = [], trends, dayStartHour, olderThrough }: { local: boolean; olderThrough?: string; history?: readonly Workout[]; trends?: BodyshopAppSnapshot["trends"]; dayStartHour?: number }) {
   const today = local ? kitchenToday() : loggingDay(new Date(), dayStartHour);
   const text = useText(trainText);
   const language = useLanguage();
@@ -48,11 +50,13 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
   const [journal, setJournal] = useState<Journal | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, say] = useState<{ text: string; failed: boolean } | null>(null);
+  const [recovery, setRecovery] = useState<Awaited<ReturnType<typeof readTraining>>>();
   const [attempt, retry] = useState(0);
   const working = useRef(false);
   const mounted = useRef(false);
   const controller = useRef<ReturnType<typeof openJournal> | null>(null);
   const sync = useRef<() => void>(() => undefined);
+  const [conflicts, setConflicts] = useState<Record<string, Workout>>({});
   const [syncNote, setSyncNote] = useState<{ text: string; failed: boolean } | null>(null);
 
   useEffect(() => {
@@ -60,15 +64,25 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
     mounted.current = true;
     const send = bodyStore.actionSender();
     async function read() {
-      const { saved, save, canUpload } = await readTraining(local, { local: localVault, account: vault });
+      const loaded = await readTraining(local, { local: localVault, account: vault });
       if (!current) return;
+      if (loaded.damaged) { setRecovery(loaded); return; }
+      setRecovery(undefined);
+      const { saved, save, canUpload } = loaded;
       const opened = openJournal(saved, save, setJournal);
       controller.current = opened;
       setJournal(saved);
       say(null);
       if (canUpload) {
         sync.current = () => {
-          void opened.sync(workout => send({ type: "workout.log", workout })).then(result => {
+          void opened.sync(async (workout, original) => {
+            const result = await send({ type: "workout.log", workout, original });
+            if (current && !result.ok && result.currentWorkout?.id === workout.id) {
+              const remote = result.currentWorkout;
+              setConflicts(previous => ({ ...previous, [remote.id]: remote }));
+            }
+            return result;
+          }).then(result => {
             if (current) setSyncNote(result.ok ? null : result.reason === "offline" ? { text: text.offline, failed: false } : { text: result.message || text.failed, failed: true });
           }).catch(() => { if (current) setSyncNote({ text: text.storage, failed: true }); });
         };
@@ -119,16 +133,37 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
       }
     });
   }
-  const workouts = local ? journal?.history ?? [] : visibleWorkouts(history, journal?.history ?? []);
+  const [archive, setArchive] = useState<{ start: string; through?: string; rows: readonly Workout[] }>();
+  const loaded = archive?.start === olderThrough ? archive : undefined;
+  const through = loaded ? loaded.through : olderThrough;
+  const remote = visibleWorkouts(loaded?.rows ?? [], history);
+  const workouts = local ? journal?.history ?? [] : visibleWorkouts(remote, journal?.history ?? []);
+  async function loadOlder() {
+    if (!through || !olderThrough) return;
+    const page = await bodyshopApi.workouts(through);
+    if (!page.workouts) throw new Error("Missing workouts");
+    setArchive({ start: olderThrough, through: page.olderWorkoutsThrough, rows: visibleWorkouts(loaded?.rows ?? [], page.workouts) });
+  }
   const draft = journal?.draft;
+  if (recovery) return <Screen title={text.title}>
+    <T accessibilityRole="alert">{language === "de" ? "Das Trainingsprotokoll ist beschädigt. Das Original wird als Sicherung auf diesem Gerät behalten." : "The workout journal is damaged. Recovery keeps a backup of the original on this device."}</T>
+    <T>{text.historyWindow} · {recovery.saved.history.length}</T>
+    {message && <Status {...message} />}
+    <Button disabled={busy} label={language === "de" ? "Lesbare Daten wiederherstellen" : "Recover readable data"} onPress={() => void commit(async () => {
+      await recovery.recover();
+      setRecovery(undefined);
+      retry(n => n + 1);
+    })} />
+  </Screen>;
   if (!journal) return <Screen title={text.title}>{message
     ? <Empty title={message.text}><Button label={text.tryAgain} onPress={() => retry(n => n + 1)} /></Empty>
     : <Empty title={text.loading}><ActivityIndicator /></Empty>}</Screen>;
 
   if (draft && !browsing) return <Screen back={{ label: text.back, onPress: () => browse(true) }} title={draft.program ? programs[draft.program][language] : exercises[draft.single!][language]} facts={dayParts(draft.day, language).dayMonth}>
     {message && <Status {...message} />}
-    <Session draft={draft} history={workouts} busy={busy} demo={openDemo} finish={finish}
-      update={next => void commit(() => controller.current!.draft(next))} />
+    <Session through={local ? undefined : through} draft={draft} history={workouts} busy={busy} demo={openDemo} finish={finish}
+      update={next => void commit(() => controller.current!.draft(next))}
+      correct={next => controller.current!.draft(next)} />
   </Screen>;
 
   const selected = selection && (selection.program ? programs[selection.program] : exercises[selection.single!]);
@@ -136,6 +171,7 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
     const steps = stepsFor(selection);
     return <Screen title={selected[language]} back={{ label: text.back, onPress: () => select(null) }}>
       {message && <Status {...message} />}
+      {local && <Meta>{text.local}</Meta>}
       <Button label={draft ? text.open : text.start} disabled={busy} onPress={() => draft ? browse(false) : start(selection)} />
       {steps.map((step, index) => {
         const exercise = exercises[step.exercise];
@@ -150,31 +186,49 @@ export function Train({ local, history = [], trends, dayStartHour }: { local: bo
   const matches = (Object.keys(exercises) as ExerciseId[]).filter(id =>
     [exercises[id].en, exercises[id].de, equipmentName(exercises[id].equipment, language)].join(" ").toLowerCase().includes(query.trim().toLowerCase())
   ).sort((a, b) => exercises[a][language].localeCompare(exercises[b][language]));
-  return <Screen title={text.title} facts={local ? text.local : undefined}>
+  return <Screen title={text.title}>
     <View style={{ flexDirection: "row", gap: 4, padding: 4, borderRadius: 12, backgroundColor: colors.muted }}>
       {(["programs", "exercises", "history"] as const).map(key =>
         <Press key={key} accessibilityRole="tab" accessibilityState={{ selected: section === key }}
-          onPress={() => { setSection(key); say(null); }} style={{ flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center",
+          onPress={() => { setSection(key); say(null); }} style={{ flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center",
             borderRadius: 9, backgroundColor: section === key ? tint(colors.pageInk.train, 16, colors.card) : "transparent" }}>
           <T weight={section === key ? "semibold" : "regular"}>{text[key]}</T>
         </Press>)}
     </View>
     {message && <Status {...message} />}
     {draft && <Button label={text.open} onPress={() => browse(false)} />}
-    {section === "programs" && (Object.keys(programs) as ProgramId[]).map(id => {
+    {section === "programs" && <View>{(Object.keys(programs) as ProgramId[]).map(id => {
       const p = programs[id];
-      return <Row key={id} title={p[language]} detail={p.steps.map(s => exercises[s.exercise][language]).join(" · ")}
+      return <Row key={id} title={p[language]} detail={text.exerciseCount(new Set(p.steps.map(step => step.exercise)).size)}
         open={() => select({ program: id, single: null })} />;
-    })}
+    })}</View>}
     {section === "exercises" && <><SearchField value={query} onValue={search} label={text.search} />
-      {matches.map(id => <Row key={id} title={exercises[id][language]} detail={equipmentName(exercises[id].equipment, language)}
-        open={() => select({ program: null, single: id })} />)}
+      <View>{matches.map(id => <Row key={id} title={exercises[id][language]} detail={equipmentName(exercises[id].equipment, language)}
+        open={() => select({ program: null, single: id })} />)}</View>
       {!matches.length && <T muted>{text.noHits}</T>}
     </>}
     {section === "history" && <>
       {!local && journal.history.length > 0 && <View style={{ gap: 8 }}><Status {...syncNote ?? { text: text.pending, failed: false }} />
         <Button tone="outline" label={text.retry} onPress={() => sync.current()} /></View>}
-      <History workouts={workouts} today={today} trends={trends} /><DeviceWorkouts /></>}
+      <History conflicts={conflicts} resolve={(remote, keepDevice) => void commit(async () => {
+        await controller.current!.resolve(remote, keepDevice);
+        setConflicts(previous => {
+          const next = { ...previous };
+          delete next[remote.id];
+          return next;
+        });
+        sync.current();
+      })} workouts={workouts} loadOlder={through ? loadOlder : undefined} today={today} trends={trends} pending={local ? [] : journal.history}
+        correct={async (original, workout) => {
+          if (local || journal.history.some(one => one.id === workout.id)) {
+            await controller.current!.correct(workout, !local);
+            sync.current();
+          } else {
+            const result = await bodyStore.act({ type: "workout.correct", original, workout });
+            if (!result.ok) throw new Error(result.message ?? text.failed);
+            setArchive(current => current && { ...current, rows: current.rows.map(row => row.id === workout.id ? workout : row) });
+          }
+        }} /><DeviceWorkouts /></>}
   </Screen>;
 }
 

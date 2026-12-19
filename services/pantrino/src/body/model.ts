@@ -1,5 +1,5 @@
 import { type BodyshopAction, effectiveFiberRange, type Meal, type Nutrients, type SavedFood } from "@tools-platform/service/bodyshop-contract";
-import { type Ingredient, type Leftover, manualBatch, isCountedUnit, type Meal as KitchenMeal, nutritionPerServing, type Recipe, type ScannedIngredient } from "@tools-platform/service/kitchen-contract";
+import { type Ingredient, type Leftover, manualBatch, isCountedUnit, type Meal as KitchenMeal, exactNutritionPerServing, type Recipe, type ScannedIngredient } from "@tools-platform/service/kitchen-contract";
 import type { ScanResult } from "../ui/scan/scanner";
 
 /**
@@ -38,7 +38,7 @@ export function fromSaved(food: SavedFood): Loggable {
 
 /** One serving of a recipe, with the values of its ingredients. Missing nutrients stay unknown. */
 export function fromRecipe(recipe: Pick<Recipe, "name" | "servings" | "lines"> & Partial<Pick<Recipe, "id">>, ingredients: ReadonlyMap<string, Pick<Ingredient, "unit" | "nutrition">>): Loggable {
-  return { recipe, ingredients, foodKey: recipe.id && `recipe:${recipe.id}`, name: recipe.name, per: 1, unit: "portion", nutrients: { ...NONE, ...nutritionPerServing(recipe, ingredients) }, usual: 1, origin: "recipe" };
+  return { recipe, ingredients, foodKey: recipe.id && `recipe:${recipe.id}`, name: recipe.name, per: 1, unit: "portion", nutrients: { ...NONE, ...exactNutritionPerServing(recipe, ingredients) }, usual: 1, origin: "recipe" };
 }
 
 export function fromIngredient(ingredient: Pick<Ingredient, "name" | "unit" | "nutrition"> & Partial<Pick<Ingredient, "id">>): Loggable {
@@ -55,9 +55,13 @@ export function fromScan(scan: ScanResult): Loggable & { scan: ScannedIngredient
   return { scan: { name: "", unit: scan.unit, nutrition: scan.values, ...(scan.code && { product: { code: scan.code, brand: "", quantity: "" } }) }, name: "", per: 100, unit: scan.unit, nutrients: scan.values, usual: 100, origin: "scan" };
 }
 
-/** The values for `amount`, to one decimal. An unknown value stays unknown. */
+/** Recipe totals retain full precision for the diary. Other labels use tenths. An unknown value stays unknown. */
 export function scaled(food: Loggable, amount: number): Nutrients {
-  const scale = (value: number | null) => value === null ? null : Math.round((value * amount) / food.per * 10) / 10;
+  const scale = (value: number | null) => {
+    if (value === null) return null;
+    const total = value * amount / food.per;
+    return food.recipe ? total : Math.round(total * 10) / 10;
+  };
   return { kcal: scale(food.nutrients.kcal), protein: scale(food.nutrients.protein), carbs: scale(food.nutrients.carbs), fat: scale(food.nutrients.fat), fiber: scale(food.nutrients.fiber) };
 }
 

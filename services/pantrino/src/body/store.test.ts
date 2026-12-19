@@ -111,3 +111,80 @@ it("keeps a revoked diary closed across an offline restart until authorization s
   await bodyStore.refresh();
   expect(bodyStore.getState().snapshot).toEqual(day("restored"));
 });
+
+it("fetches a fresh diary even if cached JSON is unreadable", async () => {
+  vi.mocked(vault.setting).mockResolvedValueOnce("{");
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("fresh"));
+  await bodyStore.load();
+  expect(bodyStore.getState()).toEqual({ snapshot: day("fresh"), status: "ready" });
+});
+
+it("reconciles overlapping saves instead of caching an older snapshot", async () => {
+  const slow = Promise.withResolvers<Awaited<ReturnType<typeof bodyshopApi.act>>>();
+  vi.mocked(bodyshopApi.act).mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ result: {}, snapshot: day("newer") });
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("both"));
+  const first = bodyStore.act({ type: "weight.log", day: "2026-11-07", kg: 107.1 });
+  await bodyStore.act({ type: "weight.log", day: "2026-11-07", kg: 106.5 });
+  slow.resolve({ result: {}, snapshot: day("older") });
+  await first;
+  expect(bodyStore.getState().snapshot).toEqual(day("both"));
+  expect(vi.mocked(vault.saveSetting).mock.calls.some(([, value]) => value.includes("older"))).toBe(false);
+});
+
+it("follows today on refresh and pins a deliberately selected past date", async () => {
+  const prior = { ...day("yesterday"), day: "2026-11-06" };
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("now")).mockResolvedValueOnce(day("later")).mockResolvedValue(prior);
+  await bodyStore.refresh();
+  await bodyStore.refresh();
+  expect(bodyshopApi.today).toHaveBeenLastCalledWith(undefined);
+  await bodyStore.refresh(prior.day);
+  await bodyStore.refresh();
+  expect(bodyshopApi.today).toHaveBeenLastCalledWith(prior.day);
+});
+
+it("discards structurally incomplete caches and never requests an invalid day", async () => {
+  for (const date of ["bad", "2026-02-30", "2026-11-06"]) {
+    vi.mocked(vault.setting).mockResolvedValueOnce(JSON.stringify({ day: date, entries: [], foods: [] }));
+    vi.mocked(bodyshopApi.today).mockRejectedValueOnce(new Offline());
+    await bodyStore.load();
+    expect(bodyshopApi.today).toHaveBeenLastCalledWith(undefined);
+    expect(bodyStore.getState()).toEqual({ snapshot: null, status: "offline" });
+  }
+});
+
+it("keeps a pending day selection during a reconnect", async () => {
+  const prior = { ...day("yesterday"), day: "2026-11-06" };
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("current")).mockResolvedValueOnce(prior);
+  await bodyStore.refresh();
+  const slow = Promise.withResolvers<BodyshopAppSnapshot>();
+  vi.mocked(bodyshopApi.day).mockReturnValueOnce(slow.promise);
+  const pending = bodyStore.refresh(prior.day, "day");
+  await bodyStore.refresh();
+  expect(bodyshopApi.today).toHaveBeenLastCalledWith(prior.day);
+  slow.resolve({ ...prior, foods: [] });
+  await pending;
+  expect(bodyStore.getState().snapshot).toEqual(prior);
+});
+
+it.each([true, false])("refreshes weight history across day navigation, save panel first = %s", async first => {
+  const yesterday = "2026-11-06";
+  const history = (kg: number) => [{ day: "2026-11-07", kg, id: "reading", notes: "", time: null, source: "" }];
+  const prior = { ...day("prior"), day: yesterday };
+  const fresh = { ...prior, history: history(106.3) };
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce({ ...day("old"), history: history(106.5) }).mockResolvedValueOnce(fresh);
+  await bodyStore.refresh();
+  const slow = Promise.withResolvers<BodyshopAppSnapshot>();
+  const nav = Promise.withResolvers<BodyshopAppSnapshot>();
+  vi.mocked(bodyshopApi.day).mockReturnValueOnce(slow.promise).mockReturnValueOnce(nav.promise);
+  vi.mocked(bodyshopApi.act).mockResolvedValueOnce({ result: { id: "saved" } });
+  await bodyStore.act({ type: "weight.log", day: "2026-11-07", kg: 106.3 });
+  const selected = bodyStore.refresh(yesterday, "day");
+  if (first) slow.resolve(day("saved"));
+  expect(bodyStore.getState().savedAwaitingRefresh).toBe(true);
+  nav.resolve(prior);
+  await selected;
+  if (!first) slow.resolve(day("saved"));
+  await Promise.resolve();
+  expect(bodyshopApi.today).toHaveBeenLastCalledWith(yesterday);
+  expect(bodyStore.getState()).toEqual({ snapshot: fresh, status: "ready" });
+});

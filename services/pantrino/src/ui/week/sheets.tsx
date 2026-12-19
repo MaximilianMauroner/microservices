@@ -1,3 +1,5 @@
+import { lineMessages } from "../recipes/line-messages";
+import { lineDraftError } from "../recipes/model";
 import * as Crypto from "expo-crypto";
 import { addDays, formatAmount, type Meal, MEALS, type PlanEntry, type Recipe, weekStart } from "@tools-platform/service/kitchen-contract";
 import { BATCH_TEXT } from "../home/batch-text";
@@ -5,13 +7,13 @@ import { router } from "expo-router";
 import { AlarmClock, ChefHat, Pencil, RotateCcw } from "lucide-react-native";
 import { useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { type OpenKitchen, useBodyshop, useKitchen } from "../../state";
+import { type OpenKitchen, saveKitchenEdit, useBodyshop, useKitchen } from "../../state";
 import { Button, dayParts, Field, Pill, PlateRing, Press, SearchField, Sheet, Stepper, T, type Notice, usePageColor } from "../kit";
 import { useLanguage, useText } from "../language";
 import { type DraftLine, draftLines, LineEditor, useResolveLines } from "../lines";
 import { useColors } from "../theme";
 import { useCook } from "./use-cook";
-import { defaultMeal, moveStrip, planStrip, type WeekView } from "./model";
+import { defaultMeal, moveStrip, planStrip, restoreMeal, type WeekView } from "./model";
 import { bodyMeal, fromBatch, fromRecipe } from "../../body/model";
 import { LogSheet } from "../body/log-sheet";
 import { TEXT as BODY_TEXT } from "../body/text";
@@ -161,7 +163,7 @@ export function MealMenu({ entry, data, onClose, notify }: SheetProps & { entry:
 
 function removeMeal(entry: PlanEntry, data: OpenKitchen, notify: (notice: Notice) => void, text: (typeof TEXT)[keyof typeof TEXT]) {
   data.change({ type: "plan.remove", id: entry.id });
-  notify({ message: text.removedFromPlan(entry.recipe), undo: [{ type: "plan.add", day: entry.day, meal: entry.meal, recipeId: entry.recipeId, servings: entry.servings }] });
+  notify({ message: text.removedFromPlan(entry.recipe), undo: [restoreMeal(entry)] });
 }
 
 export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet" }: SheetProps & { entry: PlanEntry }) {
@@ -187,11 +189,23 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
   const current = entry.lines.map((line) => ({ ingredientId: line.ingredientId, amount: line.amount, note: line.note }));
   const edit = entry.cooked ? null : editing;
 
-  function saveLines() {
-    if (!edit) return;
+  const [saving, setSaving] = useState(false);
+  async function saveLines() {
+    if (!edit || saving) return;
+    const issue = lineDraftError(edit.lines);
+    if (issue) {
+      setEditing({ ...edit, error: (language === "de" ? "Zeile " : "Row ") + (issue.index + 1) + " · " + lineMessages[language][issue.reason] });
+      return;
+    }
     const lines = resolveLines(edit.lines, data.kitchen.ingredients, data.change);
     if (typeof lines === "string") { setEditing({ ...edit, error: lines }); return; }
-    data.change({ type: "plan.customize", id: entry.id, lines });
+    setSaving(true);
+    const saved = await saveKitchenEdit(data.kitchen.kitchen.id, { type: "plan.customize", id: entry.id, lines }).catch(() => false);
+    setSaving(false);
+    if (!saved) {
+      setEditing({ ...edit, error: language === "de" ? "Speichern fehlgeschlagen. Versuche es erneut." : "Could not save this meal. Try again." });
+      return;
+    }
     notify({ message: text.changedForMeal, undo: [entry.custom ? { type: "plan.customize", id: entry.id, lines: current } : { type: "plan.reset", id: entry.id }] });
     setEditing(null);
   }
@@ -221,12 +235,12 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
   }
 
   return (
-    <Sheet presentation={presentation} open onClose={onClose} title={entry.recipe}
+    <Sheet presentation={presentation} preventDismiss={saving} open onClose={onClose} title={entry.recipe}
       description={`${text.meals[entry.meal]}, ${parts.weekdayLong} ${parts.dayMonth}${entry.cooked ? text.cookedSuffix : ""}`}
       footer={edit ? (
         <View style={styles.footer}>
-          <Button label={text.cancel} tone="ghost" onPress={() => setEditing(null)} />
-          <Button label={text.saveForMeal} onPress={saveLines} />
+          <Button label={text.cancel} tone="ghost" disabled={saving} onPress={() => setEditing(null)} />
+          <Button label={text.saveForMeal} disabled={saving} onPress={saveLines} />
         </View>
       ) : (
         <View style={styles.footer}>
@@ -237,7 +251,7 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
       )}>
       {edit ? <>
         <T muted>{text.editHint}</T>
-        <LineEditor lines={edit.lines} onLines={(update) => setEditing((value) => value ? { lines: update(value.lines) } : value)} ingredients={data.kitchen.ingredients} groups={data.kitchen.kitchen.groups} />
+        <LineEditor disabled={saving} lines={edit.lines} onLines={(update) => setEditing((value) => value ? { lines: update(value.lines) } : value)} ingredients={data.kitchen.ingredients} groups={data.kitchen.kitchen.groups} />
         {edit.error ? <T accessibilityRole="alert" style={{ color: colors.destructive }}>{edit.error}</T> : null}
       </> : <View style={{ gap: 20 }}>
         {!entry.cooked ? <>
@@ -280,7 +294,7 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
           </> : null}
         </View>
         <View style={styles.footer}>
-          {bodyToday && entry.day <= bodyToday && (!entry.cooked || batch) ? <Button label={bodyText.logInBodyshop} tone="outline" onPress={() => setLogging(true)} /> : null}
+          {bodyToday && entry.day <= bodyToday && (!entry.cooked || batch) ? <Button label={bodyText.logInBodyshop} disabled={changed} tone="outline" onPress={() => setLogging(true)} /> : null}
           <Button label={text.openRecipe} tone="ghost" onPress={() => { onClose(); router.navigate({ pathname: "/kitchen/[recipeId]", params: { recipeId: entry.recipeId } }); }} />
         </View>
       </View>}

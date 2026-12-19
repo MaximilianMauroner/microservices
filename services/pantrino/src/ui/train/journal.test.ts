@@ -76,3 +76,58 @@ it("reopens a local workout after restart and ignores a late acknowledgement aft
   await uploading;
   expect(readJournal(disk).history).toEqual([workout]);
 });
+
+it("retains a refused workout while later sessions upload and allows correction", async () => {
+  const later = { ...workout, id: "123849d3-f55a-48cf-86a3-ebd9de17ff86" };
+  let stored: Journal = { draft, history: [workout, later] };
+  const journal = openJournal(stored, async value => { stored = value; }, () => {});
+  const result = await journal.sync(async row => row.id === workout.id ? { ok: false, reason: "refused" } : { ok: true });
+  expect(result).toMatchObject({ ok: false, reason: "refused" });
+  expect(stored.history).toEqual([workout]);
+  await journal.correct({ ...workout, sets: [{ ...workout.sets[0]!, count: 10 }] });
+  expect(stored.history[0]?.sets[0]?.count).toBe(10);
+  expect(stored.draft).toEqual(draft);
+});
+
+it("recovers intact workouts only after backing up the damaged journal", async () => {
+  const raw = JSON.stringify({ draft: { broken: true }, history: [workout, {}] });
+  const settings = new Map([["training-v1:local", raw]]);
+  const device = { setting: async (key: string) => settings.get(key) ?? null,
+    saveSetting: async (key: string, value: string) => { settings.set(key, value); } };
+  const loaded = await readTraining(true, { local: device, account: device });
+  expect(loaded.damaged).toBe(true);
+  expect(settings.size).toBe(1);
+  await loaded.recover();
+  expect([...settings.values()]).toContain(raw);
+  expect(readJournal(settings.get("training-v1:local")!)).toEqual({ draft: null, history: [workout] });
+});
+
+it("keeps the original pending sets through multiple edits and restart until acknowledged", async () => {
+  let stored: Journal = { draft: null, history: [workout] };
+  const save = async (value: Journal) => { stored = value; };
+  const journal = openJournal(stored, save, () => {});
+  await journal.sync(async () => ({ ok: false, reason: "offline" }));
+  for (const count of [9, 10]) await journal.correct({ ...workout, sets: [{ ...workout.sets[0]!, count }] }, true);
+  const reopened = openJournal(readJournal(JSON.stringify(stored)), save, () => {});
+  await reopened.sync(async (current, original) => {
+    expect(original).toEqual(workout);
+    expect(current.sets[0]?.count).toBe(10);
+    return { ok: true };
+  });
+  expect(stored.history).toEqual([]);
+  expect(stored.originals).toEqual([]);
+});
+
+it.each([true, false])("resolves a real workout conflict and checks the chosen version on retry (keep device %s)", async keepDevice => {
+  const account = { ...workout, sets: [{ ...workout.sets[0]!, count: 12 }] };
+  let disk: Journal = { draft: null, history: [workout] };
+  const journal = openJournal(disk, async value => { disk = value; }, () => {});
+  await journal.resolve(account, keepDevice);
+  expect(disk.history).toHaveLength(1);
+  await journal.sync(async (current, original) => {
+    expect(current).toEqual(keepDevice ? workout : account);
+    expect(original).toEqual(keepDevice ? account : undefined);
+    return { ok: true };
+  });
+  expect(disk.history).toEqual([]);
+});

@@ -1,3 +1,4 @@
+import { Results } from "../search/results";
 import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
@@ -66,12 +67,12 @@ export function SearchPage() {
         <SearchField value={query} onValue={setQuery} label={text.label} />
         {!query.trim() ? <T muted>{bodyshop ? text.hint : text.kitchenHint}</T> : null}
         <View style={{ gap: 2 }}>
-          {hits.map((hit) => (
+          <Results key={query} items={hits} render={hit => (
             <HitRow key={hit.key} hit={hit} onPress={() => void open(hit)}
               action={hit.product === "kitchen" && bodyshop && hit.loggable
                 ? <Button tone="outline" compact label={text.log} accessibilityLabel={text.logNamed(hit.label)} onPress={() => setLogging(hit.loggable)} />
                 : undefined} />
-          ))}
+          )} />
           {query.trim() && !kitchen && !hits.length ? <T muted style={{ padding: 16, textAlign: "center" }}>{bodyshop ? text.noMatch(query.trim()) : text.noKitchenMatch(query.trim())}</T> : null}
         </View>
         {kitchen && !!query.trim() && <CatalogProducts query={query} empty={!hits.length && <T muted>{bodyshop ? text.noMatch(query.trim()) : text.noKitchenMatch(query.trim())}</T>} onPick={(product) => setLogging(fromScan({ kind: "product", product }))} />}

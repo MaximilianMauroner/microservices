@@ -1,5 +1,5 @@
 import { byGroup } from "@tools-platform/service/kitchen-contract";
-import { Dumbbell, Apple, Share as ShareIos, Share2, ChartNoAxesCombined, CalendarDays, ChevronLeft, ChevronRight, CookingPot, type LucideIcon, Search, ShoppingBasket, Sun, UserRound, Utensils, Weight, X } from "lucide-react-native";
+import { Info, Dumbbell, Apple, Share as ShareIos, Share2, ChartNoAxesCombined, CalendarDays, ChevronLeft, ChevronRight, CookingPot, type LucideIcon, Search, ShoppingBasket, Sun, UserRound, Utensils, Weight, X } from "lucide-react-native";
 import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { Children, createContext, isValidElement, type ReactNode, type RefObject, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, type PressableProps, type PressableStateCallbackType, FlatList, RefreshControl, type RefreshControlProps, ScrollView, type ScrollViewInstance, StyleSheet, Text, type TextProps, TextInput, type TextInputProps, View, type ViewStyle } from "react-native";
@@ -14,7 +14,7 @@ import { useLocalText } from "./local-mode";
 import { type Feel, haptic } from "./haptics";
 import type { QueuedAction } from "../sync/model";
 import { type KitchenLanguage, useText } from "./language";
-import { type Colors, FONT, groupColor, ink, type PageKey, RADIUS, tint, useColors } from "./theme";
+import { type Colors, TYPE_SIZE, FONT, groupColor, ink, type PageKey, RADIUS, tint, useColors } from "./theme";
 import { useSyncAlert } from "./kitchen/sync-alert";
 import { useContentLayout, useWindowLayout } from "./responsive";
 
@@ -103,7 +103,26 @@ export function Press({ style, ripple, feel, onPress, ...props }: PressableProps
 /** Text in Instrument Sans. `weight` picks the font file, because React Native has no variable font weight. */
 export function T({ weight = "regular", muted, style, ...props }: TextProps & { weight?: keyof typeof FONT; muted?: boolean }) {
   const colors = useColors();
-  return <Text textBreakStrategy="balanced" {...props} style={[{ fontFamily: FONT[weight], color: muted ? colors.mutedForeground : colors.foreground, fontSize: 15 }, style]} />;
+  return <Text textBreakStrategy="balanced" {...props} style={[{ fontFamily: FONT[weight], color: muted ? colors.mutedForeground : colors.foreground, fontSize: TYPE_SIZE.body }, style]} />;
+}
+
+/** One heading per group. Put optional guidance in help, never errors or consequences. */
+export function SectionTitle({ label, help }: { label: string; help?: string }) {
+  const colors = useColors();
+  const heading = <T accessibilityRole="header" weight="semibold" style={{ fontSize: TYPE_SIZE.section, flexShrink: 1 }}>{label}</T>;
+  if (!help) return heading;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    {heading}
+    <Press accessibilityRole="button" accessibilityLabel={`${label} · Info`} onPress={() => Alert.alert(label, help)}
+      style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}>
+      <Info size={19} color={colors.mutedForeground} />
+    </Press>
+  </View>;
+}
+
+/** Secondary values are short, optional, and can wrap at larger text sizes. */
+export function Meta({ children, style, ...props }: TextProps) {
+  return <T muted {...props} style={[{ fontSize: TYPE_SIZE.meta }, style]}>{children}</T>;
 }
 
 /** A food group on a page: its label, then its rows in one panel of its color. */
@@ -126,7 +145,7 @@ export function BackLink({ label, onPress }: { label: string; onPress: () => voi
 
 /** `aside` sits beside the title on a page with a back link, where tab pages show Search and Profile. */
 export function Screen({ title, facts, actions, aside, back, fab, toolbar, floating, groups, children, top, fullWidth = false }: {
-  title: ReactNode; facts?: ReactNode; actions?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; fab?: ReactNode; toolbar?: ReactNode; floating?: ReactNode;
+  title: ReactNode; facts?: string; actions?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; fab?: ReactNode; toolbar?: ReactNode; floating?: ReactNode;
   groups?: readonly ListGroup[]; children?: ReactNode; top?: ReactNode; fullWidth?: boolean;
 }) {
   const colors = useColors();
@@ -147,12 +166,12 @@ export function Screen({ title, facts, actions, aside, back, fab, toolbar, float
       <View style={styles.header}>
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           {typeof title === "string" ? <T weight="semibold" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
-            style={[styles.title, layout.short && { fontSize: 26 }]}>{title}</T> : title}
+            style={[styles.title, layout.short && { fontSize: TYPE_SIZE.compactPage }]}>{title}</T> : title}
         </View>
         {back ? aside : <>{chrome?.pill}<HeaderActions /></>}
       </View>
       {facts || actions ? <View style={[styles.actions, { marginTop: -8 }]}>
-        {facts ? <View style={{ flexGrow: 1, flexBasis: 200 }}>{typeof facts === "string" ? <T muted style={{ fontSize: 14 }}>{facts}</T> : facts}</View> : null}
+        {facts ? <View style={{ flexGrow: 1, flexBasis: 200 }}><Meta>{facts}</Meta></View> : null}
         {actions}
       </View> : null}
       {top}
@@ -166,9 +185,9 @@ export function Screen({ title, facts, actions, aside, back, fab, toolbar, float
           <FlatList data={listItems(groups)} keyExtractor={(item) => item.key} renderItem={({ item }) => <ListCell item={item} />}
             windowSize={5} ListHeaderComponent={header}
             contentContainerStyle={contentStyle}
-            showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" refreshControl={<SyncRefresh />} />
+            showsVerticalScrollIndicator={false} keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled" refreshControl={<SyncRefresh />} />
         ) : (
-          <ScrollView contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" refreshControl={<SyncRefresh />}>
+          <ScrollView contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled" refreshControl={<SyncRefresh />}>
             {header}
           </ScrollView>
         )}
@@ -393,8 +412,8 @@ export function Empty({ title, body, children }: { title: string; body?: string;
   return (
     <View style={[styles.empty, { borderColor: colors.border }]}>
       <HueBadge />
-      <T weight="semibold" style={{ fontSize: 18, textAlign: "center" }}>{title}</T>
-      {body ? <T muted style={{ fontSize: 14, textAlign: "center", maxWidth: 320 }}>{body}</T> : null}
+      <T weight="semibold" style={{ fontSize: TYPE_SIZE.section, textAlign: "center" }}>{title}</T>
+      {body ? <Meta style={{ textAlign: "center", maxWidth: 320 }}>{body}</Meta> : null}
       {children}
     </View>
   );
@@ -460,7 +479,7 @@ export function GroupLabel({ color, children, count }: { color: string; children
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, marginBottom: 8 }}>
       <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color }} />
-      <T weight="semibold" style={{ color: text, flexShrink: 1 }}>{children}</T>
+      <T accessibilityRole="header" weight="semibold" style={{ color: text, flexShrink: 1 }}>{children}</T>
       {count ? <T weight="medium" style={{ color: text, opacity: 0.75, fontSize: 14 }}>{count}</T> : null}
     </View>
   );
@@ -539,7 +558,7 @@ export function PlateRing({ groups, sections, size = 32 }: { groups: readonly st
 const SHEET_CLOSE = { distance: 120, velocity: 900 };
 
 /** iOS must finish dismissing a modal before it can open the next one through `onDismiss`. */
-type SheetProps = { open: boolean; onClose: () => void; onDismiss?: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode };
+type SheetProps = { open: boolean; preventDismiss?: boolean; onClose: () => void; onDismiss?: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode };
 
 export function Sheet({ presentation = "sheet", ...props }: SheetProps & { presentation?: "sheet" | "pane" }) {
   const scrollOffset = useRef(0);
@@ -550,11 +569,11 @@ export function Pane({ title, description, children, footer, onClose, scrollOffs
   const colors = useColors();
   const text = useKitText();
   return <View style={{ flex: 1, backgroundColor: colors.card, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border }}>
-    <ScrollView keyboardShouldPersistTaps="handled" contentOffset={{ x: 0, y: scrollOffset?.current ?? 0 }} scrollEventThrottle={16}
+    <ScrollView keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled" contentOffset={{ x: 0, y: scrollOffset?.current ?? 0 }} scrollEventThrottle={16}
       onScroll={(event) => { if (scrollOffset) scrollOffset.current = event.nativeEvent.contentOffset.y; }}
       contentContainerStyle={{ padding: 16, gap: 12, maxWidth: 752, alignSelf: "center", width: "100%" }}>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <View style={{ flex: 1, gap: 4 }}><T weight="semibold" style={{ fontSize: 22 }}>{title}</T>{description ? <T muted>{description}</T> : null}</View>
+        <View style={{ flex: 1, gap: 4 }}><T accessibilityRole="header" weight="semibold" style={{ fontSize: TYPE_SIZE.sheet }}>{title}</T>{description ? <Meta>{description}</Meta> : null}</View>
         {onClose ? <Button tone="ghost" icon={X} accessibilityLabel={text.close} onPress={onClose} /> : null}
       </View>
       {children}
@@ -563,7 +582,7 @@ export function Pane({ title, description, children, footer, onClose, scrollOffs
   </View>;
 }
 
-function ModalSheet({ open, onClose, onDismiss, title, description, children, footer, scrollOffset }: SheetProps & { scrollOffset: RefObject<number> }) {
+function ModalSheet({ open, preventDismiss = false, onClose, onDismiss, title, description, children, footer, scrollOffset }: SheetProps & { scrollOffset: RefObject<number> }) {
   const reducedMotion = useReducedMotion();
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -589,9 +608,11 @@ function ModalSheet({ open, onClose, onDismiss, title, description, children, fo
     drop.value = withTiming(0, { duration: reducedMotion ? 200 : 260, reduceMotion: ReduceMotion.Never });
   }, [open, drop, height, reducedMotion]);
   const dismiss = useCallback(() => {
+    if (preventDismiss) return;
     drop.value = withTiming(height.value, { duration: 200, reduceMotion: ReduceMotion.Never }, (finished) => { if (finished) scheduleOnRN(onClose); });
-  }, [drop, height, onClose]);
+  }, [drop, height, onClose, preventDismiss]);
   const drag = usePanGesture({
+    enabled: !preventDismiss,
     activeOffsetY: 8,
     failOffsetX: [-24, 24],
     onUpdate: (event) => { drop.value = Math.max(0, event.translationY); },
@@ -627,15 +648,15 @@ function ModalSheet({ open, onClose, onDismiss, title, description, children, fo
                 <View style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: colors.controlBorder, marginBottom: 12 }} />
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
                   <View style={{ flex: 1 }}>
-                    <T weight="semibold" style={{ fontSize: 20 }}>{title}</T>
-                    {description ? <T muted textBreakStrategy="simple" style={{ fontSize: 14, marginTop: 4 }}>{description}</T> : null}
+                    <T accessibilityRole="header" weight="semibold" style={{ fontSize: TYPE_SIZE.sheet }}>{title}</T>
+                    {description ? <Meta textBreakStrategy="simple" style={{ marginTop: 4 }}>{description}</Meta> : null}
                   </View>
-                  <Button tone="ghost" compact icon={X} onPress={dismiss} accessibilityLabel={text.close} />
+                  <Button tone="ghost" compact disabled={preventDismiss} icon={X} onPress={dismiss} accessibilityLabel={text.close} />
                 </View>
               </View>
             </GestureDetector>
             <View style={{ flexShrink: 1, flexGrow: layout.usableWidth < 360 ? 1 : 0 }}>
-              <ScrollView ref={scroll} onLayout={(event) => keepFocusedInView(event.nativeEvent.layout.height)} contentOffset={{ x: 0, y: scrollOffset.current }} scrollEventThrottle={16} onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }} contentContainerStyle={{ gap: 12, paddingTop: 12, paddingBottom: footer ? 28 : 12 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+              <ScrollView ref={scroll} onLayout={(event) => keepFocusedInView(event.nativeEvent.layout.height)} contentOffset={{ x: 0, y: scrollOffset.current }} scrollEventThrottle={16} onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }} contentContainerStyle={{ gap: 12, paddingTop: 12, paddingBottom: footer ? 28 : 12 }} keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled">{children}</ScrollView>
               {footer ? (
                 <Svg pointerEvents="none" width="100%" height={SHEET_FADE} style={styles.fade}>
                   <Defs><LinearGradient id="sheetFade" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={colors.card} stopOpacity={0} /><Stop offset="1" stopColor={colors.card} stopOpacity={1} /></LinearGradient></Defs>
@@ -677,11 +698,12 @@ export function Field({ style, ...props }: TextInputProps) {
 export function SearchField({ value, onValue, label }: { value: string; onValue: (value: string) => void; label: string }) {
   const colors = useColors();
   const text = useKitText();
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   return (
     <View style={[styles.field, { flexDirection: "row", alignItems: "center", gap: 8, borderColor: colors.controlBorder, backgroundColor: colors.control, paddingRight: 4 }]}>
       <Search size={18} color={colors.mutedForeground} />
-      <TextInput value={value} onChangeText={onValue} placeholder={label} accessibilityLabel={label} placeholderTextColor={colors.mutedForeground} style={{ flex: 1, color: colors.foreground, fontFamily: FONT.regular, fontSize: 16 }} />
-      {value ? <Button tone="ghost" compact icon={X} onPress={() => onValue("")} accessibilityLabel={text.clearSearch} /> : null}
+      <TextInput ref={input} returnKeyType="search" autoCorrect={false} value={value} onChangeText={onValue} placeholder={label} accessibilityLabel={label} placeholderTextColor={colors.mutedForeground} style={{ flex: 1, color: colors.foreground, fontFamily: FONT.regular, fontSize: 16 }} />
+      {value ? <Button tone="ghost" compact icon={X} onPress={() => { onValue(""); input.current?.focus(); }} accessibilityLabel={text.clearSearch} /> : null}
     </View>
   );
 }
@@ -692,8 +714,8 @@ const styles = StyleSheet.create({
   page: { paddingTop: 8, gap: 16 },
   header: { flexDirection: "row", alignItems: "center", gap: 8 },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
-  title: { fontSize: 32, letterSpacing: -0.6 },
-  empty: { alignItems: "center", gap: 12, borderWidth: 1, borderStyle: "dashed", borderRadius: 16, paddingHorizontal: 24, paddingVertical: 40 },
+  title: { fontSize: TYPE_SIZE.page, letterSpacing: -0.6 },
+  empty: { alignItems: "center", gap: 12, borderWidth: 1, borderStyle: "dashed", borderRadius: 16, paddingHorizontal: 24, paddingVertical: 28 },
   wide: { flexGrow: 1, minHeight: 52 },
   button: { minHeight: 48, minWidth: 48, paddingVertical: 10, maxWidth: "100%", paddingHorizontal: 16, borderRadius: RADIUS, borderWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   sheet: { maxHeight: "100%", flexShrink: 1, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16 },

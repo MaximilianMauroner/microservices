@@ -230,3 +230,23 @@ describe("the gestures on a shopping row", () => {
     }
   });
 });
+
+it("undoes only the purchase and excludes planned purchases from quick picks", () => {
+  const data = kitchen();
+  const view = shoppingView(data, start);
+  expect(frequentItems(data, "rice", 8, view.toBuy)).toEqual([]);
+  const buy = rowChanges({ kind: "line", line: view.toBuy[0]! }, TEXT.en, "en", () => "00000000-0000-4000-8000-000000000099").check!;
+  const after = apply(data, [buy.action, { type: "stock.add", ingredientId: "rice", amount: 25 }, ...buy.undo!]);
+  expect(after.stock[0]?.amount).toBe(25);
+});
+
+it("keeps a legacy weekly check independent of purchases in the next week", () => {
+  const data = { ...kitchen(), extras: [{ id: "tea", name: "Tea", everyWeek: true, boughtWeek: start }] };
+  const next = { type: "extra.mark" as const, id: "tea", week: "2026-11-09", bought: true };
+  const both = apply(data, [next]);
+  expect(shoppingView(both, start).weekly[0]?.bought).toBe(true);
+  expect(shoppingView(both, next.week).weekly[0]?.bought).toBe(true);
+  const first = apply(both, [{ ...next, bought: false }]);
+  expect(shoppingView(first, start).weekly[0]?.bought).toBe(true);
+  expect(shoppingView(first, next.week).weekly[0]?.bought).toBe(false);
+});

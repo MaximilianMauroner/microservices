@@ -4,7 +4,7 @@ import { ChevronRight, Flame, Footprints, Moon, Scale } from "lucide-react-nativ
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { insightCoverage, overview, weeklyPatterns } from "../../body/insights";
-import { dayParts, Press, Screen, T, useKitText } from "../kit";
+import { SectionTitle, dayParts, Press, Screen, T, useKitText } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
 import { TEXT } from "./text";
@@ -33,16 +33,16 @@ const COPY = {
     weekday: "Weekdays",
     weekend: "Weekends",
     groupDays: (count: number) => `${count} days recorded`,
-    patternHint: "Based on finished days in the last 30 days.",
-    coverageHint: "Filled cells have data. The pale outline marks an unfinished day.",
+    patternHint: (days: number) => `Based on the last ${days} finished days.`,
+    coverageHint: "Filled cells have data.",
     recordedDay: "Recorded",
     missingDay: "Missing",
     unfinishedDay: "Day in progress",
     legend: "Current period above, previous below",
-    recorded: (count: number, range: number) => `${count} of ${range} days recorded`,
+    recorded: (count: number, range: number) => `${count} / ${range} days`,
     noData: "No data",
     sparse: "Too few days to compare",
-    steady: "About the same as before",
+    steady: "Stable",
     previous: (delta: string) => `${delta} vs previous period`,
     today: "Weight and sleep include today. Steps and nutrition end yesterday.",
     update: "Daily trends appear after Bodyshop sends your updated history.",
@@ -60,16 +60,16 @@ const COPY = {
     weekday: "Wochentage",
     weekend: "Wochenenden",
     groupDays: (count: number) => `${count} Tage erfasst`,
-    patternHint: "Basierend auf abgeschlossenen Tagen der letzten 30 Tage.",
+    patternHint: (days: number) => `Basierend auf den letzten ${days} abgeschlossenen Tagen.`,
     coverageHint: "Gefüllte Felder enthalten Daten. Ein heller Rahmen markiert einen laufenden Tag.",
     recordedDay: "Erfasst",
     missingDay: "Fehlt",
     unfinishedDay: "Tag läuft noch",
     legend: "Aktueller Zeitraum oben, vorheriger unten",
-    recorded: (count: number, range: number) => `${count} von ${range} Tagen erfasst`,
+    recorded: (count: number, range: number) => `${count} / ${range} Tage`,
     noData: "Keine Daten",
     sparse: "Zu wenige Tage für einen Vergleich",
-    steady: "Etwa wie im vorherigen Zeitraum",
+    steady: "Stabil",
     previous: (delta: string) => `${delta} zum vorherigen Zeitraum`,
     today: "Gewicht und Schlaf schließen heute ein. Schritte und Ernährung enden gestern.",
     update: "Tagesverläufe erscheinen, sobald Bodyshop den aktuellen Verlauf sendet.",
@@ -94,7 +94,8 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
   const trends = snapshot.trends ?? [];
   const history = snapshot.history ?? [];
   const rows = overview(trends, history, snapshot.today, range);
-  const coverage = insightCoverage(trends, history, snapshot.today, range);
+  const coverage = insightCoverage(trends, history, snapshot.today, range + 1);
+  const [cursor, setCursor] = useState(0);
   const yesterday = addDays(snapshot.today, -1);
   const prior = (key: "kcal" | "steps" | "sleep") => rows.find((row) => row.metric === key)?.prior;
   const patterns = range >= 30 ? weeklyPatterns(trends, snapshot.today, range) : [];
@@ -104,13 +105,13 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
     <Screen title={kit.tabs.insights[0]} facts={copy.through(dayParts(snapshot.today, language).dayMonth)} fullWidth={wide}>
       <View accessibilityRole="radiogroup" style={[styles.ranges, { backgroundColor: colors.muted }]}>
         {RANGES.map((days) => <Press key={days} accessibilityRole="radio" accessibilityState={{ selected: days === range }}
-          onPress={() => setRange(days)} style={[styles.range, days === range && { backgroundColor: colors.page.insights }]}>
+          onPress={() => { setRange(days); setCursor(0); }} style={[styles.range, days === range && { backgroundColor: colors.page.insights }]}>
           <T weight="semibold" style={{ color: days === range ? colors.onPage : colors.foreground }}>{text.trendDays(days)}</T>
         </Press>)}
       </View>
       {snapshot.coaching ? <CoachingCard checkIn={snapshot.coaching} today={snapshot.today} /> : null}
       {snapshot.energy ? <EnergyCard estimate={snapshot.energy} target={snapshot.targets.kcal} /> : null}
-      <T accessibilityRole="header" weight="semibold" style={styles.heading}>{copy.averages}</T>
+      <SectionTitle label={copy.averages} help={[copy.today, hasComparisons && copy.legend, text.swipeChart].filter(Boolean).join("\n\n")} />
       <View style={styles.grid}>
           {rows.map(({ metric: key, value, prior, count }) => {
             const { label, unit, icon: Icon, color } = metrics[key];
@@ -143,10 +144,7 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
             );
           })}
       </View>
-      {hasComparisons ? <T muted style={styles.small}>{copy.legend}</T> : null}
-      <T muted style={styles.small}>{copy.today}</T>
 
-      <T muted style={styles.small}>{text.swipeChart}</T>
       <View style={[styles.chartGroup, wide && styles.chartColumns]}>
         <View style={[styles.chartColumn, wide && { flex: 1 }]}>
           <WeightTrend key={range} days={dailyMeanWeights(history)} today={snapshot.today} period={range} />
@@ -162,17 +160,16 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
         </View>
 
         {snapshot.trends ? <View style={[styles.chartColumn, wide && { flex: 1 }]}>
-          <T accessibilityRole="header" weight="semibold" style={styles.heading}>{copy.activity}</T>
+          <SectionTitle label={copy.activity} />
           <DailyTrends key={`steps-${range}`} days={trends} end={yesterday} range={range} metric="steps" prior={prior("steps")} />
           <DailyTrends key={`sleep-${range}`} days={trends} end={snapshot.today} range={range} metric="sleep" prior={prior("sleep")} />
         </View> : null}
       </View>
 
-      <HealthMetrics range={range === 90 ? 30 : range} />
+      <HealthMetrics range={range} />
 
       {patterns.length ? <View style={[styles.coverage, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <T accessibilityRole="header" weight="semibold" style={styles.heading}>{copy.patterns}</T>
-        <T muted style={styles.small}>{copy.patternHint}</T>
+        <SectionTitle label={copy.patterns} help={copy.patternHint(range)} />
         {patterns.map(({ metric: key, groups }) => {
           const { label, color, unit } = metrics[key];
           const highest = Math.max(1, ...groups.map(({ average }) => average));
@@ -198,30 +195,27 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
       </View> : null}
 
       {snapshot.trends ? <View style={[styles.coverage, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <T accessibilityRole="header" weight="semibold" style={styles.heading}>{copy.coverage}</T>
-        {rows.map(({ metric: key }) => (
-          <View key={key} accessible accessibilityLabel={`${metrics[key].label}. ${coverage.map((day) => {
-            const status = (key === "steps" || key === "kcal") && day.day === snapshot.today
-              ? copy.unfinishedDay : day[key] ? copy.recordedDay : copy.missingDay;
-            return `${dayParts(day.day, language).dayMonth}: ${status}`;
-          }).join(". ")}`} style={{ gap: 5 }}>
-            <T style={styles.small}>{metrics[key].label}</T>
+        <SectionTitle label={copy.coverage} help={copy.coverageHint} />
+        {rows.map(({ metric: key, count }) => {
+          const days = key === "steps" || key === "kcal" ? coverage.slice(0, -1) : coverage.slice(1);
+          const index = Math.max(0, days.length - 1 - cursor);
+          const current = days[index]!;
+          const date = (day: string) => dayParts(day, language).dayMonth;
+          const status = current[key] ? copy.recordedDay : copy.missingDay;
+          return <View key={key} accessible accessibilityRole="adjustable"
+            accessibilityLabel={`${metrics[key].label}. ${copy.recorded(count, range)}`}
+            accessibilityValue={{ text: `${date(current.day)} · ${status}` }}
+            accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+            onAccessibilityAction={event => setCursor(Math.max(0, Math.min(range - 1, cursor + (event.nativeEvent.actionName === "increment" ? -1 : 1))))}
+            style={{ gap: 5 }}>
+            <T style={styles.small}>{metrics[key].label} · {date(days[0]!.day)} – {date(days.at(-1)!.day)}</T>
             <View style={styles.cells}>
-              {coverage.map((day) => {
-                const unfinished = (key === "steps" || key === "kcal") && day.day === snapshot.today;
-                return <View key={day.day} style={[styles.cell, {
-                  backgroundColor: day[key] ? metrics[key].color : unfinished ? colors.card : colors.muted,
-                  borderColor: unfinished ? colors.controlBorder : "transparent",
-                }]} />;
-              })}
+              {days.map(day => <View key={day.day} style={[styles.cell, {
+                backgroundColor: day[key] ? metrics[key].color : colors.muted,
+              }]} />)}
             </View>
-          </View>
-        ))}
-        <View style={styles.coverageDates}>
-          <T muted style={styles.small}>{dayParts(coverage[0]!.day, language).dayMonth}</T>
-          <T muted style={styles.small}>{dayParts(snapshot.today, language).dayMonth}</T>
-        </View>
-        <T muted style={styles.small}>{copy.coverageHint}</T>
+          </View>;
+        })}
       </View> : null}
     </Screen>
   );
@@ -229,9 +223,8 @@ export function Insights({ snapshot }: { snapshot: BodyshopAppSnapshot }) {
 
 const styles = StyleSheet.create({
   ranges: { flexDirection: "row", borderRadius: 12, gap: 4, padding: 4 },
-  range: { minHeight: 44, flex: 1, alignItems: "center", justifyContent: "center", borderRadius: 9 },
+  range: { minHeight: 48, flex: 1, alignItems: "center", justifyContent: "center", borderRadius: 9 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  heading: { fontSize: 18 },
   card: { flexBasis: "45%", flexGrow: 1, minWidth: 135, borderWidth: 1, borderRadius: 15, padding: 14, gap: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
   value: { fontSize: 23, fontVariant: ["tabular-nums"] },
@@ -243,7 +236,6 @@ const styles = StyleSheet.create({
   pattern: { gap: 8 },
   coverage: { padding: 16, gap: 12, borderWidth: 1, borderRadius: 16 },
   cells: { flexDirection: "row", gap: 2 },
-  cell: { flex: 1, height: 12, borderWidth: 1, borderRadius: 2 },
-  coverageDates: { flexDirection: "row", justifyContent: "space-between" },
+  cell: { flex: 1, height: 12, borderRadius: 2 },
   track: { height: 4, borderRadius: 2, overflow: "hidden" },
 });

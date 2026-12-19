@@ -16,5 +16,5 @@ export function pantryShelves(kitchen: KitchenSnapshot) {
 export function stockAmount(value: string): number | undefined {
   if (!value.trim()) return undefined;
   const amount = Number(value.replace(",", "."));
-  return Number.isFinite(amount) && amount >= 0 && amount <= 1_000_000 ? amount : undefined;
+  return Number.isFinite(amount) && (amount === 0 || amount >= 0.001) && amount <= 1_000_000 ? amount : undefined;
 }

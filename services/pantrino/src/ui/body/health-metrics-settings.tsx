@@ -6,7 +6,7 @@ import type { Availability } from "../../health/contract";
 import { DEVICE_METRIC_GROUPS, type DeviceMetric } from "../../health/device-metrics";
 import { deviceMetricsAvailability, grantedDeviceMetrics, openDeviceMetricsSettings, requestDeviceMetrics } from "../../health/device-metrics-reader";
 import { useApp, useBodyshop } from "../../state";
-import { Button, Screen, T, useKitText } from "../kit";
+import { SectionTitle, Button, Screen, T, useKitText } from "../kit";
 import { useText } from "../language";
 import { useColors } from "../theme";
 import { HEALTH_METRICS_TEXT } from "./health-metrics-text";
@@ -82,7 +82,7 @@ function Permissions() {
           const missing = metrics.filter((metric) => !view.granted.includes(metric));
           return (
             <View key={group} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{text[group]}</T>
+              <SectionTitle label={text[group]} />
               {metrics.map((metric) => {
                 const allowed = view.granted.includes(metric);
                 const Icon = allowed ? CheckCircle2 : Circle;

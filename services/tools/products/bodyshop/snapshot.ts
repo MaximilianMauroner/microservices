@@ -5,7 +5,7 @@ import type { CheckIn, DayStatus, EngineState, DaySummary, FoodEntry, Meal, Nutr
 
 /**
  * One day as the app shows it, with every saved food in full so the app can search and preview without a request.
- * `history` holds the weigh-ins of the 90 days up to today, whichever day is shown.
+ * `history` holds the weigh-ins of the 180 days up to today, whichever day is shown.
  */
 export type BodyshopAppSnapshot = Readonly<{
   day: string;
@@ -17,13 +17,14 @@ export type BodyshopAppSnapshot = Readonly<{
   coaching?: WeeklyCheckIn;
   weights: readonly WeightReading[];
   checkIn: CheckIn | null;
-  templates: readonly Readonly<{ name: string; meal: Meal; parts: readonly Readonly<{ part: string; amount: number; unit: string; saved: boolean; variable: boolean }>[] }>[];
+  templates: readonly Readonly<{ name: string; meal: Meal; versions?: readonly string[]; parts: readonly Readonly<{ part: string; amount: number; unit: string; saved: boolean; variable: boolean }>[] }>[];
   foods: readonly SavedFood[];
   mealFrequency?: Partial<Record<Meal, readonly { key: string; score: number }[]>>;
   energy?: BodyshopEnergyEstimate;
   trends?: readonly BodyshopTrendDay[];
   history: readonly WeightReading[];
   workouts?: readonly Workout[];
+  olderWorkoutsThrough?: string;
 }>;
 
 export type BodyshopTrendDay = Readonly<{

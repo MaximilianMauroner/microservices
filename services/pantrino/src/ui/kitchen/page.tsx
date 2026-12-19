@@ -1,17 +1,18 @@
+import { readTraining } from "../train/journal";
+import { vault, localVault } from "../../storage/vault";
 import { router } from "expo-router";
 import { Activity, ChevronRight, Info, LogIn, LogOut, MessageSquareWarning, type LucideIcon, RefreshCw, Users } from "lucide-react-native";
 import { type ReactNode, useContext, useState } from "react";
 import { ActivityIndicator, Alert, Platform, StyleSheet, View } from "react-native";
-import { useApp, useBodyshop, useKitchen, useSync } from "../../state";
+import { useRecipeDrafts, useApp, useBodyshop, useKitchen, useSync } from "../../state";
 import { privateEstimate } from "../../body/model";
 import { LogSheet } from "../body/log-sheet";
 import { formatNumber } from "@tools-platform/service/kitchen-contract";
 import type { RefusedPortion, SyncStatus } from "../../sync/model";
-import { Button, Field, useKitText, HueBadge, Press, Screen, Sheet, T, usePageColor } from "../kit";
+import { SectionTitle, Button, Field, useKitText, HueBadge, Press, Screen, Sheet, T, usePageColor } from "../kit";
 import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, LanguageContext, LOCALES, useText } from "../language";
 import { haptic, useHaptics, VIBRATION } from "../haptics";
 import { tint, useColors } from "../theme";
-import { LocalModeNotice } from "../local-mode-notice";
 import { useLocalText } from "../local-mode";
 import { ReportSheet } from "../report-sheet";
 import { TEXT } from "./text";
@@ -32,22 +33,33 @@ export function KitchenHub() {
   const metricsText = useText(HEALTH_METRICS_TEXT);
   const localText = useLocalText();
   const sections = useText({
-    en: { kitchen: "Kitchen", services: "Services", preferences: "Preferences", account: "Account and support" },
-    de: { kitchen: "Küche", services: "Dienste", preferences: "Einstellungen", account: "Konto und Hilfe" },
+    en: { services: "Services", preferences: "Preferences", account: "Account and support" },
+    de: { services: "Dienste", preferences: "Einstellungen", account: "Konto und Hilfe" },
   });
   const colors = useColors();
   const [switching, setSwitching] = useState(false);
   const [reporting, setReporting] = useState(false);
   const kitchen = open?.kitchen;
-  const state = status.kind === "local" ? localText.title : syncLine(status, language);
-  const confirmSignOut = () => Alert.alert(text.signOutTitle, pending ? text.signOutLoses(pending) : text.signOutBody, [
-    { text: text.cancel, style: "cancel" },
-    { text: text.signOut, style: "destructive", onPress: () => void signOut() }
-  ]);
+  const state = status.kind === "local" ? status.persistence === "failed" ? localText.failed : status.persistence === "saving" ? localText.saving : localText.title : syncLine(status, language);
+  const drafts = useRecipeDrafts();
+  async function confirmSignOut() {
+    const training = await readTraining(false, { account: vault, local: localVault }).catch(() => null);
+    const de = language === "de";
+    const count = training?.saved.history.length ?? 0;
+    const draft = Number(!!training?.saved.draft);
+    const warning = !training || training.damaged
+      ? de ? "Trainingsdaten konnten nicht geprüft werden. Ungesendete Trainings gehen verloren." : "Workout data could not be checked. Unsent workouts will be lost."
+      : count || draft ? de ? `Auch gelöscht: ${count} ungesendete Trainings und ${draft} Entwürfe.` : `Also deleted: ${count} unsent workouts and ${draft} drafts.` : "";
+    const recipes = drafts.size ? (de ? `Ungespeicherte Rezeptentwürfe gehen verloren (${drafts.size}).` : `Unsaved recipe drafts will be lost (${drafts.size}).`) : "";
+    Alert.alert(text.signOutTitle, [pending ? text.signOutLoses(pending) : text.signOutBody, warning, recipes].filter(Boolean).join("\n\n"), [
+      { text: text.cancel, style: "cancel" },
+      ...(warning && bodyshop.access === "shown" ? [{ text: de ? "Training öffnen" : "Review workouts", onPress: () => router.navigate("/train") }] : []),
+      { text: text.signOut, style: "destructive", onPress: () => void signOut() }
+    ]);
+  }
 
   return (
     <Screen title={kitText.profile} back={{ label: kitText.back, onPress: () => router.back() }}>
-      <SectionTitle label={sections.kitchen} />
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <HueBadge size={44} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -59,13 +71,12 @@ export function KitchenHub() {
           {status.kind === "syncing" ? <ActivityIndicator color={colors.mutedForeground} /> : session === "local" ? <Info size={20} color={colors.foreground} /> : <RefreshCw size={20} color={colors.foreground} />}
         </Press>
       </View>
-      <LocalModeNotice />
       {status.kind === "failed" && status.blocked ? <BlockedEdit key={status.blocked.item.clientActionId} {...status.blocked} /> : null}
       {open && open.kitchens.length > 1 ? <Button tone="outline" label={text.switchKitchen} onPress={() => setSwitching(true)} /> : null}
       {kitchen ? <>
         {session === "signed-in" ? <View style={styles.note}>
           <Users size={18} color={colors.mutedForeground} />
-          <T muted style={[styles.small, { flex: 1 }]}>{`${kitchen.kitchen.members.map((member) => member.email).join(", ") || text.noMembers}. ${text.membersHint}`}</T>
+          <T muted style={[styles.small, { flex: 1 }]}>{`${kitchen.kitchen.members.map((member) => member.email).join(", ") || text.noMembers}`}</T>
         </View> : null}
       </> : null}
       {estimate && bodyshop.snapshot ? <LogSheet initial={privateEstimate} day={estimate.portion.day} meal={estimate.portion.meal}
@@ -157,9 +168,7 @@ function BlockedEdit({ item, repair }: NonNullable<Extract<SyncStatus, { kind: "
   </View>;
 }
 
-function SectionTitle({ label }: { label: string }) {
-  return <T accessibilityRole="header" weight="semibold" style={{ fontSize: 18 }}>{label}</T>;
-}
+
 
 const BODYSHOP = ["hidden", "shown"] as const;
 

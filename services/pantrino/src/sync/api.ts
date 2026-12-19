@@ -1,3 +1,4 @@
+import { workoutSession, type Workout } from "@tools-platform/service/bodyshop-contract";
 import type { BodyshopAction, FoodLibraryAction, BodyshopAppSnapshot, HealthCheckIn, HealthFeed, WeightChange } from "@tools-platform/service/bodyshop-contract";
 import type { AppActionResult, CatalogProduct, KitchenSync } from "@tools-platform/service/kitchen-contract";
 import { accessToken, currentSession, Offline, SignedOut, TOOLS_ORIGIN } from "../auth/session";
@@ -18,7 +19,9 @@ export type KitchenApi = {
 /** The person has no access to this product. The account stays signed in. */
 export class NoAccess extends Error {}
 /** Tools refused a change by one of its rules. `message` says why, in words for the person. */
-export class Refused extends Error {}
+export class Refused extends Error {
+  constructor(message: string, readonly currentWorkout?: Workout) { super(message); }
+}
 
 let networkAllowed = false;
 let networkEpoch = 0;
@@ -48,8 +51,9 @@ async function call(path: string, init: RequestInit = {}, forbidden: "signed-out
     if (response.status === 403 && forbidden === "no-access") throw new NoAccess();
     if (response.status === 401 || response.status === 403) throw new SignedOut();
     if ([400, 404, 409].includes(response.status) && forbidden === "no-access") {
-      const body = await response.json().catch(() => undefined) as { message?: unknown } | undefined;
-      if (typeof body?.message === "string") throw new Refused(body.message);
+      const body = await response.json().catch(() => undefined) as { error?: unknown; message?: unknown; currentWorkout?: unknown } | undefined;
+      if (body?.error === "invalid_request" && !body.message) throw new Refused("Check the entered values and try again.");
+      if (typeof body?.message === "string") throw new Refused(body.message, workoutSession.safeParse(body.currentWorkout).data);
     }
     if (response.status === 413 && path === "/api/kitchen/actions") throw new RequestTooLarge();
     if (!response.ok) throw new Error(`Tools answered ${response.status} on ${path}.`);
@@ -76,6 +80,14 @@ export const bodyshopApi = {
   },
   async importHealthCheckIns(checkIns: readonly HealthCheckIn[], signal?: AbortSignal): Promise<void> {
     await call("/api/bodyshop/app/health", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ checkIns }), signal }, "no-access");
+  },
+  async batchEntries(kitchenId: string, batchId: string): Promise<{ total: number; grams: number }> {
+    const counts = await (await call(`/api/bodyshop/app/today?${new URLSearchParams({ view: "batchEntries", kitchenId, batchId })}`, {}, "no-access")).json();
+    if (!Number.isInteger(counts.total) || !Number.isInteger(counts.grams)) throw new Error("Missing diary counts");
+    return counts;
+  },
+  async workouts(day: string): Promise<Pick<BodyshopAppSnapshot, "workouts" | "olderWorkoutsThrough">> {
+    return (await call(`/api/bodyshop/app/today?${new URLSearchParams({ day, view: "workouts" })}`, {}, "no-access")).json();
   },
   async today(day?: string): Promise<BodyshopAppSnapshot> {
     return (await call(`/api/bodyshop/app/today${day ? `?${new URLSearchParams({ day })}` : ""}`, {}, "no-access")).json();

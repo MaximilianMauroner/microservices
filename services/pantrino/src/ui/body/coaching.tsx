@@ -2,7 +2,7 @@ import { bodyshopAction, coachingTargets, type BodyshopAction, type WeeklyCheckI
 import { useState } from "react";
 import { View } from "react-native";
 import { bodyStore } from "../../body/store";
-import { Button, Field, Press, Sheet, T } from "../kit";
+import { SectionTitle, Button, Field, Press, Sheet, T } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { useColors } from "../theme";
 import { TEXT } from "./text";
@@ -129,7 +129,7 @@ export function CoachingCard({ checkIn, today }: { checkIn: WeeklyCheckIn; today
   const expired = goal !== undefined && goal.date < today;
   const formatDate = (day: string) => new Date(day + "T00:00:00Z").toLocaleDateString(locale, { dateStyle: "medium", timeZone: "UTC" });
   return <View style={{ gap: 10, padding: 16, borderWidth: 1, borderRadius: 16, borderColor: colors.border, backgroundColor: colors.card }}>
-    <T accessibilityRole="header" weight="semibold" style={{ fontSize: 19 }}>{copy.title}</T>
+    <SectionTitle label={copy.title} />
     {goal ? <T>{copy.goal(goal.kg.toLocaleString(locale), formatDate(goal.date))} · {copy.weekdays[goal.weekday]}</T> : <T muted>{copy.setup}</T>}
     {expired && checkIn.state === "proposal" ? <T>{copy.maintenance}</T> : null}
     {checkIn.state === "scheduled" ? <T muted>{copy.next(formatDate(checkIn.next))}</T> : null}

@@ -14,7 +14,7 @@ import { useContentLayout } from "../responsive";
 import { haptic } from "../haptics";
 import { ListRow } from "../shopping/row";
 import type { ShoppingRow } from "../shopping/view";
-import { Button, dayParts, type Notice, PlateRing, Press, Screen, Snackbar, T } from "../kit";
+import { SectionTitle, Meta, Button, dayParts, type Notice, PlateRing, Press, Screen, Snackbar, T } from "../kit";
 import { useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
 import { useCook } from "../week/use-cook";
@@ -52,8 +52,8 @@ export function Today({ data }: { data: OpenKitchen }) {
   ].slice(0, 4);
   const tonightCard = (
     <View style={[styles.card, { backgroundColor: tint(colors.pageInk.today, 10, colors.background) }]}>
-      <T weight="semibold" style={{ color: colors.pageInk.today }}>{text.tonight}{tonight ? ` · ${weekText.meals[tonight.entry.meal]}` : ""}</T>
       {tonight ? <>
+        <Meta>{text.tonight} · {weekText.meals[tonight.entry.meal]}</Meta>
         <Press accessibilityRole="button" accessibilityLabel={tonight.entry.recipe} accessibilityHint={weekText.openRecipe}
           accessibilityActions={[{ name: "longpress", label: weekText.mealActions }]}
           onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "longpress") setSelection({ kind: "menu", id: tonight.entry.id }); }}
@@ -71,13 +71,13 @@ export function Today({ data }: { data: OpenKitchen }) {
           <Button wide label={text.recipe} tone="outline" onPress={() => router.push({ pathname: "/kitchen/[recipeId]", params: { recipeId: tonight.entry.recipeId } })} />
           <Button wide label={text.change} tone="outline" onPress={() => setSelection({ kind: "entry", id: tonight.entry.id })} />
         </View>
-      </> : <><T muted>{text.noDinner}</T><Button label={text.planDinner} onPress={() => setSelection({ kind: "plan", day: data.today, meal: "dinner" })} /></>}
+      </> : <><SectionTitle label={data.kitchen.plan.some(entry => entry.day === data.today) ? text.finished : text.noDinner} /><Button label={text.planDinner} onPress={() => setSelection({ kind: "plan", day: data.today, meal: "dinner" })} /></>}
     </View>
   );
-  const useFirst = (
+  const useFirst = view.leftovers.length > 0 && (
     <View style={{ gap: 8 }}>
-      <T weight="semibold" style={{ fontSize: 18 }}>{text.useFirst}</T>
-      {view.leftovers.length ? view.leftovers.map((one) => <LeftoverRow key={`${one.id}:${one.servings}`} leftover={one} today={data.today} change={data.change} notify={setNotice} />) : <T muted>{text.noLeftovers}</T>}
+      <SectionTitle label={text.useFirst} />
+      {view.leftovers.map((one) => <LeftoverRow key={`${one.id}:${one.servings}`} leftover={one} today={data.today} change={data.change} notify={setNotice} />)}
     </View>
   );
   const shoppingCard = (
@@ -85,7 +85,7 @@ export function Today({ data }: { data: OpenKitchen }) {
       <Press accessibilityRole="button" onPress={() => router.navigate({ pathname: "/shopping", params: { week: view.shopping.start } })}
         style={[styles.card, styles.row, { backgroundColor: tint(colors.pageInk.shopping, 10, colors.background) }]}>
         <PlateRing groups={data.kitchen.kitchen.groups} sections={view.shopping.toBuy.map((one) => one.section)} size={36} />
-        <View style={{ flex: 1, gap: 4 }}><T weight="semibold" style={{ color: colors.pageInk.shopping, fontSize: 18 }}>{text.toBuy(view.shopping.count)}</T><T muted>{view.shopping.count ? text.more(view.buyNames, view.shopping.count) : text.allBought}</T></View>
+        <View style={{ flex: 1, gap: 4 }}><T weight="semibold" style={{ color: colors.pageInk.shopping, fontSize: 18 }}>{view.shopping.count ? text.toBuy(view.shopping.count) : text.allBought}</T>{!expanded && view.shopping.count > 0 && <Meta>{text.more(view.buyNames, view.shopping.count)}</Meta>}</View>
         <ChevronRight size={20} color={colors.mutedForeground} />
       </Press>
       {expanded ? buyRows.map((row) => <ListRow key={row.kind === "line" ? row.line.ingredientId : row.extra.id} row={row} color={colors.pageInk.shopping}
@@ -94,9 +94,9 @@ export function Today({ data }: { data: OpenKitchen }) {
   );
   const bodyCard = bodySnapshot ? (
     <View style={[styles.card, { backgroundColor: tint(colors.nutrient.kcal, 10, colors.background) }]}>
-      <Press accessibilityRole="button" onPress={() => { void bodyStore.refresh(bodySnapshot.today); router.navigate("/body"); }} style={styles.row}>
+      <Press accessibilityRole="button" accessibilityHint="Bodyshop" onPress={() => { void bodyStore.refresh(bodySnapshot.today); router.navigate("/body"); }} style={styles.row}>
         <Flame size={28} color={colors.nutrient.kcal} />
-        <View style={{ flex: 1, gap: 4 }}><T weight="semibold" style={{ fontSize: 18 }}>{bodyToday ? bodyText.ofTarget(kcal === null ? "?" : Math.round(kcal), bodyToday.targets.kcal) : bodyText.loading}</T><T muted>Bodyshop</T></View>
+        <View style={{ flex: 1, gap: 4 }}><T weight="semibold" style={{ fontSize: 18 }}>{bodyToday ? bodyText.ofTarget(kcal === null ? "?" : Math.round(kcal), bodyToday.targets.kcal) : bodyText.loading}</T></View>
       </Press>
       {expanded && bodyToday ? (["kcal", "protein", "carbs", "fat"] as const).map((key) => {
         const eaten = nutrientTotal(bodyToday.entries, key);
@@ -108,17 +108,17 @@ export function Today({ data }: { data: OpenKitchen }) {
       <Button label={bodyText.logFood} tone="outline" onPress={() => setSelection({ kind: "log" })} />
     </View>
   ) : null;
-  const tomorrowSection = (
+  const tomorrowSection = view.tomorrow.length > 0 && (
     <View style={{ gap: 8 }}>
-      <View style={styles.heading}><T weight="semibold" style={{ fontSize: 18 }}>{text.tomorrow}</T><T muted>{`${tomorrow.weekday} ${tomorrow.number}`}</T></View>
-      {view.tomorrow.length ? view.tomorrow.map((one) => <Press key={one.entry.id} accessibilityRole="button" onPress={() => setSelection({ kind: "entry", id: one.entry.id })} style={[styles.card, styles.row, { backgroundColor: colors.card }]}>
+      <View style={styles.heading}><SectionTitle label={text.tomorrow} /><T muted>{`${tomorrow.weekday} ${tomorrow.number}`}</T></View>
+      {view.tomorrow.map((one) => <Press key={one.entry.id} accessibilityRole="button" onPress={() => setSelection({ kind: "entry", id: one.entry.id })} style={[styles.card, styles.row, { backgroundColor: colors.card }]}>
         <PlateRing groups={data.kitchen.kitchen.groups} sections={one.sections} size={30} />
         <View style={{ flex: 1, gap: 3 }}><T muted style={{ fontSize: 13 }}>{weekText.meals[one.entry.meal]}</T><T weight="medium">{one.entry.recipe}</T></View>
-      </Press>) : <T muted>{text.noTomorrow}</T>}
+      </Press>)}
     </View>
   );
   const weekSection = <View style={{ gap: 8 }}>
-    <T weight="semibold" style={{ fontSize: 18 }}>{text.thisWeek}</T>
+    <SectionTitle label={text.thisWeek} />
     {view.week.days.map(({ day, entries }) => {
       const parts = dayParts(day, language);
       return <Press key={day} accessibilityRole="button" onPress={() => router.navigate("/week")}

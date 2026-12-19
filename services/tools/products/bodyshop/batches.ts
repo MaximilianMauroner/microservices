@@ -26,8 +26,9 @@ export async function saveBatchEntry(owner: BodyshopScope, kitchenId: string, ba
 export async function refreshBatchEntries(owner: BodyshopScope, kitchenId: string, batch: Batch, now: Date) {
   await owner.exclusive(async (locked) => {
     const entries = (await locked.native("entry")).filter((entry) => entry.batch?.kitchenId === kitchenId && entry.batch.id === batch.id);
-    await locked.save(entries.map((entry) => {
-      const updated = entry.unit === "g" && !batch.batch.cookedGrams ? null : reference(batch, entry.unit);
+    await locked.save(entries.filter(entry => entry.unit !== "g" || batch.batch.cookedGrams).map((entry) => {
+      // Removing the scale weight cannot invalidate the serving conversion used at log time.
+      const updated = reference(batch, entry.unit);
       return { kind: "entry", record: { ...entry, reference: updated, updatedAt: now.toISOString(),
         batch: { kitchenId, id: batch.id, revision: batch.batch.revision } } };
     }));

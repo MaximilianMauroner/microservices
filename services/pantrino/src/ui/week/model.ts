@@ -1,3 +1,4 @@
+import type { QueuedAction } from "../../sync/model";
 import {
   addDays, ingredientGroups, type KitchenSnapshot, MEALS,
   nutritionPerServing, type PlanEntry, UNSORTED_SECTION, weekDays, weekStart,
@@ -54,4 +55,14 @@ export function planStrip({ weekStart, today, plan, day }: { weekStart: string; 
 export function moveStrip(day: string): string[] {
   const start = weekStart(day);
   return Array.from({ length: STRIP_DAYS }, (_, index) => addDays(start, index));
+}
+
+export function restoreMeal(entry: PlanEntry): QueuedAction {
+  const basis = entry.customBasis ?? entry;
+  return { type: "plan.add", createId: entry.id, day: entry.day, meal: entry.meal, recipeId: entry.recipeId, servings: entry.servings,
+    restore: {
+      cookedAt: entry.cooked ? entry.cookedAt ?? new Date().toISOString() : null,
+      ...(entry.custom && { basisServings: basis.servings, lines: basis.lines.map(({ ingredientId, amount, note }) => ({ ingredientId, amount, note })) }),
+    },
+  };
 }

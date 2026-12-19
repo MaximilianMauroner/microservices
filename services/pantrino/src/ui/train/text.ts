@@ -13,6 +13,7 @@ export function equipmentName(equipment: Equipment, language: KitchenLanguage) {
 }
 
 const en = {
+  exerciseCount: (n: number) => n === 1 ? "1 exercise" : `${n} exercises`,
   title: "Train", programs: "Programs", exercises: "Exercises", history: "History", search: "Search by name or equipment",
   start: "Start workout", demo: "Watch in 3D", back: "Train",
   finish: "Finish workout", retry: "Retry save", undo: "Undo last set", log: "Log set", discard: "Discard empty workout",
@@ -21,7 +22,7 @@ const en = {
   previous: "Last set", increase: "You met the target on every set. Try the smallest available weight increase.",
   repeat: "Use the last set as a starting point.", noHits: "No exercises match your search.",
   loading: "Loading workouts…", storage: "Your workout could not be saved or opened on this phone.", tryAgain: "Try again",
-  historyNone: "No workouts yet", historyEmpty: "Finish a workout to see your sets here.", totals: "Sets in the last seven days",
+  historyNone: "No workouts yet", totals: "Sets in the last seven days",
   complete: "All planned sets are logged.", saved: "Workout saved.", open: "Resume workout",
   offline: "Your finished workout is on this phone. It will sync to Bodyshop when you reconnect.",
   failed: "Bodyshop could not save this workout. Your sets are still on this phone.",
@@ -35,6 +36,7 @@ const en = {
 export const trainText: Record<KitchenLanguage, typeof en> = {
   en,
   de: {
+    exerciseCount: (n: number) => n === 1 ? "1 Übung" : `${n} Übungen`,
     title: "Training", programs: "Programme", exercises: "Übungen", history: "Verlauf", search: "Name oder Gerät suchen",
     start: "Training starten", demo: "In 3D ansehen", back: "Training",
     finish: "Training abschließen", retry: "Speichern wiederholen", undo: "Letzten Satz zurücknehmen", log: "Satz speichern", discard: "Leeres Training verwerfen",
@@ -43,7 +45,7 @@ export const trainText: Record<KitchenLanguage, typeof en> = {
     previous: "Letzter Satz", increase: "Du hast das Ziel in jedem Satz erreicht. Versuche die kleinste verfügbare Gewichtssteigerung.",
     repeat: "Orientiere dich am letzten Satz.", noHits: "Keine passenden Übungen.",
     loading: "Trainings werden geladen…", storage: "Das Training konnte auf diesem Gerät nicht gespeichert oder geöffnet werden.", tryAgain: "Erneut versuchen",
-    historyNone: "Noch keine Trainings", historyEmpty: "Schließe ein Training ab, um hier deine Sätze zu sehen.", totals: "Sätze der letzten sieben Tage",
+    historyNone: "Noch keine Trainings", totals: "Sätze der letzten sieben Tage",
     complete: "Alle geplanten Sätze sind erfasst.", saved: "Training gespeichert.", open: "Training fortsetzen",
     offline: "Das fertige Training ist auf deinem Gerät. Es wird bei der nächsten Verbindung mit Bodyshop synchronisiert.",
     failed: "Bodyshop konnte das Training nicht speichern. Deine Sätze bleiben auf diesem Gerät.",

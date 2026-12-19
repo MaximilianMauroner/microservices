@@ -1,4 +1,4 @@
-import type { KitchenSnapshot, StoredExtra } from "@tools-platform/service/kitchen-contract";
+import type { KitchenSnapshot, ShoppingLine, StoredExtra } from "@tools-platform/service/kitchen-contract";
 import { ArrowUp, Check, Repeat, X } from "lucide-react-native";
 import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -11,12 +11,12 @@ import { frequentItems } from "./view";
 
 /** A short sheet: quick picks above a field that sits on the keyboard. Each item goes on the list at once, and the sheet stays open for the next. */
 export function AddSheet({
-  kitchen,
+  kitchen, planned,
   change,
   onRemove,
   onClose,
 }: {
-  kitchen: KitchenSnapshot;
+  kitchen: KitchenSnapshot; planned: readonly ShoppingLine[];
   change: OpenKitchen["change"];
   onRemove: (extra: StoredExtra) => void;
   onClose: () => void;
@@ -28,10 +28,11 @@ export function AddSheet({
   const [everyWeek, setEveryWeek] = useState(false);
   const addedNames = useRef(new Set<string>());
   const onList = new Set([
+    ...planned.map(line => line.ingredient.toLowerCase()),
     ...kitchen.extras.map((extra) => extra.name.toLowerCase()),
     ...added.map((one) => one.toLowerCase()),
   ]);
-  const picks = frequentItems(kitchen, name).filter((one) => !onList.has(one.toLowerCase()));
+  const picks = frequentItems(kitchen, name, 8, planned).filter((one) => !onList.has(one.toLowerCase()));
   const weekly = kitchen.extras.filter((extra) => extra.everyWeek);
   const typed = clean(name);
   function add(item: string) {

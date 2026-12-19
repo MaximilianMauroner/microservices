@@ -62,7 +62,7 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
       { text: text.cancel, style: "cancel" },
     ]);
   }
-  const facts = `${weekLabel(week, today, language)}. ${shopping.count ? text.toBuy(shopping.count) : text.nothingToBuy}${shopping.plannedMeals ? ` ${text.plannedFor(shopping.plannedMeals)}` : ""}.`;
+  const facts = weekLabel(week, today, language);
   return (
     <Screen
       title={text.title}
@@ -78,7 +78,7 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
       }
     >
       <View style={{ gap: 24 }}>
-        {!shopping.count && !shopping.covered.length ? <Empty title={text.emptyTitle} body={text.emptyBody} /> : null}
+        {!shopping.count && !shopping.covered.length ? <Empty title={text.emptyTitle} /> : null}
         {shopping.weekly.length ? (
           <Group
             title={text.everyWeek}
@@ -152,11 +152,11 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
         ) : null}
       </View>
       {adding ? (
-        <AddSheet
+        <AddSheet planned={shopping.toBuy}
           kitchen={kitchen}
           change={change}
           onRemove={(extra) =>
-            run(rowChanges({ kind: "weekly", extra: { ...extra, bought: extra.boughtWeek === shopping.start }, week: shopping.start }, text, language, Crypto.randomUUID).remove!)
+            run(rowChanges({ kind: "weekly", extra: { ...extra, bought: extra.boughtWeeks?.includes(shopping.start) ?? extra.boughtWeek === shopping.start }, week: shopping.start }, text, language, Crypto.randomUUID).remove!)
           }
           onClose={() => setAdding(false)}
         />

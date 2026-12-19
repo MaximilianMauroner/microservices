@@ -142,7 +142,7 @@ export function KitchenShoppingPage(data: ShoppingData) {
           <Group id="shopping-every-week" title={text.everyWeek} color="var(--kitchen-home-ink)" count={weekly.filter((extra) => !extra.bought).length}>
             {weekly.map((extra) => (
               <Row key={extra.id} source={extra} name={extra.name} disabled={pending} color="var(--kitchen-home-ink)" done={extra.bought}
-                onRemove={() => run({ type: "extra.remove", id: extra.id }, { title: text.removed(extra.name), undo: { type: "extra.add", createId: extra.id, name: extra.name, everyWeek: true, boughtWeek: extra.boughtWeek ?? (extra.bought ? shopping.start : undefined) } })}
+                onRemove={() => run({ type: "extra.remove", id: extra.id }, { title: text.removed(extra.name), undo: { type: "extra.add", createId: extra.id, name: extra.name, everyWeek: true, boughtWeeks: extra.boughtWeeks?.slice(), boughtWeek: extra.boughtWeek ?? (extra.bought ? shopping.start : undefined) } })}
                 onCheck={() => run({ type: "extra.mark", id: extra.id, week: shopping.start, bought: true }, { title: text.bought(extra.name), undo: { type: "extra.mark", id: extra.id, week: shopping.start, bought: false } })}
                 onUncheck={() => run({ type: "extra.mark", id: extra.id, week: shopping.start, bought: false }, { title: text.notBought(extra.name) })} />
             ))}
@@ -170,7 +170,7 @@ export function KitchenShoppingPage(data: ShoppingData) {
                 disabled={pending}
                 onCheck={() => run(
                   { type: "stock.add", ingredientId: line.ingredientId, amount: line.toBuy },
-                  { title: text.addedToHome(formatAmount(line.toBuy, line.unit, language), line.ingredient), undo: { type: "stock.set", ingredientId: line.ingredientId, amount: line.inStock } }
+                  { title: text.addedToHome(formatAmount(line.toBuy, line.unit, language), line.ingredient), undo: { type: "stock.subtract", ingredientId: line.ingredientId, amount: line.toBuy, unit: line.unit } }
                 )}
               />
             ))}
@@ -307,7 +307,7 @@ function AddSheet({ open, onClose, data }: { open: boolean; onClose: () => void;
               <li key={extra.id} className="inline-flex h-9 items-center gap-1 rounded-full border border-control-border pr-1 pl-3 text-sm">
                 {extra.name}
                 <button type="button" disabled={pending} aria-label={text.stopEveryWeek(extra.name)}
-                  onClick={() => void run({ type: "extra.remove", id: extra.id }, { title: text.stopped(extra.name), undo: { type: "extra.add", createId: extra.id, name: extra.name, everyWeek: true, boughtWeek: extra.boughtWeek ?? (extra.bought ? data.shopping.start : undefined) } })}
+                  onClick={() => void run({ type: "extra.remove", id: extra.id }, { title: text.stopped(extra.name), undo: { type: "extra.add", createId: extra.id, name: extra.name, everyWeek: true, boughtWeeks: extra.boughtWeeks?.slice(), boughtWeek: extra.boughtWeek ?? (extra.bought ? data.shopping.start : undefined) } })}
                   className="grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
                   <XIcon className="size-3.5" aria-hidden />
                 </button>

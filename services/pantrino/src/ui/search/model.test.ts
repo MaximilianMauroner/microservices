@@ -55,3 +55,9 @@ describe("search across Kitchen and Bodyshop", () => {
     expect(hits.find((hit) => hit.kind === "meal")?.loggable).toBeUndefined();
   });
 });
+
+it("keeps matches after the first forty", () => {
+  const [hit] = searchIndex(kitchen, null);
+  const all = Array.from({ length: 45 }, (_, i) => ({ ...hit!, label: "Rice " + i }));
+  expect(search(all, "Rice")).toHaveLength(45);
+});

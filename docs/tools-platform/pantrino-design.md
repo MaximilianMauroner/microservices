@@ -67,6 +67,27 @@ before you style a view by hand.
   lower it.
 - Use `RADIUS` (12) for controls, rows, and the exercise viewer.
 
+## Text hierarchy
+
+Use `TYPE_SIZE` in the theme and the shared components in the kit. Apply the
+same rules to English and German. Allow wrapping and system text scaling.
+
+| Role | Default size | Rule |
+| --- | --- | --- |
+| Screen | 32 pt, 26 on short displays | Name the destination once. Reserve `facts` for context such as the selected date or target. |
+| Sheet or pane | 20 pt | Name the task or item. Include a description only if it identifies the selection or explains a consequence. |
+| SectionTitle | 18 pt | Group related content under one accessible heading. Skip headings that repeat a tab or only introduce an empty message. |
+| T | 15 pt | Use a short label for a row or field. Buttons name the action. |
+| Meta | 14 pt | Keep one useful detail per row, such as a unit, source or exercise count. Put the full list on the detail screen. |
+
+- Hide optional sections with no data. An empty destination gets one message
+  and a direct action when available. Skip instructions for visible buttons.
+- Use `SectionTitle` with `help` for optional explanations such as how a chart
+  is calculated. Keep relevant dates, incomplete data, unsaved edits, errors
+  and irreversible consequences visible where the user makes the decision.
+- Distinguish the latest weight from the daily average. Keep units on values.
+  Expose edit actions and gesture alternatives to assistive technology.
+
 ## Not yet shared
 
 These patterns still have several local versions. Move them to `kit.tsx`
@@ -74,7 +95,4 @@ before you add another copy, and check each changed screen in both themes:
 
 - Segmented controls and option chips. They have three selected looks and
   several radii.
-- Cards. Body uses radius 16 with a border. Kitchen, Train, and the local-mode
-  notice use other values.
-- Type sizes. Section headings use 18, 19, and 20. A type scale in `theme.ts`
-  would fix one size for each role.
+- Cards. Body uses radius 16 with a border. Kitchen and Train use other values.

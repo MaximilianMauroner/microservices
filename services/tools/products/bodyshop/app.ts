@@ -8,15 +8,15 @@ import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/reques
 import { weeklyCheckIn } from "./coaching.js";
 import { bodyshopAction, supportsCommandReceipt } from "./actions.js";
 import { addDays, BodyshopError, MEALS, parseDay, type FoodEntry } from "./domain.js";
-import type { BodyshopStore } from "./repository.js";
-import { applyAction, appDay, appHistory } from "./service.js";
+import type { BodyshopScope, BodyshopStore } from "./repository.js";
+import { applyAction, appDay, appHistory, WorkoutConflict } from "./service.js";
 import { dayStatus } from "./model/day.js";
 import { runModel } from "./model/engine.js";
 import type { BodyshopAppSnapshot } from "./snapshot.js";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 const MAX_ACTION_BYTES = 64 * 1024;
-const HISTORY_DAYS = 90;
+
 const TREND_DAYS = 181;
 
 export function mealFrequency(entries: readonly FoodEntry[], today: string) {
@@ -31,13 +31,22 @@ export function mealFrequency(entries: readonly FoodEntry[], today: string) {
   return Object.fromEntries([...counts].map(([meal, scores]) => [meal, [...scores].map(([key, score]) => ({ key, score }))]));
 }
 
+/** Page by complete training days, so a busy day never splits the weekly totals. */
+async function workoutPage(scope: BodyshopScope, to: string) {
+  const rows = await scope.list("workout", { to, latestDays: 21 });
+  const days = [...new Set(rows.map(row => row.day))].sort().reverse();
+  const oldest = days[19];
+  if (!oldest || !days[20]) return { workouts: rows };
+  return { workouts: rows.filter(row => row.day >= oldest), olderWorkoutsThrough: days[20] };
+}
+
 async function snapshot(store: BodyshopStore, subject: string, day: string | undefined): Promise<BodyshopAppSnapshot> {
   const scope = store.owner(subject);
   const { panel, data: modelData } = await appHistory(scope, day);
   const { days, weights, checkIns, settings } = modelData;
   const { today } = panel;
-  const historyFrom = addDays(today, 1 - HISTORY_DAYS);
-  const workouts = await scope.list("workout", { from: historyFrom, to: today });
+  const training = await workoutPage(scope, today);
+  const historyFrom = addDays(today, -179);
   const history = weights.filter((row) => row.day >= historyFrom && row.day <= today);
   const from = addDays(today, 1 - TREND_DAYS);
   const summaries = new Map(days.map((row) => [row.day, row]));
@@ -63,7 +72,7 @@ async function snapshot(store: BodyshopStore, subject: string, day: string | und
   return {
     ...panel,
     dayStartHour: settings.dayStartHour,
-    history, trends, workouts,
+    history, trends, ...training,
     coaching: weeklyCheckIn(modelData.coachingPlan, summary, settings),
     mealFrequency: mealFrequency(modelData.entries, today),
     energy: { state, closedThrough, lastAccepted, tdeeLow, tdeeMid, tdeeHigh, recentIntake, recentCompleteDays, balanceMid },
@@ -71,6 +80,9 @@ async function snapshot(store: BodyshopStore, subject: string, day: string | und
 }
 
 function failure(error: unknown): Response {
+  if (error instanceof WorkoutConflict) {
+    return Response.json({ error: error.code, message: error.message, currentWorkout: error.current }, { status: 409, headers: NO_STORE });
+  }
   if (error instanceof BodyshopError) {
     const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : error.code === "too_large" ? 413 : 400;
     return Response.json({ error: error.code, message: error.message }, { status, headers: NO_STORE });
@@ -84,6 +96,17 @@ export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenR
     try {
       const params = new URL(request.url).searchParams;
       const day = params.has("day") ? parseDay(params.get("day")!) : undefined;
+      if (params.get("view") === "batchEntries") {
+        const kitchenId = params.get("kitchenId");
+        const batchId = params.get("batchId");
+        if (!kitchenId || !batchId) throw new BodyshopError("Select a kitchen and batch.");
+        const entries = (await store.owner(who.subject).native("entry"))
+          .filter(row => row.batch?.kitchenId === kitchenId && row.batch.id === batchId);
+        return Response.json({ total: entries.length, grams: entries.filter(row => row.unit === "g").length }, { headers: NO_STORE });
+      }
+      if (params.get("view") === "workouts" && day) {
+        return Response.json(await workoutPage(store.owner(who.subject), day), { headers: NO_STORE });
+      }
       const view = params.get("view") === "day" ? await appDay(store.owner(who.subject), day) : await snapshot(store, who.subject, day);
       return Response.json(view, { headers: NO_STORE });
     } catch (error) {

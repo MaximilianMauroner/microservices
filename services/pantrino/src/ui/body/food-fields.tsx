@@ -39,16 +39,17 @@ export function validRange(value: string) {
   return number === null || (number >= 0 && number <= 5);
 }
 
-export function EstimateFields({ range, notes, onRange, onNotes }: {
+export function EstimateFields({ range, notes, onRange, onNotes, disabled }: {
+  disabled?: boolean;
   range: string; notes: string; onRange: (value: string) => void; onNotes: (value: string) => void;
 }) {
   const text = useText(LIBRARY);
   return <>
     <T weight="medium">{text.range}</T>
-    <Field accessibilityLabel={text.range} value={range} onChangeText={onRange} inputMode="decimal" placeholder="± %" />
+    <Field editable={!disabled} accessibilityLabel={text.range} value={range} onChangeText={onRange} inputMode="decimal" placeholder="± %" />
     {!validRange(range) && <T accessibilityRole="alert">{text.invalidRange}</T>}
     <T weight="medium">{text.notes}</T>
-    <Field accessibilityLabel={text.notes} value={notes} onChangeText={onNotes} maxLength={2000} multiline />
+    <Field editable={!disabled} accessibilityLabel={text.notes} value={notes} onChangeText={onNotes} maxLength={2000} multiline />
   </>;
 }
 

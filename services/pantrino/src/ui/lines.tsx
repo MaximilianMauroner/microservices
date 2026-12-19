@@ -55,7 +55,7 @@ export function draftLines(lines: readonly RecipeLine[], language: KitchenLangua
  * Edits a list of ingredient lines, for a recipe or for one planned meal. A typed name suggests known ingredients below the field.
  * "Choose from list" shows every known ingredient by group, so a person can browse for ideas and add many at once.
  */
-export function LineEditor({ lines, onLines, ingredients, groups }: { lines: readonly DraftLine[]; onLines: (update: (current: DraftLine[]) => DraftLine[]) => void; ingredients: readonly Ingredient[]; groups: readonly string[] }) {
+export function LineEditor({ lines, onLines, ingredients, groups, disabled }: { disabled?: boolean; lines: readonly DraftLine[]; onLines: (update: (current: DraftLine[]) => DraftLine[]) => void; ingredients: readonly Ingredient[]; groups: readonly string[] }) {
   const language = useLanguage();
   const text = useText(TEXT);
   const colors = useColors();
@@ -65,7 +65,7 @@ export function LineEditor({ lines, onLines, ingredients, groups }: { lines: rea
   const byName = new Map(ingredients.map((ingredient) => [ingredient.name.toLowerCase(), ingredient]));
   const update = (key: string, patch: Partial<DraftLine>) => onLines((current) => current.map((line) => line.key === key ? { ...line, ...patch } : line));
   return (
-    <View style={{ gap: 8 }}>
+    <View pointerEvents={disabled ? "none" : "auto"} accessibilityElementsHidden={disabled} style={{ gap: 8 }}>
       {lines.map((line, index) => {
         const known = line.ingredientId ? ingredients.find((one) => one.id === line.ingredientId) : byName.get(line.name.trim().toLowerCase());
         const called = line.name.trim() || text.ingredientNumber(index + 1);
@@ -74,7 +74,7 @@ export function LineEditor({ lines, onLines, ingredients, groups }: { lines: rea
         return (
           <View key={line.key} style={{ gap: 8, padding: 8, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card }}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-              <Field style={{ flex: 1 }} accessibilityLabel={text.ingredientNumber(index + 1)} value={line.name} placeholder={text.ingredient}
+              <Field editable={!disabled} style={{ flex: 1 }} accessibilityLabel={text.ingredientNumber(index + 1)} value={line.name} placeholder={text.ingredient}
                 onChangeText={(value) => {
                   const match = byName.get(value.trim().toLowerCase());
                   update(line.key, { name: value, ingredientId: match?.id, unit: match?.unit ?? line.unit });
@@ -92,7 +92,7 @@ export function LineEditor({ lines, onLines, ingredients, groups }: { lines: rea
               </View>
             ) : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-              <Field style={{ width: 110 }} accessibilityLabel={text.amountOf(called)} keyboardType="decimal-pad" value={line.amount} placeholder={text.amountPlaceholder} onChangeText={(value) => update(line.key, { amount: value })} />
+              <Field editable={!disabled} style={{ width: 110 }} accessibilityLabel={text.amountOf(called)} keyboardType="decimal-pad" value={line.amount} placeholder={text.amountPlaceholder} onChangeText={(value) => update(line.key, { amount: value })} />
               {known ? <T muted>{unitName(known.unit, language, Number(line.amount.replace(",", ".")))}</T> : (
                 <View accessibilityLabel={text.unitOf(called)} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                   {INGREDIENT_UNITS.map((unit) => (
@@ -104,7 +104,7 @@ export function LineEditor({ lines, onLines, ingredients, groups }: { lines: rea
                 </View>
               )}
             </View>
-            <Field accessibilityLabel={text.noteOn(called)} value={line.note} placeholder={text.notePlaceholder} onChangeText={(value) => update(line.key, { note: value })} />
+            <Field editable={!disabled} accessibilityLabel={text.noteOn(called)} value={line.note} placeholder={text.notePlaceholder} onChangeText={(value) => update(line.key, { note: value })} />
           </View>
         );
       })}
@@ -133,12 +133,14 @@ export function useResolveLines() {
   const text = useText(TEXT);
   return (lines: readonly DraftLine[], ingredients: readonly Ingredient[], change: (action: QueuedAction) => void): RecipeLineInput[] | string => {
     const byName = new Map(ingredients.map((ingredient) => [ingredient.name.toLowerCase(), ingredient]));
+    const partial = lines.findIndex(line => !line.name.trim() && (line.amount.trim() || line.note.trim()));
+    if (partial !== -1) return text.ingredientNumber(partial + 1) + " · " + text.ingredient;
     const filled = lines.filter((one) => one.name.trim());
     const missing = filled.find((line) => !(Number(line.amount.replace(",", ".")) > 0));
     if (missing) return text.amountRequired(missing.name);
     const created = new Map<string, string>();
     return filled.map((line) => {
-      const name = line.name.trim();
+      const name = line.name.trim().replace(/\s+/g, " ");
       let ingredientId = line.ingredientId ?? byName.get(name.toLowerCase())?.id ?? created.get(name.toLowerCase());
       if (!ingredientId) {
         ingredientId = Crypto.randomUUID();

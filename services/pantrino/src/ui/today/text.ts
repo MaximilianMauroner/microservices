@@ -1,20 +1,18 @@
 import type { KitchenLanguage } from "../language";
 
 const en = {
-  title: "Today", tonight: "Tonight", planDinner: "Plan dinner", noDinner: "Nothing planned for tonight.",
+  title: "Today", tonight: "Next meal", finished: "All meals cooked", planDinner: "Plan dinner", noDinner: "No meals planned",
   recipe: "Recipe", change: "Change", cooked: "Cooked", useFirst: "Use first", tomorrow: "Tomorrow",
-  noTomorrow: "Nothing planned yet.", noLeftovers: "No leftovers to use up.", leftovers: "Leftovers",
-  toBuy: (count: number) => `${count} to buy this week`,
+  toBuy: (count: number) => `Shopping · ${count} left`,
   more: (names: readonly string[], count: number) => `${names.join(", ")}${count > names.length ? ` and ${count - names.length} more` : ""}`,
   allBought: "Everything is at home.", thisWeek: "This week", nothingPlanned: "Nothing planned",
 };
 export const TEXT: Record<KitchenLanguage, typeof en> = {
   en,
   de: {
-    title: "Heute", tonight: "Heute Abend", planDinner: "Abendessen planen", noDinner: "Für heute Abend ist nichts geplant.",
+    title: "Heute", tonight: "Nächste Mahlzeit", finished: "Alle Mahlzeiten gekocht", planDinner: "Abendessen planen", noDinner: "Keine Mahlzeit geplant",
     recipe: "Rezept", change: "Ändern", cooked: "Gekocht", useFirst: "Zuerst verbrauchen", tomorrow: "Morgen",
-    noTomorrow: "Noch nichts geplant.", noLeftovers: "Keine Reste zum Verbrauchen.", leftovers: "Reste",
-    toBuy: (count: number) => `${count} diese Woche einkaufen`,
+    toBuy: (count: number) => `Einkauf · ${count} offen`,
     more: (names: readonly string[], count: number) => `${names.join(", ")}${count > names.length ? ` und ${count - names.length} weitere` : ""}`,
     allBought: "Alles ist im Vorrat.", thisWeek: "Diese Woche", nothingPlanned: "Nichts geplant",
   },

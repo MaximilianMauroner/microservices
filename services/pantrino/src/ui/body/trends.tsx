@@ -110,7 +110,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 18 },
   small: { fontSize: 12 },
   controls: { flexDirection: "row", gap: 6 },
-  option: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: 12, borderRadius: 9 },
+  option: { minHeight: 48, justifyContent: "center", alignItems: "center", paddingHorizontal: 12, borderRadius: 9 },
   selection: { flexDirection: "row", alignItems: "center", gap: 8 },
   stats: { flexDirection: "row", flexWrap: "wrap", gap: 12, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12 },
   stat: { flex: 1, minWidth: 100, gap: 2 },

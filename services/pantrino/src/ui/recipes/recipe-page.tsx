@@ -1,11 +1,12 @@
+import { lineMessages } from "./line-messages";
 import { formatAmount, nutritionPerServing, scaledLines, type Recipe } from "@tools-platform/service/kitchen-contract";
 import * as Crypto from "expo-crypto";
-import { router } from "expo-router";
+import { router, usePreventRemove } from "expo-router";
 import { CalendarPlus, Pencil, Trash2, Utensils } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
-import { type OpenKitchen, useBodyshop } from "../../state";
-import { Button, byGroup, Empty, Field, GroupDot, type Notice, Screen, Sheet, Snackbar, Stepper, T, ToolbarButton } from "../kit";
+import { useEffect, useRef, useState } from "react";
+import { Alert, StyleSheet, View } from "react-native";
+import { type OpenKitchen, useBodyshop, useRecipeDrafts, saveRecipe } from "../../state";
+import { SectionTitle, Button, byGroup, Empty, Field, GroupDot, type Notice, Screen, Sheet, Snackbar, Stepper, T, ToolbarButton } from "../kit";
 import { type KitchenLanguage, useLanguage, useText } from "../language";
 import { type DraftLine, draftLines, LineEditor, useResolveLines } from "../lines";
 import { useColors } from "../theme";
@@ -32,10 +33,9 @@ const en = {
   log: "Log",
   ingredients: "Ingredients",
   perServing: "per serving",
-  addNutrition: "Add nutrition to every ingredient to see values per serving.",
-  noIngredients: "No ingredients yet. Edit the recipe to add them, so the shopping list can count them.",
+  addNutrition: "Nutrition incomplete",
+  noIngredients: "No ingredients yet",
   steps: "Steps",
-  noSteps: "No steps written down yet.",
   deleteConfirm: (name: string) => `Delete ${name}? It also leaves the week plan.`,
   deleteRecipe: "Delete recipe",
   cancel: "Cancel",
@@ -46,12 +46,11 @@ const en = {
   minutesLabel: "Minutes",
   newNames: "New names become new ingredients",
   stepsPlaceholder: "One step per line.\nDice the onions.\nFry them in olive oil.",
+  ...lineMessages.en,
   nameRequired: "Give the recipe a name.",
   nameTooLong: "Use 120 characters or fewer for the recipe name.",
   nameInUse: "A recipe already has this name.",
   minutesInvalid: "Minutes must be a whole number from 1 to 10000.",
-  duplicateIngredient: "Each ingredient can appear once. Combine the amounts.",
-  amountInvalid: "Each amount must be more than 0 and at most 1000000.",
   missingRecipe: "This recipe is no longer in this kitchen."
 };
 const TEXT: Record<KitchenLanguage, typeof en> = {
@@ -73,10 +72,9 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     log: "Eintragen",
     ingredients: "Zutaten",
     perServing: "pro Portion",
-    addNutrition: "Füge jeder Zutat Nährwerte hinzu, um die Werte pro Portion zu sehen.",
-    noIngredients: "Noch keine Zutaten. Bearbeite das Rezept, damit die Einkaufsliste sie zählen kann.",
+    addNutrition: "Nährwerte unvollständig",
+    noIngredients: "Noch keine Zutaten",
     steps: "Zubereitung",
-    noSteps: "Noch keine Schritte notiert.",
     deleteConfirm: (name: string) => `${name} löschen? Es verschwindet auch aus dem Wochenplan.`,
     deleteRecipe: "Rezept löschen",
     cancel: "Abbrechen",
@@ -87,12 +85,11 @@ const TEXT: Record<KitchenLanguage, typeof en> = {
     minutesLabel: "Minuten",
     newNames: "Neue Namen werden zu neuen Zutaten",
     stepsPlaceholder: "Ein Schritt pro Zeile.\nZwiebeln würfeln.\nIn Olivenöl anbraten.",
+    ...lineMessages.de,
     nameRequired: "Gib dem Rezept einen Namen.",
     nameTooLong: "Der Rezeptname darf höchstens 120 Zeichen haben.",
     nameInUse: "Ein Rezept hat bereits diesen Namen.",
     minutesInvalid: "Die Minuten müssen eine ganze Zahl von 1 bis 10000 sein.",
-    duplicateIngredient: "Jede Zutat darf nur einmal vorkommen. Fasse die Mengen zusammen.",
-    amountInvalid: "Jede Menge muss größer als 0 und höchstens 1000000 sein.",
     missingRecipe: "Dieses Rezept ist nicht mehr in dieser Küche."
   }
 };
@@ -140,9 +137,9 @@ function RecipeView({ data, recipe, onEdit, onClose }: { data: OpenKitchen; reci
         <ToolbarButton icon={CalendarPlus} label={text.plan} onPress={() => setPlanning(true)} />
       </>}>
       <View style={{ flexDirection: wide ? "row" : "column", gap: wide ? 24 : 16, alignItems: "flex-start" }}>
-        <View style={[styles.panel, { backgroundColor: colors.card, borderColor: colors.border, width: wide ? (layout.contentWidth - 24) / 2 : "100%" }]}>
+        <View style={[styles.panel, { backgroundColor: colors.card, borderColor: colors.border, width: wide && steps.length ? (layout.contentWidth - 24) / 2 : "100%" }]}>
           <View style={styles.row}>
-            <T weight="semibold" style={styles.heading}>{text.ingredients}</T>
+            <SectionTitle label={text.ingredients} />
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <T muted style={{ fontSize: 13 }}>{text.servingsLabel}</T>
               <Stepper label={text.servingsLabel} value={servings} onValue={setServings} />
@@ -169,13 +166,13 @@ function RecipeView({ data, recipe, onEdit, onClose }: { data: OpenKitchen; reci
             <T muted style={{ fontSize: 12, textAlign: "center" }}>{text.perServing}</T>
           </View> : lines.length ? <T muted style={{ fontSize: 12 }}>{text.addNutrition}</T> : null}
         </View>
-        <View style={[{ gap: 12 }, wide ? { flex: 1 } : { width: "100%" }]}>
-          <T weight="semibold" style={styles.heading}>{text.steps}</T>
-          {steps.length ? steps.map((step, index) => <View key={index} style={{ flexDirection: "row", gap: 12 }}>
+        {steps.length > 0 && <View style={[{ gap: 12 }, wide ? { flex: 1 } : { width: "100%" }]}>
+          <SectionTitle label={text.steps} />
+          {steps.map((step, index) => <View key={index} style={{ flexDirection: "row", gap: 12 }}>
             <View style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: colors.muted }}><T weight="semibold" style={{ fontSize: 12 }}>{index + 1}</T></View>
             <T style={{ flex: 1, lineHeight: 24 }}>{step}</T>
-          </View>) : <T muted style={styles.body}>{text.noSteps}</T>}
-        </View>
+          </View>)}
+        </View>}
       </View>
       <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 8, alignItems: "flex-start" }}>
         <Button tone="destructive" icon={Trash2} label={text.deleteRecipe} onPress={() => setDeleting(true)} />
@@ -196,66 +193,91 @@ function RecipeEditor({ data: { kitchen, change }, recipe, onDone, onCreated }: 
   const language = useLanguage();
   const text = useText(TEXT);
   const colors = useColors();
-  const [name, setName] = useState(recipe?.name ?? "");
-  const [servings, setServings] = useState(recipe?.servings ?? 2);
-  const [minutes, setMinutes] = useState(recipe?.minutes ? String(recipe.minutes) : "");
-  const [instructions, setInstructions] = useState(recipe?.instructions ?? "");
-  const [lines, setLines] = useState<DraftLine[]>(() => draftLines(recipe?.lines ?? [], language));
+  const drafts = useRecipeDrafts();
+  const draftKey = kitchen.kitchen.id + "/" + (recipe?.id ?? "new");
+  const [savedDraft] = useState(() => drafts.get(draftKey));
+  const [name, setName] = useState(savedDraft?.name ?? recipe?.name ?? "");
+  const [servings, setServings] = useState(savedDraft?.servings ?? recipe?.servings ?? 2);
+  const [minutes, setMinutes] = useState(savedDraft?.minutes ?? (recipe?.minutes ? String(recipe.minutes) : ""));
+  const [instructions, setInstructions] = useState(savedDraft?.instructions ?? recipe?.instructions ?? "");
+  const [lines, setLines] = useState<DraftLine[]>(() => savedDraft?.lines ?? draftLines(recipe?.lines ?? [], language));
   const [error, setError] = useState<string>();
-  const [createdId, setCreatedId] = useState<string>();
+  const submitting = useRef(false);
+  const [saving, setSaving] = useState(false);
   const resolveLines = useResolveLines();
-
+  const serialized = JSON.stringify([name, servings, minutes, instructions, lines]);
+  const [initial] = useState(serialized);
+  const [leaving, setLeaving] = useState(false);
+  const dirty = !leaving && (!!savedDraft || serialized !== initial);
   useEffect(() => {
-    if (createdId && kitchen.recipes.some((one) => one.id === createdId)) {
-      if (onCreated) onCreated(createdId);
-      else router.replace({ pathname: "/kitchen/[recipeId]", params: { recipeId: createdId } });
-    }
-  }, [createdId, kitchen.recipes, onCreated]);
+    if (dirty) drafts.set(draftKey, { name, minutes, servings, instructions, lines });
+    else drafts.delete(draftKey);
+  }, [dirty, draftKey, drafts, name, minutes, servings, instructions, lines]);
+  const de = language === "de";
+  function confirmExit(exit: () => void) {
+    if (submitting.current) return;
+    if (!dirty) return exit();
+    Alert.alert(de ? "Änderungen verwerfen?" : "Discard changes?", undefined, [
+      { text: text.cancel, style: "cancel" },
+      { text: de ? "Verwerfen" : "Discard", style: "destructive", onPress: () => { drafts.delete(draftKey); setLeaving(true); allowExit(); exit(); } },
+    ]);
+  }
+  const allowExit = usePreventRemove(dirty, ({ repeat }) => confirmExit(repeat));
+  function cancel() { if (!saving) confirmExit(onDone); }
 
-  function save() {
-    if (createdId) return;
+  async function save() {
+    if (submitting.current) return;
     setError(undefined);
     const prepared = lines.map((line) => ({ ...line, name: line.name.trim().replace(/\s+/g, " ") }));
     const invalid = recipeDraftError(name, minutes, prepared, kitchen.recipes, recipe?.id);
-    if (invalid) return setError(text[invalid]);
+    if (invalid) {
+      const row = prepared.findIndex(line => (!line.name && (line.amount.trim() || line.note.trim())) || line.note.length > 200 || line.name.length > 120);
+      return setError((row < 0 ? "" : `#${row + 1} · `) + text[invalid]);
+    }
     const resolved = resolveLines(prepared, kitchen.ingredients, change);
     if (typeof resolved === "string") return setError(resolved);
     const createId = recipe ? undefined : Crypto.randomUUID();
-    change({ type: "recipe.save", id: recipe?.id, createId, name, servings, minutes: minutes ? Number(minutes) : null, instructions, lines: resolved });
-    if (createId) setCreatedId(createId);
-    else onDone();
+    submitting.current = true;
+    setSaving(true);
+    const saved = await saveRecipe(kitchen.kitchen.id, { type: "recipe.save", id: recipe?.id, createId, name, servings, minutes: minutes ? Number(minutes) : null, instructions, lines: resolved }).catch(() => false);
+    submitting.current = false;
+    setSaving(false);
+    if (!saved) return setError(de ? "Rezept nicht gespeichert. Bitte erneut versuchen." : "Recipe wasn’t saved. Try again.");
+    drafts.delete(draftKey);
+    allowExit();
+    if (!createId) onDone();
+    else if (onCreated) onCreated(createId);
+    else router.replace({ pathname: "/kitchen/[recipeId]", params: { recipeId: createId } });
   }
 
   return (
-    <Screen title={recipe ? text.editTitle(recipe.name) : text.newRecipe} facts={text.amountsHint} back={{ label: text.allRecipes, onPress: onDone }}
-      actions={<><Button tone="ghost" label={text.cancel} onPress={onDone} disabled={Boolean(createdId)} /><Button label={text.saveRecipe} onPress={save} disabled={Boolean(createdId)} /></>}>
-      <View style={{ gap: 16 }}>
+    <Screen title={recipe ? text.editTitle(recipe.name) : text.newRecipe} back={{ label: text.allRecipes, onPress: cancel }}
+      actions={<><Button tone="ghost" label={text.cancel} onPress={cancel} disabled={saving} /><Button label={text.saveRecipe} onPress={save} disabled={saving} /></>}>
+      <View pointerEvents={saving ? "none" : "auto"} style={{ gap: 16 }}>
         <View style={styles.field}>
           <T weight="medium">{text.name}</T>
-          <Field accessibilityLabel={text.name} value={name} placeholder={text.namePlaceholder} maxLength={120} onChangeText={(value) => setName(value.replace(/\s*\n\s*/g, " "))} onSubmitEditing={save} />
+          <Field editable={!saving} accessibilityLabel={text.name} value={name} placeholder={text.namePlaceholder} maxLength={120} onChangeText={(value) => setName(value.replace(/\s*\n\s*/g, " "))} onSubmitEditing={save} />
         </View>
         <View style={styles.row}>
-          <View style={styles.field}><T weight="medium">{text.servingsLabel}</T><Stepper label={text.servingsLabel} value={servings} onValue={setServings} /></View>
-          <View style={[styles.field, { width: 110 }]}><T weight="medium">{text.minutesLabel}</T><Field accessibilityLabel={text.minutesLabel} value={minutes} placeholder={text.minutesPlaceholder} keyboardType="number-pad" maxLength={5} onChangeText={(value) => setMinutes(value.replace(/\D/g, ""))} /></View>
+          <View style={styles.field}><T weight="medium">{text.servingsLabel}</T><Stepper label={text.servingsLabel} value={servings} onValue={value => { if (!submitting.current) setServings(value); }} /></View>
+          <View style={[styles.field, { width: 110 }]}><T weight="medium">{text.minutesLabel}</T><Field editable={!saving} accessibilityLabel={text.minutesLabel} value={minutes} placeholder={text.minutesPlaceholder} keyboardType="number-pad" maxLength={5} onChangeText={(value) => setMinutes(value.replace(/\D/g, ""))} /></View>
         </View>
       </View>
       <View style={{ gap: 8 }}>
-        <T weight="semibold" style={styles.heading}>{text.ingredients}</T>
-        <T muted style={{ fontSize: 12 }}>{text.newNames}</T>
-        <LineEditor lines={lines} onLines={setLines} ingredients={kitchen.ingredients} groups={kitchen.kitchen.groups} />
+        <SectionTitle label={text.ingredients} help={[text.amountsHint, text.newNames].join(" ")} />
+        <LineEditor disabled={saving} lines={lines} onLines={update => { if (!submitting.current) setLines(update); }} ingredients={kitchen.ingredients} groups={kitchen.kitchen.groups} />
       </View>
       <View style={styles.field}>
-        <T weight="semibold">{text.steps}</T>
-        <Field accessibilityLabel={text.steps} multiline value={instructions} placeholder={text.stepsPlaceholder} maxLength={20000} onChangeText={setInstructions} style={{ minHeight: 180, paddingVertical: 12, textAlignVertical: "top", lineHeight: 24 }} />
+        <SectionTitle label={text.steps} />
+        <Field editable={!saving} accessibilityLabel={text.steps} multiline value={instructions} placeholder={text.stepsPlaceholder} maxLength={20000} onChangeText={setInstructions} style={{ minHeight: 180, paddingVertical: 12, textAlignVertical: "top", lineHeight: 24 }} />
       </View>
       {error ? <T accessibilityRole="alert" style={{ color: colors.destructive, fontSize: 14 }}>{error}</T> : null}
-      <View style={{ alignItems: "flex-end" }}><Button label={text.saveRecipe} onPress={save} disabled={Boolean(createdId)} /></View>
+      <View style={{ alignItems: "flex-end" }}><Button label={text.saveRecipe} onPress={save} disabled={saving} /></View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  heading: { fontSize: 20, letterSpacing: -0.3 },
   panel: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 16 },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 },
   line: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: 12 },

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { KitchenSync } from "@tools-platform/service/kitchen-contract";
 import type { OutboxItem, QueuedAction } from "./model";
+import { restoreMeal } from "../ui/week/model";
+import { fromRecipe, scaled } from "../body/model";
 import { project } from "./project";
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -251,7 +253,7 @@ describe("offline Kitchen projection", () => {
       { type: "extra.mark", id: id(7), week: "2026-11-05", bought: true },
       { type: "extra.mark", id: id(7), week: "2026-11-09", bought: false },
     ]));
-    expect(home(snapshot).extras).toEqual([{ id: id(7), name: "Milk", everyWeek: true, boughtWeek: "2026-11-02" }]);
+    expect(home(snapshot).extras).toEqual([{ id: id(7), name: "Milk", everyWeek: true, boughtWeeks: ["2026-11-02"], boughtWeek: "2026-11-02" }]);
     const result = project(snapshot, queue([{ type: "extra.mark", id: id(7), week: "2026-11-03", bought: false }]));
     expect(home(result).extras[0]!.boughtWeek).toBeNull();
   });
@@ -386,4 +388,76 @@ it("freezes the adjusted batch, projects gram logs, and keeps missing nutrients 
   ]));
   expect(home(snapshot).leftovers).toMatchObject([{ id: planId, servings: 1.5, batch: { totalServings: 2, cookedGrams: 320,
     perServing: { kcal: 160, protein: null }, missing: [{ ingredient: "Rice", nutrients: expect.arrayContaining(["protein"]) }] } }]);
+});
+
+it("undoes a single portion of a larger batch without discarding other edits", () => {
+  const batch = project(empty(), queue([{ type: "leftover.add", createId: id(9), name: "Rice", servings: 3, useBy: "2026-11-07" }]));
+  const preview = home(batch).leftovers[0]!;
+  const eat = { type: "leftover.eat" as const, id: preview.id, servings: 1, undoId: id(10) };
+  const restore = { type: "leftover.restore" as const, id: preview.id, undoId: id(10), revision: 1, preview };
+  expect(home(project(batch, queue([eat, restore]))).leftovers[0]?.servings).toBe(3);
+  expect(home(project(batch, queue([eat, eat, restore]))).leftovers[0]?.servings).toBe(1);
+});
+
+it.each([1.1, 1.2, 1.5, 2, 3])("restores %s servings across separate writes and rejects stale Undo", servings => {
+  const batch = project(empty(), queue([{ type: "leftover.add", createId: id(9), name: "Rice", servings, useBy: "2026-11-07" }]));
+  const preview = home(batch).leftovers[0]!;
+  const eaten = project(batch, queue([{ type: "leftover.eat", id: preview.id, servings: 1, undoId: id(10) }]));
+  const restore = { type: "leftover.restore" as const, id: preview.id, undoId: id(10), revision: 1, preview };
+  expect(home(project(eaten, queue([restore]))).leftovers[0]?.servings).toBe(servings);
+  const removed = project(eaten, queue([{ type: "leftover.remove", id: preview.id, undoId: id(11) }]));
+  expect(home(project(removed, queue([restore]))).leftovers).toEqual([]);
+  const last = { ...restore, undoId: id(11), preview: home(eaten).leftovers[0]! };
+  expect(home(project(removed, queue([last, restore]))).leftovers).toEqual(home(eaten).leftovers);
+});
+
+it("keeps the original customization and batch through resize, remove and Undo", () => {
+  const resize = (servings: number) => ({ type: "plan.update" as const, id: planId, servings, day: "2026-11-05", meal: "dinner" as const });
+  const cook = { type: "plan.cook" as const, id: planId };
+  const snapshot = project(empty(), queue([ingredient(), recipe(), meal({ servings: 3 }),
+    { type: "plan.customize", id: planId, lines: [{ ingredientId: riceId, amount: 100, note: "test" }] },
+    resize(1), resize(3), { type: "stock.set", ingredientId: riceId, amount: 300 }, cook]));
+  const cooked = home(snapshot).plan[0]!;
+  const after = home(project(snapshot, queue([{ type: "plan.remove", id: planId }, restoreMeal(cooked), cook])));
+  expect(after.plan[0]).toEqual(cooked);
+  expect(after.plan[0]?.lines[0]?.amount).toBe(100);
+  expect(after.leftovers).toHaveLength(1);
+  expect(after.stock[0]?.amount).toBe(200);
+});
+
+it("rejects oversized meal notes and quantities below storage precision", () => {
+  for (const [amount, note] of [[100, "a".repeat(201)], [100, "a".repeat(401)], [0.0004, ""]] as const) {
+    const after = home(project(planned(), queue([{ type: "plan.customize", id: planId, lines: [{ ingredientId: riceId, amount, note }] }])));
+    expect(after.plan[0]?.custom).toBe(false);
+  }
+});
+
+it("restores only the stock used and rejects a stale absolute edit", () => {
+  const after = home(project(planned(), queue([
+    { type: "stock.set", ingredientId: riceId, amount: 150 },
+    { type: "stock.subtract", ingredientId: riceId, amount: 150, unit: "g" },
+    { type: "stock.add", ingredientId: riceId, amount: 25 },
+    { type: "stock.add", ingredientId: riceId, amount: 150, unit: "g" },
+    { type: "stock.set", ingredientId: riceId, amount: 75, expected: { unit: "g", amount: 150 } },
+    { type: "stock.add", ingredientId: riceId, amount: 100, unit: "ml" },
+  ])));
+  expect(after.stock[0]?.amount).toBe(175);
+});
+
+it("requires a reviewed name match and preserves absent nutrients, including fiber", () => {
+  const start = project(empty(), queue([ingredient({ kcal: 380, protein: 10, carbs: 58, fat: 7, fiber: 5 })]));
+  const scan = { name: "Rice", unit: "g" as const, nutrition: { ...noNutrition, kcal: 410, fat: 0 } };
+  const action = { type: "ingredient.scan" as const, createId: id(7), scan };
+  expect(home(project(start, queue([action]))).ingredients[0]?.nutrition.kcal).toBe(380);
+  const updated = home(project(start, queue([{ ...action, scan: { ...scan, confirmedId: riceId } },
+    { ...action, scan: { ...scan, name: "x".repeat(121) } }])));
+  expect(updated.ingredients).toHaveLength(1);
+  expect(updated.ingredients[0]?.nutrition).toEqual({ kcal: 410, protein: 10, carbs: 58, fat: 0, fiber: 5 });
+});
+
+it("scales all servings before rounding recipe nutrition", () => {
+  const kitchen = home(project(empty(), queue([ingredient({ kcal: 101, protein: 4, fiber: 4 }),
+    recipe({ servings: 10, lines: [{ ingredientId: riceId, amount: 100, note: "" }] })])));
+  const food = fromRecipe(kitchen.recipes[0]!, new Map([[riceId, kitchen.ingredients[0]!]]));
+  expect(scaled(food, 10)).toMatchObject({ kcal: 101, protein: 4, fiber: 4 });
 });

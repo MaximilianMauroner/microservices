@@ -1,6 +1,6 @@
 import type { BodyshopEnergyEstimate } from "@tools-platform/service/bodyshop-contract";
 import { StyleSheet, View } from "react-native";
-import { dayParts, T } from "../kit";
+import { SectionTitle, dayParts, T } from "../kit";
 import { LOCALES, useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
 
@@ -47,12 +47,11 @@ export function EnergyCard({ estimate, target }: { estimate: BodyshopEnergyEstim
 
   return (
     <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}>
-      <T accessibilityRole="header" weight="semibold" style={{ fontSize: 19 }}>{text.title}</T>
+      <SectionTitle label={text.title} help={text.about} />
       <T muted>{text.state[estimate.state]}</T>
       {estimate.tdeeMid !== null ? <>
         <T weight="semibold" style={{ fontSize: 30, color: accent }}>≈ {amount(Math.round(estimate.tdeeMid / 50) * 50)}</T>
         {estimate.tdeeLow !== null && estimate.tdeeHigh !== null ? <T>{text.range(number.format(Math.floor(estimate.tdeeLow / 50) * 50), number.format(Math.ceil(estimate.tdeeHigh / 50) * 50))}</T> : null}
-        <T muted style={styles.small}>{text.about}</T>
       </> : <T muted>{text.missing}</T>}
       <View style={[styles.comparison, { borderTopColor: colors.border }]}>
         {estimate.recentIntake !== null ? <View style={styles.item}>

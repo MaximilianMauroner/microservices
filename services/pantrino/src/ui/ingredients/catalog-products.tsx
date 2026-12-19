@@ -2,7 +2,6 @@ import { CATALOG_SOURCE_NAMES, formatNumber, type CatalogProduct } from "@tools-
 import { type ReactNode, useEffect, useState } from "react";
 import { Linking, View } from "react-native";
 import { useApp } from "../../state";
-import { useLocalText } from "../local-mode";
 import { searchCatalog } from "../../sync/api";
 import { Press, T } from "../kit";
 import { useLanguage, useText } from "../language";
@@ -12,25 +11,29 @@ import { TEXT } from "./text";
 /** Packaged foods that match the typed name. Picking one fills in the name, the unit, and the nutrition. Offline, the list stays away. */
 export function CatalogProducts({ query, onPick, empty }: { query: string; empty?: ReactNode; onPick: (product: CatalogProduct) => void }) {
   const { session } = useApp();
-  const localText = useLocalText();
   const language = useLanguage();
   const text = useText(TEXT);
   const colors = useColors();
-  const [result, setResult] = useState<{ query: string; products: readonly CatalogProduct[] }>();
+  const [attempt, retry] = useState(0);
+  const [result, setResult] = useState<{ query: string; failed?: boolean; products: readonly CatalogProduct[] }>();
   useEffect(() => {
     if (session !== "signed-in") return;
     const typed = query.trim();
     let current = true;
     const timer = setTimeout(() => {
       if (typed.length < 2) return;
-      searchCatalog(typed).then((found) => { if (current) setResult({ query: typed, products: found }); }, () => { if (current) setResult({ query: typed, products: [] }); });
+      searchCatalog(typed).then((found) => { if (current) setResult({ query: typed, products: found }); }, () => { if (current) setResult({ query: typed, failed: true, products: [] }); });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
-  }, [query, session]);
-  if (session === "local") return <>{empty}<T muted style={{ fontSize: 12 }}>{localText.catalogue}</T></>;
+  }, [query, session, attempt]);
+  if (session === "local") return empty ?? null;
   if (session !== "signed-in") return null;
   if (query.trim().length < 2) return empty ?? null;
-  if (result?.query !== query.trim()) return null;
+  if (result?.query !== query.trim()) return <T muted>{language === "de" ? "Produktsuche läuft…" : "Searching products…"}</T>;
+  if (result.failed) return <View style={{ gap: 6 }}>
+    <T accessibilityRole="alert" style={{ color: colors.destructive }}>{language === "de" ? "Produktkatalog nicht erreichbar." : "Product catalog unavailable."}</T>
+    <Press accessibilityRole="button" onPress={() => { setResult(undefined); retry(n => n + 1); }}><T>{language === "de" ? "Erneut versuchen" : "Try again"}</T></Press>
+  </View>;
   const { products } = result;
   if (!products.length) return empty ?? null;
 

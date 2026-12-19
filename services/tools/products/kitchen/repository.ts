@@ -11,7 +11,7 @@ import {
   type IngredientInput,
   type IngredientUnit,
   type ScannedIngredient,
-  matchScannedIngredient,
+  matchScannedIngredient, scannedInput,
   type Kitchen,
   KitchenError,
   type Leftover,
@@ -65,7 +65,7 @@ export interface KitchenStore {
    * Runs one change from the app at most once for this person and client action ID. A repeat returns the first outcome.
    * The change and its record commit together. A rejected change leaves no data change.
    */
-  applyOnce(who: Who, clientActionId: string, kitchenId: string, work: (kitchen: KitchenScope, transaction: TransactionSql) => Promise<unknown>): Promise<AppliedOutcome>;
+  applyOnce(who: Who, clientActionId: string, kitchenId: string, work: (kitchen: KitchenScope, transaction: TransactionSql) => Promise<unknown>, fingerprint?: string): Promise<AppliedOutcome>;
   /** Forgets app changes older than 30 days. The app never resends a change that old. */
   forgetOldAppliedActions(who: Who): Promise<void>;
   readiness(): Promise<void>;
@@ -106,7 +106,7 @@ export interface KitchenScope {
   week(start: string): Promise<KitchenWeek>;
   /** Every planned meal on this day or later. */
   planFrom(day: string): Promise<readonly PlanEntry[]>;
-  plan(input: { day: string; meal: Meal; recipeId: string; servings: number; newId?: string; restore?: { cookedAt: string | null; lines?: readonly RecipeLineInput[] } }): Promise<PlanEntry>;
+  plan(input: { day: string; meal: Meal; recipeId: string; servings: number; newId?: string; restore?: { basisServings?: number; cookedAt: string | null; lines?: readonly RecipeLineInput[] } }): Promise<PlanEntry>;
   updatePlan(id: string, input: { day: string; meal: Meal; servings: number }): Promise<PlanEntry>;
   removePlan(id: string): Promise<void>;
   /**
@@ -120,9 +120,10 @@ export interface KitchenScope {
   cook(id: string, leftover: { servings?: number; useBy: string; newId?: string } | undefined, cookedGrams?: number): Promise<void>;
   uncook(id: string, batchId: string): Promise<void>;
   stock(): Promise<readonly StockItem[]>;
-  setStock(ingredientId: string, amount: number): Promise<void>;
-  /** Adds a bought amount to what is at home. */
-  addStock(ingredientId: string, amount: number): Promise<void>;
+  setStock(ingredientId: string, amount: number, expected?: { amount: number; unit: IngredientUnit }): Promise<void>;
+  /** Undo a purchase only while the unit and available stock still permit it. */
+  subtractStock(ingredientId: string, amount: number, unit: string): Promise<void>;
+  addStock(ingredientId: string, amount: number, unit?: IngredientUnit): Promise<void>;
   leftovers(): Promise<readonly Leftover[]>;
   correctBatch(id: string, correction: BatchCorrection): Promise<Leftover & { batch: BatchFacts }>;
   takePortion(id: string, amount: number, unit: "g" | "portion", revision: number): Promise<Leftover & { batch: BatchFacts }>;
@@ -134,7 +135,7 @@ export interface KitchenScope {
   shopping(start: string): Promise<KitchenShopping>;
   /** Extra items with the week each every-week item is bought for, so a client can show any week. */
   storedExtras(): Promise<readonly StoredExtra[]>;
-  addExtra(name: string, everyWeek?: boolean, newId?: string, boughtWeek?: string | null): Promise<ExtraItem>;
+  addExtra(name: string, everyWeek?: boolean, newId?: string, boughtWeek?: string | null, boughtWeeks?: readonly string[]): Promise<ExtraItem>;
   /** Marks an every-week item as bought, or not bought, for the week that starts on `week`. */
   markExtra(id: string, week: string, bought: boolean): Promise<void>;
   removeExtra(id: string): Promise<void>;
@@ -293,9 +294,15 @@ export function kitchenStore(sql: Sql): KitchenStore {
         return into.saveRecipe(undefined, { ...recipe, name, lines });
       });
     },
-    async applyOnce(who, clientActionId, kitchenId, work) {
-      const stored = async (db: Db) => (await db<{ outcome: AppliedOutcome }[]>`select outcome from tools.kitchen_applied_actions
-        where subject = ${who.subject} and client_action_id = ${clientActionId}`)[0]?.outcome;
+    async applyOnce(who, clientActionId, kitchenId, work, fingerprint) {
+      const stored = async (db: Db): Promise<AppliedOutcome | undefined> => {
+        const row = (await db<{ outcome: AppliedOutcome & { fingerprint?: string; undone?: boolean } }[]>`select outcome from tools.kitchen_applied_actions
+          where subject = ${who.subject} and client_action_id = ${clientActionId}`)[0];
+        if (!row) return undefined;
+        const { fingerprint: previous, undone: _undone, ...result } = row.outcome;
+        if (previous !== fingerprint) return { status: "rejected", message: "This request was already used. Check the original entry before saving again." };
+        return result;
+      };
       try {
         return await sql.begin(async (tx) => {
           const [claimed] = await tx`insert into tools.kitchen_applied_actions (subject, client_action_id, outcome, applied_at)
@@ -303,7 +310,7 @@ export function kitchenStore(sql: Sql): KitchenStore {
           if (!claimed) return (await stored(tx))!;
           const result = await work(scope(tx, await openKitchen(who, kitchenId, tx)), tx);
           const outcome: AppliedOutcome = result && typeof result === "object" && "id" in result ? { status: "applied", id: String(result.id) } : { status: "applied" };
-          await tx`update tools.kitchen_applied_actions set outcome = ${tx.json(outcome)} where subject = ${who.subject} and client_action_id = ${clientActionId}`;
+          await tx`update tools.kitchen_applied_actions set outcome = ${tx.json({ ...outcome, fingerprint })} where subject = ${who.subject} and client_action_id = ${clientActionId}`;
           return outcome;
         });
       } catch (error) {
@@ -311,7 +318,7 @@ export function kitchenStore(sql: Sql): KitchenStore {
         if (!message) throw error;
         const outcome: AppliedOutcome = { status: "rejected", message };
         await sql`insert into tools.kitchen_applied_actions (subject, client_action_id, outcome, applied_at)
-          values (${who.subject}, ${clientActionId}, ${sql.json(outcome)}, now()) on conflict do nothing`;
+          values (${who.subject}, ${clientActionId}, ${sql.json({ ...outcome, fingerprint })}, now()) on conflict do nothing`;
         return (await stored(sql)) ?? outcome;
       }
     },
@@ -417,7 +424,8 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       const own = byEntry.get(row.id) ?? [];
       const base = own[0]?.base ?? row.servings;
       const recipeLines = own.map((line) => ({ ingredientId: line.ingredient_id, ingredient: line.ingredient, unit: line.unit, amount: line.amount, note: line.note }));
-      return { ...planFromRow(row), lines: scaledLines({ servings: base, lines: recipeLines }, row.servings) };
+      const basis = { servings: base, lines: recipeLines };
+      return { ...planFromRow(row), ...(row.custom_servings !== null && { customBasis: basis }), lines: scaledLines(basis, row.servings) };
     });
   }
 
@@ -500,9 +508,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         await tx`select id from tools.kitchens where id = ${k} for update`;
         const opened = scope(tx, kitchen);
         const existing = matchScannedIngredient(await opened.ingredients(), scan);
-        const ingredient = await opened.saveIngredient(existing?.id, {
-          section: "", notes: "", ...existing, ...scan, name: existing?.name ?? scan.name,
-        }, { newId: createId });
+        const ingredient = await opened.saveIngredient(existing?.id, scannedInput(existing, scan), { newId: createId });
         if (stock !== undefined) await opened.addStock(ingredient.id, stock);
         return ingredient;
       });
@@ -567,7 +573,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         await recipe(tx, input.recipeId);
         for (const line of lines ?? []) await ingredient(tx, line.ingredientId);
         await tx`insert into tools.kitchen_plan_entries (id, kitchen_id, day, meal, recipe_id, servings, custom_servings, cooked_at, created_at)
-          values (${id}, ${k}, ${parseDay(input.day)}, ${parseMeal(input.meal)}, ${input.recipeId}, ${servings}, ${lines === undefined ? null : servings}, ${input.restore?.cookedAt ?? null}::text::timestamptz, now())`;
+          values (${id}, ${k}, ${parseDay(input.day)}, ${parseMeal(input.meal)}, ${input.recipeId}, ${servings}, ${lines === undefined ? null : parseServings(input.restore?.basisServings ?? servings)}, ${input.restore?.cookedAt ?? null}::text::timestamptz, now())`;
         for (const [position, line] of (lines ?? []).entries()) {
           await tx`insert into tools.kitchen_plan_lines (kitchen_id, entry_id, ingredient_id, position, amount, note)
             values (${k}, ${id}, ${line.ingredientId}, ${position}, ${line.amount}, ${line.note})`;
@@ -585,6 +591,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       await sql`delete from tools.kitchen_plan_entries where kitchen_id = ${k} and id = ${id}`;
     },
     async customizePlan(id, input) {
+      if (input.some(line => line.note.length > 200)) throw new KitchenError("Use up to 200 characters per note.");
       const lines = parseLines(input);
       return begin(async (tx) => {
         const planned = await entry(tx, id);
@@ -648,12 +655,35 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       });
     },
     stock: () => stock(sql),
-    async setStock(ingredientId, amount) {
+    async setStock(ingredientId, amount, expected) {
+      if (expected) {
+        const [updated] = await sql`update tools.kitchen_stock s set amount = ${parseStockAmount(amount)}, updated_at = now()
+          from tools.kitchen_ingredients i where s.kitchen_id = ${k} and s.ingredient_id = ${ingredientId}
+          and i.id = s.ingredient_id and i.unit = ${expected.unit} and abs(s.amount - ${expected.amount}) < 0.0000001 returning s.ingredient_id`;
+        if (!updated) throw new KitchenError("Stock changed. Check the current amount and try again.", "conflict");
+        return;
+      }
       await ingredient(sql, ingredientId);
       await sql`insert into tools.kitchen_stock (kitchen_id, ingredient_id, amount, updated_at) values (${k}, ${ingredientId}, ${parseStockAmount(amount)}, now())
         on conflict (kitchen_id, ingredient_id) do update set amount = excluded.amount, updated_at = now()`;
     },
-    async addStock(ingredientId, amount) {
+    async subtractStock(ingredientId, amount, unit) {
+      const quantity = parseStockAmount(amount);
+      const [row] = await sql`update tools.kitchen_stock s set amount = s.amount - ${quantity}, updated_at = now()
+        from tools.kitchen_ingredients i where s.kitchen_id = ${k} and s.ingredient_id = ${ingredientId}
+        and i.id = s.ingredient_id and i.unit = ${unit} and s.amount >= ${quantity} returning s.ingredient_id`;
+      if (!row) throw new KitchenError("Stock changed. This purchase cannot be undone.", "conflict");
+    },
+    async addStock(ingredientId, amount, unit) {
+      if (unit) {
+        const [updated] = await sql`insert into tools.kitchen_stock (kitchen_id, ingredient_id, amount, updated_at)
+          select kitchen_id, id, ${parseStockAmount(amount)}, now() from tools.kitchen_ingredients
+          where kitchen_id = ${k} and id = ${ingredientId} and unit = ${unit} for share
+          on conflict (kitchen_id, ingredient_id) do update set amount = tools.kitchen_stock.amount + excluded.amount, updated_at = now()
+          returning ingredient_id`;
+        if (!updated) throw new KitchenError("The ingredient changed. Cannot restore stock.", "conflict");
+        return;
+      }
       await ingredient(sql, ingredientId);
       await sql`insert into tools.kitchen_stock (kitchen_id, ingredient_id, amount, updated_at) values (${k}, ${ingredientId}, ${parseStockAmount(amount)}, now())
         on conflict (kitchen_id, ingredient_id) do update set amount = tools.kitchen_stock.amount + excluded.amount, updated_at = now()`;
@@ -692,7 +722,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         if (!item.servings) throw new KitchenError("This leftover does not exist.", "not_found");
         const remaining = item.servings - eaten;
         await tx`update tools.kitchen_leftovers set servings = ${remaining <= 0.001 ? 0 : remaining},
-          undo = ${undoId && remaining <= 0.001 ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)}
+          undo = ${undoId ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)}
           where kitchen_id = ${k} and id = ${id}`;
       });
     },
@@ -705,7 +735,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     },
     async restoreLeftover(id, undoId, revision) {
       const [restored] = isUuid(id) ? await sql`update tools.kitchen_leftovers set servings = (undo->>'servings')::float8, undo = null
-        where kitchen_id = ${k} and id = ${id} and servings = 0 and undo->>'id' = ${undoId}
+        where kitchen_id = ${k} and id = ${id} and undo->>'id' = ${undoId}
           and (batch->>'revision')::int = ${revision} returning id` : [];
       if (!restored) throw new KitchenError("This batch changed. The removal cannot be undone.", "conflict");
     },
@@ -714,7 +744,8 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         this.week(start),
         stock(sql),
         sql<{ id: string; section: string }[]>`select id, section from tools.kitchen_ingredients where kitchen_id = ${k}`,
-        sql<ExtraItem[]>`select id, name, every_week "everyWeek", bought_week::text "boughtWeek", (every_week and bought_week is not distinct from ${start}::date) bought
+        sql<ExtraItem[]>`select id, name, every_week "everyWeek", bought_week::text "boughtWeek", coalesce(bought_weeks, to_jsonb(array_remove(array[bought_week], null))) "boughtWeeks",
+          (every_week and coalesce(bought_weeks ? ${start}::text, bought_week is not distinct from ${start}::date)) bought
           from tools.kitchen_extras where kitchen_id = ${k} order by created_at`,
         sql<{ groups: string[] }[]>`select groups from tools.kitchens where id = ${k}`
       ]);
@@ -724,18 +755,23 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         extras: [...extras]
       };
     },
-    storedExtras: () => sql<StoredExtra[]>`select id, name, every_week "everyWeek", bought_week::text "boughtWeek"
+    storedExtras: () => sql<StoredExtra[]>`select id, name, every_week "everyWeek", bought_week::text "boughtWeek", coalesce(bought_weeks, to_jsonb(array_remove(array[bought_week], null))) "boughtWeeks"
       from tools.kitchen_extras where kitchen_id = ${k} order by created_at`,
-    async addExtra(name, everyWeek = false, newId, boughtWeek) {
+    async addExtra(name, everyWeek = false, newId, boughtWeek, boughtWeeks) {
       const id = newId ?? randomUUID();
       const item = requiredName(name, "item");
       const bought = boughtWeek == null ? null : parseDay(boughtWeek);
-      await sql`insert into tools.kitchen_extras (id, kitchen_id, name, every_week, bought_week, created_at) values (${id}, ${k}, ${item}, ${everyWeek}, ${bought}, now())`;
-      return { id, name: item, everyWeek, bought: false, boughtWeek: bought };
+      const weeks = boughtWeeks && [...new Set(boughtWeeks.map(parseDay))];
+      await sql`insert into tools.kitchen_extras (id, kitchen_id, name, every_week, bought_week, bought_weeks, created_at)
+        values (${id}, ${k}, ${item}, ${everyWeek}, ${bought}, ${weeks ? sql.json(weeks) : null}, now())`;
+      return { id, name: item, everyWeek, bought: false, boughtWeek: bought, boughtWeeks: weeks };
     },
     async markExtra(id, week, bought) {
       const rows = isUuid(id)
-        ? await sql`update tools.kitchen_extras set bought_week = case when ${bought}::boolean then ${week}::date when bought_week = ${week}::date then null else bought_week end
+        ? await sql`update tools.kitchen_extras set
+            bought_weeks = (coalesce(bought_weeks, to_jsonb(array_remove(array[bought_week], null))) - ${week}::text)
+              || case when ${bought}::boolean then jsonb_build_array(${week}::text) else '[]'::jsonb end,
+            bought_week = case when ${bought}::boolean then ${week}::date when bought_week = ${week}::date then null else bought_week end
             where kitchen_id = ${k} and id = ${id} and every_week returning id`
         : [];
       if (!rows.length) throw new KitchenError("This every-week item does not exist.", "not_found");

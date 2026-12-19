@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PlatformPrincipal } from "#security";
 import { handleBodyshopActions, handleBodyshopToday, mealFrequency } from "../../../products/bodyshop/app.js";
 import { handleBodyshopHealth } from "../../../products/bodyshop/health.js";
+import { applyAction } from "../../../products/bodyshop/service.js";
 import type { BodyshopStore } from "../../../products/bodyshop/repository.js";
 import type { BodyshopAppSnapshot } from "../../../products/bodyshop/snapshot.js";
 
@@ -85,10 +86,10 @@ it("replays a saved workout and rejects a different log with the same id", async
     exclusive: async (run: (scope: unknown) => unknown) => run(scope),
     get: async (_kind: string, id: string) => saved.get(id),
     save: async (changes: { record: { id: string } }[]) => { for (const change of changes) saved.set(change.record.id, change.record); },
-    list: async (kind: string) => kind === "workout" ? [...saved.values()] : [],
+    list: async (kind: string, range?: { from?: string }) => kind === "workout" && !range?.from ? [...saved.values()] : [],
   };
   const store = { owner: () => scope } as unknown as BodyshopStore;
-  const workout = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2026-12-01", startedAt: "2026-12-01T14:00:00.000Z", program: null,
+  const workout = { id: "c6f49714-51e0-4410-83c4-b857d06dad10", day: "2025-01-01", startedAt: "2025-01-01T14:00:00.000Z", program: null,
     sets: [{ exercise: "squat", count: 8, kg: 60, rir: null }] };
   const post = (body: typeof workout) => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", {
     method: "POST", body: JSON.stringify({ action: { type: "workout.log", workout: body } }),
@@ -97,5 +98,89 @@ it("replays a saved workout and rejects a different log with the same id", async
   expect((await (await post(workout)).json()).result.repeated).toBe(1);
   expect((await post({ ...workout, sets: [{ ...workout.sets[0]!, count: 9 }] })).status).toBe(409);
   expect((await post({ ...workout, sets: [{ ...workout.sets[0]!, exercise: "missing" }] })).status).toBe(400);
+  const corrected = { ...workout, sets: [{ ...workout.sets[0]!, count: 9 }] };
+  const correct = () => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", {
+    method: "POST", body: JSON.stringify({ action: { type: "workout.correct", original: workout, workout: corrected } }),
+  }), async () => member, store);
+  expect((await (await correct()).json()).snapshot.workouts).toEqual([corrected]);
+  expect((await correct()).status).toBe(409);
+  const resend = (original: typeof workout, count: number) => handleBodyshopActions(new Request("https://tools.example.test/api/bodyshop/app/actions", {
+    method: "POST", body: JSON.stringify({ action: { type: "workout.log", original, workout: { ...workout, sets: [{ ...workout.sets[0]!, count }] } } }),
+  }), async () => member, store);
+  const conflict = await resend(workout, 10);
+  expect(conflict.status).toBe(409);
+  expect((await conflict.json()).currentWorkout).toEqual(corrected);
+  expect((await resend(corrected, 10)).status).toBe(200);
+  expect((await (await resend(corrected, 10)).json()).result.repeated).toBe(1);
+  expect(saved.get(workout.id)).toMatchObject({ sets: [{ count: 10 }] });
   expect(saved.size).toBe(1);
+});
+
+it("reports duplicate weights, allows explicit repeats and preserves the date on correction", async () => {
+  const saved = new Map<string, unknown>();
+  const scope = {
+    exclusive: async (run: (scope: unknown) => unknown) => run(scope),
+    get: async (_kind: string, id: string) => saved.get(id),
+    save: async (changes: { record: { id: string } }[]) => {
+      for (const change of changes) saved.set(change.record.id, change.record);
+    },
+    list: async () => [...saved.values()],
+  } as unknown as ReturnType<BodyshopStore["owner"]>;
+  const action = { type: "weight.log" as const, day: "2026-01-15", kg: 106.5 };
+  const first = await applyAction(scope, action);
+  await applyAction(scope, { ...action, kg: 107.1 });
+  expect(await applyAction(scope, action)).toEqual({ id: first.id, repeated: 1 });
+  expect(saved.size).toBe(2);
+  await applyAction(scope, { ...action, repeat: true });
+  expect(saved.size).toBe(3);
+  const correction = { type: "weight.correct" as const, id: first.id!, original: action.kg, kg: 106.3 };
+  await applyAction(scope, correction);
+  expect(saved.get(first.id!)).toMatchObject({ day: action.day, kg: 106.3 });
+  await expect(applyAction(scope, correction)).rejects.toMatchObject({ code: "conflict" });
+});
+
+it("prevents a new food silently overwriting a different brand and still allows edits by ID", async () => {
+  const saved = new Map<string, unknown>();
+  const scope = {
+    exclusive: async (run: (scope: unknown) => unknown) => run(scope),
+    list: async () => [...saved.values()],
+    save: async (changes: { record: { id: string } }[]) => {
+      for (const change of changes) saved.set(change.record.id, change.record);
+    },
+  } as unknown as ReturnType<BodyshopStore["owner"]>;
+  const food = { type: "food.save" as const, name: "Yogurt", brand: "A", nutrients: { kcal: 110 }, createOnly: true };
+  const first = await applyAction(scope, food);
+  await expect(applyAction(scope, { ...food, name: " yogurt ", brand: "B", nutrients: { kcal: 230 } })).rejects.toMatchObject({ code: "conflict" });
+  expect(saved.get(first.id!)).toMatchObject({ brand: "A", nutrients: { kcal: 110 } });
+  await applyAction(scope, { ...food, id: first.id, createOnly: false, brand: "C" });
+  expect(saved.get(first.id!)).toMatchObject({ brand: "C" });
+});
+
+it("returns older training days on demand without splitting the last day", async () => {
+  const rows = Array.from({ length: 21 }, (_, i) => ({ day: "2026-01-" + String(i + 1).padStart(2, "0") }));
+  rows.push({ day: "2026-01-02" });
+  const store = { owner: () => ({
+    list: async (kind: string, range: { to: string; latestDays: number }) => {
+      expect(kind).toBe("workout");
+      expect(range.latestDays).toBe(21);
+      return rows.filter(row => row.day <= range.to);
+    },
+  }) } as unknown as BodyshopStore;
+  const page = async (day: string) => (await handleBodyshopToday(new Request(
+    "https://tools.example.test/api/bodyshop/app/today?view=workouts&day=" + day), async () => member, store)).json();
+  const recent = await page("2026-01-21");
+  expect(recent.workouts).toHaveLength(21);
+  expect(recent.olderWorkoutsThrough).toBe("2026-01-01");
+  expect(await page(recent.olderWorkoutsThrough)).toEqual({ workouts: [rows[0]] });
+});
+
+it("counts only the owner's matching batch entries and distinguishes gram logs", async () => {
+  const batch = { kitchenId: "home", id: "rice" };
+  const store = { owner(subject: string) {
+    expect(subject).toBe(member.subject);
+    return { native: async () => [{ batch, unit: "g" }, { batch, unit: "portion" }, { batch: { ...batch, kitchenId: "away" } }, {}] };
+  } } as unknown as BodyshopStore;
+  const request = new Request("https://tools.example.test/api/bodyshop/app/today?view=batchEntries&kitchenId=home&batchId=rice");
+  const response = await handleBodyshopToday(request, async () => member, store);
+  expect(await response.json()).toEqual({ total: 2, grams: 1 });
 });

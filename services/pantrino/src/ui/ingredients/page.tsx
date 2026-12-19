@@ -34,8 +34,6 @@ export function Ingredients({ data, top }: { data: OpenKitchen; top?: React.Reac
   const ingredients = [...kitchen.ingredients].sort((a, b) => compareText(a.name, b.name));
   const matches = ingredients.filter((one) => [one.name, ...ingredientGroups(one).map((group) => groupLabel(group, language))].join(" ").toLowerCase().includes(typed.toLowerCase()));
   const groups = byGroup(kitchen.kitchen.groups, matches.flatMap((ingredient) => ingredientGroups(ingredient).map((group) => ({ group, ingredient }))), (entry) => entry.group);
-  const missing = ingredients.filter((one) => one.nutrition.kcal === null).length;
-  const shared = ingredients.filter((one) => one.otherGroups.length > 0).length;
   const close = () => {
     setEditing(null);
     if (asked) router.setParams({ open: undefined });
@@ -44,7 +42,6 @@ export function Ingredients({ data, top }: { data: OpenKitchen; top?: React.Reac
 
   return (
     <Screen title={kitText.tabs.kitchen[0]} top={top}
-      facts={ingredients.length ? `${text.inKitchen(ingredients.length)}${shared ? text.inTwoGroups(shared) : ""}${missing ? text.withoutNutrition(missing) : ""}` : text.intro}
       toolbar={<>
         {ingredients.length ? <ToolbarButton tone="outline" icon={ListOrdered} label={text.arrangeGroups} onPress={() => setEditing({ kind: "groups" })} /> : null}
         <ToolbarButton icon={Plus} label={text.newIngredient} onPress={() => create("")} />
@@ -70,7 +67,7 @@ export function Ingredients({ data, top }: { data: OpenKitchen; top?: React.Reac
           <T style={{ color: colors.pageInk.kitchen, flexShrink: 1 }}>{text.addNew(typed)}</T>
         </Press>
       ) : null}
-      {!matches.length ? <Empty title={ingredients.length ? text.noMatch(query) : text.noIngredients} body={ingredients.length ? text.tryAnother : text.addHere} /> : null}
+      {!matches.length ? <Empty title={ingredients.length ? text.noMatch(query) : text.noIngredients} /> : null}
       {editing?.kind === "groups" ? <GroupsSheet kitchen={kitchen} change={change} onClose={close} /> : null}
       {editing?.kind === "ingredient" ? <IngredientSheet kitchen={kitchen} change={change} existing={ingredients.find((one) => one.id === editing.id)} newName={editing.name} onClose={close} /> : null}
     </Screen>

@@ -1,15 +1,18 @@
 import { exercises, type ExerciseId, type Workout } from "@tools-platform/service/bodyshop-contract";
-import { useState } from "react";
+import { bodyshopApi } from "../../sync/api";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Button, Field, T } from "../kit";
 import { useLanguage, useText } from "../language";
 import { tint, useColors } from "../theme";
+import { SetEditor } from "./set-editor";
 import { setSummary } from "./history";
-import { makeSet, nextStep, progression, stepsFor, type Draft } from "./model";
+import { makeSet, nextStep, previousExercise, progression, stepsFor, type Draft } from "./model";
 import { trainText } from "./text";
 
 type Props = {
-  draft: Draft; history: readonly Workout[]; busy: boolean;
+  draft: Draft; through?: string; history: readonly Workout[]; busy: boolean;
+  correct: (next: Draft) => Promise<void>;
   demo: (id: ExerciseId) => void; update: (next: Draft | null) => void; finish: () => void;
 };
 
@@ -20,13 +23,31 @@ export function Session(props: Props) {
   const colors = useColors();
   const next = nextStep(draft);
   const total = stepsFor(draft).reduce((count, step) => count + step.sets, 0);
-  const suggestion = next ? progression(history, next.step) : null;
+  const recent = next ? progression(history, next.step) : null;
+  const lookup = !recent && props.through ? next?.step.exercise : undefined;
+  const [attempt, retry] = useState(0);
+  const [older, setOlder] = useState<{ exercise: ExerciseId; through: string; workout?: Workout; failed?: boolean }>();
+  const { through } = props;
+  useEffect(() => {
+    if (!lookup || !through) return;
+    let cancelled = false;
+    setOlder(undefined);
+    void previousExercise(lookup, through, bodyshopApi.workouts, () => cancelled).then(workout => {
+      if (!cancelled) setOlder({ exercise: lookup, through, workout });
+    }, () => {
+      if (!cancelled) setOlder({ exercise: lookup, through, failed: true });
+    });
+    return () => { cancelled = true; };
+  }, [lookup, through, attempt]);
+  const result = older?.exercise === lookup && older?.through === through ? older : undefined;
+  const suggestion = recent ?? (next && result?.workout ? progression([result.workout], next.step) : null);
   const [last, setLast] = useState<{ exercise: ExerciseId; count: string; kg: string; rir: string } | null>(null);
+  const [editing, edit] = useState<number>();
   const [invalid, setInvalid] = useState(false);
   const exercise = next?.step.exercise;
   const move = exercise ? exercises[exercise] : null;
   const form = exercise && next ? (last?.exercise === exercise ? last : {
-    exercise, count: String(next.step.target), kg: suggestion?.last.kg?.toString() ?? "", rir: "",
+    exercise, count: String(next.step.target), kg: suggestion?.last.kg?.toString().replace(".", language === "de" ? "," : ".") ?? "", rir: "",
   }) : null;
 
   return <View style={{ gap: 16 }}>
@@ -40,6 +61,8 @@ export function Session(props: Props) {
       <T muted>{text.set} {next.number} / {next.step.sets}</T>
       <T accessibilityRole="header" weight="semibold" style={{ fontSize: 24 }}>{move[language]}</T>
       <Button tone="outline" label={text.demo} onPress={() => demo(next.step.exercise)} />
+      {lookup && !result && <T muted>{language === "de" ? "Letzten Satz suchen …" : "Finding your previous set…"}</T>}
+      {result?.failed && <Button tone="outline" label={language === "de" ? "Verlauf erneut laden" : "Retry loading history"} onPress={() => retry(n => n + 1)} />}
       {suggestion && <T>{text.previous} · {setSummary(suggestion.last, language)}. {suggestion.addLoad ? text.increase : text.repeat}</T>}
       <View style={{ gap: 8 }}>
         {(["count", "kg", ...(move.unit === "reps" ? ["rir"] as const : [])] as const).map(key => {
@@ -59,7 +82,10 @@ export function Session(props: Props) {
     </View> : <T weight="semibold">{text.complete}</T>}
     {draft.sets.length > 0 ? <>
       <View style={{ gap: 4 }}><T weight="semibold">{text.setsLogged}</T>
-        {draft.sets.map((set, index) => <T key={index}>{index + 1}. {exercises[set.exercise][language]} · {setSummary(set, language)}</T>)}
+        {draft.sets.map((set, index) => <Button key={index} tone="outline" disabled={busy} onPress={() => edit(index)}
+          label={`${index + 1}. ${exercises[set.exercise][language]} · ${setSummary(set, language)} · ${language === "de" ? "Bearbeiten" : "Edit"}`} />)}
+        {editing !== undefined && <SetEditor set={draft.sets[editing]!} close={() => edit(undefined)}
+          save={next => props.correct({ ...draft, sets: draft.sets.map((set, i) => i === editing ? next : set) })} />}
       </View>
       <Button tone="outline" disabled={busy} label={text.undo}
         onPress={() => update({ ...draft, sets: draft.sets.slice(0, -1) })} />

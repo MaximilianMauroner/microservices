@@ -5,6 +5,10 @@
       "developmentClient": true,
       "distribution": "internal"
     },
+    "installable": {
+      "extends": "production",
+      "android": { "buildType": "apk" }
+    },
     "production": {
       "autoIncrement": true,
       "env": { "TOOLS_ORIGIN": "https://tools.mauroner.net" }

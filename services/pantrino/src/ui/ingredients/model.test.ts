@@ -119,6 +119,14 @@ describe("ingredient from a product", () => {
 describe("ingredient from a scanned barcode", () => {
   const passata = { source: "open-food-facts" as const, code: "8076809513388", name: "Passata", brand: "Mutti", quantity: "700 g", unit: "g" as const, nutrition: { kcal: 36, protein: 1.6, carbs: 5.4, fat: 0.2 } };
 
+  it("retains known fields from a partial rescan and rejects long catalogue names", () => {
+    const draft = ingredientDraft(ingredient, "", "en");
+    const updated = withScan(draft, ingredient, { ...passata, nutrition: { ...passata.nutrition, protein: null, fat: 0 } }, "en");
+    expect(updated.draft.values.protein).toBe(draft.values.protein);
+    expect(updated.draft.values.fat).toBe("0");
+    expect(ingredientSave({ ...draft, name: "x".repeat(121) }, undefined, snapshot()).issue).toBe("nameTooLong");
+  });
+
   it("fills a new ingredient with the product's name, unit, and nutrition", () => {
     const scan = withScan(ingredientDraft(undefined, "", "en"), undefined, { ...passata, unit: "ml" }, "en");
     expect(scan.result).toBe("filled");

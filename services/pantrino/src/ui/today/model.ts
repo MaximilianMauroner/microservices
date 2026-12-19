@@ -6,7 +6,7 @@ import { buildWeek } from "../week/model";
 const entriesOn = (snapshot: KitchenSnapshot, day: string) => snapshot.plan.filter((one) => one.day === day)
   .sort((a, b) => MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal));
 
-/** The first meal of today that is not cooked yet. Today calls it Tonight. */
+/** The first meal of today that is not cooked yet. */
 export function nextMealToday(snapshot: KitchenSnapshot, today: string): PlanEntry | undefined {
   return entriesOn(snapshot, today).find((one) => !one.cooked);
 }
