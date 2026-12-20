@@ -177,8 +177,10 @@ describe("watch room handler", () => {
     await post("", {});
     const body = await (await post(`/${TOKEN}/actions`, { type: "add", url: "https://youtu.be/dQw4w9WgXcQ", by: " Anna " })).json();
     expect(acted).toEqual(["Anna"]);
-    expect(body.state.lastEvent).toMatchObject({ by: "Anna", text: "started YouTube · dQw4w9WgXcQ" });
-    await post(`/${TOKEN}/actions`, { type: "pause", position: 1, by: 42 });
+    expect(body.state.lastEvent).toMatchObject({ by: "Anna", text: "added YouTube · dQw4w9WgXcQ" });
+    expect(body.state.playback).toMatchObject({ playing: false, position: 0 });
+    const played = await (await post(`/${TOKEN}/actions`, { type: "play", position: 0, by: 42 })).json();
+    expect(played.state.playback).toMatchObject({ playing: true, position: 0 });
     expect(acted.at(-1)).toBeNull();
   });
 

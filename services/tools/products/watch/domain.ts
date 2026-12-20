@@ -204,12 +204,14 @@ function cleanPosition(position: unknown): number {
 }
 
 /** Puts `item` on screen. The video it replaces moves to the history, marked with `how` it left. */
-function start(state: RoomState, item: QueueItem | null, now: number, how: PlayedItem["how"] = "replaced"): RoomState {
+function selectVideo(state: RoomState, item: QueueItem | null, now: number, how: PlayedItem["how"] = "replaced"): RoomState {
   const previous = state.nowPlaying;
   const history = previous && previous.id !== item?.id
     ? [{ item: previous, at: now, how }, ...(state.history ?? [])].slice(0, MAX_HISTORY)
     : state.history;
-  return { ...state, ...(history ? { history } : {}), nowPlaying: item, playback: { itemId: item?.id ?? null, playing: item !== null, position: 0, updatedAt: item ? now + START_LEAD_MS : now } };
+  // The first item waits for Play. Skip and remove preserve a pause unless the viewer chose Play now.
+  const playing = item !== null && previous !== null && (state.playback.playing || how === "replaced");
+  return { ...state, ...(history ? { history } : {}), nowPlaying: item, playback: { itemId: item?.id ?? null, playing, position: 0, updatedAt: playing ? now + START_LEAD_MS : now } };
 }
 
 /**
@@ -229,7 +231,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     case "add": {
       if (state.queue.length >= MAX_QUEUE) throw new WatchError("QUEUE_FULL", `The queue holds at most ${MAX_QUEUE} videos.`);
       const item = newItem(action, now, newId, by);
-      if (!state.nowPlaying) return { state: start(state, item, now), text: `started ${item.title}` };
+      if (!state.nowPlaying) return { state: selectVideo(state, item, now), text: `added ${item.title}` };
       const queue = action.playNext ? [item, ...state.queue] : [...state.queue, item];
       return { state: { ...state, queue }, text: `${action.playNext ? "queued next" : "added"} ${item.title}` };
     }
@@ -239,7 +241,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
       const items = action.items.slice(0, room + (state.nowPlaying ? 0 : 1)).map(entry => newItem(entry, now, newId, by));
       if (!items.length) return null;
       const [first, ...rest] = items;
-      const base = state.nowPlaying ? state : start(state, first!, now);
+      const base = state.nowPlaying ? state : selectVideo(state, first!, now);
       const added = state.nowPlaying ? items : rest;
       const queue = action.playNext ? [...added, ...base.queue] : [...base.queue, ...added];
       return { state: { ...base, queue }, text: `added ${items.length === 1 ? items[0]!.title : `${items.length} videos`}` };
@@ -282,7 +284,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     case "remove": {
       if (state.nowPlaying?.id === action.itemId) {
         const [following = null, ...rest] = state.queue;
-        return { state: start({ ...state, queue: rest }, following, now, "removed"), text: `removed ${state.nowPlaying.title}` };
+        return { state: selectVideo({ ...state, queue: rest }, following, now, "removed"), text: `removed ${state.nowPlaying.title}` };
       }
       const removed = state.queue.find(item => item.id === action.itemId);
       if (!removed) return null;
@@ -302,7 +304,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
     case "playNow": {
       const item = state.queue.find(entry => entry.id === action.itemId);
       if (!item) return null;
-      return { state: start({ ...state, queue: state.queue.filter(entry => entry.id !== item.id) }, item, now), text: `started ${item.title}` };
+      return { state: selectVideo({ ...state, queue: state.queue.filter(entry => entry.id !== item.id) }, item, now), text: `started ${item.title}` };
     }
     case "play":
     case "pause":
@@ -350,7 +352,7 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
       const text = action.ended
         ? following ? `${state.nowPlaying.title} finished` : "The queue finished"
         : `skipped ${state.nowPlaying.title}`;
-      return { state: start({ ...state, queue: rest }, following, now, action.ended ? "finished" : "skipped"), text };
+      return { state: selectVideo({ ...state, queue: rest }, following, now, action.ended ? "finished" : "skipped"), text };
     }
     default:
       throw new WatchError("INVALID_ACTION", "Unknown room action.");
