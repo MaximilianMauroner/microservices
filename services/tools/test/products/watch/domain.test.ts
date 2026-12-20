@@ -6,6 +6,9 @@ function room(...urls: string[]): RoomState {
   const newId = ids();
   return urls.reduce((state, url) => applyAction(state, { type: "add", url }, 1000, newId)!, emptyRoom(0));
 }
+function playingRoom(...urls: string[]): RoomState {
+  return applyAction(room(...urls), { type: "play", position: 0 }, 1000, ids())!;
+}
 const YT = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 
 describe("parseVideoLink", () => {
@@ -69,12 +72,22 @@ describe("parseVideoLink", () => {
 });
 
 describe("applyAction", () => {
-  it("starts the first video and queues the rest", () => {
-    const state = room(YT, "https://youtu.be/aaaaaaaaaaa");
+  it("holds the first video at zero until Play and queues the rest", () => {
+    const state = room("https://jellyfin.example.test/web/#/details?id=0123456789abcdef0123456789abcdef", "https://youtu.be/aaaaaaaaaaa");
     expect(state.nowPlaying?.id).toBe("item-1");
-    expect(state.playback).toEqual({ itemId: "item-1", playing: true, position: 0, updatedAt: 1000 + START_LEAD_MS });
-    expect(positionAt(state.playback, 1000 + START_LEAD_MS - 1), "everyone buffers at the start first").toBe(0);
+    expect(state.playback).toEqual({ itemId: "item-1", playing: false, position: 0, updatedAt: 1000 });
+    const later = 1000 + 600_000;
+    expect(positionAt(state.playback, later)).toBe(0);
+    const started = applyAction(state, { type: "play", position: 0 }, later, ids())!;
+    expect(positionAt(started.playback, later + START_LEAD_MS)).toBe(0);
+    expect(positionAt(started.playback, later + START_LEAD_MS + 1000)).toBe(1);
     expect(state.queue.map(item => item.id)).toEqual(["item-2"]);
+  });
+
+  it.each(["next", "remove"] as const)("keeps the room paused after %s before Play", type => {
+    const state = room(YT, "https://cdn.example.test/b.mp4");
+    const moved = applyAction(state, { type, itemId: "item-1" }, 2000, ids())!;
+    expect(moved.playback).toMatchObject({ itemId: "item-2", playing: false, position: 0 });
   });
 
   it("keeps a server title and ignores none", () => {
@@ -83,7 +96,7 @@ describe("applyAction", () => {
   });
 
   it("advances once when several viewers report the same end", () => {
-    const state = room(YT, "https://youtu.be/aaaaaaaaaaa", "https://youtu.be/bbbbbbbbbbb");
+    const state = playingRoom(YT, "https://youtu.be/aaaaaaaaaaa", "https://youtu.be/bbbbbbbbbbb");
     const advanced = applyAction(state, { type: "next", itemId: "item-1" }, 2000, ids())!;
     expect(advanced.nowPlaying?.id).toBe("item-2");
     expect(advanced.playback).toEqual({ itemId: "item-2", playing: true, position: 0, updatedAt: 2000 + START_LEAD_MS });
@@ -97,7 +110,7 @@ describe("applyAction", () => {
   });
 
   it("pauses, plays and seeks at a shared position", () => {
-    const state = room(YT);
+    const state = playingRoom(YT);
     const paused = applyAction(state, { type: "pause", position: 12.5 }, 3000, ids())!;
     expect(paused.playback).toEqual({ itemId: "item-1", playing: false, position: 12.5, updatedAt: 3000 });
     const sought = applyAction(paused, { type: "seek", position: 40 }, 4000, ids())!;
@@ -137,7 +150,7 @@ describe("applyAction", () => {
   });
 
   it("describes changes and credits nobody for a video that ends on its own", () => {
-    const state = room(YT, "https://youtu.be/aaaaaaaaaaa");
+    const state = playingRoom(YT, "https://youtu.be/aaaaaaaaaaa");
     expect(applyAction(state, { type: "seek", position: 83 }, 1, ids(), "Max")!.lastEvent).toEqual({ by: "Max", text: "jumped to 1:23", at: 1 });
     expect(applyAction(state, { type: "pause", position: 3 }, 1, ids(), "Max")!.lastEvent?.text).toBe("paused");
     expect(applyAction(state, { type: "next", itemId: "item-1" }, 1, ids(), "Max")!.lastEvent?.text).toBe("skipped YouTube · dQw4w9WgXcQ");
@@ -145,8 +158,8 @@ describe("applyAction", () => {
   });
 
   it("shares a playback speed and keeps it across pauses and seeks", () => {
-    const state = room(YT);
-    const started = 1000 + START_LEAD_MS;
+    const state = playingRoom(YT);
+    const started = 1000 + RESUME_LEAD_MS;
     const fast = applyAction(state, { type: "rate", rate: 2, position: 10 }, started + 10_000, ids(), "Anna")!;
     expect(fast.playback).toMatchObject({ rate: 2, position: 10, playing: true, updatedAt: started + 10_000 });
     expect(positionAt(fast.playback, started + 15_000)).toBe(20);
@@ -162,9 +175,9 @@ describe("applyAction", () => {
   });
 
   it("keeps the lead-in when the speed changes before playback starts", () => {
-    const state = room(YT);
+    const state = playingRoom(YT);
     const fast = applyAction(state, { type: "rate", rate: 2, position: 0 }, 1500, ids())!;
-    expect(fast.playback.updatedAt).toBe(1000 + START_LEAD_MS);
+    expect(fast.playback.updatedAt).toBe(1000 + RESUME_LEAD_MS);
   });
 
   it("limits the queue", () => {
@@ -245,7 +258,7 @@ describe("history", () => {
   const C = "https://cdn.example.test/c.mp4";
 
   it("records each video that leaves the screen, newest first, with how it left", () => {
-    let state = room(A, B, C);
+    let state = playingRoom(A, B, C);
     state = applyAction(state, { type: "next", itemId: "item-1", ended: true }, 2000, ids())!;
     state = applyAction(state, { type: "next", itemId: "item-2" }, 3000, ids())!;
     state = applyAction(state, { type: "remove", itemId: "item-3" }, 4000, ids())!;
@@ -259,11 +272,12 @@ describe("history", () => {
 
   it("marks a video cut short by play now as replaced", () => {
     const state = applyAction(room(A, B), { type: "playNow", itemId: "item-2" }, 2000, ids())!;
+    expect(state.playback.playing).toBe(true);
     expect(state.history).toEqual([{ item: expect.objectContaining({ id: "item-1" }), at: 2000, how: "replaced" }]);
   });
 
   it("leaves the history alone for queue edits and playback changes", () => {
-    const state = room(A, B);
+    const state = playingRoom(A, B);
     const paused = applyAction(state, { type: "pause", position: 3 }, 2000, ids())!;
     expect(paused.history).toBeUndefined();
   });
@@ -273,6 +287,7 @@ describe("history", () => {
     let state = emptyRoom(0);
     for (let index = 0; index < MAX_HISTORY + 5; index++) {
       state = applyAction(state, { type: "add", url: `https://cdn.example.test/${index}.mp4` }, 1000, newId)!;
+      state = applyAction(state, { type: "play", position: 0 }, 1000, newId)!;
       state = applyAction(state, { type: "next", itemId: state.nowPlaying!.id, ended: true }, 2000 + index, newId)!;
     }
     expect(state.history).toHaveLength(MAX_HISTORY);
@@ -291,7 +306,7 @@ describe("stale actions", () => {
   });
 
   it("does not restart the lead-in when play is pressed twice", () => {
-    const state = room(YT);
+    const state = playingRoom(YT);
     expect(state.playback.playing).toBe(true);
     expect(applyAction(state, { type: "play", position: 3 }, 5000, ids())).toBeNull();
     const paused = applyAction(state, { type: "pause", position: 3 }, 5000, ids())!;
@@ -299,7 +314,7 @@ describe("stale actions", () => {
   });
 
   it("lets an out-of-date viewer end a video only while the room plays near its end", () => {
-    const state = room(YT, YT);
+    const state = playingRoom(YT, YT);
     const paused = applyAction(state, { type: "pause", position: 30 }, 5000, ids())!;
     expect(applyAction(paused, { type: "next", itemId: "item-1", ended: true, duration: 600 }, 6000, ids())).toBeNull();
     const rewound = applyAction(state, { type: "seek", position: 10 }, 5000, ids())!;
@@ -344,7 +359,7 @@ describe("displayTitle", () => {
 describe("comforts in the room", () => {
   const playing = (state: RoomState, at = 10_000) => applyAction(state, { type: "play", position: 0 }, at, ids())!;
   it("waits for a buffering viewer and lets only that wait be resumed", () => {
-    const start = room(YT);
+    const start = playingRoom(YT);
     const paused = applyAction(start, { type: "pause", position: 5 }, 5000, ids())!;
     expect(applyAction(paused, { type: "resume", position: 5 }, 6000, ids())).toBeNull();
     const waiting = applyAction(playing(paused), { type: "wait", position: 12 }, 20_000, ids(), "Ben")!;
@@ -360,7 +375,7 @@ describe("comforts in the room", () => {
   });
 
   it("counts down from three again after a long pause", () => {
-    const paused = applyAction(room(YT), { type: "pause", position: 5 }, 5000, ids())!;
+    const paused = applyAction(playingRoom(YT), { type: "pause", position: 5 }, 5000, ids())!;
     expect(applyAction(paused, { type: "play", position: 5 }, 10_000, ids())!.playback.updatedAt).toBe(10_000 + RESUME_LEAD_MS);
     expect(applyAction(paused, { type: "play", position: 5 }, 5000 + LONG_PAUSE_MS, ids())!.playback.updatedAt).toBe(5000 + LONG_PAUSE_MS + START_LEAD_MS);
   });
@@ -401,9 +416,10 @@ describe("comforts in the room", () => {
     expect(applyAction(room(YT, links[0]!), { type: "shuffle" }, 3000, ids())).toBeNull();
   });
 
-  it("adds many videos at once, starting the first when nothing plays", () => {
+  it("adds many videos at once, leaving the first paused in an empty room", () => {
     const state = applyAction(emptyRoom(0), { type: "addMany", items: [{ url: YT, title: "One", duration: 60 }, { url: "https://youtu.be/aaaaaaaaaaa" }] }, 1000, ids())!;
     expect(state.nowPlaying).toMatchObject({ title: "One", duration: 60 });
+    expect(state.playback).toMatchObject({ playing: false, position: 0 });
     expect(state.queue).toHaveLength(1);
     expect(state.lastEvent?.text).toBe("added 2 videos");
     const full = room(...Array.from({ length: MAX_QUEUE + 1 }, (_, index) => `https://cdn.example.test/${index}.mp4`));
@@ -411,9 +427,8 @@ describe("comforts in the room", () => {
   });
 
   it("pauses a room everyone left where they stopped watching", () => {
-    // A new room starts playing its first video after the lead-in.
-    const state = room(YT);
-    const paused = pauseUnwatched(state, 1000 + START_LEAD_MS + 30_000, 999_999)!;
+    const state = playingRoom(YT);
+    const paused = pauseUnwatched(state, 1000 + RESUME_LEAD_MS + 30_000, 999_999)!;
     expect(paused.playback).toMatchObject({ playing: false, position: 30, updatedAt: 999_999 });
     expect(paused.lastEvent?.text).toMatch(/when everyone left/);
     expect(pauseUnwatched(paused, 0, 1)).toBeNull();
