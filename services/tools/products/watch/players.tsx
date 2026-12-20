@@ -1,13 +1,13 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { QueueItem } from "./domain.js";
 import { audioContext, canSetMediaVolume } from "./audio.js";
-import { deviceProfile, JellyfinError, reportPlayback, resolveStream, useConversionRate, useJellyfinSession, type JellyfinStream, type Subtitle } from "./jellyfin.js";
+import { deviceProfile, JellyfinError, reportPlayback, resolveStream, useStreamLimit, useJellyfinSession, type JellyfinStream, type Subtitle } from "./jellyfin.js";
 
 /** How often a Jellyfin viewer tells the server where they are. */
 const JELLYFIN_PROGRESS_MS = 10_000;
 
 /** Links to files uploaded to this site. Their storage allows the cross-origin reads Web Audio needs. */
-function isOwnUpload(url: string): boolean {
+export function isOwnUpload(url: string): boolean {
   try { return new URL(url).pathname.startsWith("/files/"); } catch { return false; }
 }
 
@@ -90,12 +90,11 @@ export function Player(props: PlayerProps) {
  */
 function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "item"> & { server: string; itemId: string }) {
   const session = useJellyfinSession();
-  const rate = useConversionRate();
+  const limit = useStreamLimit(session);
   const usable = session?.server === server ? session : null;
   const [stream, setStream] = useState<JellyfinStream | null>(null);
   // Set once this device failed to play the original, so Jellyfin converts it instead.
   const [convert, setConvert] = useState(() => convertOnThisDevice.has(`${server} ${itemId}`));
-  const original = useRef<{ session: typeof session; itemId: string } | null>(null);
   const inner = useRef<PlayerHandle>(null);
   const problem = useRef(props.onProblem);
   const logEvent = useRef(props.onEvent);
@@ -103,20 +102,17 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
   useEffect(() => { problem.current = props.onProblem; logEvent.current = props.onEvent; });
 
   useEffect(() => {
-    // A conversion preference change must not interrupt an original already playing.
-    if (!convert && original.current?.session === usable && original.current.itemId === itemId) return;
-    original.current = null;
     setStream(null);
     if (!usable) { waitingFor.current = "not signed in to Jellyfin"; problem.current("needs-jellyfin"); return; }
     waitingFor.current = "asking Jellyfin how to play this";
     const controller = new AbortController();
     const probe = document.createElement("video");
     logEvent.current("asking Jellyfin how to play this");
-    resolveStream(usable, itemId, deviceProfile(type => probe.canPlayType(type) !== ""), controller.signal, rate, convert)
+    resolveStream(usable, itemId, deviceProfile(type => probe.canPlayType(type) !== ""), controller.signal, undefined, convert, limit)
       .then(next => {
+        if (controller.signal.aborted) return;
         logEvent.current(`Jellyfin ${next.method === "Transcode" ? "converts the video for this device" : "sends the original file"}${next.hls ? " over HLS" : ""}${next.subtitles.length ? `, ${next.subtitles.length} subtitle track${next.subtitles.length === 1 ? "" : "s"}` : ""}`);
         problem.current(null);
-        if (next.method === "DirectStream") original.current = { session: usable, itemId };
         setStream(next);
       })
       .catch((error: unknown) => {
@@ -125,7 +121,7 @@ function JellyfinPlayer({ server, itemId, ref, ...props }: Omit<PlayerProps, "it
         problem.current("jellyfin-error", error instanceof JellyfinError ? error.message : "Jellyfin couldn't start this video.");
       });
     return () => controller.abort();
-  }, [usable?.server, usable?.token, usable?.userId, itemId, rate, convert]);
+  }, [usable?.server, usable?.token, usable?.userId, itemId, limit, convert]);
 
   // The browser said it plays the original, then showed no picture or rejected the file. Jellyfin
   // can convert it to H.264, which every browser plays, so ask for that before showing a problem.
