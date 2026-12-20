@@ -1,3 +1,4 @@
+import { JellyfinQuality } from "./JellyfinQuality.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type * as React from "react";
 import { Dices, Shuffle, Loader2, Activity as ActivityIcon, ArrowUp, ClipboardPaste, CornerDownRight, ExternalLink, GripVertical, Reply, RotateCcw, ThumbsUp, WifiOff, RefreshCw, Check, Columns2, Link2, ListPlus, Captions, PictureInPicture2, X, Maximize, MessageSquare, Minimize, Pause, Pencil, Play, RectangleHorizontal, Send, Share2, SkipForward, Trash2, Users, Video, VideoOff, MessageSquareText, MicOff, PhoneOff, Volume2, VolumeX } from "lucide-react";
@@ -7,7 +8,7 @@ import { displayTitle, formatTime, originalLink, parseVideoLink, positionAt, spl
 import { buzz, lastRoom, linksInAddress, useFileFacts, useLastRoom, usePasteAndDrop, useRotateToFill, useSeenMessages, useWakeLock, videoLinksIn } from "./comforts.js";
 import { toast } from "../../platform/ui/components/ui/toast.js";
 import { randomName, roomRequest, useLocalVolume, usePresence, useRoom, useViewerName, type ChatMessage, type Viewer } from "./client.js";
-import { Player, type PlayerHandle, type PlayerProblem } from "./players.js";
+import { isOwnUpload, Player, type PlayerHandle, type PlayerProblem } from "./players.js";
 import { useCall } from "./call.js";
 import { CallDock } from "./CallDock.js";
 import { canSetMediaVolume, duckFactor, unlockAudio, useDuck, useSmooth } from "./audio.js";
@@ -194,7 +195,8 @@ export function RoomPage({ token }: { token: string }) {
   const state = room?.state;
   const current = state?.nowPlaying ?? null;
   // Below the video on phones, and whenever a call is on, so the comments never cover the callers.
-  const commentsBelow = (phoneWidth || call.joined) && !isFullscreen && Boolean(current);
+  const callOnly = call.joined && !current;
+  const commentsBelow = !isFullscreen && (call.joined || (phoneWidth && Boolean(current)));
   // Right after the video changes, the clock still holds the last video's reading until the next tick.
   const liveClock = clock.itemId === current?.id ? clock : IDLE_CLOCK;
   const latestPlayback = state?.playback;
@@ -807,7 +809,6 @@ export function RoomPage({ token }: { token: string }) {
           <Button variant="ghost" size="icon" className={touchButton} aria-label={muted ? "Unmute on this device" : "Mute on this device"} onClick={() => setMuted(value => !value)}>
             {muted || volume === 0 ? <VolumeX /> : <Volume2 />}
           </Button>
-          {/* Phones and tablets set volume with their buttons; iOS ignores a page volume. */}
           <input type="range" aria-label="Volume on this device" className="hidden w-24 accent-white sm:[@media(pointer:fine)]:block" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={event => { setMuted(false); setVolume(Number(event.target.value)); }} />
           <Button variant="ghost" size="icon" className={`${touchButton} hidden md:inline-flex`} aria-label={theater ? "Show the queue beside the video" : "Theater mode"} aria-pressed={theater} onClick={() => setTheater(!theater)}>
             {theater ? <Columns2 /> : <RectangleHorizontal />}
@@ -848,11 +849,11 @@ export function RoomPage({ token }: { token: string }) {
   );
 
   const playerSection = (
-    <section aria-label="Player" className="min-w-0">
+    <section aria-label={callOnly ? "Call only" : "Player"} className="min-w-0">
       <div
         ref={stage}
         tabIndex={-1}
-        className={`outline-none ${windowFill ? "fixed inset-0 z-50 h-dvh" : "relative mx-auto"} w-full overflow-hidden bg-black ${isFullscreen && !controlsShown ? "cursor-none [&_*]:cursor-none" : ""} ${isFullscreen ? (windowFill ? "" : "h-full") : `aspect-video sm:rounded-lg ${theater ? "max-w-[calc((100dvh-8rem)*16/9)]" : "lg:max-w-[calc((100dvh-7rem)*16/9)]"} ${comments && !current ? "max-sm:min-h-[70dvh]" : ""}`}`}
+        className={`outline-none ${windowFill ? "fixed inset-0 z-50 h-dvh" : "relative mx-auto"} w-full overflow-hidden bg-black ${isFullscreen && !controlsShown ? "cursor-none [&_*]:cursor-none" : ""} ${isFullscreen ? (windowFill ? "" : "h-full") : `aspect-video sm:rounded-lg ${theater ? "max-w-[calc((100dvh-8rem)*16/9)]" : "lg:max-w-[calc((100dvh-7rem)*16/9)]"} ${callOnly ? "max-sm:min-h-[60dvh]" : comments && !current ? "max-sm:min-h-[70dvh]" : ""}`}`}
         onPointerMove={event => {
           if (event.pointerType !== "mouse") return;
           // Some browsers send moves when the page changes under a resting mouse; only real movement counts.
@@ -1043,7 +1044,7 @@ export function RoomPage({ token }: { token: string }) {
               </div>
             ) : null}
           </>
-        ) : (
+        ) : callOnly ? null : (
           <div className="flex size-full flex-col items-center justify-center gap-1 p-6 text-center text-white/70">
             <p className="text-sm">Nothing is playing.</p>
             <p className="text-xs">Add a YouTube or video file link to start.</p>
@@ -1059,7 +1060,7 @@ export function RoomPage({ token }: { token: string }) {
           <QuickSay name={name} onSay={say} onTyped={() => { typedAt.current = Date.now(); markTyping(true); }}
             onDone={() => { markTyping(false); setComposing(false); stage.current?.focus({ preventScroll: true }); }} />
         ) : null}
-        <CallDock call={call} name={name} duck={duck} onDuck={setDuck} raised={controlsShown && joined && Boolean(current)} />
+        <CallDock callOnly={callOnly} call={call} name={name} duck={duck} onDuck={setDuck} raised={controlsShown && joined && Boolean(current)} />
       </div>
 
       {comments && commentsBelow ? (
@@ -1067,6 +1068,15 @@ export function RoomPage({ token }: { token: string }) {
           autoOpen={endComments} onAutoOpen={setEndComments} onClose={closeComments} />
       ) : null}
       <div className={`mx-auto px-3 sm:px-0 ${theater ? "max-w-[calc((100dvh-8rem)*16/9)]" : "lg:max-w-[calc((100dvh-7rem)*16/9)]"}`}>
+        {current?.source.kind === "jellyfin" ? <div className="mt-2"><JellyfinQuality server={current.source.server} /></div> : null}
+        {current && (canSetMediaVolume() || (current.source.kind === "file" && isOwnUpload(current.source.url))) ? (
+          <label className="mt-2 flex items-center gap-3 text-xs text-muted-foreground sm:[@media(pointer:fine)]:hidden">
+            Video volume
+            <input type="range" className="h-8 min-w-0 flex-1 accent-white" min={0} max={1} step={0.05} value={muted ? 0 : volume}
+              onChange={event => { setMuted(false); setVolume(Number(event.target.value)); }} />
+            <span className="w-9 text-right tabular-nums">{Math.round((muted ? 0 : volume) * 100)}%</span>
+          </label>
+        ) : null}
         {current ? (
           <div className="mt-2 flex min-w-0 items-start gap-2">
             <div className="min-w-0 flex-1">

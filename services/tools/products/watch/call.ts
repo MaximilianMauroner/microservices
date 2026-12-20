@@ -303,7 +303,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   // Marks who is talking, for the glow around their picture and to quiet the movie. One shared
   // audio engine, unlocked by the tap that joined the call (iOS keeps an engine made later silent);
   // each voice is attached once and detached when it leaves.
-  const meters = useRef(new Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; data: Float32Array<ArrayBuffer>; lastLoud: number }>());
+  const meters = useRef(new Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; analyser: AnalyserNode; data: Float32Array<ArrayBuffer>; level: number; lastLoud: number }>());
   useEffect(() => {
     const context = audioContext();
     if (!context) return;
@@ -324,7 +324,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
         analyser.fftSize = 512;
         const source = context.createMediaStreamSource(stream);
         source.connect(analyser);
-        meters.current.set(id, { stream, source, analyser, data: new Float32Array(analyser.fftSize), lastLoud: 0 });
+        meters.current.set(id, { stream, source, analyser, data: new Float32Array(analyser.fftSize), level: 0, lastLoud: 0 });
       } catch { /* a stream without live audio yet; the next change tries again */ }
     }
   }, [joined, local, streams]);
@@ -337,7 +337,9 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
         meter.analyser.getFloatTimeDomainData(meter.data);
         let sum = 0;
         for (const sample of meter.data) sum += sample * sample;
-        if (Math.sqrt(sum / meter.data.length) > SPEAKING_LEVEL) meter.lastLoud = now;
+        const rms = Math.sqrt(sum / meter.data.length);
+        meter.level = Math.min(1, rms / (3 * SPEAKING_LEVEL));
+        if (rms > SPEAKING_LEVEL) meter.lastLoud = now;
         if (now - meter.lastLoud < SPEAKING_HOLD_MS) loud.add(id);
       }
       setSpeaking(previous => (previous.size === loud.size && [...loud].every(id => previous.has(id)) ? previous : loud));
@@ -345,6 +347,8 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     return () => clearInterval(timer);
   }, [joined]);
   useEffect(() => () => { for (const meter of meters.current.values()) meter.source.disconnect(); meters.current.clear(); }, []);
+
+  const voiceLevel = useCallback((id: string) => meters.current.get(id)?.level ?? 0, []);
 
   // Keeps the call smooth on weak connections: caps each copy of the camera by how many people
   // receive one, then steps the picture down while the connection loses packets or lags, and back
@@ -535,7 +539,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const hasMicrophone = Boolean(local?.getAudioTracks().length);
 
   return {
-    joined, joining, problem, local, peers, speaking, myId,
+    joined, joining, problem, local, peers, speaking, voiceLevel, myId,
     /** What to report with presence: null outside the call. */
     state: joined ? { audio: audio && hasMicrophone, video: video && hasCamera } : null,
     audio: audio && hasMicrophone, video: video && hasCamera, hasCamera, hasMicrophone,

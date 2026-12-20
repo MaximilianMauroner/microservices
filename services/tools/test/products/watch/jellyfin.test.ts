@@ -1,6 +1,6 @@
 import { jellyfinServer } from "../../../products/watch/jellyfin-servers.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { authorizationHeader, chooseStream, deviceProfile, resolveStream, itemPoster, itemTitle, queueEntry, type JellyfinSession } from "../../../products/watch/jellyfin.js";
+import { authorizationHeader, chooseStream, deviceProfile, readStreamLimit, setStreamLimit, resolveStream, itemPoster, itemTitle, queueEntry, type JellyfinSession } from "../../../products/watch/jellyfin.js";
 
 const SERVER = "https://jellyfin.mauroner.net";
 const session: JellyfinSession = { server: SERVER, userId: "user1", userName: "Max", token: "tok123" };
@@ -51,6 +51,37 @@ describe("chooseStream", () => {
 
 describe("playback negotiation", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("saves a cap per account and server and restores Auto independently", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: {
+      getItem: (key: string) => values.get(key),
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    }, dispatchEvent: vi.fn() });
+    const other = { ...session, userId: "user2" };
+    setStreamLimit(session, "4");
+    setStreamLimit(other, "12");
+    expect(readStreamLimit(session)).toBe(4);
+    expect(readStreamLimit({ ...session, server: "https://other.invalid" })).toBeNull();
+    setStreamLimit(session, "auto");
+    expect(readStreamLimit(session)).toBeNull();
+    expect(readStreamLimit(other)).toBe(12);
+  });
+
+  it("applies an explicit viewer limit during the first negotiation, including direct play", async () => {
+    const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+      const body = JSON.parse(String(options.body));
+      expect(body.MaxStreamingBitrate).toBe(4_000_000);
+      expect(body.DeviceProfile.MaxStreamingBitrate).toBe(4_000_000);
+      expect(body.DeviceProfile.MaxStaticBitrate).toBe(4_000_000);
+      return Response.json({ MediaSources: [{ Id: "small", SupportsDirectPlay: true }] });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await resolveStream(session, ITEM, deviceProfile(() => false), undefined, 8, false, 4);
+    expect(result.method).toBe("DirectStream");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 
   it("uses a later direct-play version before a remux or conversion, including its subtitles", async () => {
     const fetch = vi.fn(async () => Response.json({ MediaSources: [

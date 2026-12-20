@@ -34,14 +34,22 @@ function readRate(): ConversionRate {
   return CONVERSION_RATES.find(rate => rate === saved) ?? DEFAULT_RATE;
 }
 
-export function useConversionRate(): ConversionRate {
-  return useSyncExternalStore(subscribe, readRate, () => DEFAULT_RATE);
+const LIMIT_PREFIX = "watch-together:jellyfin-limit:";
+const limitKey = (session: JellyfinSession) => LIMIT_PREFIX + session.server + ":" + session.userId;
+
+export function readStreamLimit(session: JellyfinSession | null): ConversionRate | null {
+  const saved = session && storage()?.getItem(limitKey(session));
+  return CONVERSION_RATES.find(rate => String(rate) === saved) ?? null;
 }
 
-export function setConversionRate(value: string) {
-  const rate = CONVERSION_RATES.find(candidate => String(candidate) === value);
-  if (!rate) return;
-  storage()?.setItem(QUALITY_KEY, String(rate));
+export function useStreamLimit(session: JellyfinSession | null) {
+  return useSyncExternalStore(subscribe, () => readStreamLimit(session), () => null);
+}
+
+export function setStreamLimit(session: JellyfinSession, value: string) {
+  if (value === "auto") storage()?.removeItem(limitKey(session));
+  else if (CONVERSION_RATES.some(rate => String(rate) === value)) storage()?.setItem(limitKey(session), value);
+  else return;
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
@@ -89,7 +97,7 @@ function writeSession(session: JellyfinSession | null) {
 }
 
 function subscribe(onChange: () => void) {
-  const onStorage = (event: StorageEvent) => { if (event.key === SESSION_KEY || event.key === QUALITY_KEY || event.key === null) onChange(); };
+  const onStorage = (event: StorageEvent) => { if (event.key === SESSION_KEY || event.key?.startsWith(LIMIT_PREFIX) || event.key === null) onChange(); };
   window.addEventListener(CHANGE_EVENT, onChange);
   window.addEventListener("storage", onStorage);
   return () => { window.removeEventListener(CHANGE_EVENT, onChange); window.removeEventListener("storage", onStorage); };
@@ -363,20 +371,22 @@ export function chooseStream(session: JellyfinSession, itemId: string, info: Pla
  * Asks Jellyfin how this device plays the item. `convert` skips the original and asks for a full
  * H.264/AAC conversion, for when the browser claimed it could play the file but then couldn't.
  */
-export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal, rate: ConversionRate = DEFAULT_RATE, convert = false): Promise<JellyfinStream> {
+export async function resolveStream(session: JellyfinSession, itemId: string, profile: Profile, signal?: AbortSignal, rate: ConversionRate = readRate(), convert = false, streamLimit: ConversionRate | null = null): Promise<JellyfinStream> {
   const request = (limit: number) => call<PlaybackInfo>(session.server, `/Items/${encodeURIComponent(itemId)}/PlaybackInfo?userId=${session.userId}`, {
     method: "POST", token: session.token, ...(signal ? { signal } : {}),
     body: {
-      UserId: session.userId, DeviceProfile: { ...profile, MaxStreamingBitrate: limit }, MaxStreamingBitrate: limit, AutoOpenLiveStream: true,
+      UserId: session.userId, DeviceProfile: { ...profile, MaxStaticBitrate: limit, MaxStreamingBitrate: limit }, MaxStreamingBitrate: limit, AutoOpenLiveStream: true,
       EnableDirectPlay: !convert, EnableDirectStream: !convert, EnableTranscoding: true, AllowVideoStreamCopy: !convert, AllowAudioStreamCopy: !convert,
     },
   });
-  const limit = rate * 1_000_000;
+  const limit = (streamLimit ?? rate) * 1_000_000;
   if (convert) {
     const stream = chooseStream(session, itemId, await request(limit));
     if (stream.method !== "Transcode") throw new JellyfinError("Jellyfin can't convert this video for this device.");
     return stream;
   }
+  // Explicit caps apply to originals too. Auto preserves direct play and the saved conversion rate.
+  if (streamLimit !== null) return chooseStream(session, itemId, await request(limit));
   // A low conversion limit on the first request can force a compatible original to transcode.
   // PlaybackInfo negotiates a URL. Only opening it starts the conversion.
   const first = chooseStream(session, itemId, await request(MAX_BITRATE));

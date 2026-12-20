@@ -1,3 +1,4 @@
+import { JellyfinQuality } from "./JellyfinQuality.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ChevronRight, ListPlus, Loader2, LogOut, Plus, Search } from "lucide-react";
 import { Button } from "../../platform/ui/components/ui/button.js";
@@ -8,7 +9,7 @@ import { formatTime } from "./domain.js";
 import {
   continueWatching, preferredServer, saveServer, finishQuickConnect, isPlayable, isSeries, itemPoster, itemSeconds, itemTitle, JellyfinError,
   queueEntry, quickConnectEnabled, recentlyAdded, searchLibrary, seriesEpisodes, signInWithPassword, signOut, startQuickConnect,
-  CONVERSION_RATES, setConversionRate, useConversionRate, useJellyfinSession, type JellyfinItem, type JellyfinSession,
+  useJellyfinSession, type JellyfinItem, type JellyfinSession,
 } from "./jellyfin.js";
 
 export type QueueEntry = { url: string; title?: string; duration?: number };
@@ -22,7 +23,6 @@ const message = (error: unknown) => error instanceof JellyfinError ? error.messa
 /** Signs this device in to Jellyfin, then browses the library to queue videos for the room. */
 export function JellyfinPanel({ open, onOpenChange, onAdd, hasQueue }: { open: boolean; onOpenChange(open: boolean): void; onAdd: AddEntries; hasQueue: boolean }) {
   const session = useJellyfinSession();
-  const rate = useConversionRate();
   const [server, setServer] = useState(preferredServer);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -33,13 +33,7 @@ export function JellyfinPanel({ open, onOpenChange, onAdd, hasQueue }: { open: b
             {session ? `Signed in as ${session.userName} on ${serverHost(session.server)}. Anything you add plays for everyone who is signed in to Jellyfin.` : `Choose a server you trust. Everyone signs in with their own account.`}
           </DialogDescription>
         </DialogHeader>
-        <label className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
-          <span>Conversion quality<span className="block text-xs text-muted-foreground">On this device only. Originals keep their quality.</span></span>
-          <select className="h-10 rounded-md border bg-background px-2 sm:h-9" aria-label="Conversion quality" value={rate}
-            onChange={event => setConversionRate(event.target.value)}>
-            {CONVERSION_RATES.map(value => <option key={value} value={value}>{value} Mbps</option>)}
-          </select>
-        </label>
+        <JellyfinQuality />
         {open ? (session ? <Library session={session} onAdd={onAdd} hasQueue={hasQueue} /> : <ServerSignIn server={server} onChange={setServer} />) : null}
       </DialogContent>
     </Dialog>
