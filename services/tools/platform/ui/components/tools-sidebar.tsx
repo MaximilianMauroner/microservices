@@ -1,5 +1,5 @@
 import { Link, useLoaderData, useRouterState } from "@tanstack/react-router";
-import { ExternalLinkIcon, InboxIcon, LaptopIcon, Link2Icon, LogOutIcon, MoonIcon, MoreVerticalIcon, PlugIcon, SettingsIcon, SunIcon } from "lucide-react";
+import { ExternalLinkIcon, InboxIcon, LaptopIcon, Link2Icon, ListChecksIcon, LogOutIcon, MoonIcon, MoreVerticalIcon, PlugIcon, SettingsIcon, SunIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { favicons } from "../favicons.js";
 import { getAttentionSummary, type AttentionSummary } from "../../../products/dashboard/attention.js";
@@ -147,6 +147,13 @@ export function ToolsSidebar() {
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border p-2">
         {isAdmin ? <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip="Reviews" isActive={pathname === "/reviews" || pathname.startsWith("/reviews/")} render={<Link to="/reviews" preload="intent" />}>
+              <ListChecksIcon />
+              <span>Reviews</span>
+            </SidebarMenuButton>
+            {attention?.reviewsOpen ? <SidebarMenuBadge className="top-2 right-2">{countBadge(attention.reviewsOpen, "reviews to answer")}</SidebarMenuBadge> : null}
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip="Reports" isActive={pathname === "/reports"} render={<Link to="/reports" preload="intent" />}>
               <InboxIcon />

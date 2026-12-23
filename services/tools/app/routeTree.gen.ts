@@ -35,6 +35,7 @@ import { Route as DotwellKnownSplatRouteImport } from './routes/[.]well-known/$'
 import { Route as ApiExternalUploadsRouteImport } from './routes/api/external-uploads'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiReportsRouteImport } from './routes/api/reports'
+import { Route as ApiReviewsRouteImport } from './routes/api/reviews'
 import { Route as ApiUploadLinksRouteImport } from './routes/api/upload-links'
 import { Route as ApiUploadsRouteImport } from './routes/api/uploads'
 import { Route as ArtifactsSplatRouteImport } from './routes/artifacts/$'
@@ -56,6 +57,8 @@ import { Route as PublisherIndexRouteImport } from './routes/publisher/index'
 import { Route as PublisherArtifactsRouteImport } from './routes/publisher/artifacts'
 import { Route as PublisherQrRouteImport } from './routes/publisher/qr'
 import { Route as PublisherReceiveRouteImport } from './routes/publisher/receive'
+import { Route as ReviewsIndexRouteImport } from './routes/reviews/index'
+import { Route as ReviewsRoundIdRouteImport } from './routes/reviews/$roundId'
 import { Route as SSlugRouteImport } from './routes/s/$slug'
 import { Route as ShareIndexRouteImport } from './routes/share/index'
 import { Route as WatchIndexRouteImport } from './routes/watch/index'
@@ -77,6 +80,7 @@ import { Route as ApiMoneyTransferRulesRouteImport } from './routes/api/money/tr
 import { Route as ApiMoneyTransfersRouteImport } from './routes/api/money/transfers'
 import { Route as ApiOpsSplatRouteImport } from './routes/api/ops/$'
 import { Route as ApiPublicCatalogRouteImport } from './routes/api/public/catalog'
+import { Route as ApiReviewsIdRouteImport } from './routes/api/reviews/$id'
 import { Route as ApiShareDocumentsRouteImport } from './routes/api/share/documents'
 import { Route as ApiUploadLinksSplatRouteImport } from './routes/api/upload-links/$'
 import { Route as ApiUploadsSplatRouteImport } from './routes/api/uploads/$'
@@ -106,6 +110,7 @@ import { Route as ApiStatusHeartbeatsMonitorIdRouteImport } from './routes/api/s
 import { Route as ApiWatchRoomsSplatRouteImport } from './routes/api/watch/rooms/$'
 import { Route as KitchenKitchenIdRecipesIndexRouteImport } from './routes/kitchen/$kitchenId/recipes/index'
 import { Route as KitchenKitchenIdRecipesRecipeIdRouteImport } from './routes/kitchen/$kitchenId/recipes/$recipeId'
+import { Route as ReviewsImagesRoundIdItemIdRouteImport } from './routes/reviews/images/$roundId/$itemId'
 import { Route as ApiFeedbackFormsFormIdExportRouteImport } from './routes/api/feedback/forms/$formId/export'
 
 const IndexRoute = IndexRouteImport.update({
@@ -238,6 +243,11 @@ const ApiReportsRoute = ApiReportsRouteImport.update({
   path: '/api/reports',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiReviewsRoute = ApiReviewsRouteImport.update({
+  id: '/api/reviews',
+  path: '/api/reviews',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiUploadLinksRoute = ApiUploadLinksRouteImport.update({
   id: '/api/upload-links',
   path: '/api/upload-links',
@@ -342,6 +352,16 @@ const PublisherReceiveRoute = PublisherReceiveRouteImport.update({
   id: '/receive',
   path: '/receive',
   getParentRoute: () => PublisherRoute,
+} as any)
+const ReviewsIndexRoute = ReviewsIndexRouteImport.update({
+  id: '/reviews/',
+  path: '/reviews/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReviewsRoundIdRoute = ReviewsRoundIdRouteImport.update({
+  id: '/reviews/$roundId',
+  path: '/reviews/$roundId',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const SSlugRoute = SSlugRouteImport.update({
   id: '/s/$slug',
@@ -448,6 +468,11 @@ const ApiPublicCatalogRoute = ApiPublicCatalogRouteImport.update({
   id: '/api/public/catalog',
   path: '/api/public/catalog',
   getParentRoute: () => rootRouteImport,
+} as any)
+const ApiReviewsIdRoute = ApiReviewsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiReviewsRoute,
 } as any)
 const ApiShareDocumentsRoute = ApiShareDocumentsRouteImport.update({
   id: '/api/share/documents',
@@ -601,6 +626,12 @@ const KitchenKitchenIdRecipesRecipeIdRoute =
     path: '/recipes/$recipeId',
     getParentRoute: () => KitchenKitchenIdRouteRoute,
   } as any)
+const ReviewsImagesRoundIdItemIdRoute =
+  ReviewsImagesRoundIdItemIdRouteImport.update({
+    id: '/reviews/images/$roundId/$itemId',
+    path: '/reviews/images/$roundId/$itemId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiFeedbackFormsFormIdExportRoute =
   ApiFeedbackFormsFormIdExportRouteImport.update({
     id: '/api/feedback/forms/$formId/export',
@@ -636,6 +667,7 @@ export interface FileRoutesByFullPath {
   '/api/external-uploads': typeof ApiExternalUploadsRouteWithChildren
   '/api/mcp': typeof ApiMcpRoute
   '/api/reports': typeof ApiReportsRoute
+  '/api/reviews': typeof ApiReviewsRouteWithChildren
   '/api/upload-links': typeof ApiUploadLinksRouteWithChildren
   '/api/uploads': typeof ApiUploadsRouteWithChildren
   '/artifacts/$': typeof ArtifactsSplatRoute
@@ -651,6 +683,7 @@ export interface FileRoutesByFullPath {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/reviews/$roundId': typeof ReviewsRoundIdRoute
   '/s/$slug': typeof SSlugRoute
   '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop/': typeof BodyshopIndexRoute
@@ -658,6 +691,7 @@ export interface FileRoutesByFullPath {
   '/kitchen/': typeof KitchenIndexRoute
   '/markdown/': typeof MarkdownIndexRoute
   '/publisher/': typeof PublisherIndexRoute
+  '/reviews/': typeof ReviewsIndexRoute
   '/share/': typeof ShareIndexRoute
   '/watch/': typeof WatchIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -677,6 +711,7 @@ export interface FileRoutesByFullPath {
   '/api/money/transfers': typeof ApiMoneyTransfersRoute
   '/api/ops/$': typeof ApiOpsSplatRoute
   '/api/public/catalog': typeof ApiPublicCatalogRoute
+  '/api/reviews/$id': typeof ApiReviewsIdRoute
   '/api/share/documents': typeof ApiShareDocumentsRouteWithChildren
   '/api/upload-links/$': typeof ApiUploadLinksSplatRoute
   '/api/uploads/$': typeof ApiUploadsSplatRoute
@@ -705,6 +740,7 @@ export interface FileRoutesByFullPath {
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
   '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
+  '/reviews/images/$roundId/$itemId': typeof ReviewsImagesRoundIdItemIdRoute
   '/kitchen/$kitchenId/recipes/': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
 }
@@ -728,6 +764,7 @@ export interface FileRoutesByTo {
   '/api/external-uploads': typeof ApiExternalUploadsRouteWithChildren
   '/api/mcp': typeof ApiMcpRoute
   '/api/reports': typeof ApiReportsRoute
+  '/api/reviews': typeof ApiReviewsRouteWithChildren
   '/api/upload-links': typeof ApiUploadLinksRouteWithChildren
   '/api/uploads': typeof ApiUploadsRouteWithChildren
   '/artifacts/$': typeof ArtifactsSplatRoute
@@ -743,6 +780,7 @@ export interface FileRoutesByTo {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/reviews/$roundId': typeof ReviewsRoundIdRoute
   '/s/$slug': typeof SSlugRoute
   '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop': typeof BodyshopIndexRoute
@@ -750,6 +788,7 @@ export interface FileRoutesByTo {
   '/kitchen': typeof KitchenIndexRoute
   '/markdown': typeof MarkdownIndexRoute
   '/publisher': typeof PublisherIndexRoute
+  '/reviews': typeof ReviewsIndexRoute
   '/share': typeof ShareIndexRoute
   '/watch': typeof WatchIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -769,6 +808,7 @@ export interface FileRoutesByTo {
   '/api/money/transfers': typeof ApiMoneyTransfersRoute
   '/api/ops/$': typeof ApiOpsSplatRoute
   '/api/public/catalog': typeof ApiPublicCatalogRoute
+  '/api/reviews/$id': typeof ApiReviewsIdRoute
   '/api/share/documents': typeof ApiShareDocumentsRouteWithChildren
   '/api/upload-links/$': typeof ApiUploadLinksSplatRoute
   '/api/uploads/$': typeof ApiUploadsSplatRoute
@@ -797,6 +837,7 @@ export interface FileRoutesByTo {
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
   '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
+  '/reviews/images/$roundId/$itemId': typeof ReviewsImagesRoundIdItemIdRoute
   '/kitchen/$kitchenId/recipes': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
 }
@@ -829,6 +870,7 @@ export interface FileRoutesById {
   '/api/external-uploads': typeof ApiExternalUploadsRouteWithChildren
   '/api/mcp': typeof ApiMcpRoute
   '/api/reports': typeof ApiReportsRoute
+  '/api/reviews': typeof ApiReviewsRouteWithChildren
   '/api/upload-links': typeof ApiUploadLinksRouteWithChildren
   '/api/uploads': typeof ApiUploadsRouteWithChildren
   '/artifacts/$': typeof ArtifactsSplatRoute
@@ -844,6 +886,7 @@ export interface FileRoutesById {
   '/publisher/artifacts': typeof PublisherArtifactsRoute
   '/publisher/qr': typeof PublisherQrRoute
   '/publisher/receive': typeof PublisherReceiveRoute
+  '/reviews/$roundId': typeof ReviewsRoundIdRoute
   '/s/$slug': typeof SSlugRoute
   '/watch/manifest.webmanifest': typeof WatchManifestDotwebmanifestRoute
   '/bodyshop/': typeof BodyshopIndexRoute
@@ -851,6 +894,7 @@ export interface FileRoutesById {
   '/kitchen/': typeof KitchenIndexRoute
   '/markdown/': typeof MarkdownIndexRoute
   '/publisher/': typeof PublisherIndexRoute
+  '/reviews/': typeof ReviewsIndexRoute
   '/share/': typeof ShareIndexRoute
   '/watch/': typeof WatchIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -870,6 +914,7 @@ export interface FileRoutesById {
   '/api/money/transfers': typeof ApiMoneyTransfersRoute
   '/api/ops/$': typeof ApiOpsSplatRoute
   '/api/public/catalog': typeof ApiPublicCatalogRoute
+  '/api/reviews/$id': typeof ApiReviewsIdRoute
   '/api/share/documents': typeof ApiShareDocumentsRouteWithChildren
   '/api/upload-links/$': typeof ApiUploadLinksSplatRoute
   '/api/uploads/$': typeof ApiUploadsSplatRoute
@@ -898,6 +943,7 @@ export interface FileRoutesById {
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
   '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
+  '/reviews/images/$roundId/$itemId': typeof ReviewsImagesRoundIdItemIdRoute
   '/kitchen/$kitchenId/recipes/': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
 }
@@ -931,6 +977,7 @@ export interface FileRouteTypes {
     | '/api/external-uploads'
     | '/api/mcp'
     | '/api/reports'
+    | '/api/reviews'
     | '/api/upload-links'
     | '/api/uploads'
     | '/artifacts/$'
@@ -946,6 +993,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/reviews/$roundId'
     | '/s/$slug'
     | '/watch/manifest.webmanifest'
     | '/bodyshop/'
@@ -953,6 +1001,7 @@ export interface FileRouteTypes {
     | '/kitchen/'
     | '/markdown/'
     | '/publisher/'
+    | '/reviews/'
     | '/share/'
     | '/watch/'
     | '/api/auth/$'
@@ -972,6 +1021,7 @@ export interface FileRouteTypes {
     | '/api/money/transfers'
     | '/api/ops/$'
     | '/api/public/catalog'
+    | '/api/reviews/$id'
     | '/api/share/documents'
     | '/api/upload-links/$'
     | '/api/uploads/$'
@@ -1000,6 +1050,7 @@ export interface FileRouteTypes {
     | '/api/status/heartbeats/$monitorId'
     | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
+    | '/reviews/images/$roundId/$itemId'
     | '/kitchen/$kitchenId/recipes/'
     | '/api/feedback/forms/$formId/export'
   fileRoutesByTo: FileRoutesByTo
@@ -1023,6 +1074,7 @@ export interface FileRouteTypes {
     | '/api/external-uploads'
     | '/api/mcp'
     | '/api/reports'
+    | '/api/reviews'
     | '/api/upload-links'
     | '/api/uploads'
     | '/artifacts/$'
@@ -1038,6 +1090,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/reviews/$roundId'
     | '/s/$slug'
     | '/watch/manifest.webmanifest'
     | '/bodyshop'
@@ -1045,6 +1098,7 @@ export interface FileRouteTypes {
     | '/kitchen'
     | '/markdown'
     | '/publisher'
+    | '/reviews'
     | '/share'
     | '/watch'
     | '/api/auth/$'
@@ -1064,6 +1118,7 @@ export interface FileRouteTypes {
     | '/api/money/transfers'
     | '/api/ops/$'
     | '/api/public/catalog'
+    | '/api/reviews/$id'
     | '/api/share/documents'
     | '/api/upload-links/$'
     | '/api/uploads/$'
@@ -1092,6 +1147,7 @@ export interface FileRouteTypes {
     | '/api/status/heartbeats/$monitorId'
     | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
+    | '/reviews/images/$roundId/$itemId'
     | '/kitchen/$kitchenId/recipes'
     | '/api/feedback/forms/$formId/export'
   id:
@@ -1123,6 +1179,7 @@ export interface FileRouteTypes {
     | '/api/external-uploads'
     | '/api/mcp'
     | '/api/reports'
+    | '/api/reviews'
     | '/api/upload-links'
     | '/api/uploads'
     | '/artifacts/$'
@@ -1138,6 +1195,7 @@ export interface FileRouteTypes {
     | '/publisher/artifacts'
     | '/publisher/qr'
     | '/publisher/receive'
+    | '/reviews/$roundId'
     | '/s/$slug'
     | '/watch/manifest.webmanifest'
     | '/bodyshop/'
@@ -1145,6 +1203,7 @@ export interface FileRouteTypes {
     | '/kitchen/'
     | '/markdown/'
     | '/publisher/'
+    | '/reviews/'
     | '/share/'
     | '/watch/'
     | '/api/auth/$'
@@ -1164,6 +1223,7 @@ export interface FileRouteTypes {
     | '/api/money/transfers'
     | '/api/ops/$'
     | '/api/public/catalog'
+    | '/api/reviews/$id'
     | '/api/share/documents'
     | '/api/upload-links/$'
     | '/api/uploads/$'
@@ -1192,6 +1252,7 @@ export interface FileRouteTypes {
     | '/api/status/heartbeats/$monitorId'
     | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
+    | '/reviews/images/$roundId/$itemId'
     | '/kitchen/$kitchenId/recipes/'
     | '/api/feedback/forms/$formId/export'
   fileRoutesById: FileRoutesById
@@ -1223,6 +1284,7 @@ export interface RootRouteChildren {
   ApiExternalUploadsRoute: typeof ApiExternalUploadsRouteWithChildren
   ApiMcpRoute: typeof ApiMcpRoute
   ApiReportsRoute: typeof ApiReportsRoute
+  ApiReviewsRoute: typeof ApiReviewsRouteWithChildren
   ApiUploadLinksRoute: typeof ApiUploadLinksRouteWithChildren
   ApiUploadsRoute: typeof ApiUploadsRouteWithChildren
   ArtifactsSplatRoute: typeof ArtifactsSplatRoute
@@ -1230,7 +1292,9 @@ export interface RootRouteChildren {
   AssetsSplatRoute: typeof AssetsSplatRoute
   DropSplatRoute: typeof DropSplatRoute
   FilesIdRoute: typeof FilesIdRouteWithChildren
+  ReviewsRoundIdRoute: typeof ReviewsRoundIdRoute
   SSlugRoute: typeof SSlugRoute
+  ReviewsIndexRoute: typeof ReviewsIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBodyshopImportRoute: typeof ApiBodyshopImportRouteWithChildren
   ApiDropSplatRoute: typeof ApiDropSplatRoute
@@ -1253,6 +1317,7 @@ export interface RootRouteChildren {
   ApiBodyshopAppHealthRoute: typeof ApiBodyshopAppHealthRoute
   ApiBodyshopAppTodayRoute: typeof ApiBodyshopAppTodayRoute
   ApiStatusHeartbeatsMonitorIdRoute: typeof ApiStatusHeartbeatsMonitorIdRoute
+  ReviewsImagesRoundIdItemIdRoute: typeof ReviewsImagesRoundIdItemIdRoute
   ApiFeedbackFormsFormIdExportRoute: typeof ApiFeedbackFormsFormIdExportRoute
 }
 
@@ -1440,6 +1505,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiReportsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/reviews': {
+      id: '/api/reviews'
+      path: '/api/reviews'
+      fullPath: '/api/reviews'
+      preLoaderRoute: typeof ApiReviewsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/upload-links': {
       id: '/api/upload-links'
       path: '/api/upload-links'
@@ -1587,6 +1659,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PublisherReceiveRouteImport
       parentRoute: typeof PublisherRoute
     }
+    '/reviews/': {
+      id: '/reviews/'
+      path: '/reviews'
+      fullPath: '/reviews/'
+      preLoaderRoute: typeof ReviewsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reviews/$roundId': {
+      id: '/reviews/$roundId'
+      path: '/reviews/$roundId'
+      fullPath: '/reviews/$roundId'
+      preLoaderRoute: typeof ReviewsRoundIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/s/$slug': {
       id: '/s/$slug'
       path: '/s/$slug'
@@ -1733,6 +1819,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/public/catalog'
       preLoaderRoute: typeof ApiPublicCatalogRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/api/reviews/$id': {
+      id: '/api/reviews/$id'
+      path: '/$id'
+      fullPath: '/api/reviews/$id'
+      preLoaderRoute: typeof ApiReviewsIdRouteImport
+      parentRoute: typeof ApiReviewsRoute
     }
     '/api/share/documents': {
       id: '/api/share/documents'
@@ -1937,6 +2030,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof KitchenKitchenIdRecipesRecipeIdRouteImport
       parentRoute: typeof KitchenKitchenIdRouteRoute
     }
+    '/reviews/images/$roundId/$itemId': {
+      id: '/reviews/images/$roundId/$itemId'
+      path: '/reviews/images/$roundId/$itemId'
+      fullPath: '/reviews/images/$roundId/$itemId'
+      preLoaderRoute: typeof ReviewsImagesRoundIdItemIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/feedback/forms/$formId/export': {
       id: '/api/feedback/forms/$formId/export'
       path: '/api/feedback/forms/$formId/export'
@@ -2105,6 +2205,18 @@ const ApiExternalUploadsRouteChildren: ApiExternalUploadsRouteChildren = {
 const ApiExternalUploadsRouteWithChildren =
   ApiExternalUploadsRoute._addFileChildren(ApiExternalUploadsRouteChildren)
 
+interface ApiReviewsRouteChildren {
+  ApiReviewsIdRoute: typeof ApiReviewsIdRoute
+}
+
+const ApiReviewsRouteChildren: ApiReviewsRouteChildren = {
+  ApiReviewsIdRoute: ApiReviewsIdRoute,
+}
+
+const ApiReviewsRouteWithChildren = ApiReviewsRoute._addFileChildren(
+  ApiReviewsRouteChildren,
+)
+
 interface ApiUploadLinksRouteChildren {
   ApiUploadLinksSplatRoute: typeof ApiUploadLinksSplatRoute
 }
@@ -2217,6 +2329,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiExternalUploadsRoute: ApiExternalUploadsRouteWithChildren,
   ApiMcpRoute: ApiMcpRoute,
   ApiReportsRoute: ApiReportsRoute,
+  ApiReviewsRoute: ApiReviewsRouteWithChildren,
   ApiUploadLinksRoute: ApiUploadLinksRouteWithChildren,
   ApiUploadsRoute: ApiUploadsRouteWithChildren,
   ArtifactsSplatRoute: ArtifactsSplatRoute,
@@ -2224,7 +2337,9 @@ const rootRouteChildren: RootRouteChildren = {
   AssetsSplatRoute: AssetsSplatRoute,
   DropSplatRoute: DropSplatRoute,
   FilesIdRoute: FilesIdRouteWithChildren,
+  ReviewsRoundIdRoute: ReviewsRoundIdRoute,
   SSlugRoute: SSlugRoute,
+  ReviewsIndexRoute: ReviewsIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBodyshopImportRoute: ApiBodyshopImportRouteWithChildren,
   ApiDropSplatRoute: ApiDropSplatRoute,
@@ -2247,6 +2362,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBodyshopAppHealthRoute: ApiBodyshopAppHealthRoute,
   ApiBodyshopAppTodayRoute: ApiBodyshopAppTodayRoute,
   ApiStatusHeartbeatsMonitorIdRoute: ApiStatusHeartbeatsMonitorIdRoute,
+  ReviewsImagesRoundIdItemIdRoute: ReviewsImagesRoundIdItemIdRoute,
   ApiFeedbackFormsFormIdExportRoute: ApiFeedbackFormsFormIdExportRoute,
 }
 export const routeTree = rootRouteImport

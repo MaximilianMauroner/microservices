@@ -37,6 +37,8 @@ export function loadPlatformConfig(env: Environment = process.env) {
     bodyshopEncryptionKey: parseEncryptionKey("BODYSHOP_ENCRYPTION_KEY", env.BODYSHOP_ENCRYPTION_KEY),
     auth: loadPlatformAuthConfig(env, tools.trustedOrigin),
     watchRelay: loadRelayConfig(env),
+    /** Without it the agent API answers 503 and the pages still work. */
+    reviewsAgentToken: env.REVIEWS_AGENT_TOKEN?.trim() ? secret(env.REVIEWS_AGENT_TOKEN.trim(), "REVIEWS_AGENT_TOKEN") : undefined,
     tools,
     artifact,
     towerHeartbeatToken: secret(

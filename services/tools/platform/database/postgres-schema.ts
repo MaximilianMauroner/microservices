@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  bytea,
   check,
   date,
   doublePrecision,
@@ -773,6 +774,53 @@ export const shortLinks = toolsSchema.table("short_links", {
 }, (table) => [
   check("short_links_slug_check", sql`${table.slug} ~ '^[a-z0-9][a-z0-9_-]{0,62}$'`),
   check("short_links_target_check", sql`${table.targetUrl} ~ '^https?://'`),
+]);
+
+/** One round of things an agent wants judged. A key groups the rounds about the same thing. */
+export const reviewRounds = toolsSchema.table("review_rounds", {
+  id: uuid("id").primaryKey(),
+  key: text("key").notNull(),
+  round: integer("round").notNull(),
+  project: text("project").notNull(),
+  /** The T3 thread that asked. The answers go back to it. */
+  thread: text("thread").notNull(),
+  title: text("title").notNull(),
+  context: text("context").notNull().default(""),
+  nextStep: text("next_step").notNull(),
+  ifUnanswered: text("if_unanswered").notNull(),
+  link: text("link"),
+  blocking: boolean("blocking").notNull().default(false),
+  state: text("state").notNull().default("open"),
+  note: text("note").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+}, (table) => [
+  uniqueIndex("review_rounds_key_round_idx").on(table.key, table.round),
+  index("review_rounds_state_idx").on(table.state, table.createdAt),
+  check("review_rounds_state_check", sql`${table.state} in ('open', 'sent', 'delivered', 'done', 'cancelled')`),
+]);
+
+export const reviewItems = toolsSchema.table("review_items", {
+  roundId: uuid("round_id").notNull().references(() => reviewRounds.id, { onDelete: "cascade" }),
+  /** Stays the same across rounds, so a new round can show the last answer. */
+  id: text("id").notNull(),
+  position: integer("position").notNull(),
+  type: text("type").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  link: text("link"),
+  image: bytea("image"),
+  imageType: text("image_type"),
+  options: jsonb("options").notNull(),
+  multiple: boolean("multiple").notNull().default(false),
+  recommended: text("recommended"),
+  changed: text("changed").notNull().default(""),
+  answer: jsonb("answer"),
+  outcome: text("outcome").notNull().default(""),
+}, (table) => [
+  primaryKey({ columns: [table.roundId, table.id] }),
+  check("review_items_type_check", sql`${table.type} in ('approve', 'choice', 'rate', 'text')`),
 ]);
 
 export const objects = artifactsSchema.table("objects", {

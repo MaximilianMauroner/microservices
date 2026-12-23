@@ -12,6 +12,7 @@ execution status for each journey in the private audit evidence.
 | [Document Share](document-share.md) | M1, M2, M3 | Partial: live evidence required |
 | [Feedback](feedback.md) | F1, F2, F3 | Partial: live evidence required |
 | [Money](money.md) | W1, W2 | Partial: live evidence required |
+| [Reviews](reviews.md) | R1, R2, R3 | Partial: live evidence required |
 | [Settings](settings.md) | C1 | Partial: live evidence required |
 | [Operations](operations.md) | O1 | Partial: live evidence required |
 
