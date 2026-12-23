@@ -12,7 +12,8 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { answerLabel, withChange, NEEDS_CONTEXT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound, type ReviewState } from "./domain.js";
+import { DocumentReview, PictureReview } from "./annotate.js";
+import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound, type ReviewState } from "./domain.js";
 import { saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
 
 const EMPTY: ReviewAnswer = { picks: [], comment: "" };
@@ -20,9 +21,8 @@ const COMMENT_SAVE_DELAY_MS = 600;
 const STATE_TEXT: Record<ReviewState, string> = { open: "Waiting for you", sent: "On its way to the agent", delivered: "With the agent", done: "Finished", cancelled: "Cancelled" };
 
 type Answers = Readonly<Record<string, ReviewAnswer>>;
-const isAnswered = (answer: ReviewAnswer | undefined) => Boolean(answer && (answer.picks.length || answer.score !== undefined || answer.comment.trim()));
 
-/** One round. Answers save as drafts while Max works, and the agent sees nothing until he sends them. */
+/** One round. Answers save as drafts while Max works, and the agent sees nothing until they are sent. */
 export function ReviewRoundPage({ round, history }: { round: ReviewRound; history: ReviewHistory }) {
   const router = useRouter();
   const editable = round.state === "open";
@@ -162,15 +162,17 @@ function ItemCard({ roundId, item, number, answer, previous, editable, problem, 
 
     {previous || item.changed ? <div className="grid gap-1 border-l-2 pl-3 text-sm">
       {previous ? <p><span className="text-muted-foreground">You said in round {previous.round}: </span>{[answerLabel(previous, previous.answer), previous.answer.comment].filter(Boolean).join(" · ")}</p> : null}
+      {previous?.outcome ? <p><span className="text-muted-foreground">The agent did: </span>{previous.outcome}</p> : null}
       {item.changed ? <p><span className="text-muted-foreground">Changed since: </span>{item.changed}</p> : null}
     </div> : null}
 
-    {item.hasImage ? <a href={image} target="_blank" rel="noreferrer"><img src={image} alt={`Picture for ${item.title}`} loading="lazy" className="max-h-[28rem] w-full rounded-lg bg-muted object-contain" /></a> : null}
+    {item.hasImage ? <PictureReview title={item.title} src={image} answer={answer} previous={previous} editable={editable} onChange={onChange} onBlur={onBlur} /> : null}
+    {item.document ? <DocumentReview title={item.title} document={item.document} answer={answer} previous={previous} editable={editable} onChange={onChange} onBlur={onBlur} /> : null}
     {item.link ? <OutsideLink href={item.link} /> : null}
 
     {editable ? <>
-      {item.options.length ? <div role="group" aria-label={`Answer for ${item.title}`} className={cn("grid gap-2", item.type === "rate" ? "grid-cols-3" : item.type === "approve" ? "sm:grid-cols-3" : "")}>
-        {[...item.options, ...(item.type === "choice" ? [{ id: NONE_OF_THESE, label: "None of these" }] : [])].map((option) => <Pick key={option.id} on={answer.picks.includes(option.id)} centered={item.type === "rate"} onClick={() => pick(option.id)}
+      {item.options.length ? <div role="group" aria-label={`Answer for ${item.title}`} className={cn("grid gap-2", item.type === "rate" || item.type === "task" ? "grid-cols-3" : item.type === "approve" || item.type === "document" ? "sm:grid-cols-3" : "")}>
+        {[...item.options, ...(item.type === "choice" ? [{ id: NONE_OF_THESE, label: "None of these" }] : [])].map((option) => <Pick key={option.id} on={answer.picks.includes(option.id)} centered={item.type === "rate" || item.type === "task"} onClick={() => pick(option.id)}
           label={option.label} effect={"effect" in option ? option.effect : undefined} recommended={option.id === item.recommended} />)}
       </div> : null}
       {item.multiple ? <p className="-mt-1 text-xs text-muted-foreground">Choose as many as you like.</p> : null}
@@ -181,7 +183,7 @@ function ItemCard({ roundId, item, number, answer, previous, editable, problem, 
       </div> : null}
       <div className="grid gap-1.5">
         <Textarea id={`comment-${item.id}`} value={answer.comment} onChange={(event) => onChange({ ...answer, comment: event.target.value }, COMMENT_SAVE_DELAY_MS)} onBlur={onBlur} maxLength={4000} rows={item.type === "text" ? 4 : 2}
-          aria-label={`${item.type === "text" ? "Answer" : "Comment"} for ${item.title}`} aria-invalid={Boolean(problem) || undefined} placeholder={item.type === "text" ? "Your answer" : answer.picks.includes("change") ? "What should change?" : "Comment"} />
+          aria-label={`${item.type === "text" ? "Answer" : "Comment"} for ${item.title}`} aria-invalid={Boolean(problem) || undefined} placeholder={item.type === "text" ? "Your answer" : answer.picks.includes("change") ? "What should change?" : answer.picks.includes("cannot") ? "What is in the way?" : item.document ? "Anything about the whole text" : "Comment"} />
         {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
         <button type="button" aria-pressed={needsContext} className="flex min-h-9 w-fit items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 hover:underline aria-pressed:font-medium aria-pressed:text-foreground" onClick={() => pick(NEEDS_CONTEXT)}>
           {needsContext ? <CheckIcon className="size-3.5" aria-hidden="true" /> : null}I need more context

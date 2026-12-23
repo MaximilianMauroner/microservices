@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { isStuck, parseReviewAnswer, parseReviewRound, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
+import { isStuck, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
 
@@ -10,6 +10,8 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const approve = { id: "merge", type: "approve", title: "Merge PR 21?", approve: "Merges PR 21.", reject: "Closes PR 21." };
 const rate = { id: "caption-1", type: "rate", title: "Leave it on low" };
 const choice = { id: "room", type: "choice", title: "Which room?", options: [{ id: "study", label: "Study" }, { id: "lab", label: "Tiled lab" }], recommended: "study" };
+const script = { id: "script", type: "document", title: "Script", document: { sections: [{ id: "intro", title: "Intro", lines: [{ id: "hook", text: "Two ducks argue.", aside: "Pond" }, { id: "end", versions: [{ id: "a", text: "Bye." }, { id: "b", text: "Goodbye." }] }] }] } };
+const task = { id: "key", type: "task", title: "Sign in to the store" };
 const round = (changes: Record<string, unknown> = {}) => ({
   key: "my-app:captions", project: "my-app", thread: "00000000-0000-4000-8000-000000000001", title: "Captions", next: "Posts the kept captions.", ifUnanswered: "Nothing is posted.", items: [rate], ...changes
 });
@@ -63,8 +65,47 @@ describe("an answer", () => {
   });
 
   it("must say what to change", () => {
-    expect(sendProblems([{ id: "a", answer: { picks: ["change"], comment: "" } }, { id: "b", answer: { picks: ["change"], comment: "shorter" } }, { id: "c" }])).toEqual({ a: "Say what to change." });
+    expect(sendProblems([{ id: "a", answer: { picks: ["change"], comment: "" } }, { id: "b", answer: { picks: ["change"], comment: "shorter" } }, { id: "c" }])).toEqual({ a: "Say what to change, or put a note on it." });
+    const note = { id: "n", x: .5, y: .5, comment: "" };
+    expect(sendProblems([{ id: "a", answer: { picks: ["change"], comment: "", notes: [{ ...note, tag: "off" }] } }, { id: "b", answer: { picks: [], comment: "", notes: [{ ...note, tag: "question" }] } }])).toEqual({ b: expect.stringContaining("Write what you want to know") });
   });
+});
+
+describe("a text to review", () => {
+  const item = (changes: Record<string, unknown> = {}) => parseReviewRound(round({ items: [{ ...script, ...changes }] })).items[0]!;
+  const note = { id: "n1", line: "hook", version: "a", start: 4, end: 9, comment: "" };
+
+  it("needs an id for every line, and at least two versions when it offers some", () => {
+    const lines = (...entries: unknown[]) => ({ document: { sections: [{ id: "s", lines: entries }] } });
+    for (const bad of [{ document: undefined }, lines(), lines({ text: "No id" }), lines({ id: "a", text: "One" }, { id: "a", text: "Two" }), lines({ id: "a", versions: [{ id: "a", text: "Alone" }] })]) expect(() => item(bad), JSON.stringify(bad)).toThrow(ReviewInputError);
+  });
+
+  it("quotes the stored words, whatever the browser sent", () => {
+    expect(parseReviewAnswer(item(), { picks: [], comment: "", notes: [{ ...note, tag: "word", quote: "made up" }] })?.notes).toEqual([{ ...note, tag: "word", quote: "ducks" }]);
+  });
+
+  it("refuses notes and versions that point nowhere, and drops notes that say nothing", () => {
+    const answer = (notes: unknown[], versions = {}) => parseReviewAnswer(item(), { picks: [], comment: "", notes, versions });
+    for (const bad of [{ line: "gone" }, { version: "z" }, { end: 900 }, { start: 9 }, { tag: "off" }, { tag: "toString" }, { x: .5, y: .5, line: undefined }]) expect(() => answer([{ ...note, comment: "x", ...bad }]), JSON.stringify(bad)).toThrow(ReviewInputError);
+    expect(() => answer([], { hook: "z" })).toThrow(ReviewInputError);
+    expect(answer([note, { ...note, id: "n2", rewrite: "ducks" }])).toBeUndefined();
+    expect(answer([], { end: "b" })).toEqual({ picks: [], comment: "", versions: { end: "b" } });
+  });
+
+  it("reads as Max would have it: picked versions, rewrites and cuts", () => {
+    const [hook, end] = item().document!.sections[0]!.lines as [never, never];
+    const answer = parseReviewAnswer(item(), { picks: [], comment: "", versions: { end: "b" }, notes: [{ ...note, rewrite: "geese" }, { ...note, id: "n2", start: 9, end: 15, tag: "cut" }] });
+    expect(readLine(hook, answer)).toBe("Two geese.");
+    expect(readLine(end, answer)).toBe("Goodbye.");
+    expect(readLine(end, undefined)).toBe("Bye.");
+  });
+});
+
+it("sorts a round by what it needs, unless the agent says so", () => {
+  const category = (changes: Record<string, unknown>) => parseReviewRound(round(changes)).category;
+  expect([category({}), category({ items: [approve] }), category({ items: [script] }), category({ items: [task] }), category({ items: [rate, approve] })]).toEqual(["look", "go", "read", "do", "decide"]);
+  expect(category({ category: "go" })).toBe("go");
+  expect(() => category({ category: "misc" })).toThrow(ReviewInputError);
 });
 
 it("calls a round stuck only after a day without a report", () => {
@@ -150,6 +191,18 @@ describe.skipIf(!sql)("the life of a round", () => {
     const second = await reviews.ask(parseReviewRound(round()));
     expect(second.round).toBe(2);
     expect(await reviews.history((await reviews.get(second.id))!)).toMatchObject({ "caption-1": { round: 1, answer: { picks: ["drop"], comment: "forced joke" } } });
+  });
+
+  it("keeps a text with its notes, and shows both beside the next round", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round({ items: [script, { ...rate, image: PNG.toString("base64") }] })));
+    await reviews.saveDraft(id, "script", { picks: ["change"], comment: "", versions: { end: "b" }, notes: [{ id: "n1", line: "hook", version: "a", start: 4, end: 9, quote: "", tag: "word", comment: "" }] });
+    await reviews.saveDraft(id, "caption-1", { picks: [], comment: "", notes: [{ id: "n2", x: .25, y: .5, tag: "off", comment: "" }] });
+    await reviews.send(id, "");
+    const sent = (await call(`/${id}`)).body;
+    expect(sent).toMatchObject({ category: "decide", items: [{ document: { sections: [{ title: "Intro" }] }, answer: { versions: { end: "b" }, notes: [{ quote: "ducks", tag: "word" }] } }, { answer: { notes: [{ x: .25, y: .5 }] } }] });
+    await reviews.finish(id, { script: "Swapped the word.", "caption-1": "Moved it." });
+    const next = await reviews.ask(parseReviewRound(round({ items: [script] })));
+    expect((await reviews.history((await reviews.get(next.id))!)).script).toMatchObject({ round: 1, outcome: "Swapped the word.", document: { sections: [{ id: "intro" }] }, answer: { notes: [{ quote: "ducks" }] } });
   });
 
   it("replaces an untouched round on a retry, but never one that Max has started", async () => {

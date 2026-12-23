@@ -5,15 +5,24 @@ round of up to 30 items, the admin answers at `/reviews`, and the answers go
 back to the T3 thread that asked. The Fleet skill `reviews` posts rounds and
 delivers answers.
 
-- An item is `approve`, `choice`, `rate` or `text`. Every round says what
-  happens after an answer and without one.
+- An item is `approve`, `choice`, `rate`, `text`, `document` or `task`. Every
+  round says what happens after an answer and without one.
+- A `document` is a script, plan or draft in sections and lines. The admin puts
+  notes on a line or on words in it, picks a version of a line, rewrites words,
+  and reads the result in one piece. A picture takes notes on a spot.
+- A note has a label such as "Sounds AI" or "Question", a comment, a rewrite, or
+  a mix of them. The server reads the quoted words from the stored text.
+- A `task` is a step only the admin can do.
+- A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
+  from the item types unless the agent sets it. The inbox filters by it.
 - Answers are drafts until Send. The agent API never shows a draft.
 - No answer, a dismissed round, and a comment without a pick are not approval.
 - A round goes from `open` to `sent`, `delivered` and `done`, or ends as
   `cancelled`. The inbox marks a round that stays `sent` or `delivered` for
   more than 24 hours.
 - The next round under the same key opens after the last one is finished. It
-  shows the earlier answers.
+  shows the earlier answers. A line keeps its id between rounds, so its old
+  notes and old wording appear beside it.
 
 ## Agent API
 

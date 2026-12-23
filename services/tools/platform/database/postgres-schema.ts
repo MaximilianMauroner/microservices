@@ -785,6 +785,7 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   /** The T3 thread that asked. The answers go back to it. */
   thread: text("thread").notNull(),
   title: text("title").notNull(),
+  category: text("category").notNull(),
   context: text("context").notNull().default(""),
   nextStep: text("next_step").notNull(),
   ifUnanswered: text("if_unanswered").notNull(),
@@ -799,6 +800,7 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   uniqueIndex("review_rounds_key_round_idx").on(table.key, table.round),
   index("review_rounds_state_idx").on(table.state, table.createdAt),
   check("review_rounds_state_check", sql`${table.state} in ('open', 'sent', 'delivered', 'done', 'cancelled')`),
+  check("review_rounds_category_check", sql`${table.category} in ('go', 'decide', 'read', 'look', 'do')`),
 ]);
 
 export const reviewItems = toolsSchema.table("review_items", {
@@ -812,6 +814,8 @@ export const reviewItems = toolsSchema.table("review_items", {
   link: text("link"),
   image: bytea("image"),
   imageType: text("image_type"),
+  /** Sections and lines of a text to annotate. */
+  document: jsonb("document"),
   options: jsonb("options").notNull(),
   multiple: boolean("multiple").notNull().default(false),
   recommended: text("recommended"),
@@ -820,7 +824,7 @@ export const reviewItems = toolsSchema.table("review_items", {
   outcome: text("outcome").notNull().default(""),
 }, (table) => [
   primaryKey({ columns: [table.roundId, table.id] }),
-  check("review_items_type_check", sql`${table.type} in ('approve', 'choice', 'rate', 'text')`),
+  check("review_items_type_check", sql`${table.type} in ('approve', 'choice', 'rate', 'text', 'document', 'task')`),
 ]);
 
 export const objects = artifactsSchema.table("objects", {

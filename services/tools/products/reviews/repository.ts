@@ -3,13 +3,13 @@ import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
   parseReviewAnswer, ReviewConflict, ReviewInputError, sendProblems,
-  type ReviewAnswer, type ReviewHistory, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption,
+  type ReviewAnswer, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption,
   type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState
 } from "./domain.js";
 
-type SummaryRow = { id: string; key: string; round: number; project: string; title: string; blocking: boolean; state: ReviewState; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
+type SummaryRow = { id: string; key: string; round: number; project: string; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
 type RoundRow = SummaryRow & { thread: string; context: string; next_step: string; if_unanswered: string; link: string | null; note: string };
-type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: string; body: string; link: string | null; has_image: boolean; options: ReviewOption[]; multiple: boolean; recommended: string | null; changed: string; answer: ReviewAnswer | null; outcome: string };
+type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: string; body: string; link: string | null; has_image: boolean; document: ReviewDocument | null; options: ReviewOption[]; multiple: boolean; recommended: string | null; changed: string; answer: ReviewAnswer | null; outcome: string };
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Finished rounds keep their text. Their images go after this time, because they take nearly all of the space. */
@@ -25,8 +25,8 @@ export function createPostgresReviewRepository(databaseUrl: string, options: { r
 export function reviewRepository(sql: Sql) {
   const counts = sql`(select count(*)::int from tools.review_items i where i.round_id = r.id) as item_count,
     (select count(*)::int from tools.review_items i where i.round_id = r.id and i.answer is not null) as answered_count`;
-  const roundColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.blocking, r.state, r.note, r.created_at, r.sent_at, r.closed_at, ${counts}`;
-  const itemColumns = sql`round_id, id, type, title, body, link, image is not null as has_image, options, multiple, recommended, changed, answer, outcome`;
+  const roundColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, r.state, r.note, r.created_at, r.sent_at, r.closed_at, ${counts}`;
+  const itemColumns = sql`round_id, id, type, title, body, link, image is not null as has_image, document, options, multiple, recommended, changed, answer, outcome`;
 
   async function withItems(rows: readonly RoundRow[]): Promise<ReviewRound[]> {
     if (!rows.length) return [];
@@ -61,12 +61,12 @@ export function reviewRepository(sql: Sql) {
           (select id from tools.review_rounds where closed_at < now() - make_interval(days => ${IMAGE_RETENTION_DAYS}))`;
         const id = randomUUID();
         const round = replaced ? last.round : (last?.round ?? 0) + 1;
-        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, context, next_step, if_unanswered, link, blocking, state, created_at)
-          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.blocking}, 'open', ${new Date()})`;
+        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, category, context, next_step, if_unanswered, link, blocking, state, created_at)
+          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.category}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.blocking}, 'open', ${new Date()})`;
         for (const [position, item] of input.items.entries()) {
-          await tx`insert into tools.review_items (round_id, id, position, type, title, body, link, image, image_type, options, multiple, recommended, changed)
+          await tx`insert into tools.review_items (round_id, id, position, type, title, body, link, image, image_type, document, options, multiple, recommended, changed)
             values (${id}, ${item.id}, ${position}, ${item.type}, ${item.title}, ${item.body}, ${item.link ?? null}, ${item.image ? Buffer.from(item.image.bytes) : null}, ${item.image?.contentType ?? null},
-              ${tx.json(item.options)}, ${item.multiple}, ${item.recommended ?? null}, ${item.changed})`;
+              ${item.document ? tx.json(item.document) : null}, ${tx.json(item.options)}, ${item.multiple}, ${item.recommended ?? null}, ${item.changed})`;
         }
         return { id, round, replaced };
       });
@@ -93,10 +93,10 @@ export function reviewRepository(sql: Sql) {
     },
 
     async history(round: Pick<ReviewRound, "key" | "round">): Promise<ReviewHistory> {
-      const rows = await sql<(ItemRow & { round: number })[]>`select distinct on (i.id) r.round, i.id, i.type, i.options, i.answer
+      const rows = await sql<(ItemRow & { round: number })[]>`select distinct on (i.id) r.round, i.id, i.type, i.options, i.document, i.answer, i.outcome
         from tools.review_items i join tools.review_rounds r on r.id = i.round_id
         where r.key = ${round.key} and r.round < ${round.round} and r.state <> 'cancelled' and i.answer is not null order by i.id, r.round desc`;
-      return Object.fromEntries(rows.map((row) => [row.id, { round: row.round, type: row.type, options: row.options, answer: row.answer! }]));
+      return Object.fromEntries(rows.map((row) => [row.id, { round: row.round, type: row.type, options: row.options, ...(row.document ? { document: row.document } : {}), answer: row.answer!, outcome: row.outcome }]));
     },
 
     async image(roundId: string, itemId: string): Promise<ReviewImage | undefined> {
@@ -109,9 +109,9 @@ export function reviewRepository(sql: Sql) {
     async saveDraft(roundId: string, itemId: string, value: unknown): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its answers cannot change.");
-        const [item] = await tx<ItemRow[]>`select type, options, multiple from tools.review_items where round_id = ${roundId} and id = ${itemId}`;
+        const [item] = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId} and id = ${itemId}`;
         if (!item) throw new ReviewInputError("This item is no longer part of the round.");
-        const answer = parseReviewAnswer(item, value);
+        const answer = parseReviewAnswer(itemFromRow(item), value);
         await tx`update tools.review_items set answer = ${answer ? tx.json(answer) : null} where round_id = ${roundId} and id = ${itemId}`;
       });
     },
@@ -177,7 +177,7 @@ async function requireState(tx: TransactionSql, id: string, allowed: readonly Re
 
 function summary(row: SummaryRow): ReviewRoundSummary {
   return {
-    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, blocking: row.blocking, state: row.state, itemCount: row.item_count, answeredCount: row.answered_count,
+    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, category: row.category, blocking: row.blocking, state: row.state, itemCount: row.item_count, answeredCount: row.answered_count,
     createdAt: row.created_at.toISOString(), ...(row.sent_at ? { sentAt: row.sent_at.toISOString() } : {}), ...(row.closed_at ? { closedAt: row.closed_at.toISOString() } : {})
   };
 }
@@ -185,6 +185,6 @@ function summary(row: SummaryRow): ReviewRoundSummary {
 function itemFromRow(row: ItemRow): ReviewItem {
   return {
     id: row.id, type: row.type, title: row.title, body: row.body, hasImage: row.has_image, options: row.options, multiple: row.multiple, changed: row.changed, outcome: row.outcome,
-    ...(row.link ? { link: row.link } : {}), ...(row.recommended ? { recommended: row.recommended } : {}), ...(row.answer ? { answer: row.answer } : {})
+    ...(row.document ? { document: row.document } : {}), ...(row.link ? { link: row.link } : {}), ...(row.recommended ? { recommended: row.recommended } : {}), ...(row.answer ? { answer: row.answer } : {})
   };
 }
