@@ -28,17 +28,24 @@ export function handleReviews(request: Request, api: ReviewApi) {
   });
 }
 
-/** `GET` reads one round. `POST` moves it on: delivered, close or cancel. */
+/** `GET` reads one round, or one of its pictures with `?picture=<item>/<picture>`. `POST` moves it on: delivered, close or cancel. */
 export function handleReview(request: Request, id: string, api: ReviewApi) {
   return asAgent(request, api, async () => {
     if (request.method === "POST") {
-      const body = await readJson(request) as { action?: unknown; outcomes?: unknown } | null;
+      const body = await readJson(request) as { action?: unknown; outcomes?: unknown; replies?: unknown } | null;
       if (body?.action === "delivered") await api.reviews.markDelivered(id);
       else if (body?.action === "cancel") await api.reviews.end(id, "agent");
-      else if (body?.action === "close") await api.reviews.finish(id, parseOutcomes(body.outcomes));
+      else if (body?.action === "close") await api.reviews.finish(id, parseOutcomes(body.outcomes), parseReplies(body.replies));
       else throw new ReviewInputError("action must be delivered, close or cancel.");
     }
+    const picture = new URL(request.url).searchParams.get("picture");
     const round = await api.reviews.get(id);
+    if (picture !== null) {
+      const [itemId = "", pictureId = ""] = picture.split("/");
+      // Pictures are part of the answer, so they stay hidden like the rest of a draft.
+      const image = round && round.state !== "open" && round.state !== "cancelled" ? await api.reviews.image(id, itemId, pictureId) : undefined;
+      return image ? new Response(new Uint8Array(image.bytes), { headers: { "Cache-Control": "no-store", "Content-Type": image.contentType } }) : reply(404, { error: "not_found" });
+    }
     return round ? reply(200, agentView(round, api.publicOrigin)) : reply(404, { error: "not_found" });
   });
 }
@@ -47,7 +54,7 @@ export function handleReview(request: Request, id: string, api: ReviewApi) {
 export function agentView(round: ReviewRound, publicOrigin: string) {
   const { answeredCount, items, note, ...rest } = round;
   const url = `${publicOrigin}/reviews/${round.id}`;
-  if (round.state === "open" || round.state === "cancelled") return { ...rest, url, items: items.map(({ answer: _draft, ...item }) => item) };
+  if (round.state === "open" || round.state === "cancelled") return { ...rest, url, items: items.map(({ answer: _draft, ...item }) => ({ ...item, pictures: item.pictures.filter((picture) => !picture.own) })) };
   return { ...rest, url, answeredCount, note, items };
 }
 
@@ -73,6 +80,12 @@ async function readJson(request: Request): Promise<unknown> {
   const bytes = await readBoundedBody(request, MAX_BODY_BYTES);
   try { return JSON.parse(new TextDecoder().decode(bytes)); }
   catch { throw new ReviewInputError("The request body must be JSON."); }
+}
+
+function parseReplies(value: unknown): Record<string, Record<string, string>> {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ReviewInputError("replies must map each item id to its replies by comment id.");
+  return Object.fromEntries(Object.entries(value).map(([item, texts]) => [item, parseOutcomes(texts)]));
 }
 
 function parseOutcomes(value: unknown): Record<string, string> {

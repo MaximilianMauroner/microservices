@@ -1,7 +1,7 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
-import type { ReviewAnswer } from "./domain.js";
+import { parseOwnImage, type ReviewAnswer } from "./domain.js";
 
 function reviews() {
   const runtime = getGlobalStartContext()?.runtime;
@@ -27,6 +27,15 @@ export const saveReviewDraft = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string; itemId: string; answer: ReviewAnswer }) => ({ roundId: String(input.roundId), itemId: String(input.itemId), answer: input.answer }))
   .handler(({ data }) => reviews().saveDraft(data.roundId, data.itemId, data.answer));
+
+export const addReviewPicture = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: FormData) => {
+    const file = input instanceof FormData ? input.get("file") : undefined;
+    if (!(file instanceof File)) throw new Error("Choose a picture.");
+    return { roundId: String(input.get("roundId")), itemId: String(input.get("itemId")), file };
+  })
+  .handler(async ({ data }) => ({ id: await reviews().addPicture(data.roundId, data.itemId, parseOwnImage(new Uint8Array(await data.file.arrayBuffer()))) }));
 
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])

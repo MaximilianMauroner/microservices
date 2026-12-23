@@ -812,19 +812,37 @@ export const reviewItems = toolsSchema.table("review_items", {
   title: text("title").notNull(),
   body: text("body").notNull().default(""),
   link: text("link"),
-  image: bytea("image"),
-  imageType: text("image_type"),
   /** Sections and lines of a text to annotate. */
   document: jsonb("document"),
+  /** What Max can mix in a comparison, and what to know before a go-ahead. */
+  parts: jsonb("parts"),
+  brief: jsonb("brief"),
   options: jsonb("options").notNull(),
   multiple: boolean("multiple").notNull().default(false),
   recommended: text("recommended"),
   changed: text("changed").notNull().default(""),
   answer: jsonb("answer"),
   outcome: text("outcome").notNull().default(""),
+  /** What the agent said to single comments, by comment id. */
+  replies: jsonb("replies").notNull().default({}),
 }, (table) => [
   primaryKey({ columns: [table.roundId, table.id] }),
-  check("review_items_type_check", sql`${table.type} in ('approve', 'choice', 'rate', 'text', 'document', 'task')`),
+  check("review_items_type_check", sql`${table.type} in ('approve', 'choice', 'rate', 'text', 'document', 'compare', 'order', 'task')`),
+]);
+
+/** Pictures of an item. Max's own ones are screenshots added to an answer. */
+export const reviewImages = toolsSchema.table("review_images", {
+  roundId: uuid("round_id").notNull(),
+  itemId: text("item_id").notNull(),
+  id: text("id").notNull(),
+  position: integer("position").notNull(),
+  label: text("label").notNull().default(""),
+  own: boolean("own").notNull().default(false),
+  contentType: text("content_type").notNull(),
+  bytes: bytea("bytes").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.roundId, table.itemId, table.id] }),
+  foreignKey({ columns: [table.roundId, table.itemId], foreignColumns: [reviewItems.roundId, reviewItems.id] }).onDelete("cascade"),
 ]);
 
 export const objects = artifactsSchema.table("objects", {

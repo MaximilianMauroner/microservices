@@ -1,9 +1,10 @@
 import { useRouter } from "@tanstack/react-router";
 import { CheckIcon, ExternalLinkIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { LocalTimestamp } from "../../platform/ui/components/local-time.js";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../platform/ui/components/ui/alert-dialog.js";
+import { Segmented } from "../../platform/ui/components/segmented.js";
 import { Badge } from "../../platform/ui/components/ui/badge.js";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Checkbox } from "../../platform/ui/components/ui/checkbox.js";
@@ -12,13 +13,18 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { DocumentReview, PictureReview } from "./annotate.js";
+import { DocumentReview } from "./document.js";
+import { OrderReview } from "./order.js";
+import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
 import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound, type ReviewState } from "./domain.js";
-import { saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
+import { addReviewPicture, saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
 
 const EMPTY: ReviewAnswer = { picks: [], comment: "" };
 const COMMENT_SAVE_DELAY_MS = 600;
 const STATE_TEXT: Record<ReviewState, string> = { open: "Waiting for you", sent: "On its way to the agent", delivered: "With the agent", done: "Finished", cancelled: "Cancelled" };
+
+/** Shorter rounds are quicker to answer as a list. */
+const ONE_BY_ONE_FROM = 4;
 
 type Answers = Readonly<Record<string, ReviewAnswer>>;
 
@@ -33,6 +39,13 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   const [confirming, setConfirming] = useState<"send" | "settle">();
   const [busy, setBusy] = useState(false);
   const drafts = useDrafts(round.id);
+  const [uploading, setUploading] = useState<string>();
+  const [single, setSingle] = useState(false);
+  const [at, setAt] = useState(0);
+  const shown = single ? round.items.slice(at, at + 1) : round.items;
+  /** An upload takes a while, so it adds to the answer as it is afterwards. */
+  const latest = useRef(answers);
+  useEffect(() => { latest.current = answers; }, [answers]);
 
   const answered = round.items.filter((item) => isAnswered(answers[item.id])).length;
   const left = round.items.length - answered;
@@ -46,11 +59,32 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
     for (const [id, update] of updates) drafts.save(id, update, delay);
   }
 
+  /** One at a time, a clear verdict moves on by itself. Change stays, because it needs a comment. */
+  function advance(item: ReviewItem, answer: ReviewAnswer) {
+    if (single && item.type === "rate" && ["keep", "drop"].includes(answer.picks[0] ?? "") && answer.picks[0] !== answers[item.id]?.picks[0]) setAt((current) => Math.min(current + 1, round.items.length));
+  }
+
+  async function addPictures(item: ReviewItem, files: readonly File[]) {
+    setUploading(item.id);
+    try {
+      for (const file of files) {
+        const form = new FormData();
+        form.set("roundId", round.id); form.set("itemId", item.id); form.set("file", file);
+        const { id } = await addReviewPicture({ data: form });
+        const answer = latest.current[item.id] ?? EMPTY, next = { ...answer, pictures: [...answer.pictures ?? [], id] };
+        latest.current = { ...latest.current, [item.id]: next };
+        setAnswers((current) => ({ ...current, [item.id]: next }));
+        drafts.save(item.id, next, 0);
+      }
+    } catch (error) { toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }); }
+    finally { setUploading(undefined); }
+  }
+
   function requestSend() {
     const found = sendProblems(round.items.map((item) => ({ id: item.id, ...(answers[item.id] ? { answer: { ...answers[item.id]!, comment: answers[item.id]!.comment.trim() } } : {}) })));
     setProblems(found);
     const first = round.items.find((item) => found[item.id]);
-    if (first) { document.getElementById(`comment-${first.id}`)?.focus(); return; }
+    if (first) { setSingle(false); requestAnimationFrame(() => document.getElementById(`comment-${first.id}`)?.focus()); return; }
     if (left) setConfirming("send"); else void send();
   }
 
@@ -68,7 +102,7 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   }, "The answers were not sent");
 
   return <main id="main" className="tools-page">
-    <div className="mx-auto max-w-3xl">
+    <div className={cn("mx-auto", round.items.some((item) => item.document || item.type === "compare") ? "max-w-5xl" : "max-w-3xl")}>
       <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<>{round.project}{round.round > 1 ? ` · round ${round.round}` : ""} · asked <LocalTimestamp value={round.createdAt} fallback={formatDateTime(round.createdAt)} /></>}
         actions={<>
           {editable && round.blocking ? <Badge variant="warning">Agent is waiting</Badge> : null}
@@ -85,12 +119,21 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
         {round.link ? <OutsideLink href={round.link} /> : null}
       </section>
 
+      {editable && round.items.length >= ONE_BY_ONE_FROM ? <div className="mb-3 flex flex-wrap items-center gap-3">
+        <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
+        {single ? <div className="ml-auto flex items-center gap-1 text-sm text-muted-foreground">
+          <Button type="button" variant="ghost" size="sm" disabled={!at} onClick={() => setAt(at - 1)}>Back</Button><span className="tabular-nums">{Math.min(at + 1, round.items.length)} of {round.items.length}</span>
+          <Button type="button" variant="ghost" size="sm" disabled={at >= round.items.length} onClick={() => setAt(at + 1)}>Next</Button></div> : null}
+      </div> : null}
+      {single && !shown.length ? <p className="rounded-xl border bg-card p-6 text-center text-sm">{left ? `That was the last one. ${left} still without an answer.` : "That was the last one. Everything has an answer."}</p> : null}
+
       <ol className="grid gap-4">
-        {round.items.map((item, index) => <li key={item.id}>
-          <ItemCard roundId={round.id} item={item} number={index + 1} answer={answers[item.id] ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
-            selected={selected.has(item.id)} selectable={editable && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
+        {shown.map((item) => <li key={item.id}>
+          <ItemCard roundId={round.id} item={item} number={round.items.indexOf(item) + 1} answer={answers[item.id] ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
+            selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}
-            onChange={(answer, delay) => change(item, answer, delay)} onBlur={drafts.saveNow} />
+            uploading={uploading === item.id} onAddPictures={(files) => void addPictures(item, files)}
+            onChange={(answer, delay) => { change(item, answer, delay); advance(item, answer); }} onBlur={drafts.saveNow} />
         </li>)}
       </ol>
 
@@ -106,7 +149,7 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
             {drafts.failed ? "Your last change is not saved yet. Sending tries again." : selected.size > 1 ? `${selected.size} selected. An answer on one goes to all of them.` : "Only you see this until you send it."}
           </span>
         </p>
-        <Button type="button" className="h-11 px-5 sm:h-9" disabled={busy || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Sending…" : "Send"}</Button>
+        <Button type="button" className="h-11 px-5 sm:h-9" disabled={busy || Boolean(uploading) || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Sending…" : "Send"}</Button>
       </div> : null}
     </div>
 
@@ -137,11 +180,11 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   </main>;
 }
 
-function ItemCard({ roundId, item, number, answer, previous, editable, problem, selected, selectable, onSelect, onChange, onBlur }: {
+function ItemCard({ roundId, item, number, answer, previous, editable, problem, selected, selectable, uploading, onAddPictures, onSelect, onChange, onBlur }: {
   roundId: string; item: ReviewItem; number: number; answer: ReviewAnswer; previous: ReviewHistory[string] | undefined; editable: boolean; problem: string | undefined;
-  selected: boolean; selectable: boolean; onSelect: (on: boolean) => void; onChange: (answer: ReviewAnswer, delay?: number) => void; onBlur: () => void;
+  selected: boolean; selectable: boolean; uploading: boolean; onAddPictures: (files: readonly File[]) => void; onSelect: (on: boolean) => void; onChange: (answer: ReviewAnswer, delay?: number) => void; onBlur: () => void;
 }) {
-  const image = `/reviews/images/${roundId}/${item.id}`;
+  const answering = { answer, previous, replies: item.replies, editable, onChange, onBlur };
   const needsContext = answer.picks.includes(NEEDS_CONTEXT);
 
   function pick(id: string) {
@@ -150,7 +193,14 @@ function ItemCard({ roundId, item, number, answer, previous, editable, problem, 
     onChange({ ...answer, picks: on ? answer.picks.filter((current) => current !== id) : alone ? [id] : [...answer.picks.filter((current) => current !== NEEDS_CONTEXT && current !== NONE_OF_THESE), id] });
   }
 
-  return <article aria-labelledby={`title-${item.id}`} className={cn("grid gap-3 rounded-xl border bg-card p-4", selected && "border-primary", problem && "border-destructive")}>
+  function paste(event: ClipboardEvent) {
+    const files = [...event.clipboardData.files].filter((file) => PICTURE_TYPES.includes(file.type));
+    if (!editable || !files.length) return;
+    event.preventDefault();
+    onAddPictures(files);
+  }
+
+  return <article onPaste={paste} aria-labelledby={`title-${item.id}`} className={cn("grid gap-3 rounded-xl border bg-card p-4", selected && "border-primary", problem && "border-destructive")}>
     <div className="flex items-start gap-3">
       <span className="pt-px text-sm tabular-nums text-muted-foreground" aria-hidden="true">{number}</span>
       <div className="min-w-0 flex-1">
@@ -166,13 +216,16 @@ function ItemCard({ roundId, item, number, answer, previous, editable, problem, 
       {item.changed ? <p><span className="text-muted-foreground">Changed since: </span>{item.changed}</p> : null}
     </div> : null}
 
-    {item.hasImage ? <PictureReview title={item.title} src={image} answer={answer} previous={previous} editable={editable} onChange={onChange} onBlur={onBlur} /> : null}
-    {item.document ? <DocumentReview title={item.title} document={item.document} answer={answer} previous={previous} editable={editable} onChange={onChange} onBlur={onBlur} /> : null}
+    {item.pictures.some((picture) => picture.id === "main") ? <PictureReview {...answering} title={item.title} id="main" src={pictureAddress(roundId, item.id, "main")} /> : null}
+    {item.brief ? <GoAhead {...answering} roundId={roundId} item={item} /> : null}
+    {item.type === "compare" ? <Comparison {...answering} roundId={roundId} item={item} onPick={pick} /> : null}
+    {item.type === "order" ? <OrderReview item={item} answer={answer} editable={editable} onChange={onChange} /> : null}
+    {item.document ? <DocumentReview {...answering} title={item.title} document={item.document} /> : null}
     {item.link ? <OutsideLink href={item.link} /> : null}
 
     {editable ? <>
-      {item.options.length ? <div role="group" aria-label={`Answer for ${item.title}`} className={cn("grid gap-2", item.type === "rate" || item.type === "task" ? "grid-cols-3" : item.type === "approve" || item.type === "document" ? "sm:grid-cols-3" : "")}>
-        {[...item.options, ...(item.type === "choice" ? [{ id: NONE_OF_THESE, label: "None of these" }] : [])].map((option) => <Pick key={option.id} on={answer.picks.includes(option.id)} centered={item.type === "rate" || item.type === "task"} onClick={() => pick(option.id)}
+      {item.options.length && item.type !== "order" ? <div role="group" aria-label={`Answer for ${item.title}`} className={cn("grid gap-2", item.type === "rate" || item.type === "task" ? "grid-cols-3" : item.type === "approve" || item.type === "document" ? "sm:grid-cols-3" : "")}>
+        {[...(item.type === "compare" ? [] : item.options), ...(item.type === "choice" || item.type === "compare" ? [{ id: NONE_OF_THESE, label: "None of these" }] : [])].map((option) => <Pick key={option.id} on={answer.picks.includes(option.id)} centered={item.type === "rate" || item.type === "task"} onClick={() => pick(option.id)}
           label={option.label} effect={"effect" in option ? option.effect : undefined} recommended={option.id === item.recommended} />)}
       </div> : null}
       {item.multiple ? <p className="-mt-1 text-xs text-muted-foreground">Choose as many as you like.</p> : null}
@@ -189,7 +242,9 @@ function ItemCard({ roundId, item, number, answer, previous, editable, problem, 
           {needsContext ? <CheckIcon className="size-3.5" aria-hidden="true" /> : null}I need more context
         </button>
       </div>
+      <OwnPictures {...answering} roundId={roundId} item={item} uploading={uploading} onAdd={onAddPictures} />
     </> : <div className="grid gap-1 text-sm">
+      {item.answer?.pictures ? <OwnPictures {...answering} roundId={roundId} item={item} uploading={false} onAdd={onAddPictures} /> : null}
       <p className="font-medium">{isAnswered(item.answer) ? answerLabel(item, item.answer!) || "Comment only" : "Not answered"}</p>
       {item.answer?.comment ? <p className="whitespace-pre-wrap">{item.answer.comment}</p> : null}
       {item.outcome ? <p className="mt-1 border-l-2 border-positive pl-3"><span className="text-muted-foreground">Agent: </span>{item.outcome}</p> : null}
@@ -209,7 +264,7 @@ function OutsideLink({ href }: { href: string }) {
 }
 
 function canShareAnswer(one: ReviewItem, other: ReviewItem) {
-  return one.type === other.type && one.multiple === other.multiple && one.options.map((option) => option.id).join() === other.options.map((option) => option.id).join();
+  return ["approve", "choice", "rate", "text", "task"].includes(one.type) && one.type === other.type && one.multiple === other.multiple && one.options.map((option) => option.id).join() === other.options.map((option) => option.id).join();
 }
 
 /** Saves drafts one at a time and in order, so a slow save never overwrites a newer answer. */

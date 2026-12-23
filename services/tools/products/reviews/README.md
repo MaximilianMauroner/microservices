@@ -5,14 +5,26 @@ round of up to 30 items, the admin answers at `/reviews`, and the answers go
 back to the T3 thread that asked. The Fleet skill `reviews` posts rounds and
 delivers answers.
 
-- An item is `approve`, `choice`, `rate`, `text`, `document` or `task`. Every
-  round says what happens after an answer and without one.
-- A `document` is a script, plan or draft in sections and lines. The admin puts
-  notes on a line or on words in it, picks a version of a line, rewrites words,
-  and reads the result in one piece. A picture takes notes on a spot.
-- A note has a label such as "Sounds AI" or "Question", a comment, a rewrite, or
-  a mix of them. The server reads the quoted words from the stored text.
-- A `task` is a step only the admin can do.
+- Every round says what happens after an answer and without one. An item has one
+  of these types:
+
+  | Type | The admin |
+  | --- | --- |
+  | `document` | selects any words in a script, plan or draft and comments on them |
+  | `compare` | picks one of several versions side by side, or takes each part from another one |
+  | `order` | puts options in order and sets some aside for later |
+  | `approve` | gives a go-ahead, with what changes, what can go wrong and how to undo it |
+  | `rate` | keeps, changes or drops something, with a score |
+  | `choice`, `text` | picks options, or answers in words |
+  | `task` | does a step that no agent can do |
+
+- A comment covers words, also across lines, or a spot on a picture. It has a
+  label such as "Sounds AI" or "Question", a text, a suggested edit, or a mix of
+  them. The server reads the quoted words from the stored text.
+- The agent can reply to each comment when it closes the round. It must reply
+  to a Question.
+- The admin can add up to 10 screenshots to an answer and comment on them.
+- A round of 4 or more items can be answered one at a time.
 - A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
   from the item types unless the agent sets it. The inbox filters by it.
 - Answers are drafts until Send. The agent API never shows a draft.
@@ -22,7 +34,7 @@ delivers answers.
   more than 24 hours.
 - The next round under the same key opens after the last one is finished. It
   shows the earlier answers. A line keeps its id between rounds, so its old
-  notes and old wording appear beside it.
+  comments, their replies and its old wording appear beside it.
 
 ## Agent API
 
@@ -32,10 +44,11 @@ that secret the API answers `503` and the pages still work.
 
 ## Data
 
-PostgreSQL owns `tools.review_rounds` and `tools.review_items`. The normal
-schema push creates them. Pictures (PNG, JPEG, WebP or GIF, up to 2 MB) are in
-the item row, only the admin can open them, and they are removed 90 days after
-the round ends.
+PostgreSQL owns `tools.review_rounds`, `tools.review_items` and
+`tools.review_images`. The normal schema push creates them. Pictures are PNG,
+JPEG, WebP or GIF, up to 2 MB from an agent and 10 MB from the admin. Only the
+admin can open them in the browser. The agent API returns the pictures of a
+round after it was sent. They are removed 90 days after the round ends.
 
 Pictures return `404` under `vite dev`, because Nitro treats an image request
 as a static file there. Use a production build to see them.

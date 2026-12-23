@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { isStuck, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
+import { answerLabel, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
 
@@ -36,7 +36,7 @@ describe("a round an agent asks for", () => {
   });
 
   it("accepts only real pictures, by their bytes", () => {
-    expect(parseReviewRound(round({ items: [{ ...rate, image: PNG.toString("base64") }] })).items[0]!.image?.contentType).toBe("image/png");
+    expect(parseReviewRound(round({ items: [{ ...rate, image: PNG.toString("base64") }] })).items[0]!.pictures[0]?.image.contentType).toBe("image/png");
     expect(() => parseReviewRound(round({ items: [{ ...rate, image: Buffer.from("<svg onload=alert(1)>").toString("base64") }] }))).toThrow("PNG");
   });
 });
@@ -65,8 +65,8 @@ describe("an answer", () => {
   });
 
   it("must say what to change", () => {
-    expect(sendProblems([{ id: "a", answer: { picks: ["change"], comment: "" } }, { id: "b", answer: { picks: ["change"], comment: "shorter" } }, { id: "c" }])).toEqual({ a: "Say what to change, or put a note on it." });
-    const note = { id: "n", x: .5, y: .5, comment: "" };
+    expect(sendProblems([{ id: "a", answer: { picks: ["change"], comment: "" } }, { id: "b", answer: { picks: ["change"], comment: "shorter" } }, { id: "c" }])).toEqual({ a: "Say what to change, or put a comment on it." });
+    const note = { id: "n", picture: "main", x: .5, y: .5, comment: "" };
     expect(sendProblems([{ id: "a", answer: { picks: ["change"], comment: "", notes: [{ ...note, tag: "off" }] } }, { id: "b", answer: { picks: [], comment: "", notes: [{ ...note, tag: "question" }] } }])).toEqual({ b: expect.stringContaining("Write what you want to know") });
   });
 });
@@ -84,9 +84,19 @@ describe("a text to review", () => {
     expect(parseReviewAnswer(item(), { picks: [], comment: "", notes: [{ ...note, tag: "word", quote: "made up" }] })?.notes).toEqual([{ ...note, tag: "word", quote: "ducks" }]);
   });
 
+  it("takes a comment that runs over several lines", () => {
+    const over = { ...note, start: 4, end: 3, to: { line: "end", version: "a" }, comment: "Slow", rewrite: "ignored" };
+    const answer = parseReviewAnswer(item(), { picks: [], comment: "", notes: [over, { ...over, id: "n2", tag: "cut" }] })!;
+    expect(answer.notes![0]).toMatchObject({ quote: "ducks argue.\nBye", to: { line: "end", version: "a" } });
+    expect(answer.notes![0]).not.toHaveProperty("rewrite");
+    const document = item().document!;
+    expect(document.sections[0]!.lines.map((line) => readLine(document, line, answer))).toEqual(["Two", "."]);
+    for (const bad of [{ to: { line: "gone", version: "a" } }, { line: "end", end: 5, to: { line: "hook", version: "a" } }, { end: 99 }]) expect(() => parseReviewAnswer(item(), { picks: [], comment: "", notes: [{ ...over, ...bad }] }), JSON.stringify(bad)).toThrow(ReviewInputError);
+  });
+
   it("refuses notes and versions that point nowhere, and drops notes that say nothing", () => {
     const answer = (notes: unknown[], versions = {}) => parseReviewAnswer(item(), { picks: [], comment: "", notes, versions });
-    for (const bad of [{ line: "gone" }, { version: "z" }, { end: 900 }, { start: 9 }, { tag: "off" }, { tag: "toString" }, { x: .5, y: .5, line: undefined }]) expect(() => answer([{ ...note, comment: "x", ...bad }]), JSON.stringify(bad)).toThrow(ReviewInputError);
+    for (const bad of [{ line: "gone" }, { version: "z" }, { end: 900 }, { start: 9 }, { tag: "off" }, { tag: "toString" }, { picture: "main", x: .5, y: .5, line: undefined }]) expect(() => answer([{ ...note, comment: "x", ...bad }]), JSON.stringify(bad)).toThrow(ReviewInputError);
     expect(() => answer([], { hook: "z" })).toThrow(ReviewInputError);
     expect(answer([note, { ...note, id: "n2", rewrite: "ducks" }])).toBeUndefined();
     expect(answer([], { end: "b" })).toEqual({ picks: [], comment: "", versions: { end: "b" } });
@@ -95,9 +105,35 @@ describe("a text to review", () => {
   it("reads as Max would have it: picked versions, rewrites and cuts", () => {
     const [hook, end] = item().document!.sections[0]!.lines as [never, never];
     const answer = parseReviewAnswer(item(), { picks: [], comment: "", versions: { end: "b" }, notes: [{ ...note, rewrite: "geese" }, { ...note, id: "n2", start: 9, end: 15, tag: "cut" }] });
-    expect(readLine(hook, answer)).toBe("Two geese.");
-    expect(readLine(end, answer)).toBe("Goodbye.");
-    expect(readLine(end, undefined)).toBe("Bye.");
+    expect(readLine(item().document!, hook, answer)).toBe("Two geese.");
+    expect(readLine(item().document!, end, answer)).toBe("Goodbye.");
+    expect(readLine(item().document!, end, undefined)).toBe("Bye.");
+  });
+});
+
+describe("comparisons, orders and go-aheads", () => {
+  const image = PNG.toString("base64"), one = (item: Record<string, unknown>) => parseReviewRound(round({ items: [item] })).items[0]!;
+  const compare = { id: "cover", type: "compare", title: "Which cover?", options: [{ id: "a", label: "A", image }, { id: "b", label: "B" }], parts: [{ id: "words", label: "Words" }] };
+  const order = { id: "next", type: "order", title: "What first?", options: [{ id: "a", label: "Search" }, { id: "b", label: "Export" }, { id: "c", label: "Themes" }] };
+
+  it("mixes the parts of different versions", () => {
+    expect(one(compare).pictures.map((picture) => picture.id)).toEqual(["option-a"]);
+    const answer = parseReviewAnswer(one(compare), { picks: ["b"], comment: "", versions: { words: "a" } })!;
+    expect(answerLabel(one(compare), answer)).toBe("B · Words: A");
+    for (const versions of [{ words: "z" }, { layout: "a" }]) expect(() => parseReviewAnswer(one(compare), { picks: [], comment: "", versions })).toThrow(ReviewInputError);
+  });
+
+  it("takes an order only when it names every option once", () => {
+    const answer = parseReviewAnswer(one(order), { picks: [], comment: "", order: ["c", "a"], later: ["b"] })!;
+    expect(answerLabel(one(order), answer)).toBe("1. Themes, 2. Search · Not now: Export");
+    for (const bad of [{ order: ["a", "b"] }, { order: ["a", "a", "b"] }, { order: ["a", "b", "z"] }, { later: ["a", "b", "c"] }]) expect(() => parseReviewAnswer(one(order), { picks: [], comment: "", ...bad }), JSON.stringify(bad)).toThrow(ReviewInputError);
+    expect(() => parseReviewAnswer(one(rate), { picks: [], comment: "", order: [] })).toThrow(ReviewInputError);
+  });
+
+  it("asks for the risk and the way back in a go-ahead", () => {
+    const brief = { changes: ["Merges the release."], risk: "Sign-in could break.", undo: "Deploy the last version.", before: image };
+    expect(one({ ...approve, brief })).toMatchObject({ brief: { undo: "Deploy the last version." }, pictures: [{ id: "before", label: "Before" }] });
+    for (const missing of ["changes", "risk", "undo"]) expect(() => one({ ...approve, brief: { ...brief, [missing]: undefined } }), missing).toThrow(ReviewInputError);
   });
 });
 
@@ -160,7 +196,7 @@ describe.skipIf(!sql)("the life of a round", () => {
     const asked = await call("", round({ items: [{ ...rate, image: PNG.toString("base64") }, { ...rate, id: "caption-2" }] }));
     expect(asked).toMatchObject({ status: 201, body: { round: 1, replaced: false } });
     const id = asked.body.id as string;
-    expect(Buffer.from((await reviews.image(id, "caption-1"))!.bytes).equals(PNG)).toBe(true);
+    expect(Buffer.from((await reviews.image(id, "caption-1", "main"))!.bytes).equals(PNG)).toBe(true);
     await expect(reviews.send(id, "")).rejects.toThrow("at least one");
 
     await reviews.saveDraft(id, "caption-1", { picks: ["change"], comment: "" });
@@ -196,13 +232,34 @@ describe.skipIf(!sql)("the life of a round", () => {
   it("keeps a text with its notes, and shows both beside the next round", async () => {
     const { id } = await reviews.ask(parseReviewRound(round({ items: [script, { ...rate, image: PNG.toString("base64") }] })));
     await reviews.saveDraft(id, "script", { picks: ["change"], comment: "", versions: { end: "b" }, notes: [{ id: "n1", line: "hook", version: "a", start: 4, end: 9, quote: "", tag: "word", comment: "" }] });
-    await reviews.saveDraft(id, "caption-1", { picks: [], comment: "", notes: [{ id: "n2", x: .25, y: .5, tag: "off", comment: "" }] });
+    await reviews.saveDraft(id, "caption-1", { picks: [], comment: "", notes: [{ id: "n2", picture: "main", x: .25, y: .5, tag: "off", comment: "" }] });
     await reviews.send(id, "");
     const sent = (await call(`/${id}`)).body;
     expect(sent).toMatchObject({ category: "decide", items: [{ document: { sections: [{ title: "Intro" }] }, answer: { versions: { end: "b" }, notes: [{ quote: "ducks", tag: "word" }] } }, { answer: { notes: [{ x: .25, y: .5 }] } }] });
     await reviews.finish(id, { script: "Swapped the word.", "caption-1": "Moved it." });
     const next = await reviews.ask(parseReviewRound(round({ items: [script] })));
     expect((await reviews.history((await reviews.get(next.id))!)).script).toMatchObject({ round: 1, outcome: "Swapped the word.", document: { sections: [{ id: "intro" }] }, answer: { notes: [{ quote: "ducks" }] } });
+  });
+
+  it("hands over the screenshots an answer names, and only after it was sent", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    const kept = await reviews.addPicture(id, "caption-1", parseOwnImage(PNG)), removed = await reviews.addPicture(id, "caption-1", parseOwnImage(PNG));
+    const answer = { picks: ["change"], comment: "", pictures: [kept], notes: [{ id: "n1", picture: kept, x: .1, y: .2, tag: "question", comment: "Why here?" }] };
+    await expect(reviews.saveDraft(id, "caption-1", { ...answer, pictures: ["other"] })).rejects.toThrow(ReviewInputError);
+    await expect(reviews.saveDraft(id, "caption-1", { ...answer, pictures: [] })).rejects.toThrow("does not point into the picture");
+    await reviews.saveDraft(id, "caption-1", answer);
+    const picture = (name: string) => handleReview(new Request(`https://tools.example/api/reviews/${id}?picture=caption-1/${name}`, { headers: { authorization: "Bearer secret" } }), id, api);
+    expect((await picture(kept)).status).toBe(404);
+    expect(JSON.stringify((await call(`/${id}`)).body)).not.toContain(kept);
+    await reviews.send(id, "");
+    expect(Buffer.from(await (await picture(kept)).arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await picture(removed)).status).toBe(404);
+    await expect(reviews.addPicture(id, "caption-1", parseOwnImage(PNG))).rejects.toThrow(ReviewConflict);
+
+    const close = (replies?: unknown) => call(`/${id}`, { action: "close", outcomes: { "caption-1": "Moved it." }, replies });
+    expect(await close()).toMatchObject({ status: 400, body: { message: "Answer Max's question: caption-1#1." } });
+    expect((await close({ "caption-1": { nobody: "Because." } })).status).toBe(400);
+    expect((await close({ "caption-1": { n1: "The badge was in the way." } })).body.items[0].replies).toEqual({ n1: "The badge was in the way." });
   });
 
   it("replaces an untouched round on a retry, but never one that Max has started", async () => {

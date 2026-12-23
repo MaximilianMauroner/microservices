@@ -110,8 +110,8 @@ import { Route as ApiStatusHeartbeatsMonitorIdRouteImport } from './routes/api/s
 import { Route as ApiWatchRoomsSplatRouteImport } from './routes/api/watch/rooms/$'
 import { Route as KitchenKitchenIdRecipesIndexRouteImport } from './routes/kitchen/$kitchenId/recipes/index'
 import { Route as KitchenKitchenIdRecipesRecipeIdRouteImport } from './routes/kitchen/$kitchenId/recipes/$recipeId'
-import { Route as ReviewsImagesRoundIdItemIdRouteImport } from './routes/reviews/images/$roundId/$itemId'
 import { Route as ApiFeedbackFormsFormIdExportRouteImport } from './routes/api/feedback/forms/$formId/export'
+import { Route as ReviewsImagesRoundIdItemIdPictureIdRouteImport } from './routes/reviews/images/$roundId/$itemId/$pictureId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -626,16 +626,16 @@ const KitchenKitchenIdRecipesRecipeIdRoute =
     path: '/recipes/$recipeId',
     getParentRoute: () => KitchenKitchenIdRouteRoute,
   } as any)
-const ReviewsImagesRoundIdItemIdRoute =
-  ReviewsImagesRoundIdItemIdRouteImport.update({
-    id: '/reviews/images/$roundId/$itemId',
-    path: '/reviews/images/$roundId/$itemId',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiFeedbackFormsFormIdExportRoute =
   ApiFeedbackFormsFormIdExportRouteImport.update({
     id: '/api/feedback/forms/$formId/export',
     path: '/api/feedback/forms/$formId/export',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ReviewsImagesRoundIdItemIdPictureIdRoute =
+  ReviewsImagesRoundIdItemIdPictureIdRouteImport.update({
+    id: '/reviews/images/$roundId/$itemId/$pictureId',
+    path: '/reviews/images/$roundId/$itemId/$pictureId',
     getParentRoute: () => rootRouteImport,
   } as any)
 
@@ -740,9 +740,9 @@ export interface FileRoutesByFullPath {
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
   '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
-  '/reviews/images/$roundId/$itemId': typeof ReviewsImagesRoundIdItemIdRoute
   '/kitchen/$kitchenId/recipes/': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
+  '/reviews/images/$roundId/$itemId/$pictureId': typeof ReviewsImagesRoundIdItemIdPictureIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -837,9 +837,9 @@ export interface FileRoutesByTo {
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
   '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
-  '/reviews/images/$roundId/$itemId': typeof ReviewsImagesRoundIdItemIdRoute
   '/kitchen/$kitchenId/recipes': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
+  '/reviews/images/$roundId/$itemId/$pictureId': typeof ReviewsImagesRoundIdItemIdPictureIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -943,9 +943,9 @@ export interface FileRoutesById {
   '/api/status/heartbeats/$monitorId': typeof ApiStatusHeartbeatsMonitorIdRoute
   '/api/watch/rooms/$': typeof ApiWatchRoomsSplatRoute
   '/kitchen/$kitchenId/recipes/$recipeId': typeof KitchenKitchenIdRecipesRecipeIdRoute
-  '/reviews/images/$roundId/$itemId': typeof ReviewsImagesRoundIdItemIdRoute
   '/kitchen/$kitchenId/recipes/': typeof KitchenKitchenIdRecipesIndexRoute
   '/api/feedback/forms/$formId/export': typeof ApiFeedbackFormsFormIdExportRoute
+  '/reviews/images/$roundId/$itemId/$pictureId': typeof ReviewsImagesRoundIdItemIdPictureIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1050,9 +1050,9 @@ export interface FileRouteTypes {
     | '/api/status/heartbeats/$monitorId'
     | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
-    | '/reviews/images/$roundId/$itemId'
     | '/kitchen/$kitchenId/recipes/'
     | '/api/feedback/forms/$formId/export'
+    | '/reviews/images/$roundId/$itemId/$pictureId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1147,9 +1147,9 @@ export interface FileRouteTypes {
     | '/api/status/heartbeats/$monitorId'
     | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
-    | '/reviews/images/$roundId/$itemId'
     | '/kitchen/$kitchenId/recipes'
     | '/api/feedback/forms/$formId/export'
+    | '/reviews/images/$roundId/$itemId/$pictureId'
   id:
     | '__root__'
     | '/'
@@ -1252,9 +1252,9 @@ export interface FileRouteTypes {
     | '/api/status/heartbeats/$monitorId'
     | '/api/watch/rooms/$'
     | '/kitchen/$kitchenId/recipes/$recipeId'
-    | '/reviews/images/$roundId/$itemId'
     | '/kitchen/$kitchenId/recipes/'
     | '/api/feedback/forms/$formId/export'
+    | '/reviews/images/$roundId/$itemId/$pictureId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1317,8 +1317,8 @@ export interface RootRouteChildren {
   ApiBodyshopAppHealthRoute: typeof ApiBodyshopAppHealthRoute
   ApiBodyshopAppTodayRoute: typeof ApiBodyshopAppTodayRoute
   ApiStatusHeartbeatsMonitorIdRoute: typeof ApiStatusHeartbeatsMonitorIdRoute
-  ReviewsImagesRoundIdItemIdRoute: typeof ReviewsImagesRoundIdItemIdRoute
   ApiFeedbackFormsFormIdExportRoute: typeof ApiFeedbackFormsFormIdExportRoute
+  ReviewsImagesRoundIdItemIdPictureIdRoute: typeof ReviewsImagesRoundIdItemIdPictureIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -2030,18 +2030,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof KitchenKitchenIdRecipesRecipeIdRouteImport
       parentRoute: typeof KitchenKitchenIdRouteRoute
     }
-    '/reviews/images/$roundId/$itemId': {
-      id: '/reviews/images/$roundId/$itemId'
-      path: '/reviews/images/$roundId/$itemId'
-      fullPath: '/reviews/images/$roundId/$itemId'
-      preLoaderRoute: typeof ReviewsImagesRoundIdItemIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/feedback/forms/$formId/export': {
       id: '/api/feedback/forms/$formId/export'
       path: '/api/feedback/forms/$formId/export'
       fullPath: '/api/feedback/forms/$formId/export'
       preLoaderRoute: typeof ApiFeedbackFormsFormIdExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reviews/images/$roundId/$itemId/$pictureId': {
+      id: '/reviews/images/$roundId/$itemId/$pictureId'
+      path: '/reviews/images/$roundId/$itemId/$pictureId'
+      fullPath: '/reviews/images/$roundId/$itemId/$pictureId'
+      preLoaderRoute: typeof ReviewsImagesRoundIdItemIdPictureIdRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -2362,8 +2362,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBodyshopAppHealthRoute: ApiBodyshopAppHealthRoute,
   ApiBodyshopAppTodayRoute: ApiBodyshopAppTodayRoute,
   ApiStatusHeartbeatsMonitorIdRoute: ApiStatusHeartbeatsMonitorIdRoute,
-  ReviewsImagesRoundIdItemIdRoute: ReviewsImagesRoundIdItemIdRoute,
   ApiFeedbackFormsFormIdExportRoute: ApiFeedbackFormsFormIdExportRoute,
+  ReviewsImagesRoundIdItemIdPictureIdRoute:
+    ReviewsImagesRoundIdItemIdPictureIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
