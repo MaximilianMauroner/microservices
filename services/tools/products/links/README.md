@@ -13,8 +13,9 @@ sidebar footer.
 - A redirect is a `302` with `Cache-Control: no-store`, so an edit or pause
   takes effect at once. An unknown or paused slug returns a `404` page.
 - A `GET` adds one to the visit count and to that day's count, and sets the
-  last visit time. `HEAD` requests, read-only mode, and chat preview or search
-  robots, recognized by user agent, do not count.
+  last visit time. Opening a paused link counts too. `HEAD` requests,
+  read-only mode, and chat preview or search robots, recognized by user agent,
+  do not count.
 - `/links` charts each link's last 30 days. A day is a Vienna calendar day.
   Daily counts start when this feature shipped, so a link's total can be
   higher than the sum of its days. Nothing about the visitor is stored.
