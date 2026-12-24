@@ -776,6 +776,13 @@ export const shortLinks = toolsSchema.table("short_links", {
   check("short_links_target_check", sql`${table.targetUrl} ~ '^https?://'`),
 ]);
 
+/** Visits to one short link on one Vienna day. It holds counts only, nothing about the visitor. */
+export const shortLinkDays = toolsSchema.table("short_link_days", {
+  slug: text("slug").notNull().references(() => shortLinks.slug, { onDelete: "cascade", onUpdate: "cascade" }),
+  day: date("day").notNull(),
+  visits: integer("visits").notNull().default(0),
+}, (table) => [primaryKey({ columns: [table.slug, table.day] })]);
+
 /** One round of things an agent wants judged. A key groups the rounds about the same thing. */
 export const reviewRounds = toolsSchema.table("review_rounds", {
   id: uuid("id").primaryKey(),

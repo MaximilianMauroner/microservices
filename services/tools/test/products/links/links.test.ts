@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { normalizeSlug, normalizeTargetUrl, parseShortLinkInput, ShortLinkInputError, shortLinkUrl } from "../../../products/links/domain.js";
+import { isRobot, normalizeSlug, normalizeTargetUrl, recentVisitDays, visitDay, parseShortLinkInput, ShortLinkInputError, shortLinkUrl } from "../../../products/links/domain.js";
 import { handleShortLink } from "../../../products/links/redirect-handler.js";
 import { shortLinkRepository } from "../../../products/links/repository.js";
 
@@ -71,6 +71,29 @@ describe("short link routing", () => {
   });
 });
 
+describe("visit counting", () => {
+  it("does not count chat previews and search robots", async () => {
+    for (const robot of ["WhatsApp/2.23.20.0", "TelegramBot (like TwitterBot)", "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)", "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", "facebookexternalhit/1.1", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"]) {
+      expect(isRobot(robot), robot).toBe(true);
+    }
+    for (const person of [null, "", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1", "Mozilla/5.0 (Linux; Android 13; CUBOT P80) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36"]) {
+      expect(isRobot(person), String(person)).toBe(false);
+    }
+    const counts: boolean[] = [];
+    const response = await handleShortLink(new Request("https://tools.example/s/a", { headers: { "User-Agent": "WhatsApp/2.23.20.0" } }), "a", async (_slug, count) => { counts.push(count); return "https://example.com/"; });
+    expect(response.status).toBe(302);
+    expect(counts).toEqual([false]);
+  });
+
+  it("uses Vienna days, also across a clock change", () => {
+    expect(visitDay(new Date("2026-12-24T22:59:00Z"))).toBe("2026-12-24");
+    expect(visitDay(new Date("2026-12-24T23:00:00Z"))).toBe("2026-12-25");
+    const days = recentVisitDays(new Date("2026-11-05T12:00:00Z"));
+    expect(new Set(days).size).toBe(30);
+    expect([days[0], days.at(-1)]).toEqual(["2026-10-07", "2026-11-05"]);
+  });
+});
+
 /** The database suite runs only against a confirmed, disposable loopback PostgreSQL. */
 function loopbackDatabaseUrl(url: string | undefined) {
   if (!url) return undefined;
@@ -89,7 +112,7 @@ beforeEach(async () => {
     readValue: async () => (await sql<{ value: string }[]>`
       select sentinel_value value from public.tools_runtime_test_sentinel
       where sentinel_key = ${DISPOSABLE_DATABASE_SENTINEL.key}`)[0]?.value,
-  }, async () => { await sql`truncate tools.short_links`; });
+  }, async () => { await sql`truncate tools.short_links cascade`; });
 });
 
 afterAll(async () => { await sql?.end(); });
@@ -119,6 +142,32 @@ describe.skipIf(!sql)("short link repository", () => {
     expect(await links.delete("nat27")).toBe(true);
     expect(await links.delete("nat27")).toBe(false);
     await expect(links.update("nat27", { slug: "nat27", targetUrl: "https://example.com", note: "", enabled: true })).rejects.toThrow("no longer exists");
+  });
+});
+
+describe.skipIf(!sql)("daily visits", () => {
+  it("counts per Vienna day, survives a rename and goes with the link", async () => {
+    const links = shortLinkRepository(sql!);
+    const input = { slug: "a", targetUrl: "https://example.com/", note: "", enabled: true };
+    await links.create(input);
+    await links.resolve("a", true, new Date("2026-11-01T12:00:00Z"));
+    await Promise.all(Array.from({ length: 5 }, () => links.resolve("a", true, new Date("2026-12-24T22:59:00Z"))));
+    await links.resolve("a", true, new Date("2026-12-24T23:00:00Z"));
+    await links.resolve("a", false, new Date("2026-12-24T23:00:00Z"));
+
+    await links.update("a", { ...input, slug: "b" });
+    const [link] = await links.list(new Date("2026-12-25T12:00:00Z"));
+    expect(link).toMatchObject({ slug: "b", clicks: 7 });
+    expect(link!.recent).toHaveLength(30);
+    expect(link!.recent.slice(-3)).toEqual([{ day: "2026-12-23", visits: 0 }, { day: "2026-12-24", visits: 5 }, { day: "2026-12-25", visits: 1 }]);
+    expect(link!.recent.reduce((sum, { visits }) => sum + visits, 0)).toBe(6);
+
+    await links.update("b", { ...input, slug: "b", enabled: false });
+    await links.resolve("b", true, new Date("2026-12-25T12:00:00Z"));
+    expect((await links.list(new Date("2026-12-25T12:00:00Z")))[0]!.recent.at(-1)!.visits).toBe(1);
+
+    await links.delete("b");
+    expect(await sql!`select 1 from tools.short_link_days`).toHaveLength(0);
   });
 });
 
