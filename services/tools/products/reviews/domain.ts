@@ -82,6 +82,8 @@ export type ReviewRoundSummary = Readonly<{
   category: ReviewCategory;
   blocking: boolean;
   state: ReviewState;
+  /** Put off by Max. Only means something while the round is open. */
+  later: boolean;
   itemCount: number;
   answeredCount: number;
   createdAt: string;
@@ -353,6 +355,16 @@ export function sendProblems(items: readonly Pick<ReviewItem, "id" | "answer">[]
 
 export function isStuck(round: Pick<ReviewRoundSummary, "state" | "sentAt">, now: number) {
   return (round.state === "sent" || round.state === "delivered") && round.sentAt !== undefined && now - Date.parse(round.sentAt) > STUCK_AFTER_MS;
+}
+
+export function isWaiting(round: Pick<ReviewRoundSummary, "state" | "later">) {
+  return round.state === "open" && !round.later;
+}
+
+/** The waiting round after this one in inbox order, then from the top, so rounds that were skipped come last. Rounds put off for later do not come up. */
+export function nextOpenRound<T extends Pick<ReviewRoundSummary, "id" | "state" | "later">>(rounds: readonly T[], id: string): T | undefined {
+  const at = rounds.findIndex((round) => round.id === id);
+  return [...rounds.slice(at + 1), ...rounds.slice(0, Math.max(at, 0))].find(isWaiting);
 }
 
 export function answerLabel(item: Pick<ReviewItem, "options" | "parts">, answer: ReviewAnswer): string {

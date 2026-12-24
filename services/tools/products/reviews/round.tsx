@@ -1,7 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { CheckIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
-import { LocalTimestamp } from "../../platform/ui/components/local-time.js";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../platform/ui/components/ui/alert-dialog.js";
 import { Segmented } from "../../platform/ui/components/segmented.js";
@@ -11,17 +10,20 @@ import { Checkbox } from "../../platform/ui/components/ui/checkbox.js";
 import { Textarea } from "../../platform/ui/components/ui/textarea.js";
 import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
-import { formatDateTime } from "../../platform/ui/lib/format-date.js";
+import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { DocumentReview } from "./document.js";
 import { OrderReview } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
-import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound, type ReviewState } from "./domain.js";
-import { addReviewPicture, saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
+import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound } from "./domain.js";
+import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
+import { RoundStatus } from "./status.js";
+import { addReviewPicture, postponeReview, saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
 
 const EMPTY: ReviewAnswer = { picks: [], comment: "" };
 const COMMENT_SAVE_DELAY_MS = 600;
-const STATE_TEXT: Record<ReviewState, string> = { open: "Waiting for you", sent: "On its way to the agent", delivered: "With the agent", done: "Finished", cancelled: "Cancelled" };
+/** While the agent has the answers, its report shows up without a reload. */
+const REFRESH_MS = 10_000;
 
 /** Shorter rounds are quicker to answer as a list. */
 const ONE_BY_ONE_FROM = 4;
@@ -47,8 +49,19 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   const latest = useRef(answers);
   useEffect(() => { latest.current = answers; }, [answers]);
 
-  const answered = round.items.filter((item) => isAnswered(answers[item.id])).length;
-  const left = round.items.length - answered;
+  const unanswered = round.items.filter((item) => !isAnswered(answers[item.id]));
+  const left = unanswered.length, answered = round.items.length - left;
+
+  useRefresh(() => { if (round.state === "sent" || round.state === "delivered") void router.invalidate(); }, REFRESH_MS);
+
+  function goTo(item: ReviewItem) {
+    if (single) setAt(round.items.indexOf(item));
+    requestAnimationFrame(() => {
+      const card = document.getElementById(`item-${item.id}`);
+      card?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+      card?.focus({ preventScroll: true });
+    });
+  }
 
   /** On a selected item, the part that changed also goes to the other selected items. What Max wrote on those stays. */
   function change(item: ReviewItem, answer: ReviewAnswer, delay = 0) {
@@ -97,25 +110,39 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
 
   const send = () => run(async () => {
     await drafts.flush();
-    await sendReview({ data: { roundId: round.id, note } });
-    toast.add({ title: "Answers sent", description: "They go to the thread that asked.", type: "success" });
+    const { next } = await sendReview({ data: { roundId: round.id, note } });
+    toast.add({ title: "Answers sent", description: next ? `Next: ${next.title}` : "They go to the thread that asked.", type: "success" });
+    if (next) await router.navigate({ to: "/reviews/$roundId", params: { roundId: next.id } });
   }, "The answers were not sent");
+
+  const postpone = () => run(async () => {
+    await drafts.flush();
+    const { next } = await postponeReview({ data: { roundId: round.id, note, later: true } });
+    toast.add({ title: "Moved to Later", description: next ? `Next: ${next.title}` : "Nothing else is waiting for you.", type: "success" });
+    await (next ? router.navigate({ to: "/reviews/$roundId", params: { roundId: next.id } }) : router.navigate({ to: "/reviews" }));
+  }, "The round was not moved");
+
+  const bringBack = () => run(async () => {
+    await drafts.flush();
+    await postponeReview({ data: { roundId: round.id, note, later: false } });
+  }, "The round was not moved");
 
   return <main id="main" className="tools-page">
     <div className={cn("mx-auto", round.items.some((item) => item.document || item.type === "compare") ? "max-w-5xl" : "max-w-3xl")}>
-      <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<>{round.project}{round.round > 1 ? ` · round ${round.round}` : ""} · asked <LocalTimestamp value={round.createdAt} fallback={formatDateTime(round.createdAt)} /></>}
+      <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<>{round.project}{round.round > 1 ? ` · round ${round.round}` : ""}</>}
         actions={<>
+          {editable && round.later ? <Badge variant="outline">Later</Badge> : null}
           {editable && round.blocking ? <Badge variant="warning">Agent is waiting</Badge> : null}
-          {editable ? null : <Badge variant={round.state === "done" ? "positive" : "outline"}>{STATE_TEXT[round.state]}</Badge>}
           {round.state === "done" || round.state === "cancelled" ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming("settle")}>{editable ? "Dismiss" : "Mark finished"}</Button>}
         </>} />
 
       <section aria-label="About this round" className="mb-4 grid gap-3 rounded-xl border bg-card p-4 text-sm">
+        <RoundStatus round={round} left={unanswered} onGo={goTo} />
         {round.context ? <p className="whitespace-pre-wrap">{round.context}</p> : null}
-        <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-          <dt className="text-muted-foreground">After you send</dt><dd>{round.next}</dd>
-          <dt className="text-muted-foreground">Without an answer</dt><dd>{round.ifUnanswered}</dd>
-        </dl>
+        {round.state === "done" || round.state === "cancelled" ? null : <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
+          <dt className="text-muted-foreground">{editable ? "After you send" : "What it does now"}</dt><dd>{round.next}</dd>
+          {editable ? <><dt className="text-muted-foreground">Without an answer</dt><dd>{round.ifUnanswered}</dd></> : null}
+        </dl>}
         {round.link ? <OutsideLink href={round.link} /> : null}
       </section>
 
@@ -145,10 +172,12 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
       {editable ? <div className="sticky bottom-0 z-10 mt-4 flex items-center gap-3 border-t bg-background py-3">
         <p className="min-w-0 flex-1 text-sm" role="status">
           <span className="tabular-nums">{answered} of {round.items.length} answered</span>
+          {answered && unanswered[0] ? <button type="button" className="ml-2 text-primary underline-offset-4 hover:underline" onClick={() => goTo(unanswered[0]!)}>Next one</button> : null}
           <span className={cn("block text-xs", drafts.failed ? "text-destructive" : "text-muted-foreground")}>
             {drafts.failed ? "Your last change is not saved yet. Sending tries again." : selected.size > 1 ? `${selected.size} selected. An answer on one goes to all of them.` : "Only you see this until you send it."}
           </span>
         </p>
+        <Button type="button" variant="outline" className="h-11 sm:h-9" disabled={busy || Boolean(uploading)} onClick={() => void (round.later ? bringBack() : postpone())}>{round.later ? "Move back" : "Later"}</Button>
         <Button type="button" className="h-11 px-5 sm:h-9" disabled={busy || Boolean(uploading) || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Sending…" : "Send"}</Button>
       </div> : null}
     </div>
@@ -200,9 +229,9 @@ function ItemCard({ roundId, item, number, answer, previous, editable, problem, 
     onAddPictures(files);
   }
 
-  return <article onPaste={paste} aria-labelledby={`title-${item.id}`} className={cn("grid gap-3 rounded-xl border bg-card p-4", selected && "border-primary", problem && "border-destructive")}>
+  return <article id={`item-${item.id}`} tabIndex={-1} onPaste={paste} aria-labelledby={`title-${item.id}`} className={cn("grid scroll-mt-20 gap-3 outline-none rounded-xl border bg-card p-4", selected && "border-primary", problem && "border-destructive")}>
     <div className="flex items-start gap-3">
-      <span className="pt-px text-sm tabular-nums text-muted-foreground" aria-hidden="true">{number}</span>
+      {editable && isAnswered(answer) ? <CheckIcon className="mt-0.5 size-4 shrink-0 text-positive" aria-label="Answered" /> : <span className="min-w-4 pt-px text-center text-sm tabular-nums text-muted-foreground" aria-hidden="true">{number}</span>}
       <div className="min-w-0 flex-1">
         <h2 id={`title-${item.id}`} className="text-base font-medium whitespace-pre-wrap">{item.title}</h2>
         {item.body ? <p className="mt-1 text-sm whitespace-pre-wrap text-muted-foreground">{item.body}</p> : null}
