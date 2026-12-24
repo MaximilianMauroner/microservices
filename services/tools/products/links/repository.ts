@@ -1,6 +1,6 @@
 import { type Sql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
-import { ShortLinkInputError, SLUG_PATTERN, type ShortLink, type ShortLinkInput } from "./domain.js";
+import { recentVisitDays, ShortLinkInputError, SLUG_PATTERN, visitDay, type ShortLink, type ShortLinkInput, type ShortLinkWithVisits } from "./domain.js";
 
 type Row = { slug: string; target_url: string; note: string; enabled: boolean; clicks: number; last_clicked_at: Date | null; created_at: Date; updated_at: Date };
 
@@ -13,9 +13,14 @@ export function createPostgresShortLinkRepository(databaseUrl: string, options: 
 export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = {}) {
   const columns = sql`slug, target_url, note, enabled, clicks, last_clicked_at, created_at, updated_at`;
   return {
-    async list(): Promise<ShortLink[]> {
-      const rows = await sql<Row[]>`select ${columns} from tools.short_links order by created_at desc limit 1000`;
-      return rows.map(fromRow);
+    async list(now = new Date()): Promise<ShortLinkWithVisits[]> {
+      const days = recentVisitDays(now);
+      const [rows, counts] = await Promise.all([
+        sql<Row[]>`select ${columns} from tools.short_links order by created_at desc limit 1000`,
+        sql<{ slug: string; day: string; visits: number }[]>`select slug, day::text as day, visits from tools.short_link_days where day >= ${days[0]!}`
+      ]);
+      const visits = new Map(counts.map((row) => [`${row.slug}/${row.day}`, row.visits]));
+      return rows.map((row) => ({ ...fromRow(row), recent: days.map((day) => ({ day, visits: visits.get(`${row.slug}/${day}`) ?? 0 })) }));
     },
     async create(input: ShortLinkInput): Promise<ShortLink> {
       const now = new Date();
@@ -25,7 +30,7 @@ export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = 
       if (!rows[0]) throw new ShortLinkInputError(`/s/${input.slug} is already taken.`);
       return fromRow(rows[0]);
     },
-    /** Changes a link in place. A new slug keeps the click count; the old slug stops working. */
+    /** Changes a link in place. A new slug keeps the visit counts; the old slug stops working. */
     async update(slug: string, input: ShortLinkInput): Promise<ShortLink> {
       try {
         const rows = await sql<Row[]>`update tools.short_links
@@ -41,15 +46,22 @@ export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = 
     async delete(slug: string): Promise<boolean> {
       return (await sql`delete from tools.short_links where slug = ${slug} returning slug`).length === 1;
     },
-    /** Returns where an enabled link points and counts the visit. HEAD requests and read-only mode do not count. */
-    async resolve(slug: string, count: boolean): Promise<string | undefined> {
+    /** Returns where an enabled link points and counts the visit. Read-only mode does not count. */
+    async resolve(slug: string, count: boolean, now = new Date()): Promise<string | undefined> {
       if (!SLUG_PATTERN.test(slug)) return undefined;
       if (!count || options.readOnly) {
         const [row] = await sql<{ target_url: string }[]>`select target_url from tools.short_links where slug = ${slug} and enabled`;
         return row?.target_url;
       }
-      const [row] = await sql<{ target_url: string }[]>`update tools.short_links set clicks = clicks + 1, last_clicked_at = ${new Date()}
-        where slug = ${slug} and enabled returning target_url`;
+      const [row] = await sql<{ target_url: string }[]>`
+        with visited as (
+          update tools.short_links set clicks = clicks + 1, last_clicked_at = ${now}
+          where slug = ${slug} and enabled returning slug, target_url
+        ), counted as (
+          insert into tools.short_link_days (slug, day, visits) select slug, ${visitDay(now)}::date, 1 from visited
+          on conflict (slug, day) do update set visits = short_link_days.visits + 1
+        )
+        select target_url from visited`;
       return row?.target_url;
     },
     async readiness() { await sql`select 1 from tools.short_links limit 1`; },

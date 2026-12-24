@@ -1,11 +1,11 @@
-import { SLUG_PATTERN } from "./domain.js";
+import { isRobot, SLUG_PATTERN } from "./domain.js";
 
 type Resolve = (slug: string, count: boolean) => Promise<string | undefined>;
 
 /** Answers `/s/:slug`. The redirect is temporary and uncached so an edited link takes effect at once. */
 export async function handleShortLink(request: Request, slugParam: string, resolve: Resolve): Promise<Response> {
   const slug = decodeURIComponentSafe(slugParam).toLowerCase().replace(/\/$/, "");
-  const target = SLUG_PATTERN.test(slug) ? await resolve(slug, request.method === "GET") : undefined;
+  const target = SLUG_PATTERN.test(slug) ? await resolve(slug, request.method === "GET" && !isRobot(request.headers.get("user-agent"))) : undefined;
   const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
   if (!target) {
     return new Response(request.method === "HEAD" ? null : NOT_FOUND_PAGE, {

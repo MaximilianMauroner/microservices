@@ -11,14 +11,15 @@ import { LocalTimestamp } from "../../platform/ui/components/local-time.js";
 import { toast } from "../../platform/ui/components/ui/toast.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
-import { shortLinkUrl, type ShortLink } from "./domain.js";
+import { shortLinkUrl, type ShortLink, type ShortLinkWithVisits } from "./domain.js";
 import { createShortLink, deleteShortLink, updateShortLink } from "./server-functions.js";
+import { VisitChart } from "./visit-chart.js";
 
 type Draft = { slug: string; targetUrl: string; note: string; enabled: boolean };
 const EMPTY: Draft = { slug: "", targetUrl: "", note: "", enabled: true };
 
 /** The admin's list of short links. Each one redirects `/s/:slug` to its address. */
-export function ShortLinksManager({ links, publicOrigin }: { links: readonly ShortLink[]; publicOrigin: string }) {
+export function ShortLinksManager({ links, publicOrigin }: { links: readonly ShortLinkWithVisits[]; publicOrigin: string }) {
   const router = useRouter();
   const [editing, setEditing] = useState<{ current?: string; draft: Draft }>();
   const [removing, setRemoving] = useState<ShortLink>();
@@ -85,6 +86,7 @@ export function ShortLinksManager({ links, publicOrigin }: { links: readonly Sho
               {link.lastClickedAt ? <> · last <LocalTimestamp value={link.lastClickedAt} fallback={formatDateTime(link.lastClickedAt)} /></> : null}
             </p>
           </div>
+          <VisitChart recent={link.recent} />
           <div className="flex items-center gap-1">
             <Switch checked={link.enabled} onCheckedChange={(checked) => void toggle(link, checked)} aria-label={link.enabled ? `Pause /s/${link.slug}` : `Turn on /s/${link.slug}`} />
             <Button type="button" size="icon-sm" variant="ghost" aria-label={`Copy ${url}`} onClick={() => void copy(link)}><CopyIcon /></Button>
