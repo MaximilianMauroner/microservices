@@ -2,9 +2,10 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { answerLabel, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
+import { answerLabel, askText, isStuck, nextOpenRound, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
+import { formatAgo } from "../../../products/reviews/time.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const approve = { id: "merge", type: "approve", title: "Merge PR 21?", approve: "Merges PR 21.", reject: "Closes PR 21." };
@@ -144,6 +145,27 @@ it("sorts a round by what it needs, unless the agent says so", () => {
   expect(() => category({ category: "misc" })).toThrow(ReviewInputError);
 });
 
+it("says in a few words what a round asks for", () => {
+  const item = (type: "choice" | "rate" | "text" | "approve", options = 0, multiple = false) => ({ type, options, multiple });
+  expect(askText([item("choice", 3)])).toBe("Pick 1 of 3");
+  expect(askText([item("choice", 3, true)])).toBe("Pick any of 3");
+  expect(askText([item("rate"), item("rate")])).toBe("Keep or drop 2");
+  expect(askText([item("approve"), item("text"), item("text")])).toBe("Yes or no, answer 2 questions");
+  expect(askText([item("approve"), item("text"), item("rate")])).toBe("3 things to answer");
+});
+
+it("shortens a time to its largest unit", () => {
+  const now = Date.parse("2026-01-10T12:00:00Z");
+  expect(["2026-01-10T11:59:30Z", "2026-01-10T11:01:00Z", "2026-01-10T10:00:00Z", "2026-01-09T11:00:00Z", "2026-01-01T12:00:00Z"].map((value) => formatAgo(value, now))).toEqual(["now", "59 min", "2 h", "1 day", "9 days"]);
+});
+
+it("goes on to the next waiting round, then to skipped ones, and never to one put off", () => {
+  const rounds = [{ id: "skipped", state: "open", later: false }, { id: "sent", state: "sent", later: false }, { id: "put-off", state: "open", later: true }, { id: "last", state: "open", later: false }] as const;
+  expect(nextOpenRound(rounds, "sent")?.id).toBe("last");
+  expect(nextOpenRound(rounds, "last")?.id).toBe("skipped");
+  expect(nextOpenRound(rounds.slice(1, 3), "sent")).toBeUndefined();
+});
+
 it("calls a round stuck only after a day without a report", () => {
   const sentAt = "2026-12-11T10:00:00Z", at = (hours: number) => Date.parse(sentAt) + hours * 3_600_000;
   expect(isStuck({ state: "delivered", sentAt }, at(25))).toBe(true);
@@ -271,6 +293,36 @@ describe.skipIf(!sql)("the life of a round", () => {
     await expect(reviews.ask(parseReviewRound(round()))).rejects.toThrow(ReviewConflict);
     expect((await call(`/${again.id}`, { action: "cancel" })).status).toBe(409);
     expect(await reviews.countOpen()).toBe(1);
+  });
+
+  it("keeps a report new until Max opens it, and says nothing of that to the agent", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round({ items: [rate, { ...rate, id: "caption-2" }] })));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    expect((await reviews.inbox())[0]).toMatchObject({ unread: false, ask: "Keep or drop 2", answered: [true, false], result: "" });
+    await reviews.send(id, "");
+    const closed = await call(`/${id}`, { action: "close", outcomes: { "caption-1": "Posted it." } });
+    expect(closed.body).not.toHaveProperty("unread");
+    expect((await reviews.inbox())[0]).toMatchObject({ unread: true, result: "Posted it." });
+    await reviews.markRead(id);
+    expect((await reviews.inbox())[0]).toMatchObject({ unread: false });
+  });
+
+  it("puts a round off with its note, hides the note from the agent, and takes it back", async () => {
+    const first = await reviews.ask(parseReviewRound(round()));
+    await reviews.postpone(first.id, true, "");
+    const { id } = await reviews.ask(parseReviewRound(round({ title: "Better title" })));
+    expect(await reviews.get(id)).toMatchObject({ later: true });
+    await reviews.postpone(id, true, "after lunch");
+    expect(await reviews.countOpen()).toBe(0);
+    expect(await reviews.get(id)).toMatchObject({ state: "open", later: true, note: "after lunch" });
+    const seen = await call(`/${id}`);
+    expect(seen.body).toMatchObject({ state: "open", later: true });
+    expect(JSON.stringify(seen.body)).not.toContain("after lunch");
+    expect((await call("", round())).status).toBe(409);
+    await reviews.postpone(id, false, "after lunch");
+    expect(await reviews.countOpen()).toBe(1);
+    await reviews.send(id, "done");
+    await expect(reviews.postpone(id, true, "")).rejects.toThrow(ReviewConflict);
   });
 
   it("lets Max settle a round no agent will finish", async () => {

@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
-  MAX_OWN_IMAGES, parseReviewAnswer, ReviewConflict, ReviewInputError, sendProblems,
-  type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
+  askText, hasAnswer, MAX_OWN_IMAGES, parseReviewAnswer, ReviewConflict, ReviewInputError, sendProblems,
+  type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
   type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState
 } from "./domain.js";
 
-type SummaryRow = { id: string; key: string; round: number; project: string; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
+type SummaryRow = { id: string; key: string; round: number; project: string; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; later: boolean; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
+type InboxRow = SummaryRow & { items: { type: ReviewItemType; options: number; multiple: boolean; answer: ReviewAnswer | null; outcome: string }[] };
 type RoundRow = SummaryRow & { thread: string; context: string; next_step: string; if_unanswered: string; link: string | null; note: string };
 type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: string; body: string; link: string | null; pictures: ReviewPicture[]; document: ReviewDocument | null; parts: ReviewOption[] | null; brief: ReviewBrief | null; options: ReviewOption[]; multiple: boolean; recommended: string | null; changed: string; answer: ReviewAnswer | null; outcome: string; replies: ReviewReplies };
 
@@ -25,7 +26,7 @@ export function createPostgresReviewRepository(databaseUrl: string, options: { r
 export function reviewRepository(sql: Sql) {
   const counts = sql`(select count(*)::int from tools.review_items i where i.round_id = r.id) as item_count,
     (select count(*)::int from tools.review_items i where i.round_id = r.id and i.answer is not null) as answered_count`;
-  const roundColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, r.state, r.note, r.created_at, r.sent_at, r.closed_at, ${counts}`;
+  const roundColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, r.state, r.later, r.unread, r.note, r.created_at, r.sent_at, r.closed_at, ${counts}`;
   const itemColumns = sql`round_id, id, type, title, body, link, document, parts, brief, options, multiple, recommended, changed, answer, outcome, replies,
     coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'own', p.own) order by p.own, p.position) from tools.review_images p where p.round_id = review_items.round_id and p.item_id = review_items.id), '[]'::jsonb) as pictures`;
 
@@ -50,7 +51,7 @@ export function reviewRepository(sql: Sql) {
     async ask(input: ReviewRoundInput): Promise<{ id: string; round: number; replaced: boolean }> {
       return sql.begin(async (tx) => {
         await tx`select pg_advisory_xact_lock(hashtextextended(${`review:${input.key}`}, 0))`;
-        const [last] = await tx<{ id: string; round: number; state: ReviewState }[]>`select id, round, state from tools.review_rounds where key = ${input.key} order by round desc limit 1 for update`;
+        const [last] = await tx<{ id: string; round: number; state: ReviewState; later: boolean }[]>`select id, round, state, later from tools.review_rounds where key = ${input.key} order by round desc limit 1 for update`;
         const replaced = last?.state === "open";
         if (replaced) {
           await refuseStarted(tx, last.id);
@@ -62,8 +63,8 @@ export function reviewRepository(sql: Sql) {
           (select id from tools.review_rounds where closed_at < now() - make_interval(days => ${IMAGE_RETENTION_DAYS}))`;
         const id = randomUUID();
         const round = replaced ? last.round : (last?.round ?? 0) + 1;
-        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, category, context, next_step, if_unanswered, link, blocking, state, created_at)
-          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.category}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.blocking}, 'open', ${new Date()})`;
+        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, category, context, next_step, if_unanswered, link, blocking, state, later, created_at)
+          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.category}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.blocking}, 'open', ${replaced && last.later}, ${new Date()})`;
         for (const [position, item] of input.items.entries()) {
           await tx`insert into tools.review_items (round_id, id, position, type, title, body, link, document, parts, brief, options, multiple, recommended, changed)
             values (${id}, ${item.id}, ${position}, ${item.type}, ${item.title}, ${item.body}, ${item.link ?? null},
@@ -82,16 +83,17 @@ export function reviewRepository(sql: Sql) {
     },
 
     /** Everything unfinished, then the latest finished rounds. */
-    async inbox(): Promise<ReviewRoundSummary[]> {
-      const rows = await sql<SummaryRow[]>`
-        (select ${roundColumns} from tools.review_rounds r where r.state in ('open', 'sent', 'delivered') order by r.blocking desc, r.created_at limit 200)
+    async inbox(): Promise<InboxRound[]> {
+      const items = sql`(select jsonb_agg(jsonb_build_object('type', i.type, 'options', jsonb_array_length(i.options), 'multiple', i.multiple, 'answer', i.answer, 'outcome', i.outcome) order by i.position) from tools.review_items i where i.round_id = r.id) as items`;
+      const rows = await sql<InboxRow[]>`
+        (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('open', 'sent', 'delivered') order by r.blocking desc, r.created_at limit 200)
         union all
-        (select ${roundColumns} from tools.review_rounds r where r.state in ('done', 'cancelled') order by r.closed_at desc limit 20)`;
-      return rows.map(summary);
+        (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('done', 'cancelled') order by r.unread desc, r.closed_at desc limit 20)`;
+      return rows.map((row) => ({ ...summary(row), ask: askText(row.items), answered: row.items.map((item) => hasAnswer(item.answer ?? undefined)), result: [...new Set(row.items.flatMap((item) => item.outcome || []))].map((outcome) => /[.!?]$/.test(outcome) ? outcome : `${outcome}.`).join(" ") }));
     },
 
     async countOpen(): Promise<number> {
-      const [row] = await sql<{ count: number }[]>`select count(*)::int as count from tools.review_rounds where state = 'open'`;
+      const [row] = await sql<{ count: number }[]>`select count(*)::int as count from tools.review_rounds where state = 'open' and not later`;
       return row!.count;
     },
 
@@ -132,6 +134,14 @@ export function reviewRepository(sql: Sql) {
       });
     },
 
+    /** Puts an open round off, or back. The drafts and the note stay with it. */
+    async postpone(roundId: string, later: boolean, note: string): Promise<void> {
+      await sql.begin(async (tx) => {
+        await requireState(tx, roundId, ["open"], "This round was already sent.");
+        await tx`update tools.review_rounds set later = ${later}, note = ${note} where id = ${roundId}`;
+      });
+    },
+
     async send(roundId: string, note: string): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
@@ -168,7 +178,7 @@ export function reviewRepository(sql: Sql) {
         if (questions.length) throw new ReviewInputError(`Answer Max's question: ${questions.join(", ")}.`);
         for (const [id, texts] of Object.entries(replies)) await tx`update tools.review_items set replies = ${tx.json(texts)} where round_id = ${roundId} and id = ${id}`;
         for (const [id, outcome] of Object.entries(outcomes)) await tx`update tools.review_items set outcome = ${outcome} where round_id = ${roundId} and id = ${id}`;
-        await tx`update tools.review_rounds set state = 'done', closed_at = ${new Date()} where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'done', unread = ${Object.keys(outcomes).length > 0}, closed_at = ${new Date()} where id = ${roundId}`;
       });
     },
 
@@ -181,14 +191,19 @@ export function reviewRepository(sql: Sql) {
       });
     },
 
+    /** Max has seen the agent's report. */
+    async markRead(roundId: string): Promise<void> {
+      if (UUID.test(roundId)) await sql`update tools.review_rounds set unread = false where id = ${roundId}`;
+    },
+
     async readiness() { await sql`select 1 from tools.review_rounds limit 1`; },
     close: () => sql.end()
   };
 }
 
-/** An agent never replaces or withdraws a round that already holds draft answers. */
+/** An agent never replaces or withdraws a round that already holds draft answers or a note. */
 async function refuseStarted(tx: TransactionSql, roundId: string) {
-  const [started] = await tx`select 1 from tools.review_items where round_id = ${roundId} and answer is not null limit 1`;
+  const [started] = await tx`select 1 from tools.review_rounds r where r.id = ${roundId} and (r.note <> '' or exists (select 1 from tools.review_items i where i.round_id = r.id and i.answer is not null))`;
   if (started) throw new ReviewConflict("Max has started answering this round. Wait for the answers.");
 }
 
@@ -201,7 +216,7 @@ async function requireState(tx: TransactionSql, id: string, allowed: readonly Re
 
 function summary(row: SummaryRow): ReviewRoundSummary {
   return {
-    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, category: row.category, blocking: row.blocking, state: row.state, itemCount: row.item_count, answeredCount: row.answered_count,
+    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, category: row.category, blocking: row.blocking, state: row.state, later: row.later, unread: row.unread, itemCount: row.item_count, answeredCount: row.answered_count,
     createdAt: row.created_at.toISOString(), ...(row.sent_at ? { sentAt: row.sent_at.toISOString() } : {}), ...(row.closed_at ? { closedAt: row.closed_at.toISOString() } : {})
   };
 }

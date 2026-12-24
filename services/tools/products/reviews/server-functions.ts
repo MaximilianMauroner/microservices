@@ -1,7 +1,7 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
-import { parseOwnImage, type ReviewAnswer } from "./domain.js";
+import { nextOpenRound, parseOwnImage, type ReviewAnswer } from "./domain.js";
 
 function reviews() {
   const runtime = getGlobalStartContext()?.runtime;
@@ -37,13 +37,40 @@ export const addReviewPicture = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => ({ id: await reviews().addPicture(data.roundId, data.itemId, parseOwnImage(new Uint8Array(await data.file.arrayBuffer()))) }));
 
+/** The round to answer next. What Max did is saved by then, so a failed lookup only means that none opens. */
+async function nextRound(after: string) {
+  const next = await reviews().inbox().then((rounds) => nextOpenRound(rounds, after), () => undefined);
+  return next && { id: next.id, title: next.title };
+}
+
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string }) => ({ roundId: String(input.roundId), note: String(input.note ?? "").trim().slice(0, 4000) }))
-  .handler(({ data }) => reviews().send(data.roundId, data.note));
+  .validator((input: { roundId: string; note: string }) => ({ roundId: String(input.roundId), note: parseNote(input.note) }))
+  .handler(async ({ data }) => {
+    await reviews().send(data.roundId, data.note);
+    return { next: await nextRound(data.roundId) };
+  });
+
+export const postponeReview = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string; note: string; later: boolean }) => ({ roundId: String(input.roundId), note: parseNote(input.note), later: input.later === true }))
+  .handler(async ({ data }) => {
+    await reviews().postpone(data.roundId, data.later, data.note);
+    return { next: await nextRound(data.roundId) };
+  });
+
+/** The page calls this once it shows a report. Loading is not enough, because hovering over a link already loads the round. */
+export const markReviewRead = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
+  .handler(({ data }) => reviews().markRead(data.roundId));
 
 /** Ends a round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
   .handler(({ data }) => reviews().end(data.roundId, "max"));
+
+function parseNote(value: unknown) {
+  return String(value ?? "").trim().slice(0, 4000);
+}

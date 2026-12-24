@@ -3,11 +3,13 @@ import { ExternalLinkIcon, InboxIcon, LaptopIcon, Link2Icon, ListChecksIcon, Log
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { favicons } from "../favicons.js";
 import { getAttentionSummary, type AttentionSummary } from "../../../products/dashboard/attention.js";
+import { isWaiting } from "../../../products/reviews/domain.js";
 import { SendFeedbackButton } from "../../dev-feedback/dev-feedback-ui.js";
 import { MONEY_VIEWS, MoneyReviewBadge, moneyReviewCount, moneyReviewCounts, moneyViewTitle } from "../../../products/money/money-tracker-navigation.js";
 import { authClient } from "../../auth/auth-client.js";
 import { homePath, principalSeesProduct } from "../../access/product-access.js";
 import { Avatar, AvatarFallback } from "./ui/avatar.js";
+import { useRefresh } from "../lib/use-refresh.js";
 import { useTheme, type ThemePreference } from "./theme-provider.js";
 import { EXTERNAL_TOOLS, TOOLS_PRODUCTS, type ToolsPage, type ToolsProduct } from "./tools-nav.js";
 import {
@@ -44,14 +46,19 @@ import {
   useSidebar
 } from "./ui/sidebar.js";
 
+const ATTENTION_REFRESH_MS = 60_000;
+
 export function ToolsSidebar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const search = useRouterState({ select: (state) => state.location.search as Record<string, unknown> });
   // The Money route loads fresh review counts with its data; elsewhere the attention summary supplies them.
   const moneyRouteReview = useRouterState({ select: (state) => moneyReviewCounts(state.matches.find((match) => match.routeId === "/money")?.loaderData) });
+  // The Reviews inbox refreshes more often than the summary, so its own list gives the count while it is open, and until the next summary.
+  const reviewsWaiting = useRouterState({ select: (state) => state.matches.find((match) => match.routeId === "/reviews/")?.loaderData?.filter(isWaiting).length });
   const principal = useLoaderData({ from: "__root__" });
   const isAdmin = principal?.role === "admin";
-  const attention = useAttention(pathname, isAdmin);
+  const attention = useAttention(pathname, isAdmin, reviewsWaiting);
+  const reviewsOpen = reviewsWaiting ?? attention?.reviewsOpen;
   const contentRef = useRef<HTMLDivElement>(null);
   const { setOpenMobile } = useSidebar();
 
@@ -152,7 +159,7 @@ export function ToolsSidebar() {
               <ListChecksIcon />
               <span>Reviews</span>
             </SidebarMenuButton>
-            {attention?.reviewsOpen ? <SidebarMenuBadge className="top-2 right-2">{countBadge(attention.reviewsOpen, "reviews to answer")}</SidebarMenuBadge> : null}
+            {reviewsOpen ? <SidebarMenuBadge className="top-2 right-2">{countBadge(reviewsOpen, "reviews to answer")}</SidebarMenuBadge> : null}
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip="Reports" isActive={pathname === "/reports"} render={<Link to="/reports" preload="intent" />}>
@@ -191,9 +198,11 @@ function countBadge(count: number | undefined, description: string) {
   return count ? <MoneyReviewBadge count={count} label={`${count} ${description}`} /> : null;
 }
 
-/** Loads the attention counts after hydration and again after each navigation. */
-function useAttention(pathname: string, enabled: boolean) {
+/** Loads the attention counts after hydration, after each navigation, and every minute while the tab is shown. */
+function useAttention(pathname: string, enabled: boolean, reviewsWaiting: number | undefined) {
   const [summary, setSummary] = useState<AttentionSummary>();
+  useEffect(() => { if (reviewsWaiting !== undefined) setSummary((current) => ({ ...current, reviewsOpen: reviewsWaiting })); }, [reviewsWaiting]);
+  useRefresh(() => { if (enabled) getAttentionSummary().then(setSummary, () => undefined); }, ATTENTION_REFRESH_MS);
   useEffect(() => {
     if (!enabled) return;
     let current = true;

@@ -2,7 +2,7 @@
 
 import type { CatalogEntry, PrivateSnapshotDocument, PublicMonitorStatus } from "#domain";
 import { Link, useRouter } from "@tanstack/react-router";
-import { useEffect, type ReactElement, type ReactNode } from "react";
+import { type ReactElement, type ReactNode } from "react";
 import { ArrowUpRight, CheckCircle2, ChevronRight, CircleAlert } from "lucide-react";
 import type { AttentionSummary, DashboardData } from "../attention.js";
 import { MONEY_VIEWS, moneyViewTitle } from "../../money/money-tracker-navigation.js";
@@ -12,6 +12,7 @@ import { PageHeader } from "../../../platform/ui/components/page-header.js";
 import { Button } from "../../../platform/ui/components/ui/button.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { countLabel } from "../../../platform/ui/lib/count-label.js";
+import { useRefresh } from "../../../platform/ui/lib/use-refresh.js";
 import { products, type ProductDefinition, type ProductId } from "../products.js";
 
 const REFRESH_INTERVAL_MS = 60_000;
@@ -25,17 +26,7 @@ type NeedsItem = { key: string; icon: string; text: string; tool: string; link: 
 
 export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailable = [] }: { snapshot: PrivateSnapshotDocument; attention?: AttentionSummary; facts?: DashboardData["facts"]; unavailable?: readonly string[] }) {
   const router = useRouter();
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === "visible") void router.invalidate();
-    };
-    const interval = window.setInterval(refresh, REFRESH_INTERVAL_MS);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [router]);
+  useRefresh(() => void router.invalidate(), REFRESH_INTERVAL_MS);
 
   const statuses = statusMap(snapshot);
   const infrastructure = catalogProducts(snapshot);

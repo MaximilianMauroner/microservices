@@ -28,10 +28,21 @@ delivers answers.
 - A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
   from the item types unless the agent sets it. The inbox filters by it.
 - Answers are drafts until Send. The agent API never shows a draft.
+- Later puts a round off with its drafts. It leaves the waiting list and the
+  counts, but stays `open`. The agent sees `later: true`, not the drafts.
+- The bar beside Send has one segment for each item. A segment jumps to its
+  item. After Send, the top of the round says what the agent did. The page
+  refreshes while the agent has the answers.
+- The open inbox refreshes every 10 seconds, the counts elsewhere every minute.
+- Send and Later open the next waiting round, if there is one.
 - No answer, a dismissed round, and a comment without a pick are not approval.
 - A round goes from `open` to `sent`, `delivered` and `done`, or ends as
   `cancelled`. The inbox marks a round that stays `sent` or `delivered` for
-  more than 24 hours.
+  more than 24 hours. It shows what waits for the
+  admin and new results. "Later", "With the agent" and "Finished" are folded.
+- A row says what to do, such as "Pick 1 of 3". Orange means that an agent
+  waits, green that something is answered or done.
+- A closed round is a new result until the admin opens it (`unread`).
 - The next round under the same key opens after the last one is finished. It
   shows the earlier answers. A line keeps its id between rounds, so its old
   comments, their replies and its old wording appear beside it.

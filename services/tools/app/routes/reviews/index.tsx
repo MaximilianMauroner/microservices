@@ -1,9 +1,13 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { requireRouteSession } from "../../../platform/auth/session.js";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
 import { PageHeader } from "../../../platform/ui/components/page-header.js";
+import { useRefresh } from "../../../platform/ui/lib/use-refresh.js";
 import { getReviewInbox } from "../../../products/reviews/server-functions.js";
 import { ReviewInbox } from "../../../products/reviews/inbox.js";
+
+/** Agents post at any time, so a new round shows up while the inbox is open. */
+const REFRESH_MS = 10_000;
 
 export const Route = createFileRoute("/reviews/")({
   beforeLoad: ({ location }) => requireRouteSession(location.href),
@@ -13,12 +17,13 @@ export const Route = createFileRoute("/reviews/")({
 });
 
 function ReviewsPage() {
+  const router = useRouter();
   const rounds = Route.useLoaderData();
-  const open = rounds.filter((round) => round.state === "open").length;
+  useRefresh(() => void router.invalidate(), REFRESH_MS);
   return <>
     <AppShell product="Reviews" />
     <main id="main" className="tools-page">
-      <PageHeader title="Reviews" facts={open ? `${open} waiting for you` : "Nothing waits for you"} />
+      <PageHeader title="Reviews" />
       <ReviewInbox rounds={rounds} />
     </main>
   </>;
