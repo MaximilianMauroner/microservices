@@ -17,8 +17,8 @@ import { OrderReview } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
 import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound } from "./domain.js";
 import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
-import { RoundStatus } from "./status.js";
-import { addReviewPicture, postponeReview, saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
+import { AnswerBar, RoundOutcome } from "./status.js";
+import { addReviewPicture, markReviewRead, postponeReview, saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
 
 const EMPTY: ReviewAnswer = { picks: [], comment: "" };
 const COMMENT_SAVE_DELAY_MS = 600;
@@ -53,6 +53,8 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   const left = unanswered.length, answered = round.items.length - left;
 
   useRefresh(() => { if (round.state === "sent" || round.state === "delivered") void router.invalidate(); }, REFRESH_MS);
+
+  useEffect(() => { if (round.unread) markReviewRead({ data: { roundId: round.id } }).catch(() => undefined); }, [round.id, round.unread]);
 
   function goTo(item: ReviewItem) {
     if (single) setAt(round.items.indexOf(item));
@@ -132,17 +134,17 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
       <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<>{round.project}{round.round > 1 ? ` · round ${round.round}` : ""}</>}
         actions={<>
           {editable && round.later ? <Badge variant="outline">Later</Badge> : null}
-          {editable && round.blocking ? <Badge variant="warning">Agent is waiting</Badge> : null}
+          {editable && round.blocking ? <Badge variant="warning">Agent waits</Badge> : null}
           {round.state === "done" || round.state === "cancelled" ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming("settle")}>{editable ? "Dismiss" : "Mark finished"}</Button>}
         </>} />
 
       <section aria-label="About this round" className="mb-4 grid gap-3 rounded-xl border bg-card p-4 text-sm">
-        <RoundStatus round={round} left={unanswered} onGo={goTo} />
+        {editable ? null : <RoundOutcome round={round} />}
         {round.context ? <p className="whitespace-pre-wrap">{round.context}</p> : null}
-        {round.state === "done" || round.state === "cancelled" ? null : <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-          <dt className="text-muted-foreground">{editable ? "After you send" : "What it does now"}</dt><dd>{round.next}</dd>
-          {editable ? <><dt className="text-muted-foreground">Without an answer</dt><dd>{round.ifUnanswered}</dd></> : null}
-        </dl>}
+        {editable ? <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
+          <dt className="text-muted-foreground">After you send</dt><dd>{round.next}</dd>
+          <dt className="text-muted-foreground">Without an answer</dt><dd>{round.ifUnanswered}</dd>
+        </dl> : null}
         {round.link ? <OutsideLink href={round.link} /> : null}
       </section>
 
@@ -169,14 +171,15 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
         <Textarea id="review-note" value={note} onChange={(event) => setNote(event.target.value)} maxLength={4000} rows={2} />
       </div> : round.note ? <p className="mt-4 rounded-xl border bg-card p-4 text-sm whitespace-pre-wrap">{round.note}</p> : null}
 
-      {editable ? <div className="sticky bottom-0 z-10 mt-4 flex items-center gap-3 border-t bg-background py-3">
-        <p className="min-w-0 flex-1 text-sm" role="status">
-          <span className="tabular-nums">{answered} of {round.items.length} answered</span>
-          {answered && unanswered[0] ? <button type="button" className="ml-2 text-primary underline-offset-4 hover:underline" onClick={() => goTo(unanswered[0]!)}>Next one</button> : null}
-          <span className={cn("block text-xs", drafts.failed ? "text-destructive" : "text-muted-foreground")}>
-            {drafts.failed ? "Your last change is not saved yet. Sending tries again." : selected.size > 1 ? `${selected.size} selected. An answer on one goes to all of them.` : "Only you see this until you send it."}
-          </span>
-        </p>
+      {editable ? <div className="sticky bottom-0 z-10 mt-4 flex items-center gap-3 border-t bg-background py-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm" role="status">
+            <span className="font-semibold tabular-nums">{left ? `${left} left` : "Ready to send"}</span>
+            {drafts.failed ? <span className="block text-xs text-destructive">Your last change is not saved yet. Sending tries again.</span>
+              : selected.size > 1 ? <span className="block text-xs text-muted-foreground">{selected.size} selected. An answer on one goes to all of them.</span> : null}
+          </p>
+          {round.items.length > 1 ? <AnswerBar items={round.items} answered={(item) => isAnswered(answers[item.id])} current={single ? round.items[at] : unanswered[0]} onGo={goTo} /> : null}
+        </div>
         <Button type="button" variant="outline" className="h-11 sm:h-9" disabled={busy || Boolean(uploading)} onClick={() => void (round.later ? bringBack() : postpone())}>{round.later ? "Move back" : "Later"}</Button>
         <Button type="button" className="h-11 px-5 sm:h-9" disabled={busy || Boolean(uploading) || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Sending…" : "Send"}</Button>
       </div> : null}

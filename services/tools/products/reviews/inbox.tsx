@@ -1,72 +1,95 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
-import { LocalTimestamp } from "../../platform/ui/components/local-time.js";
+import { CheckIcon, ChevronRight, EyeIcon, HandIcon, ListChecksIcon, SplitIcon, TextIcon, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Segmented } from "../../platform/ui/components/segmented.js";
-import { Badge } from "../../platform/ui/components/ui/badge.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
-import { isStuck, isWaiting, REVIEW_CATEGORIES, type ReviewCategory, type ReviewRoundSummary } from "./domain.js";
+import { cn } from "../../platform/ui/lib/utils.js";
+import { isStuck, isWaiting, REVIEW_CATEGORIES, type InboxRound, type ReviewCategory } from "./domain.js";
+import { formatAgo, useNow } from "./time.js";
 
-/** Rounds by who has to act next. Stuck rounds are answers no agent has reported on for a day. */
-export function ReviewInbox({ rounds: all }: { rounds: readonly ReviewRoundSummary[] }) {
-  // The server and the browser read different clocks, so the browser decides what is stuck after it loads.
-  const [now, setNow] = useState<number>();
-  useEffect(() => setNow(Date.now()), [all]);
+const CATEGORY_ICONS: Record<ReviewCategory, LucideIcon> = { go: CheckIcon, decide: SplitIcon, read: TextIcon, look: EyeIcon, do: HandIcon };
+/** With only a few rounds, choosing a kind is slower than reading the list. */
+const FILTER_FROM = 6;
+
+/** What Max has to act on stays open. The rest is one row of names and counts. */
+export function ReviewInbox({ rounds: all }: { rounds: readonly InboxRound[] }) {
+  const now = useNow(all);
   const [chosen, setChosen] = useState<ReviewCategory | "all">("all");
-  const waiting = (category: ReviewCategory) => all.filter((round) => isWaiting(round) && round.category === category).length;
-  const categories = (Object.keys(REVIEW_CATEGORIES) as ReviewCategory[]).filter((category) => waiting(category));
+  const [unfolded, setUnfolded] = useState<string>();
+  const waiting = all.filter(isWaiting), blocked = waiting.filter((round) => round.blocking).length;
+  const count = (category: ReviewCategory) => waiting.filter((round) => round.category === category).length;
+  const categories = (Object.keys(REVIEW_CATEGORIES) as ReviewCategory[]).filter(count);
+  const filtered = waiting.length >= FILTER_FROM && categories.length > 1;
   // Answering the last round of a category removes its chip, so the list goes back to everything.
-  const category = chosen !== "all" && categories.includes(chosen) ? chosen : "all";
-  const rounds = category === "all" ? all : all.filter((round) => round.category === category);
-  const stuck = rounds.filter((round) => now !== undefined && isStuck(round, now));
-  const open = rounds.filter(isWaiting);
-  const later = rounds.filter((round) => round.state === "open" && round.later);
-  const working = rounds.filter((round) => (round.state === "sent" || round.state === "delivered") && !stuck.includes(round));
-  const finished = rounds.filter((round) => round.state === "done" || round.state === "cancelled");
-  return <div className="grid max-w-4xl gap-6">
-    {categories.length > 1 ? <Segmented label="Kind of request" className="flex w-fit flex-wrap" itemClassName="shrink-0" value={category} onValue={setChosen} options={[["all", "All"], ...categories.map((name) => [name, <>{REVIEW_CATEGORIES[name]} <span className="tabular-nums opacity-70">{waiting(name)}</span></>] as const)]} /> : null}
-    <RoundList title="Waiting for you" rounds={open} empty="Nothing to answer. Agents post here when they need your judgement." />
-    {later.length ? <RoundList title="Later" rounds={later} /> : null}
-    {stuck.length ? <RoundList title="Stuck" hint="You answered more than 24 hours ago, and no agent has said what it did." rounds={stuck} /> : null}
-    {working.length ? <RoundList title="With the agent" rounds={working} /> : null}
-    {finished.length ? <RoundList title="Finished" rounds={finished} collapsed /> : null}
+  const category = filtered && chosen !== "all" && categories.includes(chosen) ? chosen : "all";
+
+  const stuck = all.filter((round) => now !== undefined && isStuck(round, now));
+  const results = all.filter((round) => round.state === "done" && round.unread);
+  const folds = [
+    { title: "Later", rounds: all.filter((round) => round.state === "open" && round.later) },
+    { title: "With the agent", rounds: all.filter((round) => (round.state === "sent" || round.state === "delivered") && !stuck.includes(round)) },
+    { title: "Finished", rounds: all.filter((round) => round.state === "cancelled" || (round.state === "done" && !round.unread)) }
+  ].filter((fold) => fold.rounds.length);
+  const open = folds.find((fold) => fold.title === unfolded);
+
+  return <div className="grid max-w-4xl grid-cols-1 gap-6">
+    <p className="text-2xl leading-tight font-semibold tracking-[-0.01em]">
+      {waiting.length ? `${waiting.length} ${waiting.length === 1 ? "needs" : "need"} you` : "Nothing needs you"}
+      {blocked ? <>, <span className="text-warning">{blocked} {blocked === 1 ? "agent is" : "agents are"} waiting</span></> : null}
+    </p>
+    {filtered ? <Segmented label="Kind of request" className="flex w-fit flex-wrap" itemClassName="shrink-0" value={category} onValue={setChosen} options={[["all", "All"], ...categories.map((name) => [name, <>{REVIEW_CATEGORIES[name]} <span className="tabular-nums opacity-70">{count(name)}</span></>] as const)]} /> : null}
+    {waiting.length ? <Section title="Needs you" count={waiting.length}><RoundList rounds={category === "all" ? waiting : waiting.filter((round) => round.category === category)} now={now} /></Section> : null}
+    {stuck.length ? <Section title="No report for a day" count={stuck.length}><RoundList rounds={stuck} now={now} /></Section> : null}
+    {results.length ? <Section title="New results" count={results.length}><RoundList rounds={results} now={now} /></Section> : null}
+    {folds.length ? <div className="grid grid-cols-1 gap-2">
+      <div className="-ml-2 flex flex-wrap gap-x-1">
+        {folds.map((fold) => <button key={fold.title} type="button" aria-expanded={fold === open} onClick={() => setUnfolded(fold === open ? undefined : fold.title)}
+          className="group flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:font-medium aria-expanded:text-foreground sm:min-h-9">
+          <ChevronRight aria-hidden="true" className="size-4 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none" />{fold.title} <span className="tabular-nums">{fold.rounds.length}</span>
+        </button>)}
+      </div>
+      {open ? <section aria-label={open.title}><RoundList rounds={open.rounds} now={now} /></section> : null}
+    </div> : null}
   </div>;
 }
 
-function RoundList({ title, hint, rounds, empty, collapsed }: { title: string; hint?: string; rounds: readonly ReviewRoundSummary[]; empty?: string; collapsed?: boolean }) {
-  const heading = <h2 className="text-sm font-semibold">{title} {rounds.length ? <span className="font-normal text-muted-foreground">{rounds.length}</span> : null}</h2>;
-  const list = <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-    {rounds.length ? rounds.map((round) => <li key={round.id}>
-      <Link to="/reviews/$roundId" params={{ roundId: round.id }} preload="intent" className="flex min-h-14 items-center gap-3 px-4 py-3 hover:bg-accent focus-visible:bg-accent">
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium">{round.title}</span>
-          <span className="mt-0.5 block text-xs text-muted-foreground">
-            {REVIEW_CATEGORIES[round.category]} · {round.project}{round.round > 1 ? ` · round ${round.round}` : ""} · <LocalTimestamp value={round.sentAt ?? round.createdAt} fallback={formatDateTime(round.sentAt ?? round.createdAt)} />
-          </span>
-        </span>
-        {round.state === "open" && round.blocking ? <Badge variant="warning">Agent is waiting</Badge> : null}
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{progress(round)}</span>
-      </Link>
-    </li>) : <li className="p-5 text-sm text-muted-foreground">{empty}</li>}
-  </ul>;
-  if (collapsed) return <section aria-label={title}>
-    <details className="group">
-      <summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-1 rounded-lg px-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-        <ChevronRight aria-hidden className="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none" />
-        {heading}
-      </summary>
-      <div className="mt-1">{list}</div>
-    </details>
-  </section>;
+function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   return <section aria-label={title}>
-    <div className="mb-2">{heading}</div>
-    {hint ? <p className="mb-2 text-sm text-warning">{hint}</p> : null}
-    {list}
+    <h2 className="mb-2 text-sm font-semibold">{title} <span className="font-normal text-muted-foreground">{count}</span></h2>
+    {children}
   </section>;
 }
 
-function progress(round: ReviewRoundSummary) {
-  if (round.state === "cancelled") return "Cancelled";
-  if (round.state === "open" && !round.answeredCount) return round.itemCount === 1 ? "1 item" : `${round.itemCount} items`;
-  return `${round.answeredCount} of ${round.itemCount} answered`;
+function RoundList({ rounds, now }: { rounds: readonly InboxRound[]; now: number | undefined }) {
+  return <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+    {rounds.map((round) => {
+      const Icon = CATEGORY_ICONS[round.category] ?? ListChecksIcon;
+      const blocks = isWaiting(round) && round.blocking;
+      const time = round.closedAt ?? round.sentAt ?? round.createdAt;
+      return <li key={round.id}>
+        <Link to="/reviews/$roundId" params={{ roundId: round.id }} preload="intent" className={cn("flex min-h-16 items-center gap-3 px-3.5 py-3 hover:bg-accent focus-visible:bg-accent", blocks && "shadow-[inset_3px_0_var(--warning)]")}>
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-4.5" role="img" aria-label={REVIEW_CATEGORIES[round.category]} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="line-clamp-2 text-[0.9375rem] leading-snug font-semibold">{round.title}</span>
+            <span className="mt-0.5 line-clamp-2 text-sm sm:line-clamp-1 text-muted-foreground"><RoundLine round={round} /></span>
+          </span>
+          <span className="grid shrink-0 justify-items-end gap-1 text-xs tabular-nums text-muted-foreground">
+            {round.state === "open" && round.answered.length > 1 && round.answered.some(Boolean) ? <span className="flex w-16 gap-0.5" role="img" aria-label={`${round.answered.filter(Boolean).length} of ${round.answered.length} answered`}>
+              {round.answered.map((answered, index) => <span key={index} className={cn("h-1.5 flex-1 rounded-full bg-border", answered && "bg-positive")} />)}
+            </span> : null}
+            {blocks ? <span className="font-semibold text-warning">Agent waits</span> : <time dateTime={time} title={formatDateTime(time)}>{now === undefined ? "" : formatAgo(time, now)}</time>}
+          </span>
+        </Link>
+      </li>;
+    })}
+  </ul>;
+}
+
+/** What to do in an open round, and what came of the others. */
+function RoundLine({ round }: { round: InboxRound }) {
+  const project = <> · {round.project}</>;
+  if (round.state === "open") return <><span className="font-medium text-foreground">{round.ask}</span>{project}</>;
+  if (round.state === "cancelled") return <>Cancelled{project}</>;
+  if (round.state === "done") return round.result ? <><span className="font-medium text-positive">Done:</span> {round.result}</> : <>Finished without a report{project}</>;
+  return <>{round.state === "sent" ? "On its way to the agent" : "The agent has your answers"}{project}</>;
 }

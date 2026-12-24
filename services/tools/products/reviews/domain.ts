@@ -84,12 +84,17 @@ export type ReviewRoundSummary = Readonly<{
   state: ReviewState;
   /** Put off by Max. Only means something while the round is open. */
   later: boolean;
+  /** The agent's report is new to Max. */
+  unread: boolean;
   itemCount: number;
   answeredCount: number;
   createdAt: string;
   sentAt?: string;
   closedAt?: string;
 }>;
+
+/** `ask` says what to do, `answered` has one entry per item, and `result` is what the agent did. */
+export type InboxRound = ReviewRoundSummary & Readonly<{ ask: string; answered: readonly boolean[]; result: string }>;
 
 export type ReviewRound = ReviewRoundSummary & Readonly<{
   thread: string;
@@ -351,6 +356,31 @@ export function sendProblems(items: readonly Pick<ReviewItem, "id" | "answer">[]
     if (answer?.notes?.some((note) => note.tag === "question" && !note.comment.trim())) return [[id, "One comment is marked Question. Write what you want to know."]];
     return [];
   }));
+}
+
+const ASKS: Record<ReviewItemType, (count: number) => string> = {
+  approve: (count) => count === 1 ? "Yes or no" : `${count} times yes or no`,
+  choice: (count) => count === 1 ? "Make a choice" : `Make ${count} choices`,
+  rate: (count) => count === 1 ? "Keep or drop it" : `Keep or drop ${count}`,
+  text: (count) => count === 1 ? "Answer a question" : `Answer ${count} questions`,
+  document: (count) => count === 1 ? "Comment on a text" : `Comment on ${count} texts`,
+  compare: (count) => count === 1 ? "Compare versions" : `Compare versions ${count} times`,
+  order: (count) => count === 1 ? "Put a list in order" : `Put ${count} lists in order`,
+  task: (count) => count === 1 ? "Do one thing" : `Do ${count} things`
+};
+
+/** What Max has to do in a round, in a few words. A single choice also says how many options it has. */
+export function askText(items: readonly Readonly<{ type: ReviewItemType; options: number; multiple: boolean }>[]): string {
+  const [only] = items;
+  if (items.length === 1 && only) {
+    if (only.type === "choice") return only.multiple ? `Pick any of ${only.options}` : `Pick 1 of ${only.options}`;
+    if (only.type === "compare") return `Compare ${only.options} versions`;
+    if (only.type === "order") return `Put ${only.options} in order`;
+  }
+  const types = [...new Set(items.map((item) => item.type))];
+  if (types.length > 2) return `${items.length} things to answer`;
+  const [first = "", second] = types.map((type) => ASKS[type](items.filter((item) => item.type === type).length));
+  return second ? `${first}, ${second[0]!.toLowerCase()}${second.slice(1)}` : first;
 }
 
 export function isStuck(round: Pick<ReviewRoundSummary, "state" | "sentAt">, now: number) {

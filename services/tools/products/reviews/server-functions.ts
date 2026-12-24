@@ -59,6 +59,12 @@ export const postponeReview = createServerFn({ method: "POST" })
     return { next: await nextRound(data.roundId) };
   });
 
+/** The page calls this once it shows a report. Loading is not enough, because hovering over a link already loads the round. */
+export const markReviewRead = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
+  .handler(({ data }) => reviews().markRead(data.roundId));
+
 /** Ends a round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
