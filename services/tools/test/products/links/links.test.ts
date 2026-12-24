@@ -136,7 +136,7 @@ describe.skipIf(!sql)("short link repository", () => {
     await links.create({ slug: "taken", targetUrl: "https://example.com/t", note: "", enabled: true });
     await expect(links.update("nat27_wow", { slug: "taken", targetUrl: "https://example.com/party", note: "", enabled: true })).rejects.toThrow("already taken");
     const renamed = await links.update("nat27_wow", { slug: "nat27", targetUrl: "https://example.com/new", note: "", enabled: true });
-    expect(renamed).toMatchObject({ slug: "nat27", clicks: 1, targetUrl: "https://example.com/new" });
+    expect(renamed).toMatchObject({ slug: "nat27", clicks: 2, targetUrl: "https://example.com/new" });
     expect(await links.resolve("nat27_wow", true)).toBeUndefined();
 
     expect(await links.delete("nat27")).toBe(true);
@@ -163,8 +163,10 @@ describe.skipIf(!sql)("daily visits", () => {
     expect(link!.recent.reduce((sum, { visits }) => sum + visits, 0)).toBe(6);
 
     await links.update("b", { ...input, slug: "b", enabled: false });
-    await links.resolve("b", true, new Date("2026-12-25T12:00:00Z"));
-    expect((await links.list(new Date("2026-12-25T12:00:00Z")))[0]!.recent.at(-1)!.visits).toBe(1);
+    expect(await links.resolve("b", true, new Date("2026-12-25T12:00:00Z"))).toBeUndefined();
+    const [paused] = await links.list(new Date("2026-12-25T12:00:00Z"));
+    expect(paused).toMatchObject({ clicks: 8, lastClickedAt: "2026-12-25T12:00:00.000Z" });
+    expect(paused!.recent.at(-1)!.visits).toBe(2);
 
     await links.delete("b");
     expect(await sql!`select 1 from tools.short_link_days`).toHaveLength(0);
