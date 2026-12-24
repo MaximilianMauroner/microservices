@@ -30,7 +30,7 @@ export type ServiceFamily = "manage" | "publisher";
 
 export type RouteAccess =
   | { kind: "public" }
-  | { kind: "machine"; service: "uploads" | "heartbeat" | "mcp" | "kitchen-app" | "bodyshop-app" }
+  | { kind: "machine"; service: "uploads" | "heartbeat" | "mcp" | "reviews" | "kitchen-app" | "bodyshop-app" }
   | { kind: "server-function" }
   | { kind: "human-session" };
 
@@ -121,6 +121,7 @@ export function classifyRoute(pathname: string, method: string): RouteAccess {
   }
 
   if (matchesPrefix(pathname, ["/api/status/heartbeats"])) return { kind: "machine", service: "heartbeat" };
+  if (matchesPrefix(pathname, ["/api/reviews"])) return { kind: "machine", service: "reviews" };
   if (matchesPrefix(pathname, ["/api/uploads"])) return { kind: "machine", service: "uploads" };
 
   if (isServerFunctionPath(pathname)) return { kind: "server-function" };

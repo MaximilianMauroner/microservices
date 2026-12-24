@@ -103,6 +103,7 @@ services:
       ARTIFACT_S3_FORCE_PATH_STYLE: true
       UPLOAD_TOKEN: local-upload-token-00000000000000000000000000
       TOWER_HEARTBEAT_TOKEN: local-tower-heartbeat-token-000000000000000
+      REVIEWS_AGENT_TOKEN: local-reviews-agent-token-0000000000000000
       TOOLS_ENVIRONMENT: local
       CHECKER_INTERVAL_MS: 300000
     command: ["pnpm", "--dir", "services/tools", "run", "start"]

@@ -12,6 +12,7 @@ export type AttentionSummary = Readonly<{
   moneyReview?: number;
   feedbackUnread?: number;
   reportsOpen?: number;
+  reviewsOpen?: number;
   expiringCount?: number;
   documentsExpiring?: ReadonlyArray<Readonly<{ filename: string; expiresAt: number }>>;
   servicesDown?: ReadonlyArray<Readonly<{ name: string; since: string | null }>>;
@@ -32,16 +33,18 @@ export const getAttentionSummary = createServerFn({ method: "GET" })
   .middleware([requirePlatformSession])
   .handler(async ({ context: { principal } }): Promise<AttentionSummary> => {
     const { context } = internalPlatformRequest("/api/ops/snapshot");
-    const [money, forms, documents, snapshot, reports] = await Promise.allSettled([
+    const [money, forms, documents, snapshot, reports, reviews] = await Promise.allSettled([
       context.runtime.moneyImports.owner(principal.subject).readReviewCounts(),
       context.runtime.feedback.person(principal).listForms(),
       context.runtime.documentShare.owner(principal.subject).summary(),
       readSnapshot(context),
-      context.runtime.devFeedback.countOpen()
+      context.runtime.devFeedback.countOpen(),
+      context.runtime.reviews.countOpen()
     ]);
     return {
       ...attentionFrom({ money: settled(money), forms: settled(forms), documents: settled(documents), snapshot: settled(snapshot) }),
-      ...(reports.status === "fulfilled" ? { reportsOpen: reports.value } : {})
+      ...(reports.status === "fulfilled" ? { reportsOpen: reports.value } : {}),
+      ...(reviews.status === "fulfilled" ? { reviewsOpen: reviews.value } : {})
     };
   });
 
@@ -49,18 +52,19 @@ export const getDashboardData = createServerFn({ method: "GET" })
   .middleware([requirePlatformSession])
   .handler(async ({ context: { principal } }): Promise<DashboardData> => {
     const { context } = internalPlatformRequest("/api/ops/snapshot");
-    const [snapshot, money, forms, documents, uploads] = await Promise.all([
+    const [snapshot, money, forms, documents, uploads, reviewsOpen] = await Promise.all([
       readSnapshot(context),
       context.runtime.moneyImports.owner(principal.subject).readReviewCounts().catch(() => undefined),
       context.runtime.feedback.person(principal).listForms().catch(() => undefined),
       context.runtime.documentShare.owner(principal.subject).summary().catch(() => undefined),
-      readUploadSummary(context).catch(() => undefined)
+      readUploadSummary(context).catch(() => undefined),
+      context.runtime.reviews.countOpen().catch(() => undefined)
     ]);
     return {
       publicOrigin: context.runtime.publicOrigin,
       snapshot,
-      attention: attentionFrom({ money, forms, documents, snapshot }),
-      unavailable: ([["Money", money], ["Forms", forms], ["Document Share", documents]] as const).flatMap(([name, value]) => value === undefined ? [name] : []),
+      attention: { ...attentionFrom({ money, forms, documents, snapshot }), ...(reviewsOpen === undefined ? {} : { reviewsOpen }) },
+      unavailable: ([["Money", money], ["Forms", forms], ["Document Share", documents], ["Reviews", reviewsOpen]] as const).flatMap(([name, value]) => value === undefined ? [name] : []),
       facts: {
         ...(uploads ? { artifacts: uploads.total } : {}),
         ...(forms ? { activeForms: forms.filter((form) => form.status === "active").length } : {}),

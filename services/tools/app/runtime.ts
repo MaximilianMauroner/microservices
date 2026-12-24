@@ -29,6 +29,7 @@ import { createPostgresKitchenCatalog, type KitchenCatalog } from "../products/k
 import { createPostgresKitchenStore, type KitchenStore } from "../products/kitchen/repository.js";
 import { type BodyshopStore, createPostgresBodyshopStore } from "../products/bodyshop/repository.js";
 import { createPostgresShortLinkRepository, type ShortLinkRepository } from "../products/links/repository.js";
+import { createPostgresReviewRepository, type ReviewRepository } from "../products/reviews/repository.js";
 import { createPlatformIdentity, type PlatformIdentity } from "../platform/auth/auth.js";
 
 export type PlatformRuntime = {
@@ -54,6 +55,8 @@ export type PlatformRuntime = {
   documentShare: ReturnType<typeof createDocumentShare>;
   watch: ReturnType<typeof createWatchTogether>;
   shortLinks: ShortLinkRepository;
+  reviews: ReviewRepository;
+  reviewsAgentToken: string | undefined;
   stop: () => Promise<void>;
 };
 
@@ -109,6 +112,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
   const bodyshop = createPostgresBodyshopStore(config.databaseUrl, { readOnly: config.readOnly, encryptionKey: config.bodyshopEncryptionKey });
   const devFeedback = createPostgresDevFeedbackRepository(config.databaseUrl, { readOnly: config.readOnly });
   const shortLinks = createPostgresShortLinkRepository(config.databaseUrl, { readOnly: config.readOnly });
+  const reviews = createPostgresReviewRepository(config.databaseUrl, { readOnly: config.readOnly });
   try {
     const tools = createToolsApp({
       storage: toolsStorage,
@@ -171,6 +175,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
         documentShare.close(),
         watch.close(),
         shortLinks.close(),
+        reviews.close(),
         identity.close()
       ]);
     };
@@ -204,6 +209,8 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       documentShare,
       watch,
       shortLinks,
+      reviews,
+      reviewsAgentToken: config.reviewsAgentToken,
       health: async () => {
         await checkReadiness(services.publisher.readiness, [
           identity.readiness(),
@@ -216,7 +223,8 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
           bodyshop.readiness(),
           documentShare.readiness(),
           watch.readiness(),
-          shortLinks.readiness()
+          shortLinks.readiness(),
+          reviews.readiness()
         ]);
       },
       stop
@@ -234,6 +242,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     await documentShare.close();
     await watch.close();
     await shortLinks.close();
+    await reviews.close();
     await identity.close();
     throw error;
   }
