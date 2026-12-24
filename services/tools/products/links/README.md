@@ -12,11 +12,16 @@ sidebar footer.
   another `/s/` link on the same site.
 - A redirect is a `302` with `Cache-Control: no-store`, so an edit or pause
   takes effect at once. An unknown or paused slug returns a `404` page.
-- A `GET` adds one to the visit count and sets the last visit time. `HEAD`
-  requests and read-only mode do not count.
+- A `GET` adds one to the visit count and to that day's count, and sets the
+  last visit time. `HEAD` requests, read-only mode, and chat preview or search
+  robots, recognized by user agent, do not count.
+- `/links` charts each link's last 30 days. A day is a Vienna calendar day.
+  Daily counts start when this feature shipped, so a link's total can be
+  higher than the sum of its days. Nothing about the visitor is stored.
 
-PostgreSQL owns links in `tools.short_links`. The normal schema push creates
-the table.
+PostgreSQL owns links in `tools.short_links` and daily counts in
+`tools.short_link_days`. The daily counts follow a renamed slug and go with a
+deleted link. The normal schema push creates both tables.
 
 ```bash
 pnpm --dir services/tools exec vitest run test/products/links

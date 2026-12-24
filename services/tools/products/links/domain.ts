@@ -10,6 +10,10 @@ export type ShortLink = Readonly<{
   updatedAt: string;
 }>;
 
+export type DailyVisits = Readonly<{ day: string; visits: number }>;
+/** A link with one entry per day for the last 30 days, oldest first. */
+export type ShortLinkWithVisits = ShortLink & Readonly<{ recent: readonly DailyVisits[] }>;
+
 export type ShortLinkInput = Readonly<{ slug: string; targetUrl: string; note: string; enabled: boolean }>;
 
 export const SHORT_LINK_PATH = "/s";
@@ -18,6 +22,27 @@ const MAX_TARGET_LENGTH = 2048;
 const MAX_NOTE_LENGTH = 200;
 
 export class ShortLinkInputError extends Error {}
+
+export const VISIT_DAYS = 30;
+const visitDayFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" });
+
+/** The Vienna calendar day of a moment, as `YYYY-MM-DD`. */
+export function visitDay(at: Date): string {
+  return visitDayFormatter.format(at);
+}
+
+/** The last 30 Vienna days up to `now`, oldest first. */
+export function recentVisitDays(now: Date): string[] {
+  const today = Date.parse(`${visitDay(now)}T00:00:00Z`);
+  return Array.from({ length: VISIT_DAYS }, (_, index) => new Date(today - (VISIT_DAYS - 1 - index) * 86_400_000).toISOString().slice(0, 10));
+}
+
+/** Chat apps and search engines load a link to preview or index it. That is not a visit. "Cubot" is a phone brand. */
+const ROBOT = /(?<!cu)bot\b|crawler|spider|facebookexternalhit|facebookcatalog|meta-externalagent|^whatsapp\/|skypeuripreview|slack-imgproxy|embedly/i;
+
+export function isRobot(userAgent: string | null): boolean {
+  return ROBOT.test(userAgent ?? "");
+}
 
 /** Slugs are case-insensitive, so `/s/NAT27_WOW` opens the same link as `/s/nat27_wow`. */
 export function normalizeSlug(value: unknown): string {
