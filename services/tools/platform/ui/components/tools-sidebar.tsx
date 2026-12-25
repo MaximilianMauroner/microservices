@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { favicons } from "../favicons.js";
 import { getAttentionSummary, type AttentionSummary } from "../../../products/dashboard/attention.js";
 import { isWaiting } from "../../../products/reviews/domain.js";
+import { useWaitingCount } from "../../../products/reviews/waiting-count.js";
 import { SendFeedbackButton } from "../../dev-feedback/dev-feedback-ui.js";
 import { MONEY_VIEWS, MoneyReviewBadge, moneyReviewCount, moneyReviewCounts, moneyViewTitle } from "../../../products/money/money-tracker-navigation.js";
 import { authClient } from "../../auth/auth-client.js";
@@ -54,7 +55,8 @@ export function ToolsSidebar() {
   // The Money route loads fresh review counts with its data; elsewhere the attention summary supplies them.
   const moneyRouteReview = useRouterState({ select: (state) => moneyReviewCounts(state.matches.find((match) => match.routeId === "/money")?.loaderData) });
   // The Reviews inbox refreshes more often than the summary, so its own list gives the count while it is open, and until the next summary.
-  const reviewsWaiting = useRouterState({ select: (state) => state.matches.find((match) => match.routeId === "/reviews/")?.loaderData?.filter(isWaiting).length });
+  const reviewsLoaded = useRouterState({ select: (state) => state.matches.find((match) => match.routeId === "/reviews/")?.loaderData?.rounds.filter(isWaiting).length });
+  const reviewsWaiting = useWaitingCount() ?? reviewsLoaded;
   const principal = useLoaderData({ from: "__root__" });
   const isAdmin = principal?.role === "admin";
   const attention = useAttention(pathname, isAdmin, reviewsWaiting);

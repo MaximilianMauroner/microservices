@@ -2,11 +2,11 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { answerLabel, askText, isStuck, nextOpenRound, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
+import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { migrateReviewProjects } from "../../../products/reviews/migrate-projects.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
-import { formatAgo } from "../../../products/reviews/time.js";
+import { formatAgo, snoozeTimes } from "../../../products/reviews/time.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const approve = { id: "merge", type: "approve", title: "Merge PR 21?", approve: "Merges PR 21.", reject: "Closes PR 21." };
@@ -44,6 +44,8 @@ describe("a round an agent asks for", () => {
       expect(() => parseReviewRound(round({ items }))).toThrow(ReviewInputError);
     }
   });
+
+  it("refuses an item id that every object already has", () => expect(() => parseReviewRound(round({ items: [{ ...rate, id: "constructor" }] }))).toThrow("cannot be constructor"));
 
   it("accepts only real pictures, by their bytes", () => {
     expect(parseReviewRound(round({ items: [{ ...rate, image: PNG.toString("base64") }] })).items[0]!.pictures[0]?.image.contentType).toBe("image/png");
@@ -168,11 +170,14 @@ it("shortens a time to its largest unit", () => {
   expect(["2026-01-10T11:59:30Z", "2026-01-10T11:01:00Z", "2026-01-10T10:00:00Z", "2026-01-09T11:00:00Z", "2026-01-01T12:00:00Z"].map((value) => formatAgo(value, now))).toEqual(["now", "59 min", "2 h", "1 day", "9 days"]);
 });
 
-it("goes on to the next waiting round, then to skipped ones, and never to one put off", () => {
-  const rounds = [{ id: "skipped", state: "open", later: false }, { id: "sent", state: "sent", later: false }, { id: "put-off", state: "open", later: true }, { id: "last", state: "open", later: false }] as const;
-  expect(nextOpenRound(rounds, "sent")?.id).toBe("last");
-  expect(nextOpenRound(rounds, "last")?.id).toBe("skipped");
-  expect(nextOpenRound(rounds.slice(1, 3), "sent")).toBeUndefined();
+it("offers snooze times that are never in the past", () => {
+  const times = (now: Date) => snoozeTimes(now).map(({ label, until }) => [label, until.getTime()]);
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  expect(times(new Date(2026, 11, 25, 10))).toEqual([["Later today", at(25, 18)], ["Tomorrow", at(26, 9)], ["Next week", at(28, 9)]]);
+  expect(times(new Date(2026, 11, 25, 23))[0]).toEqual(["In 2 hours", at(26, 1)]);
+  // On a Monday, next week is not today. On a Sunday, it is tomorrow.
+  expect(times(new Date(2026, 11, 28, 8))[2]).toEqual(["Next week", new Date(2027, 0, 4, 9).getTime()]);
+  expect(times(new Date(2026, 11, 27, 8))[2]).toEqual(["Next week", at(28, 9)]);
 });
 
 it("calls a round stuck only after a day without a report", () => {
@@ -214,7 +219,8 @@ beforeEach(async () => {
 afterAll(async () => { await sql?.end(); });
 
 describe.skipIf(!sql)("the life of a round", () => {
-  const reviews = sql ? reviewRepository(sql) : undefined as never;
+  // Without the time to undo, so the agent sees answers right away.
+  const reviews = sql ? reviewRepository(sql, 0) : undefined as never;
   const api = { reviews, agentToken: "secret", publicOrigin: "https://tools.example" };
   const call = async (path: string, body?: unknown) => {
     const request = new Request(`https://tools.example/api/reviews${path}`, { headers: { authorization: "Bearer secret" }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) });
@@ -358,11 +364,123 @@ describe.skipIf(!sql)("the life of a round", () => {
     await expect(reviews.postpone(id, true, "")).rejects.toThrow(ReviewConflict);
   });
 
+  it("brings a snoozed round back by itself, with its draft", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    const until = new Date(Date.now() + 60_000);
+    await reviews.postpone(id, true, "", until);
+    expect(await reviews.countOpen()).toBe(0);
+    expect(await reviews.waiting()).toEqual([]);
+    expect((await reviews.inbox())[0]).toMatchObject({ later: true, snoozedUntil: until.toISOString() });
+    await sql!`update tools.review_rounds set snoozed_until = now() - interval '1 second'`;
+    expect(await reviews.countOpen()).toBe(1);
+    const [back] = await reviews.waiting();
+    expect(back).toMatchObject({ id, later: false, items: [{ answer: { picks: ["keep"] } }] });
+    expect(back).not.toHaveProperty("snoozedUntil");
+  });
+
+  it("takes back a Send before the agent can see it, but not later", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    await reviews.send(id, "secret note");
+    const holding = { ...api, reviews: reviewRepository(sql!) }, headers = { authorization: "Bearer secret" }, address = "https://tools.example/api/reviews";
+    expect(await (await handleReviews(new Request(`${address}?state=sent`, { headers }), holding)).json()).toEqual({ rounds: [] });
+    expect(await (await handleReviews(new Request(`${address}?state=open`, { headers }), holding)).json()).toMatchObject({ rounds: [{ id, state: "open" }] });
+    const seen = JSON.stringify(await (await handleReview(new Request(`${address}/${id}`, { headers }), id, holding)).json());
+    expect(seen).toContain('"state":"open"');
+    expect(seen).not.toMatch(/secret note|"answer"|sentAt/);
+    expect((await handleReview(new Request(`${address}/${id}`, { method: "POST", headers, body: JSON.stringify({ action: "delivered" }) }), id, holding)).status).toBe(409);
+
+    await reviews.undo(id);
+    expect(await reviews.get(id)).toMatchObject({ state: "open", note: "secret note", items: [{ answer: { picks: ["keep"] } }] });
+    await reviews.send(id, "");
+    await sql!`update tools.review_rounds set sent_at = now() - interval '11 seconds'`;
+    await expect(reviews.undo(id)).rejects.toThrow("too late");
+    await reviews.markDelivered(id);
+    await expect(reviews.undo(id)).rejects.toThrow(ReviewConflict);
+  });
+
+  it("refuses an agent action when Max sends while its body still arrives", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    const holding = { ...api, reviews: reviewRepository(sql!) };
+    for (const action of [{ action: "delivered" }, { action: "close", outcomes: { "caption-1": "Posted." } }, { action: "cancel" }]) {
+      const body = new ReadableStream({ async pull(stream) { await reviews.send(id, ""); stream.enqueue(new TextEncoder().encode(JSON.stringify(action))); stream.close(); } }, { highWaterMark: 0 });
+      const request = new Request(`https://tools.example/api/reviews/${id}`, { method: "POST", headers: { authorization: "Bearer secret" }, body, duplex: "half" } as RequestInit);
+      expect((await handleReview(request, id, holding)).status, action.action).toBe(409);
+      await reviews.undo(id);
+    }
+    expect(await reviews.get(id)).toMatchObject({ state: "open", items: [{ answer: { picks: ["keep"] } }] });
+  });
+
+  it("waits for an Undo that is still being saved before an agent reads", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    await reviews.send(id, "");
+    await sql!`update tools.review_rounds set sent_at = now() - interval '5 seconds'`;
+    const other = postgres(databaseUrl!, { max: 3 }), agent = reviewRepository(other, 1000);
+    const blocked = async (kind: string, count: number) => {
+      for (let tries = 0; (await other`select 1 from pg_locks where not granted and locktype = ${kind}`).length < count; tries++) {
+        if (tries > 200) throw new Error(`Nothing waits for a ${kind} lock.`);
+        await new Promise((next) => setTimeout(next, 10));
+      }
+    };
+    try {
+      let undo: Promise<void> | undefined, reads: Promise<unknown> | undefined;
+      await sql!.begin(async (tx) => {
+        await tx`select 1 from tools.review_rounds where id = ${id} for update`;
+        undo = reviews.undo(id);
+        await blocked("transactionid", 1);
+        reads = Promise.all([agent.forAgent(id), agent.find({ state: "sent" })]);
+        await blocked("advisory", 2);
+      });
+      await undo;
+      expect(await reads).toMatchObject([{ state: "open" }, []]);
+    } finally { await other.end(); }
+  });
+
+  it("sends only the answers that Max sees", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round({ items: [rate, script] })));
+    const keep = { picks: ["keep"], comment: "" }, text = { picks: [], comment: "", versions: { end: "b" }, notes: [{ id: "n1", line: "hook", version: "a", start: 4, end: 9, tag: "question", comment: "Why ducks?" }] };
+    await reviews.saveDraft(id, "caption-1", keep);
+    await reviews.saveDraft(id, "script", text);
+    const seen = Object.fromEntries((await reviews.get(id))!.items.map((item) => [item.id, item.answer]));
+    await reviews.saveDraft(id, "caption-1", { picks: ["drop"], comment: "" });
+    await expect(reviews.send(id, "", seen)).rejects.toThrow("another tab");
+    await expect(reviews.send(id, "", { script: text })).rejects.toThrow("another tab");
+    expect(await reviews.get(id)).toMatchObject({ state: "open" });
+    await reviews.saveDraft(id, "caption-1", keep);
+    // Both the saved form and what the page still holds from typing count as the same answer.
+    await reviews.send(id, "", seen);
+    await reviews.undo(id);
+    await reviews.send(id, "", { "caption-1": { ...keep, comment: " " }, script: text });
+    expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+  });
+
+  it("never dismisses a round that was sent in another tab", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    await reviews.send(id, "");
+    await expect(reviews.dismiss(id, "not now")).rejects.toThrow(ReviewConflict);
+    expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+  });
+
+  it("takes back a dismissal, unless the agent has asked again", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.dismiss(id, "not now");
+    await reviews.undo(id);
+    expect(await reviews.get(id)).toMatchObject({ state: "open", note: "not now" });
+    expect(await reviews.countOpen()).toBe(1);
+    await reviews.dismiss(id, "not now");
+    await reviews.ask(parseReviewRound(round()));
+    await expect(reviews.undo(id)).rejects.toThrow("too late");
+  });
+
   it("lets Max settle a round no agent will finish", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     await reviews.send(id, "");
-    await reviews.end(id, "max");
+    await reviews.settle(id);
     expect((await reviews.inbox())[0]).toMatchObject({ id, state: "done", answeredCount: 1 });
   });
 });

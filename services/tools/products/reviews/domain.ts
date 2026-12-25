@@ -85,6 +85,8 @@ export type ReviewRoundSummary = Readonly<{
   state: ReviewState;
   /** Put off by Max. Only means something while the round is open. */
   later: boolean;
+  /** When it comes back by itself. Missing when Max put it off without a time. */
+  snoozedUntil?: string;
   /** The agent's report is new to Max. */
   unread: boolean;
   itemCount: number;
@@ -132,6 +134,10 @@ export const MAX_OWN_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_OWN_IMAGES = 10;
 const MAX_LINES = 500;
 const MAX_NOTES = 200;
+/** How long Max can take back a Send or a dismissal. */
+export const UNDO_MS = 10_000;
+/** Sent answers reach the agent after this time. It is longer than the undo, so an agent never acts on answers that were taken back. */
+export const HOLD_MS = 15_000;
 export const STUCK_AFTER_MS = 24 * 60 * 60 * 1000;
 /** Offered on every item: the question goes back to the agent and counts as unanswered. */
 export const NEEDS_CONTEXT = "context";
@@ -169,6 +175,8 @@ function parseItem(value: unknown, index: number): ReviewItemInput {
   const input = record(value, where);
   const id = text(input.id, `${where}.id`, 64);
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) throw new ReviewInputError(`${where}.id may use lowercase letters, digits, hyphens and underscores. Keep it the same in every round.`);
+  // Answers are looked up by id, and every object already has a property with this name.
+  if (id in {}) throw new ReviewInputError(`${where}.id cannot be ${id}.`);
   if (!REVIEW_ITEM_TYPES.includes(input.type as ReviewItemType)) throw new ReviewInputError(`${where}.type must be one of ${REVIEW_ITEM_TYPES.join(", ")}.`);
   const type = input.type as ReviewItemType;
   const options = parseOptions(type, input, where);
@@ -394,12 +402,6 @@ export function isStuck(round: Pick<ReviewRoundSummary, "state" | "sentAt">, now
 
 export function isWaiting(round: Pick<ReviewRoundSummary, "state" | "later">) {
   return round.state === "open" && !round.later;
-}
-
-/** The waiting round after this one in inbox order, then from the top, so rounds that were skipped come last. Rounds put off for later do not come up. */
-export function nextOpenRound<T extends Pick<ReviewRoundSummary, "id" | "state" | "later">>(rounds: readonly T[], id: string): T | undefined {
-  const at = rounds.findIndex((round) => round.id === id);
-  return [...rounds.slice(at + 1), ...rounds.slice(0, Math.max(at, 0))].find(isWaiting);
 }
 
 export function answerLabel(item: Pick<ReviewItem, "options" | "parts">, answer: ReviewAnswer): string {

@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
   askText, hasAnswer, MAX_OWN_IMAGES, parseReviewAnswer, ReviewConflict, ReviewInputError, sendProblems,
-  type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
+  HOLD_MS, UNDO_MS, type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
   type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState
 } from "./domain.js";
 
-type SummaryRow = { id: string; key: string; round: number; project: string | null; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; later: boolean; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
+type SummaryRow = { id: string; key: string; round: number; project: string | null; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; later: boolean; snoozed_until: Date | null; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
 type InboxRow = SummaryRow & { items: { type: ReviewItemType; options: number; multiple: boolean; answer: ReviewAnswer | null; outcome: string }[] };
 type RoundRow = SummaryRow & { thread: string; context: string; next_step: string; if_unanswered: string; link: string | null; note: string };
 type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: string; body: string; link: string | null; pictures: ReviewPicture[]; document: ReviewDocument | null; parts: ReviewOption[] | null; brief: ReviewBrief | null; options: ReviewOption[]; multiple: boolean; recommended: string | null; changed: string; answer: ReviewAnswer | null; outcome: string; replies: ReviewReplies };
@@ -15,6 +16,9 @@ type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: stri
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Finished rounds keep their text. Their images go after this time, because they take nearly all of the space. */
 const IMAGE_RETENTION_DAYS = 90;
+
+/** Undo holds it alone, and agents share it while they read. */
+const UNDO_LOCK = "reviews:undo";
 
 export type ReviewRepository = ReturnType<typeof reviewRepository>;
 /** `project: null` finds the rounds without a project. */
@@ -24,10 +28,18 @@ export function createPostgresReviewRepository(databaseUrl: string, options: { r
   return reviewRepository(connectPostgres(databaseUrl, { max: 2, idle_timeout: 120, connection: options.readOnly ? { default_transaction_read_only: true } : undefined }));
 }
 
-export function reviewRepository(sql: Sql) {
+export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
+  /** Max can still take these answers back. The database decides, with one time for the whole statement. */
+  const held = sql`(r.state = 'sent' and r.sent_at > statement_timestamp() - make_interval(secs => ${holdMs / 1000}))`;
+  /** What an agent may know of the state: a round it cannot have yet is still open. */
+  const agentState = sql`(case when ${held} then 'open' else r.state end)`;
+  // A snooze ends by itself, so nothing has to run when its time comes.
+  const putOff = sql`(r.later and (r.snoozed_until is null or r.snoozed_until > now()))`;
   const counts = sql`(select count(*)::int from tools.review_items i where i.round_id = r.id) as item_count,
     (select count(*)::int from tools.review_items i where i.round_id = r.id and i.answer is not null) as answered_count`;
-  const roundColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, r.state, r.later, r.unread, r.note, r.created_at, r.sent_at, r.closed_at, ${counts}`;
+  const sharedColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, ${putOff} as later, r.snoozed_until, r.unread, r.note, r.created_at, r.closed_at, ${counts}`;
+  const roundColumns = sql`${sharedColumns}, r.state, r.sent_at`;
+  const agentColumns = sql`${sharedColumns}, ${agentState} as state, case when ${held} then null else r.sent_at end as sent_at`;
   const itemColumns = sql`round_id, id, type, title, body, link, document, parts, brief, options, multiple, recommended, changed, answer, outcome, replies,
     coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'own', p.own) order by p.own, p.position) from tools.review_images p where p.round_id = review_items.round_id and p.item_id = review_items.id), '[]'::jsonb) as pictures`;
 
@@ -42,8 +54,28 @@ export function reviewRepository(sql: Sql) {
     return (await withItems(await sql<RoundRow[]>`select ${roundColumns} from tools.review_rounds r where r.id = ${id}`))[0];
   }
 
+  /** Reads rounds for an agent. Waits for an Undo that is not committed yet, because the round would still look sent. */
+  const readForAgent = async (read: (tx: TransactionSql) => PromiseLike<RoundRow[]>) => withItems(await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock_shared(hashtextextended(${UNDO_LOCK}, 0))`;
+    return read(tx);
+  }));
+
+  /** An agent changes nothing on a round that Max can still take back. Locks the round, so a Send at the same moment is seen. */
+  async function refuseHeld(tx: TransactionSql, id: string) {
+    if (!UUID.test(id)) return;
+    await tx`select 1 from tools.review_rounds where id = ${id} for update`;
+    const [row] = await tx`select 1 from tools.review_rounds r where r.id = ${id} and ${held}`;
+    if (row) throw new ReviewConflict("Max has just sent this round and can still take it back. Try again in a few seconds.");
+  }
+
   return {
     get,
+
+    /** One round as an agent may see it. */
+    async forAgent(id: string): Promise<ReviewRound | undefined> {
+      if (!UUID.test(id)) return undefined;
+      return (await readForAgent((tx) => tx<RoundRow[]>`select ${agentColumns} from tools.review_rounds r where r.id = ${id}`))[0];
+    },
 
     /**
      * Opens a round. Asking again under the same key replaces an open round that has no answers yet, so a retry never
@@ -52,20 +84,21 @@ export function reviewRepository(sql: Sql) {
     async ask(input: ReviewRoundInput): Promise<{ id: string; round: number; replaced: boolean }> {
       return sql.begin(async (tx) => {
         await tx`select pg_advisory_xact_lock(hashtextextended(${`review:${input.key}`}, 0))`;
-        const [last] = await tx<{ id: string; round: number; state: ReviewState; later: boolean }[]>`select id, round, state, later from tools.review_rounds where key = ${input.key} order by round desc limit 1 for update`;
+        const [last] = await tx<{ id: string; round: number; state: ReviewState; later: boolean; snoozed_until: Date | null }[]>`select id, round, state, later, snoozed_until from tools.review_rounds where key = ${input.key} order by round desc limit 1 for update`;
         const replaced = last?.state === "open";
         if (replaced) {
           await refuseStarted(tx, last.id);
           await tx`delete from tools.review_rounds where id = ${last.id}`;
         } else if (last && (last.state === "sent" || last.state === "delivered")) {
+          await refuseHeld(tx, last.id);
           throw new ReviewConflict(`Round ${last.round} has answers you have not reported on. Close it first.`);
         }
         await tx`delete from tools.review_images where round_id in
           (select id from tools.review_rounds where closed_at < now() - make_interval(days => ${IMAGE_RETENTION_DAYS}))`;
         const id = randomUUID();
         const round = replaced ? last.round : (last?.round ?? 0) + 1;
-        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, category, context, next_step, if_unanswered, link, blocking, state, later, created_at)
-          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.category}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.blocking}, 'open', ${replaced && last.later}, ${new Date()})`;
+        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, category, context, next_step, if_unanswered, link, blocking, state, later, snoozed_until, created_at)
+          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.category}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.blocking}, 'open', ${replaced && last.later}, ${replaced ? last.snoozed_until : null}, ${new Date()})`;
         for (const [position, item] of input.items.entries()) {
           await tx`insert into tools.review_items (round_id, id, position, type, title, body, link, document, parts, brief, options, multiple, recommended, changed)
             values (${id}, ${item.id}, ${position}, ${item.type}, ${item.title}, ${item.body}, ${item.link ?? null},
@@ -77,9 +110,10 @@ export function reviewRepository(sql: Sql) {
       });
     },
 
+    /** Rounds as an agent may see them. */
     async find(filter: ReviewFilter): Promise<ReviewRound[]> {
-      return withItems(await sql<RoundRow[]>`select ${roundColumns} from tools.review_rounds r
-        where ${filter.state ? sql`r.state = ${filter.state}` : sql`true`} and ${filter.project === undefined ? sql`true` : sql`r.project is not distinct from ${filter.project}`} and ${filter.key ? sql`r.key = ${filter.key}` : sql`true`}
+      return readForAgent((tx) => tx<RoundRow[]>`select ${agentColumns} from tools.review_rounds r
+        where ${filter.state ? sql`${agentState} = ${filter.state}` : sql`true`} and ${filter.project === undefined ? sql`true` : sql`r.project is not distinct from ${filter.project}`} and ${filter.key ? sql`r.key = ${filter.key}` : sql`true`}
         order by r.created_at desc limit 50`);
     },
 
@@ -87,14 +121,19 @@ export function reviewRepository(sql: Sql) {
     async inbox(): Promise<InboxRound[]> {
       const items = sql`(select jsonb_agg(jsonb_build_object('type', i.type, 'options', jsonb_array_length(i.options), 'multiple', i.multiple, 'answer', i.answer, 'outcome', i.outcome) order by i.position) from tools.review_items i where i.round_id = r.id) as items`;
       const rows = await sql<InboxRow[]>`
-        (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('open', 'sent', 'delivered') order by r.blocking desc, r.created_at limit 200)
+        (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('open', 'sent', 'delivered') order by r.blocking desc, r.created_at)
         union all
         (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('done', 'cancelled') order by r.unread desc, r.closed_at desc limit 20)`;
       return rows.map((row) => ({ ...summary(row), ask: askText(row.items), answered: row.items.map((item) => hasAnswer(item.answer ?? undefined)), result: [...new Set(row.items.flatMap((item) => item.outcome || []))].map((outcome) => /[.!?]$/.test(outcome) ? outcome : `${outcome}.`).join(" ") }));
     },
 
+    /** The rounds that wait for Max, complete, in inbox order. */
+    async waiting(): Promise<ReviewRound[]> {
+      return withItems(await sql<RoundRow[]>`select ${roundColumns} from tools.review_rounds r where r.state = 'open' and not ${putOff} order by r.blocking desc, r.created_at`);
+    },
+
     async countOpen(): Promise<number> {
-      const [row] = await sql<{ count: number }[]>`select count(*)::int as count from tools.review_rounds where state = 'open' and not later`;
+      const [row] = await sql<{ count: number }[]>`select count(*)::int as count from tools.review_rounds r where r.state = 'open' and not ${putOff}`;
       return row!.count;
     },
 
@@ -135,30 +174,46 @@ export function reviewRepository(sql: Sql) {
       });
     },
 
-    /** Puts an open round off, or back. The drafts and the note stay with it. */
-    async postpone(roundId: string, later: boolean, note: string): Promise<void> {
+    /** Puts an open round off, or back. With `until` it comes back by itself. The drafts and the note stay with it. */
+    async postpone(roundId: string, later: boolean, note: string, until?: Date): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
-        await tx`update tools.review_rounds set later = ${later}, note = ${note} where id = ${roundId}`;
+        await tx`update tools.review_rounds set later = ${later}, snoozed_until = ${later && until ? until : null}, note = ${note} where id = ${roundId}`;
       });
     },
 
-    async send(roundId: string, note: string): Promise<void> {
+    /** `shown` holds the answers on Max's screen. When another tab or device has saved others, nothing is sent. */
+    async send(roundId: string, note: string, shown?: Readonly<Record<string, unknown>>): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
-        const items = await tx<{ id: string; answer: ReviewAnswer | null }[]>`select id, answer from tools.review_items where round_id = ${roundId}`;
+        const items = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId}`;
+        if (shown && items.some((item) => !isDeepStrictEqual(JSON.parse(JSON.stringify(parseReviewAnswer(itemFromRow(item), shown[item.id] ?? { picks: [], comment: "" }) ?? null)), item.answer))) {
+          throw new ReviewConflict("You changed these answers in another tab or on another device. Reload the page to see them, then send.");
+        }
         if (!note && !items.some((item) => item.answer)) throw new ReviewInputError("Answer at least one item before you send.");
         if (Object.keys(sendProblems(items.map((item) => ({ id: item.id, ...(item.answer ? { answer: item.answer } : {}) })))).length) throw new ReviewInputError("Say what to change on every item marked Change.");
         // Pictures that were added and then removed again are not sent.
         await tx`delete from tools.review_images p using tools.review_items i where p.round_id = ${roundId} and p.own and i.round_id = p.round_id and i.id = p.item_id
           and not coalesce(i.answer->'pictures', '[]'::jsonb) ? p.id`;
-        await tx`update tools.review_rounds set state = 'sent', note = ${note}, sent_at = ${new Date()} where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'sent', note = ${note}, sent_at = clock_timestamp() where id = ${roundId}`;
+      });
+    },
+
+    /** Takes back a Send or a dismissal shortly after it, with every draft in place. The agent does not see the answers before that time is over. */
+    async undo(roundId: string): Promise<void> {
+      await sql.begin(async (tx) => {
+        await tx`select pg_advisory_xact_lock(hashtextextended(${UNDO_LOCK}, 0))`;
+        await requireState(tx, roundId, ["sent", "cancelled"], "The agent already has this round.");
+        const [undone] = await tx`update tools.review_rounds r set state = 'open', sent_at = null, closed_at = null where r.id = ${roundId}
+          and coalesce(r.closed_at, r.sent_at) > clock_timestamp() - make_interval(secs => ${UNDO_MS / 1000}) and not exists (select 1 from tools.review_rounds n where n.key = r.key and n.round > r.round) returning r.id`;
+        if (!undone) throw new ReviewConflict("It is too late to undo this.");
       });
     },
 
     /** Records that the answers reached the thread. Repeating it changes nothing, so a retry is safe. */
     async markDelivered(roundId: string): Promise<void> {
       await sql.begin(async (tx) => {
+        await refuseHeld(tx, roundId);
         if (await requireState(tx, roundId, ["sent", "delivered", "done"], "This round has not been sent.") !== "sent") return;
         await tx`update tools.review_rounds set state = 'delivered' where id = ${roundId}`;
       });
@@ -167,6 +222,7 @@ export function reviewRepository(sql: Sql) {
     /** Ends a round with what happened to each answer. An answer without an outcome or a question without a reply is refused, so none is dropped silently. */
     async finish(roundId: string, outcomes: Readonly<Record<string, string>>, replies: Readonly<Record<string, ReviewReplies>> = {}): Promise<void> {
       await sql.begin(async (tx) => {
+        await refuseHeld(tx, roundId);
         await requireState(tx, roundId, ["sent", "delivered"], "Only a round with sent answers can be closed.");
         const items = await tx<{ id: string; answer: ReviewAnswer | null }[]>`select id, answer from tools.review_items where round_id = ${roundId} order by position`;
         const unknown = Object.keys(outcomes).filter((id) => !items.some((item) => item.id === id));
@@ -183,12 +239,29 @@ export function reviewRepository(sql: Sql) {
       });
     },
 
-    /** The agent no longer needs an open round, or Max settles one that no agent will finish. */
-    async end(roundId: string, by: "agent" | "max"): Promise<void> {
+    /** The agent no longer needs an open round. */
+    async cancel(roundId: string): Promise<void> {
       await sql.begin(async (tx) => {
-        const state = await requireState(tx, roundId, by === "agent" ? ["open"] : ["open", "sent", "delivered"], by === "agent" ? "Only an open round can be cancelled." : "This round is already finished.");
-        if (by === "agent") await refuseStarted(tx, roundId);
-        await tx`update tools.review_rounds set state = ${state === "open" ? "cancelled" : "done"}, closed_at = ${new Date()} where id = ${roundId}`;
+        await refuseHeld(tx, roundId);
+        await requireState(tx, roundId, ["open"], "Only an open round can be cancelled.");
+        await refuseStarted(tx, roundId);
+        await tx`update tools.review_rounds set state = 'cancelled', closed_at = clock_timestamp() where id = ${roundId}`;
+      });
+    },
+
+    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The note stays for an undo. */
+    async dismiss(roundId: string, note: string): Promise<void> {
+      await sql.begin(async (tx) => {
+        await requireState(tx, roundId, ["open"], "This round was already sent or closed.");
+        await tx`update tools.review_rounds set state = 'cancelled', note = ${note}, closed_at = clock_timestamp() where id = ${roundId}`;
+      });
+    },
+
+    /** Max settles a sent round that no agent will finish. */
+    async settle(roundId: string): Promise<void> {
+      await sql.begin(async (tx) => {
+        await requireState(tx, roundId, ["sent", "delivered"], "Only a sent round can be marked finished.");
+        await tx`update tools.review_rounds set state = 'done', closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
 
@@ -217,7 +290,7 @@ async function requireState(tx: TransactionSql, id: string, allowed: readonly Re
 
 function summary(row: SummaryRow): ReviewRoundSummary {
   return {
-    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, category: row.category, blocking: row.blocking, state: row.state, later: row.later, unread: row.unread, itemCount: row.item_count, answeredCount: row.answered_count,
+    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, category: row.category, blocking: row.blocking, state: row.state, later: row.later, ...(row.later && row.snoozed_until ? { snoozedUntil: row.snoozed_until.toISOString() } : {}), unread: row.unread, itemCount: row.item_count, answeredCount: row.answered_count,
     createdAt: row.created_at.toISOString(), ...(row.sent_at ? { sentAt: row.sent_at.toISOString() } : {}), ...(row.closed_at ? { closedAt: row.closed_at.toISOString() } : {})
   };
 }

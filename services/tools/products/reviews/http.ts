@@ -34,12 +34,12 @@ export function handleReview(request: Request, id: string, api: ReviewApi) {
     if (request.method === "POST") {
       const body = await readJson(request) as { action?: unknown; outcomes?: unknown; replies?: unknown } | null;
       if (body?.action === "delivered") await api.reviews.markDelivered(id);
-      else if (body?.action === "cancel") await api.reviews.end(id, "agent");
+      else if (body?.action === "cancel") await api.reviews.cancel(id);
       else if (body?.action === "close") await api.reviews.finish(id, parseOutcomes(body.outcomes), parseReplies(body.replies));
       else throw new ReviewInputError("action must be delivered, close or cancel.");
     }
     const picture = new URL(request.url).searchParams.get("picture");
-    const round = await api.reviews.get(id);
+    const round = await api.reviews.forAgent(id);
     if (picture !== null) {
       const [itemId = "", pictureId = ""] = picture.split("/");
       // Pictures are part of the answer, so they stay hidden like the rest of a draft.

@@ -804,6 +804,8 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   state: text("state").notNull().default("open"),
   /** Max put this open round off. It leaves the waiting list and its count until it is answered or moved back. */
   later: boolean("later").notNull().default(false),
+  /** When a round that was put off comes back by itself. Null means that it stays away until it is moved back. */
+  snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
   /** The agent reported back and Max has not opened the result yet. */
   unread: boolean("unread").notNull().default(false),
   note: text("note").notNull().default(""),

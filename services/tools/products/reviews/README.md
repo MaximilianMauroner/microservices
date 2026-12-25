@@ -25,26 +25,42 @@ delivers answers.
   to a Question.
 - The admin can add up to 10 screenshots to an answer and comment on them.
 - A round of 4 or more items can be answered one at a time.
+- `/reviews` shows every waiting round in full on one page. Send, Snooze and
+  Dismiss turn a round into one line, and the page moves on to the next. After
+  the last one it goes back to the top. A round that arrives meanwhile goes to
+  the end, so nothing moves while the admin answers.
+- The keyboard works everywhere on the page. `?` lists the shortcuts
+  (`keys.tsx`). They apply to the current round, which is the one being read.
 - A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
   from the item types unless the agent sets it. The inbox filters by it.
 - A round names its project, the repository in lowercase, or `null` for no
   project. A round that leaves `project` out is refused. The inbox filters by
   it, and `GET /api/reviews?project=` finds the rounds without one.
 - Answers are drafts until Send. The agent API never shows a draft.
-- Later puts a round off with its drafts. It leaves the waiting list and the
-  counts, but stays `open`. The agent sees `later: true`, not the drafts.
+- Snooze puts a round off with its drafts until a time (`snoozed_until`), and
+  then it is back by itself. Until then it leaves the waiting list and the
+  counts, but stays `open`. The agent sees `later: true` and `snoozedUntil`, not
+  the drafts. Rounds put off before there were times stay away until the admin
+  brings them back.
+- The admin can undo Send and Dismiss for 10 seconds. The agent API shows a sent
+  round as `open` for the first 15 seconds and refuses actions on it with 409, so
+  an agent never acts on answers that were taken back. The database decides both,
+  with its own clock.
+- Send names the answers on the screen. When another tab or device has saved
+  others, nothing is sent and the page asks for a reload.
+- Dismiss works only on an open round, and Mark finished only on a sent one. A
+  round that was sent in another tab stays sent.
+- Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,
+  which sends the round.
 - The bar beside Send has one segment for each item. A segment jumps to its
   item. After Send, the top of the round says what the agent did. The page
   refreshes while the agent has the answers.
 - The open inbox refreshes every 10 seconds, the counts elsewhere every minute.
-- Send and Later open the next waiting round, if there is one.
 - No answer, a dismissed round, and a comment without a pick are not approval.
 - A round goes from `open` to `sent`, `delivered` and `done`, or ends as
   `cancelled`. The inbox marks a round that stays `sent` or `delivered` for
-  more than 24 hours. It shows what waits for the
-  admin and new results. "Later", "With the agent" and "Finished" are folded.
-- A row says what to do, such as "Pick 1 of 3". Orange means that an agent
-  waits, green that something is answered or done.
+  more than 24 hours. Below the waiting rounds it lists these and new results.
+  "Snoozed", "With agents" and "Done" are folders of their own.
 - A closed round is a new result until the admin opens it (`unread`).
 - The next round under the same key opens after the last one is finished. It
   shows the earlier answers. A line keeps its id between rounds, so its old
