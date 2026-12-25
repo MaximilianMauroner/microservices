@@ -59,9 +59,10 @@ delivers answers.
 - No answer, a dismissed round, and a comment without a pick are not approval.
 - A round goes from `open` to `sent`, `delivered` and `done`, or ends as
   `cancelled`. The inbox marks a round that stays `sent` or `delivered` for
-  more than 24 hours. Below the waiting rounds it lists these and new results.
+  more than 24 hours. Below the waiting rounds it lists these.
   "Snoozed", "With agents" and "Done" are folders of their own.
-- A closed round is a new result until the admin opens it (`unread`).
+- A closed round is new until the admin opens it (`unread`). "Done" shows how many
+  are new and lists them first. The inbox does not repeat them.
 - The next round under the same key opens after the last one is finished. It
   shows the earlier answers. A line keeps its id between rounds, so its old
   comments, their replies and its old wording appear beside it.
