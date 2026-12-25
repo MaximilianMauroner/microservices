@@ -1,5 +1,8 @@
 import type { NativeKitchenAction, KitchenSync, Leftover } from "@tools-platform/service/kitchen-contract";
 
+/** An answer as Tools sent it, with the tag Tools gave exactly this content. They are one value, so a tag never outlives its content. */
+export type Tagged<T> = T & Readonly<{ tag?: string }>;
+
 /** A change the person made that the server has not confirmed yet. Changes apply in `seq` order. */
 export type OutboxItem = Readonly<{ seq: number; clientActionId: string; kitchenId: string; queuedAt: string; action: QueuedAction }>;
 

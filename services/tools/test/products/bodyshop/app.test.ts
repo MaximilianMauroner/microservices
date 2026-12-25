@@ -64,6 +64,26 @@ describe("Bodyshop app API access", () => {
     }
   });
 
+  it("sends an unchanged diary only once, and a new one on the next day or for another day", async () => {
+    const store = { owner: () => ({ list: async () => [] }) } as unknown as BodyshopStore;
+    const read = (query = "", tag?: string) => handleBodyshopToday(new Request(`https://tools.example.test/api/bodyshop/app/today${query}`, { headers: tag ? { "If-None-Match": tag } : {} }), async () => member, store);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-31T12:00:00Z"));
+      const full = await read();
+      const tag = full.headers.get("etag")!;
+      expect([full.status, full.headers.get("cache-control")]).toEqual([200, "no-store"]);
+      vi.setSystemTime(new Date("2026-10-31T12:05:00Z"));
+      const same = await read("", tag);
+      expect([same.status, await same.text(), same.headers.get("cache-control")]).toEqual([304, "", "no-store"]);
+      expect((await read("?day=2026-10-30", tag)).status).toBe(200);
+      vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
+      expect((await read("", tag)).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("weights the last fourteen days within each meal and excludes future logs", () => {
     const base = { food: "Oats", meal: "Breakfast" as const, id: "entry", time: null, amount: 50, unit: "g", source: "", notes: "",
       reference: null, range: null, fiberRange: null, createdAt: "", updatedAt: "" };

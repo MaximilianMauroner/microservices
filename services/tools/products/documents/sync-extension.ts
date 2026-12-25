@@ -18,11 +18,11 @@ export function documentSyncExtension(options: {
     addProseMirrorPlugins() {
       return [collab({ version: options.version, clientID }), new Plugin({
         view(view) {
-          // Set only while the last poll succeeded. After a failure or a pause the next poll returns at once.
+          // What the last answered poll showed. After a failure, a pause or a reconnect the next poll returns at once.
           let last: PolledUpdate | undefined;
           const controller = createSyncController(view, {
-            pull: async (version, signal) => {
-              const path = `/updates?version=${version}&${last ? `state=${last.state}` : "wait=0"}`;
+            pull: async (version, signal, wait) => {
+              const path = `/updates?version=${version}&${wait && last ? `state=${last.state}` : "wait=0"}`;
               last = undefined;
               return last = await documentRequest<PolledUpdate>(options.token, path, undefined, signal);
             },
@@ -42,6 +42,7 @@ export function documentSyncExtension(options: {
           };
           document.addEventListener("visibilitychange", visibility);
           window.addEventListener("beforeunload", beforeUnload);
+          window.addEventListener("online", controller.online);
           visibility();
           return {
             update: () => controller.changed(),
@@ -50,6 +51,7 @@ export function documentSyncExtension(options: {
               clearTimeout(hideTimer);
               document.removeEventListener("visibilitychange", visibility);
               window.removeEventListener("beforeunload", beforeUnload);
+              window.removeEventListener("online", controller.online);
             },
           };
         },

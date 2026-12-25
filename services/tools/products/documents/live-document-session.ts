@@ -1,4 +1,4 @@
-import { Extension, type AnyExtension, type Content } from "@tiptap/core";
+import { Extension, type AnyExtension, type Content, type Editor } from "@tiptap/core";
 import CodeBlock from "@tiptap/extension-code-block";
 import Document from "@tiptap/extension-document";
 import Text from "@tiptap/extension-text";
@@ -49,6 +49,14 @@ export function useSyncFailure() {
     setFailure((current) => current && current.kind !== "retryable" ? current : null);
   }, []);
   return { failure, onSyncError, onSyncRecovered };
+}
+
+/**
+ * The text in the editor now, which can be newer than the last render.
+ * Kept outside the hook: inline, React Compiler would make a new callback for every edit.
+ */
+function currentMarkdown(editor: Editor): string {
+  return editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n");
 }
 
 /** Owns editor content, save state, and permissions for one live document. */
@@ -114,14 +122,14 @@ export function useLiveDocumentEditor({
     },
   });
 
+  const readMarkdown = useCallback(() => currentMarkdown(editor), [editor]);
+
   useEffect(() => {
     if (!editor) {
       return;
     }
     const updateSession = () => {
-      setMarkdown(
-        editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n"),
-      );
+      setMarkdown(readMarkdown());
       const version = getVersion(editor.state);
       const hasPendingSteps = sendableSteps(editor.state) !== null;
       if (acknowledgedVersion.current !== null && version > acknowledgedVersion.current && !hasPendingSteps) {
@@ -135,7 +143,7 @@ export function useLiveDocumentEditor({
     return () => {
       editor.off("transaction", updateSession);
     };
-  }, [editor, onSyncRecovered]);
+  }, [editor, onSyncRecovered, readMarkdown]);
 
   useEffect(() => {
     editor?.setEditable(!documentUnavailable);
@@ -145,6 +153,7 @@ export function useLiveDocumentEditor({
     editor,
     inputError,
     markdown,
+    readMarkdown,
     hasPendingSteps,
     saveStatus,
     saveLabel: editorSaveLabel(saveStatus),

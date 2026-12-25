@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -29,8 +30,11 @@ export function getScrollTop(
   return Math.min(1, Math.max(0, progress)) * scrollableHeight;
 }
 
-/** Coordinates source and preview viewport state, browser events, and scroll. */
-export function useWorkspaceViewport() {
+/**
+ * Coordinates source and preview viewport state, browser events, and scroll.
+ * While `isPreviewBehind`, the preview is placed against its old height and placed again once it has caught up.
+ */
+export function useWorkspaceViewport(isPreviewBehind: () => boolean) {
   const [mobilePane, setMobilePane] = useState<WorkspacePane>("source");
   const [isPreviewOnly, setIsPreviewOnly] = useState(false);
   const sourceScrollRef = useRef<HTMLDivElement>(null);
@@ -40,6 +44,32 @@ export function useWorkspaceViewport() {
   const scrollSyncFrameRef = useRef<number | null>(null);
   const ignoredScrollPaneRef = useRef<WorkspacePane | null>(null);
   const ignoredScrollFrameRef = useRef<number | null>(null);
+  const previewPlacedEarlyRef = useRef(false);
+
+  /** Scrolls a pane without letting its scroll event move the other pane. */
+  const scrollQuietly = useCallback((pane: WorkspacePane, element: HTMLElement, scrollTop: number) => {
+    ignoredScrollPaneRef.current = pane;
+    element.scrollTop = scrollTop;
+    if (ignoredScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(ignoredScrollFrameRef.current);
+    }
+    ignoredScrollFrameRef.current = window.requestAnimationFrame(() => {
+      ignoredScrollPaneRef.current = null;
+      ignoredScrollFrameRef.current = null;
+    });
+  }, []);
+
+  const placeCaughtUpPreview = useCallback(() => {
+    const preview = previewScrollRef.current;
+    if (!previewPlacedEarlyRef.current || !preview) {
+      return;
+    }
+    previewPlacedEarlyRef.current = isPreviewBehind();
+    const scrollTop = getScrollTop(scrollProgressRef.current, preview.scrollHeight, preview.clientHeight);
+    if (preview.clientHeight > 0 && Math.abs(preview.scrollTop - scrollTop) >= 1) {
+      scrollQuietly("preview", preview, scrollTop);
+    }
+  }, [isPreviewBehind, scrollQuietly]);
 
   useEffect(() => {
     if (!isPreviewOnly) {
@@ -64,6 +94,9 @@ export function useWorkspaceViewport() {
       if (!element || element.clientHeight === 0) {
         return;
       }
+      if (element === previewScrollRef.current) {
+        previewPlacedEarlyRef.current = isPreviewBehind();
+      }
       element.scrollTop = getScrollTop(
         scrollProgressRef.current,
         element.scrollHeight,
@@ -71,7 +104,7 @@ export function useWorkspaceViewport() {
       );
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isPreviewOnly, mobilePane]);
+  }, [isPreviewBehind, isPreviewOnly, mobilePane]);
 
   useEffect(() => {
     let frame: number | null = null;
@@ -195,6 +228,7 @@ export function useWorkspaceViewport() {
         source.clientHeight,
       );
       scrollProgressRef.current = progress;
+      previewPlacedEarlyRef.current = targetPane === "preview" && isPreviewBehind();
       if (!target || target.clientHeight === 0) {
         return;
       }
@@ -208,15 +242,7 @@ export function useWorkspaceViewport() {
         return;
       }
 
-      ignoredScrollPaneRef.current = targetPane;
-      target.scrollTop = nextScrollTop;
-      if (ignoredScrollFrameRef.current !== null) {
-        window.cancelAnimationFrame(ignoredScrollFrameRef.current);
-      }
-      ignoredScrollFrameRef.current = window.requestAnimationFrame(() => {
-        ignoredScrollPaneRef.current = null;
-        ignoredScrollFrameRef.current = null;
-      });
+      scrollQuietly(targetPane, target, nextScrollTop);
     });
   };
 
@@ -244,6 +270,7 @@ export function useWorkspaceViewport() {
     enterPreviewOnly: () => setIsPreviewOnly(true),
     exitPreviewOnly: () => setIsPreviewOnly(false),
     handlePaneScroll,
+    placeCaughtUpPreview,
     handleMobileTabKeyDown,
   };
 }

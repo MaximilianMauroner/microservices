@@ -4,6 +4,7 @@ import { classifyRoute, isMarkdownSharePath, isWatchPath, type PlatformPrincipal
 import { authenticatePlatformRequest } from "../platform/gateway.js";
 import { getPlatformRuntime, type PlatformRuntime } from "./runtime.js";
 import { PLATFORM_UI_BUILD } from "./build-identity.js";
+import { compressHtml } from "./compress-html.js";
 import { documentContentSecurityPolicy } from "./content-security-policy.js";
 
 export type PlatformRequestContext = {
@@ -98,11 +99,11 @@ const platformRequestMiddleware = createMiddleware().server(
     }
     return {
       ...result,
-      response: new Response(response.body, {
+      response: compressHtml(request, new Response(response.body, {
         status: response.status,
         statusText: response.statusText,
         headers
-      })
+      }))
     };
   }
 );

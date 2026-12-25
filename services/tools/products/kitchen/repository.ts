@@ -162,7 +162,7 @@ export function kitchenStore(sql: Sql): KitchenStore {
       left join tools.kitchen_members m on m.kitchen_id = k.id
       left join tools.people p on p.id = m.person_id
       where ${filter}
-      group by k.id order by lower(k.name), k.created_at`;
+      group by k.id order by lower(k.name), k.created_at, k.id`;
     return rows.map((row) => ({ id: row.id, name: row.name, mcpEnabled: row.mcp_enabled, hidden: row.hidden, members: row.members, groups: row.groups }));
   }
 
@@ -370,11 +370,11 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
 
   async function recipes(db: Db, id?: string): Promise<Recipe[]> {
     const rows = await db<RecipeRow[]>`select id, name, servings, minutes, instructions, updated_at from tools.kitchen_recipes
-      where kitchen_id = ${k} ${id ? db`and id = ${id}` : db``} order by lower(name)`;
+      where kitchen_id = ${k} ${id ? db`and id = ${id}` : db``} order by lower(name), id`;
     if (!rows.length) return [];
     const lines = await db<LineRow[]>`select l.recipe_id, l.ingredient_id, i.name ingredient, i.unit, l.amount, l.note
       from tools.kitchen_recipe_lines l join tools.kitchen_ingredients i on i.kitchen_id = l.kitchen_id and i.id = l.ingredient_id
-      where l.kitchen_id = ${k} ${id ? db`and l.recipe_id = ${id}` : db``} order by l.recipe_id, l.position`;
+      where l.kitchen_id = ${k} ${id ? db`and l.recipe_id = ${id}` : db``} order by l.recipe_id, l.position, l.ingredient_id`;
     const byRecipe = new Map<string, LineRow[]>();
     for (const line of lines) byRecipe.set(line.recipe_id, [...(byRecipe.get(line.recipe_id) ?? []), line]);
     return rows.map((row) => ({
@@ -417,7 +417,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         join tools.kitchen_plan_lines p on p.entry_id = e.id
         join tools.kitchen_ingredients i on i.kitchen_id = p.kitchen_id and i.id = p.ingredient_id
         where e.kitchen_id = ${k} and e.id = any(${ids}::uuid[]) and e.custom_servings is not null
-      order by 1, 7` : [];
+      order by 1, 7, 2` : [];
     const byEntry = new Map<string, PlanLineRow[]>();
     for (const line of lines) byEntry.set(line.entry_id, [...(byEntry.get(line.entry_id) ?? []), line]);
     return rows.map((row) => {
@@ -433,7 +433,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     const rows = await db<{ ingredient_id: string; ingredient: string; unit: IngredientUnit; section: string; amount: number }[]>`
       select s.ingredient_id, i.name ingredient, i.unit, i.section, s.amount from tools.kitchen_stock s
       join tools.kitchen_ingredients i on i.kitchen_id = s.kitchen_id and i.id = s.ingredient_id
-      where s.kitchen_id = ${k} and s.amount > 0 order by i.section, lower(i.name)`;
+      where s.kitchen_id = ${k} and s.amount > 0 order by i.section, lower(i.name), i.id`;
     return rows.map((row) => ({ ingredientId: row.ingredient_id, ingredient: row.ingredient, unit: row.unit, section: row.section, amount: row.amount }));
   }
 
@@ -475,7 +475,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       await sql`update tools.kitchens set groups = ${parseGroups(groups) as string[]}::text[] where id = ${k}`;
     },
     async ingredients() {
-      const rows = await sql<IngredientRow[]>`${ingredientSelect(sql, k)} group by i.id order by lower(i.name)`;
+      const rows = await sql<IngredientRow[]>`${ingredientSelect(sql, k)} group by i.id order by lower(i.name), i.id`;
       return rows.map(ingredientFromRow);
     },
     async saveIngredient(id, raw, { oldPerNew, addToRecipes = [], newId } = {}) {
@@ -562,7 +562,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     },
     async planFrom(day) {
       const rows = await sql<PlanRow[]>`${planSelect(sql, k)} and e.day >= ${parseDay(day)}
-        order by e.day, array_position(array['breakfast', 'lunch', 'dinner', 'snack'], e.meal), e.created_at`;
+        order by e.day, array_position(array['breakfast', 'lunch', 'dinner', 'snack'], e.meal), e.created_at, e.id`;
       return withLines(sql, rows);
     },
     async plan(input) {
@@ -690,7 +690,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     },
     async leftovers() {
       const rows = await sql<BatchRow[]>`select id, name, servings, use_by::text, batch from tools.kitchen_leftovers
-        where kitchen_id = ${k} and servings > 0 order by use_by, created_at`;
+        where kitchen_id = ${k} and servings > 0 order by use_by, created_at, id`;
       return rows.map(fromBatchRow);
     },
     async addLeftover(input) {
@@ -756,7 +756,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       };
     },
     storedExtras: () => sql<StoredExtra[]>`select id, name, every_week "everyWeek", bought_week::text "boughtWeek", coalesce(bought_weeks, to_jsonb(array_remove(array[bought_week], null))) "boughtWeeks"
-      from tools.kitchen_extras where kitchen_id = ${k} order by created_at`,
+      from tools.kitchen_extras where kitchen_id = ${k} order by created_at, id`,
     async addExtra(name, everyWeek = false, newId, boughtWeek, boughtWeeks) {
       const id = newId ?? randomUUID();
       const item = requiredName(name, "item");

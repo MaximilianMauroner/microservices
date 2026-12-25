@@ -767,6 +767,8 @@ export const shortLinks = toolsSchema.table("short_links", {
   targetUrl: text("target_url").notNull(),
   note: text("note").notNull().default(""),
   enabled: boolean("enabled").notNull().default(true),
+  /** An enabled link opens from this moment on. Null means at once. */
+  publishAt: timestamp("publish_at", { withTimezone: true }),
   clicks: integer("clicks").notNull().default(0),
   lastClickedAt: timestamp("last_clicked_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
@@ -788,7 +790,8 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   id: uuid("id").primaryKey(),
   key: text("key").notNull(),
   round: integer("round").notNull(),
-  project: text("project").notNull(),
+  /** The repository name. Null means no project. */
+  project: text("project"),
   /** The T3 thread that asked. The answers go back to it. */
   thread: text("thread").notNull(),
   title: text("title").notNull(),
