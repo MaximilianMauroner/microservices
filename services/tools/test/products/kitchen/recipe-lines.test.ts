@@ -130,6 +130,29 @@ describe.skipIf(!sql)("Kitchen lines in PostgreSQL", () => {
     expect(await scope.recipe(saved.id)).toEqual(saved);
   });
 
+  it("rejects a customized meal with a wrong ingredient, keeps its lines, and applies the next queued change", async () => {
+    const { store, id, scope, ids } = await kitchenWith(3);
+    const other = await kitchenWith(1);
+    const saved = await scope.saveRecipe(undefined, recipeOf(ids.map(lineFor)));
+    const meal = await scope.plan({ day: "2026-12-25", meal: "dinner", recipeId: saved.id, servings: 2, restore: { cookedAt: null, lines: [lineFor(ids[2]!)] } });
+    const twice = [ids[0]!, ids[0]!.toUpperCase()];
+    const absent = "This ingredient does not exist.";
+    const clash = "This change no longer fits the kitchen. Someone else changed the same thing.";
+    const now = new Date();
+    for (const [index, [list, message]] of ([
+      [["not-a-uuid"], absent], [[ids[0]!, ""], absent], [[...twice, "not-a-uuid"], absent],
+      [[randomUUID(), ids[0]!], clash], [[ids[0]!, other.ids[0]!], clash], [twice, clash], [[randomUUID(), ...twice], clash],
+    ] as [string[], string][]).entries()) {
+      const queued = (action: unknown) => ({ clientActionId: randomUUID(), kitchenId: id, queuedAt: now.toISOString(), action });
+      const results = await applyAppActions(store, who, { actions: [
+        queued({ type: "plan.customize", id: meal.id, lines: list.map(lineFor) }),
+        queued({ type: "stock.set", ingredientId: ids[1]!, amount: index + 1 }),
+      ] }, now);
+      expect(results, list.join()).toMatchObject([{ status: "rejected", message }, { status: "applied" }]);
+      expect(await scope.planFrom("2026-01-01")).toEqual([meal]);
+    }
+  });
+
   it("keeps one complete version when two people save the same recipe at once", async () => {
     const { scope, ids } = await kitchenWith(40);
     const { id } = await scope.saveRecipe(undefined, recipeOf([]));

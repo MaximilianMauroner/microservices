@@ -368,12 +368,17 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     return ingredientFromRow(row);
   }
 
+  /** A malformed ID would otherwise be a raw database error, which stops the rest of an app's queued changes. */
+  function requireIngredientIds(lines: readonly RecipeLineInput[]) {
+    if (!lines.every((line) => isUuid(line.ingredientId))) throw new KitchenError("This ingredient does not exist.", "not_found");
+  }
+
   /** Checks every line's ingredient with one query, however many lines there are. */
   async function requireIngredients(db: Db, lines: readonly RecipeLineInput[]) {
     if (!lines.length) return;
-    const ids = lines.map((line) => line.ingredientId);
-    const missing = ids.every(isUuid) ? await db`select 1 from unnest(${ids}::uuid[]) as line(id)
-      where not exists (select 1 from tools.kitchen_ingredients i where i.kitchen_id = ${k} and i.id = line.id) limit 1` : [undefined];
+    requireIngredientIds(lines);
+    const missing = await db`select 1 from unnest(${lines.map((line) => line.ingredientId)}::uuid[]) as line(id)
+      where not exists (select 1 from tools.kitchen_ingredients i where i.kitchen_id = ${k} and i.id = line.id) limit 1`;
     if (missing.length) throw new KitchenError("This ingredient does not exist.", "not_found");
   }
 
@@ -612,6 +617,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       return begin(async (tx) => {
         const planned = await entry(tx, id);
         if (planned.cooked) throw new KitchenError("This meal is already cooked, so its ingredients cannot change.");
+        requireIngredientIds(lines);
         await tx`update tools.kitchen_plan_entries set custom_servings = servings where kitchen_id = ${k} and id = ${id}`;
         await tx`delete from tools.kitchen_plan_lines where entry_id = ${id}`;
         await insertPlanLines(tx, id, lines);
