@@ -212,3 +212,31 @@ it("drops the tag when one day is merged into the diary, and holds nothing after
   await bodyStore.refresh();
   expect(vi.mocked(bodyshopApi.today).mock.lastCall![1]).toBeNull();
 });
+
+it("saves the diary again after a failed save, even when Tools answers that nothing changed", async () => {
+  const fresh = { ...day("fresh"), tag: 'W/"b"' };
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(fresh);
+  vi.mocked(vault.saveSetting).mockRejectedValueOnce(new Error("storage full"));
+  await bodyStore.refresh();
+  expect(bodyStore.getState()).toMatchObject({ status: "ready", snapshot: fresh });
+  // A 304 answers with the held snapshot itself.
+  vi.mocked(bodyshopApi.today).mockImplementation(async (_day, held) => held!);
+  await bodyStore.refresh();
+  expect(vault.saveSetting).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(vi.mocked(vault.saveSetting).mock.lastCall![1])).toEqual(fresh);
+  await bodyStore.refresh();
+  expect(vault.saveSetting).toHaveBeenCalledTimes(2);
+});
+
+it("stores a missing Bodyshop access once, and again after access came and went", async () => {
+  vi.mocked(vault.setting).mockResolvedValueOnce("no-access");
+  vi.mocked(bodyshopApi.today).mockReset().mockRejectedValue(new NoAccess());
+  await bodyStore.load();
+  await bodyStore.refresh();
+  expect(vault.saveSetting).not.toHaveBeenCalled();
+  vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("granted"));
+  await bodyStore.refresh();
+  await bodyStore.refresh();
+  await bodyStore.refresh();
+  expect(vi.mocked(vault.saveSetting).mock.calls.map((call) => call[1])).toEqual([JSON.stringify(day("granted")), "no-access"]);
+});

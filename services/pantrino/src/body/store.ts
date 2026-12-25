@@ -28,19 +28,27 @@ function activeDay(): string | undefined {
   return snapshot?.day;
 }
 const listeners = new Set<() => void>();
+/** What the vault is known to hold. A snapshot whose save failed is not here, so the next answer saves it, even an unchanged one. */
+let stored: Tagged<BodyshopAppSnapshot> | typeof DENIED | null = null;
 
-/** Stores a new snapshot. The one already shown is stored already, or came from the vault. */
-function set(next: Partial<BodyState>, store = Boolean(next.snapshot) && next.snapshot !== state.snapshot) {
+/** Shows a snapshot and stores it, unless the vault holds it already. */
+function set(next: Partial<BodyState>) {
   state = { ...state, ...next };
   if (next.status === "ready" || next.snapshot === null) state = { snapshot: state.snapshot, status: state.status };
-  if (store) void vault.saveSetting(CACHE, JSON.stringify(next.snapshot));
+  const { snapshot } = next;
+  if (snapshot === null) stored = null;
+  else if (snapshot && snapshot !== stored) {
+    void vault.saveSetting(CACHE, JSON.stringify(snapshot)).then(() => { if (state.snapshot === snapshot) stored = snapshot; }, () => undefined);
+  }
   listeners.forEach((listener) => listener());
 }
 
 async function denyAccess() {
   epoch += 1;
+  const known = stored === DENIED;
   set({ snapshot: null, status: "no-access" });
-  await vault.saveSetting(CACHE, DENIED);
+  if (!known) await vault.saveSetting(CACHE, DENIED);
+  if (state.status === "no-access") stored = DENIED;
 }
 
 function failed(error: unknown): BodyStatus {
@@ -61,7 +69,10 @@ export const bodyStore = {
     const mine = epoch;
     const cached = await vault.setting(CACHE).catch(() => null);
     if (mine !== epoch) return;
-    if (cached === DENIED) set({ snapshot: null, status: "no-access" });
+    if (cached === DENIED) {
+      set({ snapshot: null, status: "no-access" });
+      stored = DENIED;
+    }
     else if (cached) {
       try {
         const snapshot = JSON.parse(cached) as Tagged<BodyshopAppSnapshot>;
@@ -73,7 +84,10 @@ export const bodyStore = {
           snapshot.entries.every(entry => entry?.nutrients && typeof entry.food === "string") &&
           snapshot.history.every(row => Number.isFinite(row?.kg) && parseDay(row.day) === row.day) &&
           (!snapshot.trends || Array.isArray(snapshot.trends) && snapshot.trends.every(row => parseDay(row.day) === row.day)) &&
-          (!snapshot.workouts || workoutSession.array().safeParse(snapshot.workouts).success)) set({ snapshot }, false);
+          (!snapshot.workouts || workoutSession.array().safeParse(snapshot.workouts).success)) {
+          stored = snapshot;
+          set({ snapshot });
+        }
       } catch { /* A damaged cache must not prevent online recovery. */ }
     }
     await bodyStore.refresh();
