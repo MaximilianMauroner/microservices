@@ -15,6 +15,9 @@ export function folderOf(round: InboxRound): Folder {
   return round.state === "sent" || round.state === "delivered" ? "agents" : "done";
 }
 
+/** The agent's report that Max has not opened yet. */
+export const isFresh = (round: InboxRound) => round.state === "done" && round.unread;
+
 export function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   return <section aria-label={title} className="mt-10">
     <h2 className="mb-1 text-sm font-semibold">{title} <span className="font-normal text-muted-foreground tabular-nums">{count}</span></h2>
@@ -27,13 +30,14 @@ export function RoundList({ rounds }: { rounds: readonly InboxRound[] }) {
   const now = useNow(rounds);
   return <ul className="-mx-3">
     {rounds.map((round) => {
-      const time = round.closedAt ?? round.sentAt ?? round.createdAt, fresh = round.state === "done" && round.unread;
+      const time = round.closedAt ?? round.sentAt ?? round.createdAt, fresh = isFresh(round);
       return <li key={round.id}>
         <Link to="/reviews/$roundId" params={{ roundId: round.id }} preload="intent" className="flex min-h-14 items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-accent/60 focus-visible:bg-accent">
           <span className="min-w-0 flex-1">
             <span className={cn("line-clamp-2 leading-snug font-medium", fresh && "font-semibold")}>{round.title}</span>
             <span className="mt-0.5 line-clamp-2 text-sm text-muted-foreground"><RoundLine round={round} now={now} /></span>
           </span>
+          {fresh ? <span className="shrink-0 text-xs font-semibold text-positive">New</span> : null}
           <time className="shrink-0 text-sm tabular-nums text-muted-foreground" dateTime={time} title={formatDateTime(time)}>{now === undefined ? "" : formatAgo(time, now)}</time>
         </Link>
       </li>;

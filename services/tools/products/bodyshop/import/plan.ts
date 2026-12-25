@@ -37,6 +37,7 @@ function headers(sheet: Sheet): Map<string, string> {
 
 class Rows {
   readonly columns: Map<string, string>;
+  #comments: Map<number, string[]> | undefined;
   constructor(readonly sheet: Sheet, required: readonly string[], errors: Note[]) {
     this.columns = headers(sheet);
     for (const name of required) if (!this.columns.has(name)) errors.push({ source: `${sheet.name}!1`, message: `The column "${name}" is missing.` });
@@ -51,9 +52,19 @@ class Rows {
   day(row: number, header: string): string | null { return toDay(this.cell(row, header)); }
   /** Comments on the row's cells, with their column name, for the record's notes. */
   comments(row: number): string {
+    this.#comments ??= this.#commentsByRow();
+    return this.#comments.get(row)?.join("\n") ?? "";
+  }
+  #commentsByRow(): Map<number, string[]> {
     const names = new Map([...this.columns].map(([name, column]) => [column, name]));
-    return [...this.sheet.comments].filter(([ref]) => Number(/\d+/.exec(ref)?.[0]) === row)
-      .map(([ref, text]) => `Comment on ${names.get(/^[A-Z]+/.exec(ref)?.[0] ?? "") ?? ref}: ${text}`).join("\n");
+    const byRow = new Map<number, string[]>();
+    for (const [ref, text] of this.sheet.comments) {
+      const row = Number(/\d+/.exec(ref)?.[0]);
+      const line = `Comment on ${names.get(/^[A-Z]+/.exec(ref)?.[0] ?? "") ?? ref}: ${text}`;
+      const lines = byRow.get(row);
+      if (lines) lines.push(line); else byRow.set(row, [line]);
+    }
+    return byRow;
   }
   dataRows(): number[] { return [...this.sheet.rows.keys()].filter((row) => row > 1).sort((a, b) => a - b); }
   source(row: number): string { return `${this.sheet.name}!${row}`; }

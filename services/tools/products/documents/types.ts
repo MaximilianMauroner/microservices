@@ -22,7 +22,11 @@ export type SyncUpdate = {
   clientIds: string[];
   presence: PresenceEntry[];
   checkpoints: CheckpointSummary[];
+  /** When the first online viewer shows as offline, unless another beat arrives. */
+  nextLapse?: number;
 };
+/** A poll sends the last `state` back, so the server knows what this client already shows. */
+export type PolledUpdate = SyncUpdate & { state: string };
 export type SubmitSteps = { version: number; clientId: string; steps: unknown[] };
 export type SubmitResult = SyncUpdate & { status: "synced" | "rebase" };
 export type CreateDocument = { requestId: string; filename: string; format: DocumentFormat; markdown: string };

@@ -9,10 +9,13 @@ import { ShareError, type CheckpointBody, type CheckpointSummary, type CreateDoc
 const DAY = 86_400_000;
 /** Steps kept for clients that catch up. A client further behind reloads the snapshot. */
 export const KEPT_STEPS = 10_000;
-type Row = { token: string; filename: string; format: "markdown" | "latex"; created_at: number; updated_at: number; expires_at: number; pinned: boolean; version: number; history_floor: number; content: EditorContent; source: string; request_hash: string };
+/** Browsers beat every 15 s. A viewer without a beat for this long shows as offline. */
+const ONLINE_MS = 45_000;
+type Metadata = { token: string; filename: string; format: "markdown" | "latex"; created_at: number; updated_at: number; expires_at: number; pinned: boolean; version: number; history_floor: number };
+type Row = Metadata & { content: EditorContent; source: string; request_hash: string };
 const unavailable = () => new ShareError("DOCUMENT_UNAVAILABLE", "This document does not exist or has expired.");
 const invalid = (message: string) => new ShareError("INVALID_EDITOR_PAYLOAD", message);
-function document(row: Row): PublicDocument {
+function document(row: Metadata): PublicDocument {
   return { token: row.token, filename: row.filename, format: row.format, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), expiresAt: Number(row.expires_at), pinned: row.pinned };
 }
 function summary(row: Record<string, unknown>): CheckpointSummary {
@@ -27,16 +30,22 @@ export type DocumentSummary = { total: number; due: number; earliest: number | n
 
 export function createMarkdownShareRepository(databaseUrl: string) {
   const sql = connectPostgres(databaseUrl, { max: 4, idle_timeout: 120, connection: { jit: "off" } });
-  async function live(tx: Sql, token: string, lock = false): Promise<Row> {
-    const rows = lock
-      ? await tx<Row[]>`SELECT * FROM tools.markdown_documents WHERE token=${token} FOR UPDATE`
-      : await tx<Row[]>`SELECT * FROM tools.markdown_documents WHERE token=${token}`;
-    const row = rows[0];
+  function available<R extends Metadata>(row: R | undefined): R {
     if (!row || Number(row.expires_at) <= Date.now()) throw unavailable();
     return row;
   }
+  /** Leaves out the document text, which can be about 1 MB. Idle viewers call this all the time. */
+  async function live(tx: Sql, token: string, lock = false): Promise<Metadata> {
+    const [row] = await tx<Metadata[]>`SELECT token, filename, format, created_at, updated_at, expires_at, pinned, version, history_floor
+      FROM tools.markdown_documents WHERE token=${token} ${lock ? tx`FOR UPDATE` : tx``}`;
+    return available(row);
+  }
+  async function liveWithText(tx: Sql, token: string, lock = false): Promise<Row> {
+    const [row] = await tx<Row[]>`SELECT * FROM tools.markdown_documents WHERE token=${token} ${lock ? tx`FOR UPDATE` : tx``}`;
+    return available(row);
+  }
   async function notify(tx: Sql, token: string) { await tx`SELECT pg_notify('markdown_share', ${documentChangeKey(token)})`; }
-  async function update(tx: Sql, row: Row, version: number): Promise<SyncUpdate> {
+  async function update(tx: Sql, row: Metadata, version: number): Promise<SyncUpdate> {
     validateVersion(version);
     if (version < row.history_floor) throw new ShareError("HISTORY_UNAVAILABLE", "Reload this document to get its current snapshot.");
     if (version > row.version) throw invalid("Editor version is ahead of this document.");
@@ -44,10 +53,12 @@ export function createMarkdownShareRepository(databaseUrl: string) {
     const checkpoints = await tx`SELECT id, version, created_at, created_by, char_length(source) AS char_count FROM tools.markdown_checkpoints WHERE token=${row.token} ORDER BY created_at DESC, version DESC`;
     const now = Date.now();
     const presence = await tx`SELECT user_id, (array_agg(name ORDER BY touched_at DESC))[1] AS name,
-      bool_or(disconnected_at IS NULL AND touched_at>${now - 45_000}) AS online,
-      max(COALESCE(disconnected_at, touched_at+45000)) AS last_disconnected
-      FROM tools.markdown_presence WHERE token=${row.token} GROUP BY user_id`;
-    return { document: document(row), version: version + steps.length, steps: steps.map(s => s.step), clientIds: steps.map(s => String(s.client_id)), checkpoints: checkpoints.map(summary), presence: presence.map(p => ({ userId: String(p.user_id), name: String(p.name), online: Boolean(p.online), lastDisconnected: p.online ? 0 : Number(p.last_disconnected) })) };
+      bool_or(disconnected_at IS NULL AND touched_at>${now - ONLINE_MS}) AS online,
+      max(COALESCE(disconnected_at, touched_at+45000)) AS last_disconnected,
+      max(touched_at) FILTER (WHERE disconnected_at IS NULL) AS last_beat
+      FROM tools.markdown_presence WHERE token=${row.token} GROUP BY user_id ORDER BY user_id`;
+    const lapses = presence.filter(p => p.online).map(p => Number(p.last_beat) + ONLINE_MS);
+    return { ...(lapses.length ? { nextLapse: Math.min(...lapses) } : {}), document: document(row), version: version + steps.length, steps: steps.map(s => s.step), clientIds: steps.map(s => String(s.client_id)), checkpoints: checkpoints.map(summary), presence: presence.map(p => ({ userId: String(p.user_id), name: String(p.name), online: Boolean(p.online), lastDisconnected: p.online ? 0 : Number(p.last_disconnected) })) };
   }
   return {
     async create(input: CreateDocument, ownerSubject: string): Promise<PublicDocument> {
@@ -69,7 +80,7 @@ export function createMarkdownShareRepository(databaseUrl: string) {
       });
     },
     async open(token: string): Promise<DocumentSnapshot | null> {
-      try { const row = await live(sql, token); return { document: document(row), content: row.content, version: row.version }; }
+      try { const row = await liveWithText(sql, token); return { document: document(row), content: row.content, version: row.version }; }
       catch (error) { if (error instanceof ShareError && error.data.code === "DOCUMENT_UNAVAILABLE") return null; throw error; }
     },
     async updates(token: string, version: number): Promise<SyncUpdate> {
@@ -81,7 +92,7 @@ export function createMarkdownShareRepository(databaseUrl: string) {
       if (typeof input.clientId !== "string" || !input.clientId.length || input.clientId.length > 128 || !Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 1000) throw invalid("Submit between 1 and 1,000 editor steps with a client identifier.");
       return sql.begin(async transaction => {
         const tx = transaction as unknown as Sql;
-        let row = await live(tx, token, true);
+        let row = await liveWithText(tx, token, true);
         if (input.version > row.version) throw invalid("Editor version is ahead of this document.");
         const status = input.version === row.version ? "synced" as const : "rebase" as const;
         if (status === "synced") {
@@ -109,7 +120,7 @@ export function createMarkdownShareRepository(databaseUrl: string) {
     async checkpoint(token: string, createdBy: string): Promise<CheckpointSummary> {
       if (typeof createdBy !== "string" || !createdBy.trim() || createdBy.trim().length > 48) throw new ShareError("INVALID_CHECKPOINT", "Checkpoint author must contain 1 to 48 characters.");
       return sql.begin(async transaction => {
-        const tx = transaction as unknown as Sql; const row = await live(tx, token, true);
+        const tx = transaction as unknown as Sql; const row = await liveWithText(tx, token, true);
         const existing = await tx`SELECT id, version, created_at, created_by, char_length(source) AS char_count FROM tools.markdown_checkpoints WHERE token=${token} ORDER BY version DESC`;
         const same = existing.find(c => c.version === row.version); if (same) return summary(same);
         if (existing.length >= 20) throw new ShareError("CHECKPOINT_LIMIT_REACHED", "This document already has 20 checkpoints.");
@@ -128,8 +139,13 @@ export function createMarkdownShareRepository(databaseUrl: string) {
       if (![identity.sessionId, identity.userId, identity.name].every(v => typeof v === "string" && v.trim().length > 0 && v.length <= 128) || identity.name.trim().length > 48) throw new ShareError("INVALID_DISPLAY_NAME", "Use a name with 1 to 48 characters and valid session identifiers.");
       await sql.begin(async transaction => {
         const tx = transaction as unknown as Sql; await live(tx, token, true);
-        await tx`INSERT INTO tools.markdown_presence (token,session_id,user_id,name,touched_at) VALUES (${token},${identity.sessionId},${identity.userId},${identity.name.trim()},${Date.now()}) ON CONFLICT (token,session_id) DO UPDATE SET user_id=EXCLUDED.user_id,name=EXCLUDED.name,touched_at=EXCLUDED.touched_at,disconnected_at=NULL`;
-        await notify(tx, token);
+        const now = Date.now();
+        const name = identity.name.trim();
+        const [previous] = await tx`SELECT user_id, name, touched_at, disconnected_at FROM tools.markdown_presence WHERE token=${token} AND session_id=${identity.sessionId}`;
+        await tx`INSERT INTO tools.markdown_presence (token,session_id,user_id,name,touched_at) VALUES (${token},${identity.sessionId},${identity.userId},${name},${now}) ON CONFLICT (token,session_id) DO UPDATE SET user_id=EXCLUDED.user_id,name=EXCLUDED.name,touched_at=EXCLUDED.touched_at,disconnected_at=NULL`;
+        // A routine beat changes nothing a viewer can see, so it must not wake every open poll.
+        const routine = previous && previous.disconnected_at === null && previous.user_id === identity.userId && previous.name === name && Number(previous.touched_at) > now - ONLINE_MS;
+        if (!routine) await notify(tx, token);
       });
     },
     async leave(token: string, sessionId: string): Promise<void> {
