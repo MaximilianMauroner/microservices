@@ -9,14 +9,15 @@ import { Label } from "../../platform/ui/components/ui/label.js";
 import { Switch } from "../../platform/ui/components/ui/switch.js";
 import { LocalTimestamp } from "../../platform/ui/components/local-time.js";
 import { toast } from "../../platform/ui/components/ui/toast.js";
-import { formatDateTime } from "../../platform/ui/lib/format-date.js";
+import { formatDateTime, formatDateTimeLocal } from "../../platform/ui/lib/format-date.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
-import { shortLinkUrl, type ShortLink, type ShortLinkWithVisits } from "./domain.js";
+import { isScheduled, shortLinkUrl, type ShortLink, type ShortLinkWithVisits } from "./domain.js";
 import { createShortLink, deleteShortLink, updateShortLink } from "./server-functions.js";
 import { VisitChart } from "./visit-chart.js";
 
-type Draft = { slug: string; targetUrl: string; note: string; enabled: boolean };
-const EMPTY: Draft = { slug: "", targetUrl: "", note: "", enabled: true };
+/** `publishAt` is the value of a `datetime-local` input, in the browser's time zone. Empty means at once. */
+type Draft = { slug: string; targetUrl: string; note: string; enabled: boolean; publishAt: string };
+const EMPTY: Draft = { slug: "", targetUrl: "", note: "", enabled: true, publishAt: "" };
 
 /** The admin's list of short links. Each one redirects `/s/:slug` to its address. */
 export function ShortLinksManager({ links, publicOrigin }: { links: readonly ShortLinkWithVisits[]; publicOrigin: string }) {
@@ -30,19 +31,20 @@ export function ShortLinksManager({ links, publicOrigin }: { links: readonly Sho
     if (!editing) return;
     setBusy(true); setError(undefined);
     try {
+      const data = { ...draft, publishAt: draft.publishAt ? new Date(draft.publishAt).toISOString() : undefined };
       const saved = editing.current
-        ? await updateShortLink({ data: { currentSlug: editing.current, ...draft } })
-        : await createShortLink({ data: draft });
+        ? await updateShortLink({ data: { currentSlug: editing.current, ...data } })
+        : await createShortLink({ data });
       setEditing(undefined);
       await router.invalidate();
-      toast.add({ title: editing.current ? "Link saved" : "Link created", description: shortLinkUrl(publicOrigin, saved.slug), type: "success" });
+      toast.add({ title: isScheduled(saved) ? "Link scheduled" : editing.current ? "Link saved" : "Link created", description: shortLinkUrl(publicOrigin, saved.slug), type: "success" });
     } catch (caught) { setError(safeErrorMessage(caught, "The link could not be saved. Check your connection and try again.")); }
     finally { setBusy(false); }
   }
 
   async function toggle(link: ShortLink, enabled: boolean) {
     try {
-      await updateShortLink({ data: { currentSlug: link.slug, slug: link.slug, targetUrl: link.targetUrl, note: link.note, enabled } });
+      await updateShortLink({ data: { currentSlug: link.slug, slug: link.slug, targetUrl: link.targetUrl, note: link.note, enabled, publishAt: link.publishAt } });
       await router.invalidate();
     } catch (caught) { toast.add({ title: "Could not change the link", description: safeErrorMessage(caught, "Check your connection and try again."), type: "error" }); }
   }
@@ -66,14 +68,17 @@ export function ShortLinksManager({ links, publicOrigin }: { links: readonly Sho
   const list = useMemo(() => <ul className="divide-y overflow-hidden rounded-xl border bg-card">
     {links.length ? links.map((link) => {
       const url = shortLinkUrl(publicOrigin, link.slug);
+      const scheduled = isScheduled(link);
       return <li key={link.slug} className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:gap-3">
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-2 text-sm">
             <a className={`font-mono font-medium hover:underline ${link.enabled ? "" : "text-muted-foreground line-through"}`} href={url} target="_blank" rel="noreferrer">/s/{link.slug}</a>
             {link.enabled ? null : <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">Paused</span>}
+            {scheduled ? <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">Scheduled</span> : null}
           </p>
           <p className="truncate text-xs text-muted-foreground">→ <a className="hover:text-foreground" href={link.targetUrl} target="_blank" rel="noreferrer">{link.targetUrl}</a></p>
           <p className="mt-0.5 text-xs text-muted-foreground">
+            {scheduled && link.publishAt ? <>Opens <LocalTimestamp value={link.publishAt} fallback={formatDateTime(link.publishAt)} /> · </> : null}
             {link.note ? <>{link.note} · </> : null}
             {link.clicks === 1 ? "1 visit" : `${link.clicks} visits`}
             {link.lastClickedAt ? <> · last <LocalTimestamp value={link.lastClickedAt} fallback={formatDateTime(link.lastClickedAt)} /></> : null}
@@ -84,7 +89,7 @@ export function ShortLinksManager({ links, publicOrigin }: { links: readonly Sho
           <Switch checked={link.enabled} onCheckedChange={(checked) => void toggle(link, checked)} aria-label={link.enabled ? `Pause /s/${link.slug}` : `Turn on /s/${link.slug}`} />
           <Button type="button" size="icon-sm" variant="ghost" aria-label={`Copy ${url}`} onClick={() => void copy(link)}><CopyIcon /></Button>
           <Button type="button" size="icon-sm" variant="ghost" aria-label={`Open the address of /s/${link.slug}`} render={<a href={link.targetUrl} target="_blank" rel="noreferrer" />}><ExternalLinkIcon /></Button>
-          <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit /s/${link.slug}`} onClick={() => { setError(undefined); setEditing({ current: link.slug, draft: { slug: link.slug, targetUrl: link.targetUrl, note: link.note, enabled: link.enabled } }); }}><PencilIcon /></Button>
+          <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit /s/${link.slug}`} onClick={() => { setError(undefined); setEditing({ current: link.slug, draft: { slug: link.slug, targetUrl: link.targetUrl, note: link.note, enabled: link.enabled, publishAt: link.publishAt ? formatDateTimeLocal(new Date(link.publishAt)) : "" } }); }}><PencilIcon /></Button>
           <Button type="button" size="icon-sm" variant="ghost" aria-label={`Delete /s/${link.slug}`} onClick={() => setRemoving(link)}><Trash2Icon /></Button>
         </div>
       </li>;
@@ -143,6 +148,11 @@ function ShortLinkForm({ current, initial, publicOrigin, busy, error, onSave, on
     <div className="grid gap-1.5">
       <Label htmlFor="short-link-note">Note <span className="font-normal text-muted-foreground">(optional, only you see it)</span></Label>
       <Input id="short-link-note" value={draft.note} onChange={(event) => setDraft({ note: event.target.value })} maxLength={200} />
+    </div>
+    <div className="grid gap-1.5">
+      <Label htmlFor="short-link-publish-at">Publish at <span className="font-normal text-muted-foreground">(optional, your time)</span></Label>
+      <Input id="short-link-publish-at" type="datetime-local" value={draft.publishAt} onChange={(event) => setDraft({ publishAt: event.target.value })} />
+      <p className="text-xs text-muted-foreground">{draft.enabled ? "Until then the link shows “This link does not exist”. Leave it empty to publish at once." : "The link is off, so it stays closed at this time too."}</p>
     </div>
     <label className="flex items-center gap-2 text-sm"><Switch checked={draft.enabled} onCheckedChange={(checked) => setDraft({ enabled: checked })} />Link is on</label>
     {current && current !== draft.slug.trim() ? <p className="text-sm text-muted-foreground">/s/{current} will stop working.</p> : null}

@@ -145,3 +145,15 @@ it("reads and imports only the opted-in check-in metric", async () => {
   expect(mocks.sleepSessions).not.toHaveBeenCalled();
   expect(mocks.importCheckIns).toHaveBeenCalledWith([{ day: expect.any(String), steps: 7800 }], expect.any(AbortSignal));
 });
+
+it("reads the diary once after importing weight, steps, and sleep", async () => {
+  mocks.permissions.mockResolvedValue(["weight", "steps", "sleep"]);
+  mocks.storage.set("health-connect:owner", JSON.stringify({ weight: { since: "2026-10-26T00:00:00.000Z", token: "old" }, steps: true, sleep: true }));
+  mocks.weightChanges.mockResolvedValue({ changes: [], token: "new", more: false, expired: false });
+  mocks.stepCount.mockResolvedValue(7800);
+  mocks.sleepSessions.mockResolvedValue({ sessions: [] });
+  const afterImport = vi.fn(() => expect(mocks.importCheckIns).toHaveBeenCalled());
+  await healthSync.connectSession(afterImport);
+  await vi.waitFor(() => expect(saved().lastSync).toBeDefined());
+  expect(afterImport).toHaveBeenCalledOnce();
+});

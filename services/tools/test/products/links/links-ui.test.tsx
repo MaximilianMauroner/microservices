@@ -20,12 +20,12 @@ const makeLinks = (count: number): ShortLinkWithVisits[] => Array.from({ length:
 let host: HTMLElement;
 let root: Root;
 const show = (links: ShortLinkWithVisits[]) => act(async () => root.render(<ShortLinksManager links={links} publicOrigin="https://tools.example" />));
-const field = (name: "slug" | "target" | "note") => document.querySelector<HTMLInputElement>(`#short-link-${name}`)!;
+const field = (name: "slug" | "target" | "note" | "publish-at") => document.querySelector<HTMLInputElement>(`#short-link-${name}`)!;
 const values = () => [field("slug").value, field("target").value, field("note").value];
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => (node.getAttribute("aria-label") ?? node.textContent?.trim()) === name)!;
 const click = (name: string) => act(async () => button(name).click());
 const submit = () => act(async () => document.querySelector("form")!.requestSubmit());
-const type = (name: "slug" | "target" | "note", value: string) => act(async () => {
+const type = (name: "slug" | "target" | "note" | "publish-at", value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(name), value);
   field(name).dispatchEvent(new Event("input", { bubbles: true }));
 });
@@ -98,4 +98,19 @@ it("keeps the draft when the connection drops, then saves it on retry", async ()
   expect(mocks.update).toHaveBeenLastCalledWith({ data: { currentSlug: "link-0", slug: "link-0", targetUrl: "https://example.com/0", note: "typed offline", enabled: true } });
   expect(mocks.router.invalidate).toHaveBeenCalledOnce();
   expect(document.querySelector("form")).toBeNull();
+});
+
+it("saves the publish time typed in the dialog and shows it when editing again", async () => {
+  mocks.update.mockResolvedValue({ slug: "link-0" });
+  await show(makeLinks(1));
+  await click("Edit /s/link-0");
+  await type("publish-at", "2999-01-02T03:04");
+  await submit();
+  const publishAt = new Date("2999-01-02T03:04").toISOString();
+  expect(mocks.update).toHaveBeenLastCalledWith({ data: expect.objectContaining({ currentSlug: "link-0", publishAt }) });
+
+  await show([{ ...makeLinks(1)[0]!, publishAt }]);
+  expect(document.body.textContent).toContain("Scheduled");
+  await click("Edit /s/link-0");
+  expect(field("publish-at").value).toBe("2999-01-02T03:04");
 });

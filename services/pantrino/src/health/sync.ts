@@ -177,12 +177,13 @@ export const healthSync = {
       publish({ status: "syncing" });
       let failed = false;
       let succeeded = false;
+      let imported = false;
       if (weight && permissions.includes("weight") && !run.suspended.has("weight")) {
         try {
           await importWeights(run, weight);
           succeeded = true;
           current(run);
-          run.afterImport();
+          imported = true;
         } catch { failed = !run.suspended.has("weight"); }
       }
       if (nutrition && permissions.includes("nutrition") && !run.suspended.has("nutrition")) {
@@ -206,11 +207,13 @@ export const healthSync = {
           if (length > 7) await save(run, {
             ...run.preferences, backfill: { ...run.preferences.backfill, [feature]: { day, extended } },
           });
-          run.afterImport();
+          imported = true;
           succeeded = true;
         } catch { failed ||= !run.suspended.has(feature); }
       }
       current(run);
+      // One diary read shows everything this run imported.
+      if (imported) run.afterImport();
       if (succeeded && !failed) await save(run, { ...run.preferences, lastSync: new Date().toISOString() });
       const missing = HEALTH_FEATURES.some((feature) => run.preferences[feature] && !permissions.includes(feature));
       if (failed) await refreshPermissions(run).catch(() => null);

@@ -228,5 +228,273 @@ describe("document synchronization", () => {
     expect(pull).toHaveBeenCalledTimes(2);
     controller.destroy();
   });
+});
 
+describe("reconnecting", () => {
+  const offline = () => new TypeError("Failed to fetch");
+  /** A transport that behaves like fetch: it fails while down, hangs while stalled and honours abort. */
+  function network(remote: ReturnType<typeof server>) {
+    const state = { mode: "up" as "up" | "down" | "stalled", active: 0, peak: 0 };
+    const hang = (signal: AbortSignal) => new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    const pull = vi.fn(async (version: number, signal: AbortSignal, wait: boolean) => {
+      if (state.mode === "down") throw offline();
+      if (state.mode === "stalled") return hang(signal);
+      const update = remote.pull(version);
+      return update.steps.length || !wait ? update : hang(signal);
+    });
+    const submit = vi.fn(async (body: SubmitSteps, signal: AbortSignal) => {
+      state.active += 1;
+      state.peak = Math.max(state.peak, state.active);
+      try {
+        await Promise.resolve();
+        if (state.mode === "down") throw offline();
+        if (state.mode === "stalled") return await hang(signal);
+        return remote.submit(body);
+      } finally { state.active -= 1; }
+    });
+    return { state, pull, submit, requests: () => pull.mock.calls.length + submit.mock.calls.length };
+  }
+  function connect(view: EditorView, net: ReturnType<typeof network>) {
+    const callbacks = { update: vi.fn(), error: vi.fn(), recovered: vi.fn() };
+    return { controller: createSyncController(view, net, callbacks), ...callbacks };
+  }
+
+  it("saves with one request as soon as the network returns after a long outage", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), remote = server(), net = network(remote);
+    net.state.mode = "down";
+    edit(view, "A");
+    const { controller, recovered } = connect(view, net);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const submits = net.submit.mock.calls.length, pulls = net.pull.mock.calls.length;
+    net.state.mode = "up";
+    controller.online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote.text()).toBe("Atext");
+    expect(sendableSteps(view.state)).toBeNull();
+    expect(recovered).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(net.submit).toHaveBeenCalledTimes(submits + 1);
+    expect(net.pull.mock.calls.length - pulls).toBeLessThanOrEqual(3);
+    controller.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("falls back to growing delays when the server is still unreachable", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), net = network(server());
+    edit(view, "A");
+    net.state.mode = "down";
+    const controller = createSyncController(view, { pull: forever, submit: net.submit }, { update: vi.fn(), error: vi.fn(), recovered: vi.fn() });
+    await vi.advanceTimersByTimeAsync(60_000);
+    controller.online();
+    await vi.advanceTimersByTimeAsync(0);
+    let attempts = net.submit.mock.calls.length;
+    for (const delay of [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(net.submit).toHaveBeenCalledTimes(attempts);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(net.submit).toHaveBeenCalledTimes(++attempts);
+    }
+    controller.destroy();
+  });
+
+  it("limits a flapping connection and still reconnects after the last event", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), remote = server(), net = network(remote);
+    net.state.mode = "down";
+    edit(view, "A");
+    const { controller } = connect(view, net);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const before = net.requests();
+    for (let i = 0; i < 600; i++) {
+      controller.online();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    // 600 events in a minute allow at most 13 reconnects, each with a few backed-off attempts.
+    expect(net.requests() - before).toBeLessThanOrEqual(13 * 8);
+    expect(net.state.peak).toBe(1);
+    net.state.mode = "up";
+    controller.online();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remote.text()).toBe("Atext");
+    controller.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not shorten the backoff for server errors without an online event", async () => {
+    vi.useFakeTimers();
+    const view = client("a");
+    edit(view, "A");
+    const submit = vi.fn(async () => { throw new Error("The document service could not be reached."); });
+    const controller = createSyncController(view, { pull: forever, submit }, { update: vi.fn(), error: vi.fn(), recovered: vi.fn() });
+    await vi.advanceTimersByTimeAsync(31_500);
+    const attempts = submit.mock.calls.length;
+    for (let i = 0; i < 29; i++) { edit(view, "x"); controller.changed(); await vi.advanceTimersByTimeAsync(1000); }
+    expect(submit).toHaveBeenCalledTimes(attempts);
+    controller.destroy();
+  });
+
+  it("replaces a save and a poll that hang on the dead connection without overlapping them", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), remote = server(), net = network(remote);
+    net.state.mode = "stalled";
+    edit(view, "A");
+    const { controller, error } = connect(view, net);
+    await vi.advanceTimersByTimeAsync(0);
+    edit(view, "B");
+    controller.changed();
+    expect(net.submit).toHaveBeenCalledTimes(1);
+    net.state.mode = "up";
+    controller.online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(net.submit).toHaveBeenCalledTimes(2);
+    expect(net.state.peak).toBe(1);
+    expect(remote.text()).toBe("BAtext");
+    expect(remote.count()).toBe(2);
+    expect(error).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    const unfinished = net.pull.mock.calls.filter(([, signal]) => !signal.aborted);
+    expect(unfinished.at(-1)?.[2]).toBe(true);
+    expect(unfinished.filter(([, , wait]) => wait)).toHaveLength(1);
+    controller.destroy();
+  });
+
+  it("does not duplicate a save the server accepted before the connection died", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), remote = server(), net = network(remote);
+    let first = true;
+    const submit = (body: SubmitSteps, signal: AbortSignal) => {
+      if (!first) return net.submit(body, signal);
+      first = false;
+      remote.submit(body);
+      net.state.mode = "stalled";
+      return net.submit(body, signal);
+    };
+    edit(view, "A");
+    const controller = createSyncController(view, { pull: forever, submit }, { update: vi.fn(), error: vi.fn(), recovered: vi.fn() });
+    await vi.advanceTimersByTimeAsync(0);
+    edit(view, "B");
+    net.state.mode = "up";
+    controller.online();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(remote.text()).toBe("BAtext");
+    expect(remote.count()).toBe(2);
+    expect(view.state.doc.textContent).toBe(remote.text());
+    expect(sendableSteps(view.state)).toBeNull();
+    controller.destroy();
+  });
+
+  it("saves from a hidden tab without polling and polls once when it is shown", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), remote = server(), net = network(remote);
+    net.state.mode = "down";
+    edit(view, "A");
+    const { controller } = connect(view, net);
+    await vi.advanceTimersByTimeAsync(60_000);
+    controller.pause();
+    const pulls = net.pull.mock.calls.length;
+    net.state.mode = "up";
+    controller.online();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(remote.text()).toBe("Atext");
+    expect(net.pull).toHaveBeenCalledTimes(pulls);
+    controller.resume();
+    expect(net.pull).toHaveBeenCalledTimes(pulls + 1);
+    controller.destroy();
+  });
+
+  it("tries once when a hidden tab is shown and otherwise keeps its backoff", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), net = network(server());
+    net.state.mode = "down";
+    edit(view, "A");
+    const { controller } = connect(view, net);
+    await vi.advanceTimersByTimeAsync(120_000);
+    controller.pause();
+    await vi.advanceTimersByTimeAsync(5000);
+    const attempts = net.submit.mock.calls.length;
+    controller.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(net.submit).toHaveBeenCalledTimes(attempts + 1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(net.submit).toHaveBeenCalledTimes(attempts + 1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(net.submit).toHaveBeenCalledTimes(attempts + 2);
+    controller.destroy();
+  });
+
+  it("stays stopped after a terminal failure or destroy, also with a reconnect waiting", async () => {
+    vi.useFakeTimers();
+    const terminal = client("a");
+    edit(terminal, "A");
+    const pull = vi.fn(forever);
+    const submit = vi.fn(async () => { throw new ShareError("DOCUMENT_UNAVAILABLE", "gone"); });
+    const stopped = createSyncController(terminal, { pull, submit }, { update: vi.fn(), error: vi.fn(), recovered: vi.fn() });
+    await vi.advanceTimersByTimeAsync(0);
+    stopped.online();
+    stopped.resume();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(pull).toHaveBeenCalledTimes(1);
+
+    const view = client("b"), net = network(server());
+    net.state.mode = "down";
+    edit(view, "B");
+    const { controller } = connect(view, net);
+    controller.online();
+    controller.online();
+    await vi.advanceTimersByTimeAsync(0);
+    const requests = net.requests();
+    controller.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+    controller.online();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(net.requests()).toBe(requests);
+  });
+
+  it("sends a large offline batch in order and merges a colleague's edits", async () => {
+    vi.useFakeTimers();
+    const a = client("a"), b = client("b"), remote = server(), net = network(remote);
+    const first = connect(a, net);
+    await vi.advanceTimersByTimeAsync(100);
+    net.state.mode = "down";
+    let expected = "text";
+    for (let i = 0; i < 2500; i++) { const letter = String.fromCharCode(97 + i % 26); edit(a, letter); expected = letter + expected; }
+    first.controller.changed();
+    b.dispatch(b.state.tr.insertText("!", 5));
+    receiveUpdate(b, remote.submit(pending(b)));
+    await vi.advanceTimersByTimeAsync(40_000);
+    net.submit.mockClear();
+    net.state.mode = "up";
+    first.controller.online();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(remote.text()).toBe(`${expected}!`);
+    expect(remote.count()).toBe(2501);
+    expect(a.state.doc.textContent).toBe(remote.text());
+    expect(net.submit.mock.calls.length).toBeLessThanOrEqual(4);
+    receiveUpdate(b, remote.pull(getVersion(b.state)));
+    expect(b.state.doc.textContent).toBe(remote.text());
+    first.controller.destroy();
+  });
+
+  it("clears a viewer's sync error with a request that does not wait for the next change", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), net = network(server());
+    net.state.mode = "down";
+    const { controller, error, recovered } = connect(view, net);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(error).toHaveBeenCalled();
+    net.state.mode = "up";
+    controller.online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recovered).toHaveBeenCalledOnce();
+    const pulls = net.pull.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(net.pull).toHaveBeenCalledTimes(pulls + 1);
+    expect(net.pull.mock.lastCall?.[2]).toBe(true);
+    controller.destroy();
+  });
 });

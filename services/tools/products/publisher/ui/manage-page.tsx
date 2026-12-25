@@ -53,7 +53,7 @@ import {
 } from "../../../platform/ui/components/ui/table.js";
 import type { ManagePageData, UploadInventorySummary, UploadSummary } from "../../../platform/protected-data.js";
 import { fetchPublisherRead, waitForPublisher } from "./publisher-request.js";
-import { formatDateTime } from "../../../platform/ui/lib/format-date.js";
+import { formatDateTime, formatDateTimeLocal } from "../../../platform/ui/lib/format-date.js";
 import { PageHeader } from "../../../platform/ui/components/page-header.js";
 import { toggleVisibleAll, toggleVisibleRange } from "../../../platform/ui/lib/range-selection.js";
 import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
@@ -599,9 +599,4 @@ function formatTimeRemaining(value: string) {
 
 function addDays(date: Date, days: number) {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
-}
-
-function formatDateTimeLocal(date: Date) {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
 }

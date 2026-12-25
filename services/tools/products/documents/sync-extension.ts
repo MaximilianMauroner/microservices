@@ -18,13 +18,9 @@ export function documentSyncExtension(options: {
     addProseMirrorPlugins() {
       return [collab({ version: options.version, clientID }), new Plugin({
         view(view) {
-          let initial = true;
           const controller = createSyncController(view, {
-            pull: (version, signal) => {
-              const path = `/updates?version=${version}${initial ? "&wait=0" : ""}`;
-              initial = false;
-              return documentRequest(options.token, path, undefined, signal);
-            },
+            pull: (version, signal, wait) => documentRequest(options.token,
+              `/updates?version=${version}${wait ? "" : "&wait=0"}`, undefined, signal),
             submit: (body, signal) => documentRequest(options.token, "/steps", body, signal),
           }, { update: options.onUpdate, error: options.onError, recovered: options.onRecovered });
           let hideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -41,6 +37,7 @@ export function documentSyncExtension(options: {
           };
           document.addEventListener("visibilitychange", visibility);
           window.addEventListener("beforeunload", beforeUnload);
+          window.addEventListener("online", controller.online);
           visibility();
           return {
             update: () => controller.changed(),
@@ -49,6 +46,7 @@ export function documentSyncExtension(options: {
               clearTimeout(hideTimer);
               document.removeEventListener("visibilitychange", visibility);
               window.removeEventListener("beforeunload", beforeUnload);
+              window.removeEventListener("online", controller.online);
             },
           };
         },

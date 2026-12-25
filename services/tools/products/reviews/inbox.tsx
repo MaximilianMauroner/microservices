@@ -1,19 +1,29 @@
 import { Link } from "@tanstack/react-router";
 import { CheckIcon, ChevronRight, EyeIcon, HandIcon, ListChecksIcon, SplitIcon, TextIcon, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { NativeSelect } from "../../platform/ui/components/ui/native-select.js";
 import { Segmented } from "../../platform/ui/components/segmented.js";
 import { formatDateTime } from "../../platform/ui/lib/format-date.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { isStuck, isWaiting, REVIEW_CATEGORIES, type InboxRound, type ReviewCategory } from "./domain.js";
+import { isStuck, isWaiting, NO_PROJECT, REVIEW_CATEGORIES, type InboxRound, type ReviewCategory } from "./domain.js";
 import { formatAgo, useNow } from "./time.js";
 
 const CATEGORY_ICONS: Record<ReviewCategory, LucideIcon> = { go: CheckIcon, decide: SplitIcon, read: TextIcon, look: EyeIcon, do: HandIcon };
 /** With only a few rounds, choosing a kind is slower than reading the list. */
 const FILTER_FROM = 6;
 
+/** A repository name never starts with a colon. */
+const ALL_PROJECTS = ":all", WITHOUT_PROJECT = ":none";
+const projectValue = (round: InboxRound) => round.project ?? WITHOUT_PROJECT;
+
 /** What Max has to act on stays open. The rest is one row of names and counts. */
-export function ReviewInbox({ rounds: all }: { rounds: readonly InboxRound[] }) {
-  const now = useNow(all);
+export function ReviewInbox({ rounds }: { rounds: readonly InboxRound[] }) {
+  const now = useNow(rounds);
+  const [chosenProject, setChosenProject] = useState<string>(ALL_PROJECTS);
+  const projects = [...new Set(rounds.map(projectValue))].sort((a, b) => Number(a === WITHOUT_PROJECT) - Number(b === WITHOUT_PROJECT) || a.localeCompare(b));
+  // The last round of a project can leave the inbox, so the list goes back to everything.
+  const project = projects.includes(chosenProject) ? chosenProject : ALL_PROJECTS;
+  const all = project === ALL_PROJECTS ? rounds : rounds.filter((round) => projectValue(round) === project);
   const [chosen, setChosen] = useState<ReviewCategory | "all">("all");
   const [unfolded, setUnfolded] = useState<string>();
   const waiting = all.filter(isWaiting), blocked = waiting.filter((round) => round.blocking).length;
@@ -33,10 +43,16 @@ export function ReviewInbox({ rounds: all }: { rounds: readonly InboxRound[] }) 
   const open = folds.find((fold) => fold.title === unfolded);
 
   return <div className="grid max-w-4xl grid-cols-1 gap-6">
-    <p className="text-2xl leading-tight font-semibold tracking-[-0.01em]">
-      {waiting.length ? `${waiting.length} ${waiting.length === 1 ? "needs" : "need"} you` : "Nothing needs you"}
-      {blocked ? <>, <span className="text-warning">{blocked} {blocked === 1 ? "agent is" : "agents are"} waiting</span></> : null}
-    </p>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="text-2xl leading-tight font-semibold tracking-[-0.01em]">
+        {waiting.length ? `${waiting.length} ${waiting.length === 1 ? "needs" : "need"} you` : "Nothing needs you"}
+        {blocked ? <>, <span className="text-warning">{blocked} {blocked === 1 ? "agent is" : "agents are"} waiting</span></> : null}
+      </p>
+      {projects.length > 1 ? <NativeSelect aria-label="Project" className="w-48" value={project} onChange={(event) => setChosenProject(event.currentTarget.value)}>
+        <option value={ALL_PROJECTS}>All projects</option>
+        {projects.map((value) => <option key={value} value={value}>{value === WITHOUT_PROJECT ? NO_PROJECT : value}</option>)}
+      </NativeSelect> : null}
+    </div>
     {filtered ? <Segmented label="Kind of request" className="flex w-fit flex-wrap" itemClassName="shrink-0" value={category} onValue={setChosen} options={[["all", "All"], ...categories.map((name) => [name, <>{REVIEW_CATEGORIES[name]} <span className="tabular-nums opacity-70">{count(name)}</span></>] as const)]} /> : null}
     {waiting.length ? <Section title="Needs you" count={waiting.length}><RoundList rounds={category === "all" ? waiting : waiting.filter((round) => round.category === category)} now={now} /></Section> : null}
     {stuck.length ? <Section title="No report for a day" count={stuck.length}><RoundList rounds={stuck} now={now} /></Section> : null}
@@ -87,9 +103,9 @@ function RoundList({ rounds, now }: { rounds: readonly InboxRound[]; now: number
 
 /** What to do in an open round, and what came of the others. */
 function RoundLine({ round }: { round: InboxRound }) {
-  const project = <> · {round.project}</>;
+  const project = <> · {round.project ?? NO_PROJECT}</>;
   if (round.state === "open") return <><span className="font-medium text-foreground">{round.ask}</span>{project}</>;
   if (round.state === "cancelled") return <>Cancelled{project}</>;
-  if (round.state === "done") return round.result ? <><span className="font-medium text-positive">Done:</span> {round.result}</> : <>Finished without a report{project}</>;
+  if (round.state === "done") return round.result ? <>{round.project ?? NO_PROJECT} · <span className="font-medium text-positive">Done:</span> {round.result}</> : <>Finished without a report{project}</>;
   return <>{round.state === "sent" ? "On its way to the agent" : "The agent has your answers"}{project}</>;
 }

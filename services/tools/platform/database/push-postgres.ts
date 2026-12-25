@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { migrateKitchenCatalogSources } from "../../products/kitchen/migrate-catalog-sources.js";
 import { migrateKitchenPersonSettings } from "../../products/kitchen/migrate-person-settings.js";
+import { migrateReviewProjects } from "../../products/reviews/migrate-projects.js";
 import { applyMarkdownShareSchema } from "../../products/documents/schema.js";
 import { applyWatchSchema } from "../../products/watch/schema.js";
 import { assignExistingRowsToAdmin } from "./assign-existing-owner.js";
@@ -45,6 +46,7 @@ try {
   await assignExistingRowsToAdmin(owners, process.env.AUTH_ALLOWED_GOOGLE_SUBJECT);
   await migrateKitchenPersonSettings(owners, process.env.AUTH_ALLOWED_GOOGLE_SUBJECT);
   await migrateKitchenCatalogSources(owners);
+  await migrateReviewProjects(owners);
   await owners`do $$ begin
     if exists (select 1 from pg_constraint where conrelid = to_regclass('tools.kitchen_leftovers') and conname = 'kitchen_leftovers_servings_check') then
       alter table tools.kitchen_leftovers drop constraint kitchen_leftovers_servings_check,

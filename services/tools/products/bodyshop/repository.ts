@@ -74,6 +74,13 @@ export interface BodyshopStore {
 type Row = { id: string; record_id: string; revision: number; removed: boolean; payload: string; created_at: Date };
 type Db = Sql | TransactionSql;
 
+/**
+ * An import sends its rows in batches of at most this many rows and characters of sealed payload; one larger
+ * record goes alone. Sealing and encoding a batch blocks the event loop, so larger batches stall other requests.
+ */
+const IMPORT_BATCH_ROWS = 100;
+const IMPORT_BATCH_CHARACTERS = 256 * 1024;
+
 export function createPostgresBodyshopStore(databaseUrl: string, options: { encryptionKey: Buffer; readOnly?: boolean }): BodyshopStore {
   return bodyshopStore(connectPostgres(databaseUrl, { max: 3, idle_timeout: 120, connection: options.readOnly ? { default_transaction_read_only: true } : undefined }), createSealer(options.encryptionKey, "bodyshop"));
 }
@@ -92,10 +99,37 @@ export function bodyshopStore(sql: Sql, sealer: Sealer): BodyshopStore {
     const context = (kind: BodyshopKind, rowId: string) => `${owner}:${kind}:${rowId}`;
     const open = <K extends BodyshopKind>(kind: K, row: Row) => sealer.open<BodyshopKinds[K]>(row.payload, context(kind, row.id));
 
-    async function insert(db: Db, kind: BodyshopKind, record: { id: string }, revision: number, extra: { removed?: boolean; importId?: string | null; source?: string | null } = {}) {
+    async function insert(db: Db, kind: BodyshopKind, record: { id: string }, revision: number, extra: { removed?: boolean; importId?: string | null } = {}) {
       const id = randomUUID();
       await db`insert into tools.bodyshop_records (id, owner_subject, kind, record_id, revision, current, removed, day, payload, import_id, source, created_at)
-        values (${id}, ${owner}, ${kind}, ${record.id}, ${revision}, true, ${extra.removed ?? false}, ${dayOf(record)}, ${sealer.seal(record, context(kind, id))}, ${extra.importId ?? null}, ${extra.source ?? null}, now())`;
+        values (${id}, ${owner}, ${kind}, ${record.id}, ${revision}, true, ${extra.removed ?? false}, ${dayOf(record)}, ${sealer.seal(record, context(kind, id))}, ${extra.importId ?? null}, null, now())`;
+    }
+
+    /** Writes what `insert` would write for each record as revision 1, in the order given, with one statement per batch. */
+    async function insertImport(db: Db, importId: string, records: ImportRecords) {
+      let batch: { id: string; kind: BodyshopKind; recordId: string; day: string | null; payload: string; source: string }[] = [];
+      let characters = 0;
+      async function flush() {
+        // `order by position` makes change_sequence follow the record order. Days go through the driver's date conversion, as in `insert`.
+        await db`insert into tools.bodyshop_records (id, owner_subject, kind, record_id, revision, current, removed, day, payload, import_id, source, created_at)
+          select id, ${owner}, kind, record_id, 1, true, false, day, payload, ${importId}, source, now()
+          from unnest(${batch.map((row) => row.id)}::uuid[], ${batch.map((row) => row.kind)}::text[], ${batch.map((row) => row.recordId)}::uuid[],
+            ${batch.map((row) => row.day)}::date[], ${batch.map((row) => row.payload)}::text[], ${batch.map((row) => row.source)}::text[])
+            with ordinality as rows(id, kind, record_id, day, payload, source, position)
+          order by position`;
+        batch = [];
+        characters = 0;
+      }
+      for (const kind of Object.keys(records) as BodyshopKind[]) {
+        for (const { record, source } of records[kind] ?? []) {
+          const id = randomUUID();
+          const payload = sealer.seal(record, context(kind, id));
+          if (batch.length === IMPORT_BATCH_ROWS || (batch.length > 0 && characters + payload.length > IMPORT_BATCH_CHARACTERS)) await flush();
+          batch.push({ id, kind, recordId: record.id, day: dayOf(record), payload, source });
+          characters += payload.length;
+        }
+      }
+      if (batch.length > 0) await flush();
     }
 
     return {
@@ -190,9 +224,7 @@ export function bodyshopStore(sql: Sql, sealer: Sealer): BodyshopStore {
           if (existing) return { receipt: sealer.open<Receipt>(existing.payload, `${owner}:import:${existing.id}`), replay: true };
           const importId = randomUUID();
           await db`update tools.bodyshop_records set current = false where owner_subject = ${owner} and import_id is not null and current`;
-          for (const kind of Object.keys(records) as BodyshopKind[]) {
-            for (const { record, source } of records[kind] ?? []) await insert(db, kind, record, 1, { importId, source });
-          }
+          await insertImport(db, importId, records);
           await db`insert into tools.bodyshop_imports (id, owner_subject, digest, payload, created_at)
             values (${importId}, ${owner}, ${digest}, ${sealer.seal(receipt, `${owner}:import:${importId}`)}, now())`;
           return { receipt, replay: false };

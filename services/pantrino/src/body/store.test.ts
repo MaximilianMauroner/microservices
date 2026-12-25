@@ -136,10 +136,10 @@ it("follows today on refresh and pins a deliberately selected past date", async 
   vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("now")).mockResolvedValueOnce(day("later")).mockResolvedValue(prior);
   await bodyStore.refresh();
   await bodyStore.refresh();
-  expect(bodyshopApi.today).toHaveBeenLastCalledWith(undefined);
+  expect(vi.mocked(bodyshopApi.today).mock.lastCall![0]).toBeUndefined();
   await bodyStore.refresh(prior.day);
   await bodyStore.refresh();
-  expect(bodyshopApi.today).toHaveBeenLastCalledWith(prior.day);
+  expect(vi.mocked(bodyshopApi.today).mock.lastCall![0]).toBe(prior.day);
 });
 
 it("discards structurally incomplete caches and never requests an invalid day", async () => {
@@ -147,7 +147,7 @@ it("discards structurally incomplete caches and never requests an invalid day", 
     vi.mocked(vault.setting).mockResolvedValueOnce(JSON.stringify({ day: date, entries: [], foods: [] }));
     vi.mocked(bodyshopApi.today).mockRejectedValueOnce(new Offline());
     await bodyStore.load();
-    expect(bodyshopApi.today).toHaveBeenLastCalledWith(undefined);
+    expect(vi.mocked(bodyshopApi.today).mock.lastCall![0]).toBeUndefined();
     expect(bodyStore.getState()).toEqual({ snapshot: null, status: "offline" });
   }
 });
@@ -160,7 +160,7 @@ it("keeps a pending day selection during a reconnect", async () => {
   vi.mocked(bodyshopApi.day).mockReturnValueOnce(slow.promise);
   const pending = bodyStore.refresh(prior.day, "day");
   await bodyStore.refresh();
-  expect(bodyshopApi.today).toHaveBeenLastCalledWith(prior.day);
+  expect(vi.mocked(bodyshopApi.today).mock.lastCall![0]).toBe(prior.day);
   slow.resolve({ ...prior, foods: [] });
   await pending;
   expect(bodyStore.getState().snapshot).toEqual(prior);
@@ -185,6 +185,30 @@ it.each([true, false])("refreshes weight history across day navigation, save pan
   await selected;
   if (!first) slow.resolve(day("saved"));
   await Promise.resolve();
-  expect(bodyshopApi.today).toHaveBeenLastCalledWith(yesterday);
+  expect(vi.mocked(bodyshopApi.today).mock.lastCall![0]).toBe(yesterday);
   expect(bodyStore.getState()).toEqual({ snapshot: fresh, status: "ready" });
+});
+
+it("writes an unchanged diary to the vault zero times, from a cold start through repeated refreshes", async () => {
+  const cached = { ...day("Rice"), targets: {}, entries: [], foods: [], templates: [], weights: [], history: [], tag: 'W/"one"' };
+  vi.mocked(vault.setting).mockResolvedValueOnce(JSON.stringify(cached));
+  vi.mocked(bodyshopApi.today).mockImplementation(async (_day, held) => held!);
+  await bodyStore.load();
+  for (let i = 0; i < 5; i += 1) await bodyStore.refresh();
+  expect(bodyStore.getState()).toEqual({ snapshot: cached, status: "ready" });
+  expect(vi.mocked(bodyshopApi.today).mock.calls.every(([, held]) => held?.tag === 'W/"one"')).toBe(true);
+  expect(vault.saveSetting).not.toHaveBeenCalled();
+});
+
+it("drops the tag when one day is merged into the diary, and holds nothing after a reset", async () => {
+  vi.mocked(bodyshopApi.today).mockResolvedValue({ ...day("full"), tag: 'W/"one"' });
+  await bodyStore.refresh();
+  vi.mocked(bodyshopApi.day).mockResolvedValueOnce({ ...day("other"), day: "2026-11-06" });
+  await bodyStore.refresh("2026-11-06", "day");
+  expect(JSON.parse(vi.mocked(vault.saveSetting).mock.lastCall![1])).not.toHaveProperty("tag");
+  await bodyStore.refresh();
+  expect(vi.mocked(bodyshopApi.today).mock.lastCall![1]).toMatchObject({ day: "2026-11-06", tag: undefined });
+  bodyStore.reset();
+  await bodyStore.refresh();
+  expect(vi.mocked(bodyshopApi.today).mock.lastCall![1]).toBeNull();
 });

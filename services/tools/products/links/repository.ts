@@ -2,7 +2,7 @@ import { type Sql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { recentVisitDays, ShortLinkInputError, SLUG_PATTERN, visitDay, type ShortLink, type ShortLinkInput, type ShortLinkWithVisits } from "./domain.js";
 
-type Row = { slug: string; target_url: string; note: string; enabled: boolean; clicks: number; last_clicked_at: Date | null; created_at: Date; updated_at: Date };
+type Row = { slug: string; target_url: string; note: string; enabled: boolean; publish_at: Date | null; clicks: number; last_clicked_at: Date | null; created_at: Date; updated_at: Date };
 
 export type ShortLinkRepository = ReturnType<typeof shortLinkRepository>;
 
@@ -11,7 +11,7 @@ export function createPostgresShortLinkRepository(databaseUrl: string, options: 
 }
 
 export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = {}) {
-  const columns = sql`slug, target_url, note, enabled, clicks, last_clicked_at, created_at, updated_at`;
+  const columns = sql`slug, target_url, note, enabled, publish_at, clicks, last_clicked_at, created_at, updated_at`;
   return {
     async list(now = new Date()): Promise<ShortLinkWithVisits[]> {
       const days = recentVisitDays(now);
@@ -24,8 +24,8 @@ export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = 
     },
     async create(input: ShortLinkInput): Promise<ShortLink> {
       const now = new Date();
-      const rows = await sql<Row[]>`insert into tools.short_links (slug, target_url, note, enabled, clicks, created_at, updated_at)
-        values (${input.slug}, ${input.targetUrl}, ${input.note}, ${input.enabled}, 0, ${now}, ${now})
+      const rows = await sql<Row[]>`insert into tools.short_links (slug, target_url, note, enabled, publish_at, clicks, created_at, updated_at)
+        values (${input.slug}, ${input.targetUrl}, ${input.note}, ${input.enabled}, ${input.publishAt ?? null}, 0, ${now}, ${now})
         on conflict (slug) do nothing returning ${columns}`;
       if (!rows[0]) throw new ShortLinkInputError(`/s/${input.slug} is already taken.`);
       return fromRow(rows[0]);
@@ -34,7 +34,7 @@ export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = 
     async update(slug: string, input: ShortLinkInput): Promise<ShortLink> {
       try {
         const rows = await sql<Row[]>`update tools.short_links
-          set slug = ${input.slug}, target_url = ${input.targetUrl}, note = ${input.note}, enabled = ${input.enabled}, updated_at = ${new Date()}
+          set slug = ${input.slug}, target_url = ${input.targetUrl}, note = ${input.note}, enabled = ${input.enabled}, publish_at = ${input.publishAt ?? null}, updated_at = ${new Date()}
           where slug = ${slug} returning ${columns}`;
         if (!rows[0]) throw new ShortLinkInputError("This link no longer exists.");
         return fromRow(rows[0]);
@@ -46,22 +46,22 @@ export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = 
     async delete(slug: string): Promise<boolean> {
       return (await sql`delete from tools.short_links where slug = ${slug} returning slug`).length === 1;
     },
-    /** Counts the visit, paused or not, and returns where the link points if it is enabled. Read-only mode does not count. */
+    /** Counts the visit, open or not, and returns where the link points if it is enabled and its publish time has come. Read-only mode does not count. */
     async resolve(slug: string, count: boolean, now = new Date()): Promise<string | undefined> {
       if (!SLUG_PATTERN.test(slug)) return undefined;
       if (!count || options.readOnly) {
-        const [row] = await sql<{ target_url: string }[]>`select target_url from tools.short_links where slug = ${slug} and enabled`;
+        const [row] = await sql<{ target_url: string }[]>`select target_url from tools.short_links where slug = ${slug} and enabled and (publish_at is null or publish_at <= ${now})`;
         return row?.target_url;
       }
       const [row] = await sql<{ target_url: string }[]>`
         with visited as (
           update tools.short_links set clicks = clicks + 1, last_clicked_at = ${now}
-          where slug = ${slug} returning slug, target_url, enabled
+          where slug = ${slug} returning slug, target_url, enabled, publish_at
         ), counted as (
           insert into tools.short_link_days (slug, day, visits) select slug, ${visitDay(now)}::date, 1 from visited
           on conflict (slug, day) do update set visits = short_link_days.visits + 1
         )
-        select target_url from visited where enabled`;
+        select target_url from visited where enabled and (publish_at is null or publish_at <= ${now})`;
       return row?.target_url;
     },
     async readiness() { await sql`select 1 from tools.short_links limit 1`; },
@@ -72,6 +72,7 @@ export function shortLinkRepository(sql: Sql, options: { readOnly?: boolean } = 
 function fromRow(row: Row): ShortLink {
   return {
     slug: row.slug, targetUrl: row.target_url, note: row.note, enabled: row.enabled, clicks: row.clicks,
+    ...(row.publish_at ? { publishAt: row.publish_at.toISOString() } : {}),
     ...(row.last_clicked_at ? { lastClickedAt: row.last_clicked_at.toISOString() } : {}),
     createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString()
   };
