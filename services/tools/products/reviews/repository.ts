@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
@@ -181,10 +182,14 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       });
     },
 
-    async send(roundId: string, note: string): Promise<void> {
+    /** `shown` holds the answers on Max's screen. When another tab or device has saved others, nothing is sent. */
+    async send(roundId: string, note: string, shown?: Readonly<Record<string, unknown>>): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
-        const items = await tx<{ id: string; answer: ReviewAnswer | null }[]>`select id, answer from tools.review_items where round_id = ${roundId}`;
+        const items = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId}`;
+        if (shown && items.some((item) => !isDeepStrictEqual(JSON.parse(JSON.stringify(parseReviewAnswer(itemFromRow(item), shown[item.id] ?? { picks: [], comment: "" }) ?? null)), item.answer))) {
+          throw new ReviewConflict("You changed these answers in another tab or on another device. Reload the page to see them, then send.");
+        }
         if (!note && !items.some((item) => item.answer)) throw new ReviewInputError("Answer at least one item before you send.");
         if (Object.keys(sendProblems(items.map((item) => ({ id: item.id, ...(item.answer ? { answer: item.answer } : {}) })))).length) throw new ReviewInputError("Say what to change on every item marked Change.");
         // Pictures that were added and then removed again are not sent.

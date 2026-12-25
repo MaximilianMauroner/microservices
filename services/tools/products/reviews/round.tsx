@@ -223,7 +223,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
     finally { setBusy(false); }
   }
 
-  const send = () => run(async () => { await drafts.flush(); await sendReview({ data: { roundId: round.id, note } }); }, "The answers were not sent", { kind: "sent", note });
+  const send = () => run(async () => { await drafts.flush(); await sendReview({ data: { roundId: round.id, note, answers } }); }, "The answers were not sent", { kind: "sent", note });
   const snooze = (until: Date) => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: true, until: until.toISOString() } }); }, "The review was not snoozed", { kind: "snoozed", note, until });
   const bringBack = () => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); }, "The review was not moved");
   const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id, note } }); }, "The review was not dismissed", { kind: "dismissed", note });

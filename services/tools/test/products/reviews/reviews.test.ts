@@ -418,22 +418,43 @@ describe.skipIf(!sql)("the life of a round", () => {
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     await reviews.send(id, "");
     await sql!`update tools.review_rounds set sent_at = now() - interval '5 seconds'`;
-    const other = postgres(databaseUrl!, { max: 2 }), waitingFor = async (count: number) => { while ((await other`select 1 from pg_locks where not granted`).length < count) await new Promise((next) => setTimeout(next, 10)); };
+    const other = postgres(databaseUrl!, { max: 3 }), agent = reviewRepository(other, 1000);
+    const blocked = async (kind: string, count: number) => {
+      for (let tries = 0; (await other`select 1 from pg_locks where not granted and locktype = ${kind}`).length < count; tries++) {
+        if (tries > 200) throw new Error(`Nothing waits for a ${kind} lock.`);
+        await new Promise((next) => setTimeout(next, 10));
+      }
+    };
     try {
-      let undo: Promise<void> | undefined, read: Promise<unknown> | undefined, found: Promise<unknown> | undefined;
+      let undo: Promise<void> | undefined, reads: Promise<unknown> | undefined;
       await sql!.begin(async (tx) => {
         await tx`select 1 from tools.review_rounds where id = ${id} for update`;
         undo = reviews.undo(id);
-        await waitingFor(1);
-        const agent = reviewRepository(other, 1000);
-        read = agent.forAgent(id);
-        await new Promise((next) => setTimeout(next, 100));
+        await blocked("transactionid", 1);
+        reads = Promise.all([agent.forAgent(id), agent.find({ state: "sent" })]);
+        await blocked("advisory", 2);
       });
       await undo;
-      expect(await read).toMatchObject({ state: "open" });
-      found = reviewRepository(other, 1000).find({ state: "sent" });
-      expect(await found).toEqual([]);
+      expect(await reads).toMatchObject([{ state: "open" }, []]);
     } finally { await other.end(); }
+  });
+
+  it("sends only the answers that Max sees", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round({ items: [rate, script] })));
+    const keep = { picks: ["keep"], comment: "" }, text = { picks: [], comment: "", versions: { end: "b" }, notes: [{ id: "n1", line: "hook", version: "a", start: 4, end: 9, tag: "question", comment: "Why ducks?" }] };
+    await reviews.saveDraft(id, "caption-1", keep);
+    await reviews.saveDraft(id, "script", text);
+    const seen = Object.fromEntries((await reviews.get(id))!.items.map((item) => [item.id, item.answer]));
+    await reviews.saveDraft(id, "caption-1", { picks: ["drop"], comment: "" });
+    await expect(reviews.send(id, "", seen)).rejects.toThrow("another tab");
+    await expect(reviews.send(id, "", { script: text })).rejects.toThrow("another tab");
+    expect(await reviews.get(id)).toMatchObject({ state: "open" });
+    await reviews.saveDraft(id, "caption-1", keep);
+    // Both the saved form and what the page still holds from typing count as the same answer.
+    await reviews.send(id, "", seen);
+    await reviews.undo(id);
+    await reviews.send(id, "", { "caption-1": { ...keep, comment: " " }, script: text });
+    expect(await reviews.get(id)).toMatchObject({ state: "sent" });
   });
 
   it("never dismisses a round that was sent in another tab", async () => {

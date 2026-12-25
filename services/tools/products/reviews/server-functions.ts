@@ -47,8 +47,8 @@ export const addReviewPicture = createServerFn({ method: "POST" })
 
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string }) => ({ roundId: String(input.roundId), note: parseNote(input.note) }))
-  .handler(({ data }) => reviews().send(data.roundId, data.note));
+  .validator((input: { roundId: string; note: string; answers: Readonly<Record<string, ReviewAnswer>> }) => ({ roundId: String(input.roundId), note: parseNote(input.note), answers: input.answers }))
+  .handler(({ data }) => reviews().send(data.roundId, data.note, data.answers ?? {}));
 
 /** `until` is when a snoozed round comes back. */
 export const postponeReview = createServerFn({ method: "POST" })

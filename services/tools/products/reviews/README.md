@@ -46,6 +46,8 @@ delivers answers.
   round as `open` for the first 15 seconds and refuses actions on it with 409, so
   an agent never acts on answers that were taken back. The database decides both,
   with its own clock.
+- Send names the answers on the screen. When another tab or device has saved
+  others, nothing is sent and the page asks for a reload.
 - Dismiss works only on an open round, and Mark finished only on a sent one. A
   round that was sent in another tab stays sent.
 - Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,
