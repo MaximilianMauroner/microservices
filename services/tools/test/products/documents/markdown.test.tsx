@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { MarkdownPreview } from "../../../products/documents/markdown-preview.js";
+import { parsePreview } from "../../../products/documents/markdown-preview.js";
 import { describe, expect, it } from "vitest";
 
 function render(markdown: string): string {
-  return renderToStaticMarkup(
-    <MarkdownPreview source={markdown} />,
-  );
+  return renderToStaticMarkup(parsePreview(markdown).content);
 }
 
 describe("document preview", () => {
