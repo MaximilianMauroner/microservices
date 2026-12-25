@@ -22,7 +22,8 @@ export function useKeys(onKey: (key: string) => boolean) {
     const send = event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey;
     if (!send && (event.ctrlKey || event.metaKey)) return;
     if (event.key === "Escape" && field) { target.blur(); return; }
-    if (!send && field) return;
+    // Sending from a comment is on purpose. The project and kind selects belong to no review.
+    if (field && (!send || target.matches("select"))) return;
     if (event.repeat && !/^[jk]$/.test(event.key)) return;
     const key = send ? "send" : event.key === "Escape" ? "escape" : event.key.length === 1 ? event.shiftKey && /[a-z]/i.test(event.key) ? undefined : event.key.toLowerCase() : undefined;
     if (key && onKey(key)) event.preventDefault();

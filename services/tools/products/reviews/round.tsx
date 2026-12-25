@@ -20,7 +20,7 @@ import { SnoozeDialog } from "./snooze.js";
 import { formatAgo, formatWhen, useNow } from "./time.js";
 import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
 import { AnswerBar, RoundOutcome } from "./status.js";
-import { addReviewPicture, markReviewRead, postponeReview, saveReviewDraft, sendReview, settleReview, undoReview } from "./server-functions.js";
+import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, sendReview, settleReview, undoReview } from "./server-functions.js";
 
 const EMPTY: ReviewAnswer = { picks: [], comment: "" };
 const COMMENT_SAVE_DELAY_MS = 600;
@@ -112,7 +112,7 @@ export function RoundView({ round, history, current, initialNote, onDone }: { ro
   const [single, setSingle] = useState(false);
   const [at, setAt] = useState(0);
   const [snoozing, setSnoozing] = useState(false);
-  /** The question that the number keys answer, when Max went to one. Otherwise it is the first without an answer. */
+  /** The question that the number keys answer, when Max went to one, clicked it or is in it. Otherwise it is the first without an answer. */
   const [chosen, setChosen] = useState<string>();
   const shown = single ? round.items.slice(at, at + 1) : round.items;
   /** An upload takes a while, so it adds to the answer as it is afterwards. */
@@ -226,7 +226,7 @@ export function RoundView({ round, history, current, initialNote, onDone }: { ro
   const send = () => run(async () => { await drafts.flush(); await sendReview({ data: { roundId: round.id, note } }); }, "The answers were not sent", { kind: "sent", note });
   const snooze = (until: Date) => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: true, until: until.toISOString() } }); }, "The review was not snoozed", { kind: "snoozed", note, until });
   const bringBack = () => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); }, "The review was not moved");
-  const dismiss = () => run(async () => { await drafts.flush(); await settleReview({ data: { roundId: round.id } }); }, "The review was not dismissed", { kind: "dismissed", note });
+  const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id } }); }, "The review was not dismissed", { kind: "dismissed", note });
   const settle = () => run(() => settleReview({ data: { roundId: round.id } }), "The review did not change");
 
   return <div>
@@ -245,7 +245,7 @@ export function RoundView({ round, history, current, initialNote, onDone }: { ro
       {single && !shown.length ? <p className="rounded-xl bg-muted p-6 text-center text-sm">{left ? `That was the last one. ${left} still without an answer.` : "That was the last one. Everything has an answer."}</p> : null}
 
       <ol className="grid gap-9">
-        {shown.map((item) => <li key={item.id}>
+        {shown.map((item) => <li key={item.id} onPointerDownCapture={() => setChosen(item.id)} onFocusCapture={() => setChosen(item.id)}>
           <ItemCard roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={answers[item.id] ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
             selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}

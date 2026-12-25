@@ -7,6 +7,8 @@ import { ReviewRoundPage } from "../../../products/reviews/round.js";
 export const Route = createFileRoute("/reviews/$roundId")({
   beforeLoad: ({ location }) => requireRouteSession(location.href),
   loader: ({ params }) => getReviewRound({ data: { id: params.roundId } }),
+  // Its drafts change on the page, so a later visit never starts from an old copy.
+  gcTime: 0,
   head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.round.title ?? "Review"} — Mauroner Tools` }] }),
   component: RoundPage
 });

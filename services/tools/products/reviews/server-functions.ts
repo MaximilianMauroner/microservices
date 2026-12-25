@@ -68,11 +68,17 @@ export const markReviewRead = createServerFn({ method: "POST" })
   .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
   .handler(({ data }) => reviews().markRead(data.roundId));
 
-/** Ends a round that no agent will finish. */
+/** Max does not want to answer this round. */
+export const dismissReview = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
+  .handler(({ data }) => reviews().dismiss(data.roundId));
+
+/** Ends a sent round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
-  .handler(({ data }) => reviews().end(data.roundId, "max"));
+  .handler(({ data }) => reviews().settle(data.roundId));
 
 function parseNote(value: unknown) {
   return String(value ?? "").trim().slice(0, 4000);

@@ -217,8 +217,9 @@ beforeEach(async () => {
 afterAll(async () => { await sql?.end(); });
 
 describe.skipIf(!sql)("the life of a round", () => {
-  const reviews = sql ? reviewRepository(sql) : undefined as never;
-  const api = { reviews, agentToken: "secret", publicOrigin: "https://tools.example", holdMs: 0 };
+  // Without the time to undo, so the agent sees answers right away.
+  const reviews = sql ? reviewRepository(sql, 0) : undefined as never;
+  const api = { reviews, agentToken: "secret", publicOrigin: "https://tools.example" };
   const call = async (path: string, body?: unknown) => {
     const request = new Request(`https://tools.example/api/reviews${path}`, { headers: { authorization: "Bearer secret" }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) });
     const id = /^\/([^?]+)/.exec(path)?.[1];
@@ -380,8 +381,9 @@ describe.skipIf(!sql)("the life of a round", () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     await reviews.send(id, "secret note");
-    const holding = { ...api, holdMs: 15_000 }, headers = { authorization: "Bearer secret" }, address = "https://tools.example/api/reviews";
+    const holding = { ...api, reviews: reviewRepository(sql!) }, headers = { authorization: "Bearer secret" }, address = "https://tools.example/api/reviews";
     expect(await (await handleReviews(new Request(`${address}?state=sent`, { headers }), holding)).json()).toEqual({ rounds: [] });
+    expect(await (await handleReviews(new Request(`${address}?state=open`, { headers }), holding)).json()).toMatchObject({ rounds: [{ id, state: "open" }] });
     const seen = JSON.stringify(await (await handleReview(new Request(`${address}/${id}`, { headers }), id, holding)).json());
     expect(seen).toContain('"state":"open"');
     expect(seen).not.toMatch(/secret note|"answer"|sentAt/);
@@ -396,12 +398,33 @@ describe.skipIf(!sql)("the life of a round", () => {
     await expect(reviews.undo(id)).rejects.toThrow(ReviewConflict);
   });
 
+  it("refuses an agent action when Max sends while its body still arrives", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    const holding = { ...api, reviews: reviewRepository(sql!) };
+    for (const action of [{ action: "delivered" }, { action: "close", outcomes: { "caption-1": "Posted." } }, { action: "cancel" }]) {
+      const body = new ReadableStream({ async pull(stream) { await reviews.send(id, ""); stream.enqueue(new TextEncoder().encode(JSON.stringify(action))); stream.close(); } }, { highWaterMark: 0 });
+      const request = new Request(`https://tools.example/api/reviews/${id}`, { method: "POST", headers: { authorization: "Bearer secret" }, body, duplex: "half" } as RequestInit);
+      expect((await handleReview(request, id, holding)).status, action.action).toBe(409);
+      await reviews.undo(id);
+    }
+    expect(await reviews.get(id)).toMatchObject({ state: "open", items: [{ answer: { picks: ["keep"] } }] });
+  });
+
+  it("never dismisses a round that was sent in another tab", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    await reviews.send(id, "");
+    await expect(reviews.dismiss(id)).rejects.toThrow(ReviewConflict);
+    expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+  });
+
   it("takes back a dismissal, unless the agent has asked again", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
-    await reviews.end(id, "max");
+    await reviews.dismiss(id);
     await reviews.undo(id);
     expect(await reviews.countOpen()).toBe(1);
-    await reviews.end(id, "max");
+    await reviews.dismiss(id);
     await reviews.ask(parseReviewRound(round()));
     await expect(reviews.undo(id)).rejects.toThrow("too late");
   });
@@ -410,7 +433,7 @@ describe.skipIf(!sql)("the life of a round", () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     await reviews.send(id, "");
-    await reviews.end(id, "max");
+    await reviews.settle(id);
     expect((await reviews.inbox())[0]).toMatchObject({ id, state: "done", answeredCount: 1 });
   });
 });

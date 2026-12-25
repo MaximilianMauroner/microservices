@@ -14,7 +14,7 @@ import { describe, isWide, RoundFacts, RoundView, takeBack, type Handled } from 
 import { getReviewInbox } from "./server-functions.js";
 import { formatWhen, useNow } from "./time.js";
 
-export type Feed = Readonly<{ rounds: readonly InboxRound[]; waiting: readonly Readonly<{ round: ReviewRound; history: ReviewHistory }>[] }>;
+export type Feed = Readonly<{ rounds: readonly InboxRound[]; waiting: readonly Readonly<{ round: ReviewRound; history: ReviewHistory }>[]; /** When this page asked for it. */ startedAt: number }>;
 
 /** Agents post at any time, so a new round shows up while the inbox is open. */
 const REFRESH_MS = 10_000;
@@ -30,13 +30,13 @@ const projectValue = (round: Pick<InboxRound, "project">) => round.project ?? WI
 const NOTICE_MS = 8000;
 const LEFT = { sent: "Sent", snoozed: "Snoozed", dismissed: "Dismissed" } as const;
 
-type Left = Handled & Readonly<{ title: string; /** The server no longer lists it as waiting. */ gone: boolean }>;
+type Left = Handled & Readonly<{ title: string; /** A feed that was asked for after this moment knows better. */ at: number }>;
 
 /** What changed since the page loaded, without loading every round again. */
 const signature = (rounds: readonly InboxRound[]) => rounds.map((round) => [round.id, round.state, round.later, round.unread].join()).join(";");
 
 /** Every waiting review on one page. Max answers one, and the page moves on to the next until none is left. */
-export function ReviewFeed({ feed, folder }: { feed: Feed; folder: Folder }) {
+export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folder; /** Gets a new feed. The page keeps the one it has when that fails. */ reload: () => Promise<void> }) {
   const router = useRouter();
   const now = useNow(feed);
   const [chosenProject, setProject] = useState<string>(ALL), [chosenKind, setKind] = useState<ReviewCategory | typeof ALL>(ALL);
@@ -57,7 +57,8 @@ export function ReviewFeed({ feed, folder }: { feed: Feed; folder: Folder }) {
   // The last round of a project or a kind can leave the inbox, so the page goes back to everything.
   const project = projects.includes(chosenProject) ? chosenProject : ALL;
   const inProject = <T extends Pick<InboxRound, "project">>(round: T) => project === ALL || projectValue(round) === project;
-  const waiting = new Map(feed.waiting.filter(({ round }) => inProject(round) && !left.has(round.id)).map((entry) => [entry.round.id, entry]));
+  const unanswered = new Map(feed.waiting.filter(({ round }) => !left.has(round.id)).map((entry) => [entry.round.id, entry]));
+  const waiting = new Map([...unanswered].filter(([, { round }]) => inProject(round)));
   const kinds = (Object.keys(REVIEW_CATEGORIES) as ReviewCategory[]).filter((kind) => [...waiting.values()].some(({ round }) => round.category === kind));
   const kind = chosenKind !== ALL && kinds.includes(chosenKind) ? chosenKind : ALL;
   const ids = [...order, ...feed.waiting.map(({ round }) => round.id).filter((id) => !order.includes(id))];
@@ -69,14 +70,14 @@ export function ReviewFeed({ feed, folder }: { feed: Feed; folder: Folder }) {
   const stuck = now === undefined ? [] : listed.filter((round) => isStuck(round, now)), results = listed.filter((round) => round.state === "done" && round.unread);
 
   useRefresh(() => {
-    void getReviewInbox().then((rounds) => { if (signature(rounds) !== signature(feed.rounds)) return router.invalidate(); }).catch(() => undefined);
+    void getReviewInbox().then((rounds) => { if (signature(rounds) !== signature(feed.rounds) || [...left.values()].some((entry) => entry.at > feed.startedAt)) return reload(); }).catch(() => undefined);
   }, REFRESH_MS);
 
-  // A round that was snoozed or sent can come back later. Until the server has let go of it, it stays a line that says what happened.
+  // A round that was handled stays a line that says what happened. When a later feed still lists it, it waits again: a snooze ended, or it was taken back in another tab.
   useEffect(() => {
     const listedNow = new Set(feed.waiting.map(({ round }) => round.id));
     setOrder((before) => [...before, ...[...listedNow].filter((id) => !before.includes(id))]);
-    setLeft((before) => new Map([...before].flatMap(([id, entry]) => entry.gone && listedNow.has(id) ? [] : [[id, { ...entry, gone: entry.gone || !listedNow.has(id) }]])));
+    setLeft((before) => new Map([...before].flatMap(([id, entry]) => listedNow.has(id) && feed.startedAt >= entry.at ? [] : [[id, entry]])));
   }, [feed]);
 
   // Runs once the answered review has shrunk to a line, so the page lands on the next one.
@@ -118,10 +119,11 @@ export function ReviewFeed({ feed, folder }: { feed: Feed; folder: Folder }) {
   function finished(round: ReviewRound, handled: Handled) {
     const at = open.indexOf(round.id), next = open[at + 1] ?? open.find((id) => id !== round.id) ?? "";
     undoable.current.push(round.id);
-    setLeft((before) => new Map(before).set(round.id, { ...handled, title: round.title, gone: false }));
+    setLeft((before) => new Map(before).set(round.id, { ...handled, title: round.title, at: Date.now() }));
     setNotice(round.id);
     goTo(next);
-    void router.invalidate();
+    // The refresh tries again when this fails.
+    reload().catch(() => undefined);
   }
 
   async function undo(id = undoable.current.at(-1)) {
@@ -131,8 +133,10 @@ export function ReviewFeed({ feed, folder }: { feed: Feed; folder: Folder }) {
     setNotice(undefined);
     try {
       await takeBack(id, entry);
-      await router.invalidate();
+      // The new feed can already show the review again. When it does not load, the next refresh brings the review back.
       setNotes((before) => new Map(before).set(id, entry.note));
+      setLeft((before) => new Map(before).set(id, { ...entry, at: Date.now() }));
+      try { await reload(); } catch { toast.add({ title: "Undone. The review is back once you are online again.", type: "info" }); return; }
       setLeft((before) => { const next = new Map(before); next.delete(id); return next; });
       if (folder !== "inbox") openFolder("inbox");
       goTo(id);
@@ -169,7 +173,7 @@ export function ReviewFeed({ feed, folder }: { feed: Feed; folder: Folder }) {
       </div>
     </header>
 
-    {projects.length > 1 || (folder === "inbox" && waiting.size >= FILTER_FROM && kinds.length > 1) ? <div className="mx-auto flex max-w-3xl flex-wrap gap-2 pt-4">
+    {projects.length > 1 || (folder === "inbox" && (kind !== ALL || (waiting.size >= FILTER_FROM && kinds.length > 1))) ? <div className="mx-auto flex max-w-3xl flex-wrap gap-2 pt-4">
       {projects.length > 1 ? <NativeSelect aria-label="Project" className="w-44 max-sm:min-w-0 max-sm:flex-1" value={project} onChange={(event) => setProject(event.currentTarget.value)}>
         <option value={ALL}>All projects</option>
         {projects.map((value) => <option key={value} value={value}>{value === WITHOUT_PROJECT ? NO_PROJECT : value}</option>)}
@@ -180,30 +184,33 @@ export function ReviewFeed({ feed, folder }: { feed: Feed; folder: Folder }) {
       </NativeSelect> : null}
     </div> : null}
 
-    {folder !== "inbox" ? <div className="mx-auto max-w-3xl pt-4">{counts[folder] ? <RoundList rounds={inFolder(folder)} /> : <p className="py-16 text-center text-muted-foreground">Nothing here.</p>}</div> : <>
-      {open.length ? <ol className="divide-y">
+    {folder !== "inbox" ? <div className="mx-auto max-w-3xl pt-4">{counts[folder] ? <RoundList rounds={inFolder(folder)} /> : <p className="py-16 text-center text-muted-foreground">Nothing here.</p>}</div> : null}
+    <div hidden={folder !== "inbox"}>
+      {/* A review that a filter or a folder hides stays on the page, so nothing that Max wrote in it is lost. */}
+      <ol hidden={!open.length} className="[&>li:not([hidden])~li:not([hidden])]:border-t">
         {ids.map((id) => {
-          const entry = waiting.get(id), done = left.get(id);
+          const entry = unanswered.get(id), done = left.get(id);
           if (done) return <li key={id} className="mx-auto flex max-w-3xl items-center gap-3 py-3 text-sm text-muted-foreground"><CheckIcon className="size-4 shrink-0 text-positive" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{done.title}</span>{LEFT[done.kind]}</li>;
-          if (!entry || !open.includes(id)) return null;
+          if (!entry) return null;
           const { round, history } = entry;
-          return <li key={id}>
+          return <li key={id} hidden={!open.includes(id)}>
             <article id={`review-${id}`} data-review={id} tabIndex={-1} aria-labelledby={`review-title-${id}`} aria-current={id === current || undefined} onPointerDownCapture={() => setChosen(id)} onFocusCapture={() => setChosen(id)}
               className={cn("mx-auto scroll-mt-35 pt-8 pb-4 outline-none transition-opacity duration-150 motion-reduce:transition-none sm:scroll-mt-26 md:scroll-mt-13", isWide(round) ? "max-w-5xl" : "max-w-3xl", id !== current && "opacity-55 hover:opacity-80")}>
               <p className="text-sm text-muted-foreground"><RoundFacts round={round} /></p>
               <h2 id={`review-title-${id}`} className="mt-1 mb-2 text-xl leading-snug font-semibold tracking-[-0.012em]">{round.title}</h2>
-              <RoundView round={round} history={history} current={id === current} initialNote={notes.get(id)} onDone={(handled) => finished(round, handled)} />
+              <RoundView round={round} history={history} current={folder === "inbox" && id === current} initialNote={notes.get(id)} onDone={(handled) => finished(round, handled)} />
             </article>
           </li>;
         })}
-      </ol> : <AllDone feed={feed} now={now} filtered={feed.waiting.some(({ round }) => !left.has(round.id))} onAll={() => { setProject(ALL); setKind(ALL); }} />}
+      </ol>
+      {open.length ? null : <AllDone feed={feed} now={now} filtered={feed.waiting.some(({ round }) => !left.has(round.id))} onAll={() => { setProject(ALL); setKind(ALL); }} />}
       <div className="mx-auto max-w-3xl">
         {stuck.length ? <Section title="No report for a day" count={stuck.length}><RoundList rounds={stuck} /></Section> : null}
         {results.length ? <Section title="New results" count={results.length}><RoundList rounds={results} /></Section> : null}
       </div>
       {/* Room below, so the last review can also reach the top. */}
       {open.length ? <div aria-hidden="true" className="h-[45vh]" /> : null}
-    </>}
+    </div>
     <ShortcutsDialog open={help} onOpenChange={setHelp} />
   </div>;
 }

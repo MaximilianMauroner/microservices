@@ -1,24 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
-import { HOLD_MS, MAX_IMAGE_BYTES, parseReviewRound, REVIEW_STATES, ReviewConflict, ReviewInputError, type ReviewRound, type ReviewState } from "./domain.js";
+import { MAX_IMAGE_BYTES, parseReviewRound, REVIEW_STATES, ReviewConflict, ReviewInputError, type ReviewRound, type ReviewState } from "./domain.js";
 import type { ReviewRepository } from "./repository.js";
 
 /** Room for about eight images at their limit, or thirty ordinary screenshots. */
 const MAX_BODY_BYTES = 8 * Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 1024 * 1024;
 
-export type ReviewApi = Readonly<{ reviews: ReviewRepository; agentToken: string | undefined; publicOrigin: string; holdMs?: number }>;
-
-/** Max can still take these answers back, so the agent sees an open round. */
-function held(round: ReviewRound, api: ReviewApi) {
-  return round.state === "sent" && round.sentAt !== undefined && Date.now() - Date.parse(round.sentAt) < (api.holdMs ?? HOLD_MS);
-}
-
-/** What the agent may know of a round right now. */
-function visible(round: ReviewRound, api: ReviewApi): ReviewRound {
-  if (!held(round, api)) return round;
-  const { sentAt: _sentAt, ...rest } = round;
-  return { ...rest, state: "open" };
-}
+export type ReviewApi = Readonly<{ reviews: ReviewRepository; agentToken: string | undefined; publicOrigin: string }>;
 
 function reply(status: number, body: unknown, headers?: Record<string, string>) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
@@ -36,7 +24,7 @@ export function handleReviews(request: Request, api: ReviewApi) {
     if (state && !REVIEW_STATES.includes(state as ReviewState)) throw new ReviewInputError(`state must be one of ${REVIEW_STATES.join(", ")}.`);
     const project = query.has("project") ? query.get("project") || null : undefined, key = query.get("key") ?? undefined;
     const rounds = await api.reviews.find({ ...(state ? { state: state as ReviewState } : {}), ...(project === undefined ? {} : { project }), ...(key ? { key } : {}) });
-    return reply(200, { rounds: rounds.map((round) => visible(round, api)).filter((round) => !state || round.state === state).map((round) => agentView(round, api.publicOrigin)) });
+    return reply(200, { rounds: rounds.map((round) => agentView(round, api.publicOrigin)) });
   });
 }
 
@@ -44,16 +32,14 @@ export function handleReviews(request: Request, api: ReviewApi) {
 export function handleReview(request: Request, id: string, api: ReviewApi) {
   return asAgent(request, api, async () => {
     if (request.method === "POST") {
-      const current = await api.reviews.get(id);
-      if (current && held(current, api)) throw new ReviewConflict("Max has just sent this round and can still take it back. Try again in a few seconds.");
       const body = await readJson(request) as { action?: unknown; outcomes?: unknown; replies?: unknown } | null;
       if (body?.action === "delivered") await api.reviews.markDelivered(id);
-      else if (body?.action === "cancel") await api.reviews.end(id, "agent");
+      else if (body?.action === "cancel") await api.reviews.cancel(id);
       else if (body?.action === "close") await api.reviews.finish(id, parseOutcomes(body.outcomes), parseReplies(body.replies));
       else throw new ReviewInputError("action must be delivered, close or cancel.");
     }
     const picture = new URL(request.url).searchParams.get("picture");
-    const stored = await api.reviews.get(id), round = stored && visible(stored, api);
+    const round = await api.reviews.forAgent(id);
     if (picture !== null) {
       const [itemId = "", pictureId = ""] = picture.split("/");
       // Pictures are part of the answer, so they stay hidden like the rest of a draft.

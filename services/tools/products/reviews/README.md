@@ -43,8 +43,13 @@ delivers answers.
   the drafts. Rounds put off before there were times stay away until the admin
   brings them back.
 - The admin can undo Send and Dismiss for 10 seconds. The agent API shows a sent
-  round as `open` for the first 15 seconds, so an agent never acts on answers
-  that were taken back.
+  round as `open` for the first 15 seconds and refuses actions on it with 409, so
+  an agent never acts on answers that were taken back. The database decides both,
+  with its own clock.
+- Dismiss works only on an open round, and Mark finished only on a sent one. A
+  round that was sent in another tab stays sent.
+- Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,
+  which sends the round.
 - The bar beside Send has one segment for each item. A segment jumps to its
   item. After Send, the top of the round says what the agent did. The page
   refreshes while the agent has the answers.
