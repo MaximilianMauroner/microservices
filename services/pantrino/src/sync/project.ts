@@ -13,10 +13,20 @@ type Reducers = {
   ) => KitchenSnapshot;
 };
 
-function find<T extends { id: string }>(items: readonly T[], id: string): T {
-  const item = items.find((candidate) => candidate.id === id);
+function existing<T>(item: T | undefined): T {
   if (!item) throw new KitchenError("This item does not exist.", "not_found");
   return item;
+}
+
+function find<T extends { id: string }>(items: readonly T[], id: string): T {
+  return existing(items.find((candidate) => candidate.id === id));
+}
+
+/** The same answers as find(), for many lookups in one list. */
+function finder<T extends { id: string }>(items: readonly T[]): (id: string) => T {
+  const byId = new Map<string, T>();
+  for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
+  return (id) => existing(byId.get(id));
 }
 
 function unusedId(items: readonly { id: string }[], id: string | undefined): string {
@@ -30,9 +40,9 @@ function uniqueName(items: readonly { id: string; name: string }[], name: string
   }
 }
 
-function linesFor(kitchen: KitchenSnapshot, lines: readonly RecipeLineInput[]): readonly RecipeLine[] {
+function linesFor(kitchen: KitchenSnapshot, lines: readonly RecipeLineInput[], ingredientOf = (id: string) => find(kitchen.ingredients, id)): readonly RecipeLine[] {
   return lines.map((line) => {
-    const ingredient = find(kitchen.ingredients, line.ingredientId);
+    const ingredient = ingredientOf(line.ingredientId);
     return { ...line, ingredient: ingredient.name, unit: ingredient.unit };
   });
 }
@@ -51,24 +61,28 @@ function stockAmount(kitchen: KitchenSnapshot, ingredientId: string, amount: num
   };
 }
 
+/** Fills in what other rows decide: names, units, sections, recipe counts and planned amounts. Throws when a row points at a missing item. */
 function derived(kitchen: KitchenSnapshot): KitchenSnapshot {
-  const recipes = kitchen.recipes.map((recipe) => ({ ...recipe, lines: linesFor(kitchen, recipe.lines) }));
+  const ingredientOf = finder(kitchen.ingredients);
+  const recipes = kitchen.recipes.map((recipe) => ({ ...recipe, lines: linesFor(kitchen, recipe.lines, ingredientOf) }));
+  const recipeOf = finder(recipes);
+  const recipeCounts = new Map<string, number>();
+  for (const recipe of recipes) {
+    for (const id of new Set(recipe.lines.map((line) => line.ingredientId))) recipeCounts.set(id, (recipeCounts.get(id) ?? 0) + 1);
+  }
   return {
     ...kitchen,
-    ingredients: kitchen.ingredients.map((ingredient) => ({
-      ...ingredient,
-      recipeCount: kitchen.recipes.filter((recipe) => recipe.lines.some((line) => line.ingredientId === ingredient.id)).length,
-    })),
+    ingredients: kitchen.ingredients.map((ingredient) => ({ ...ingredient, recipeCount: recipeCounts.get(ingredient.id) ?? 0 })),
     recipes,
     plan: kitchen.plan.map((entry) => {
-      const recipe = find(recipes, entry.recipeId);
+      const recipe = recipeOf(entry.recipeId);
       return {
         ...entry, recipe: recipe.name,
-        lines: entry.custom ? linesFor(kitchen, entry.lines) : scaledLines(recipe, entry.servings),
+        lines: entry.custom ? linesFor(kitchen, entry.lines, ingredientOf) : scaledLines(recipe, entry.servings),
       };
     }),
     stock: kitchen.stock.filter((item) => item.amount > 0).map((item) => {
-      const ingredient = find(kitchen.ingredients, item.ingredientId);
+      const ingredient = ingredientOf(item.ingredientId);
       return { ...item, ingredient: ingredient.name, unit: ingredient.unit, section: ingredient.section };
     }),
   };
@@ -88,7 +102,8 @@ function correct(kitchen: KitchenSnapshot, action: Extract<QueuedAction, { type:
   return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === item.id ? { ...one, batch } : one) };
 }
 
-const reducers = {
+/** Exported for replay.test.ts, which replays them against a plain rebuild after every change. */
+export const reducers = {
   "ingredient.save": (kitchen, action) => {
     const input = parseIngredientInput({ ...action, nutrition: {
       kcal: action.kcal, protein: action.protein, carbs: action.carbs, fat: action.fat, fiber: action.fiber,
@@ -289,17 +304,24 @@ const reducers = {
   "groups.set": (kitchen, action) => ({ ...kitchen, kitchen: { ...kitchen.kitchen, groups: parseGroups(action.groups) } }),
 } satisfies Reducers;
 
-function apply<Type extends QueuedAction["type"]>(kitchen: KitchenSnapshot, action: Extract<QueuedAction, { type: Type }>): KitchenSnapshot {
+/**
+ * `settled` says that derived() already ran on this kitchen. It then has nothing to do after a change that keeps the
+ * same ingredients, recipes and plan: only stock is left, and stockAmount() writes complete rows. A reducer that
+ * writes stock in another way must also change one of those three lists, as plan.cook does.
+ */
+function apply<Type extends QueuedAction["type"]>(kitchen: KitchenSnapshot, action: Extract<QueuedAction, { type: Type }>, settled: boolean): KitchenSnapshot {
   const table: Reducers = reducers;
   const next = table[action.type](kitchen, action);
   const event: QueuedAction = action;
+  const finish = settled && next.ingredients === kitchen.ingredients && next.recipes === kitchen.recipes && next.plan === kitchen.plan
+    ? (one: KitchenSnapshot) => one : derived;
   if (next !== kitchen && (event.type === "leftover.eat" || event.type === "leftover.remove" ||
       event.type === "leftover.restore" || event.type === "batch.log" || event.type === "batch.correct" || event.type === "batch.correctDiary")) {
     const portionUndo = (kitchen.portionUndo ?? []).filter(row => row.id !== event.id);
     if ("undoId" in event && event.type !== "leftover.restore" && event.undoId) portionUndo.push({ id: event.id, token: event.undoId });
-    return derived({ ...next, portionUndo: portionUndo.slice(-20) });
+    return finish({ ...next, portionUndo: portionUndo.slice(-20) });
   }
-  return derived(next);
+  return finish(next);
 }
 
 const byName = (a: { name: string }, b: { name: string }): number => compareText(a.name.toLowerCase(), b.name.toLowerCase());
@@ -314,6 +336,8 @@ const createdItems = {
 
 export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[], local = false): KitchenSync {
   let kitchens = snapshot.kitchens;
+  // The first change to each kitchen always derives, because a stored snapshot can be out of step.
+  const settled = new Set<number>();
   for (const item of [...outbox].sort((a, b) => a.seq - b.seq)) {
     const index = kitchens.findIndex((kitchen) => kitchen.kitchen.id === item.kitchenId);
     if (index === -1) continue;
@@ -334,7 +358,8 @@ export function project(snapshot: KitchenSync, outbox: readonly OutboxItem[], lo
       const receipts = kitchens[index]!.stockUndo ?? [];
       if (local && "undoOf" in action && action.undoOf && !receipts.includes(action.undoOf)) continue;
       let kitchen = apply(kitchens[index]!, action.type === "plan.cook" && !action.leftover
-        ? { ...action, leftover: { useBy: addDays(item.queuedAt.slice(0, 10), 3) } } : action);
+        ? { ...action, leftover: { useBy: addDays(item.queuedAt.slice(0, 10), 3) } } : action, settled.has(index));
+      settled.add(index);
       if (local && "operationId" in action && action.operationId) {
         kitchen = { ...kitchen, stockUndo: [...receipts, action.operationId].slice(-20) };
       } else if (local && "undoOf" in action && action.undoOf) {
