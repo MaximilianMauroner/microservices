@@ -8,7 +8,7 @@ import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
-import { folderOf, FOLDERS, RoundList, Section, type Folder } from "./inbox.js";
+import { folderOf, FOLDERS, isFresh, RoundList, Section, type Folder } from "./inbox.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
 import { describe, isWide, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
 import { getReviewInbox } from "./server-functions.js";
@@ -66,7 +66,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
 
   const listed = feed.rounds.filter(inProject), inFolder = (name: Folder) => listed.filter((round) => folderOf(round) === name);
   const counts: Record<Folder, number> = { inbox: waiting.size, snoozed: inFolder("snoozed").length, agents: inFolder("agents").length, done: inFolder("done").length };
-  const stuck = now === undefined ? [] : listed.filter((round) => isStuck(round, now)), results = listed.filter((round) => round.state === "done" && round.unread);
+  const stuck = now === undefined ? [] : listed.filter((round) => isStuck(round, now)), fresh = listed.filter(isFresh).length;
 
   useRefresh(() => {
     void getReviewInbox().then((rounds) => { if (signature(rounds) !== signature(feed.rounds) || [...left.values()].some((entry) => entry.at > feed.startedAt)) return reload(); }).catch(() => undefined);
@@ -164,7 +164,8 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
         <nav aria-label="Review folders" className="-mx-2 flex max-sm:order-last max-sm:w-full">
           {(Object.keys(FOLDERS) as Folder[]).map((name) => <Link key={name} to="/reviews" search={name === "inbox" ? {} : { folder: name }} activeOptions={{ exact: true, includeSearch: true }}
             className="flex min-h-11 items-center gap-1 rounded-md px-2 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground sm:min-h-9">
-            {FOLDERS[name]}{counts[name] ? <span className="font-normal tabular-nums opacity-70">{counts[name]}</span> : null}{name === "done" && results.length ? <span className="size-1.5 rounded-full bg-positive" role="img" aria-label="New results" /> : null}
+            {FOLDERS[name]}{name === "done" ? fresh ? <span className="rounded-full bg-positive/15 px-1.5 text-xs leading-5 font-semibold tabular-nums text-positive">{fresh}<span className="sr-only"> new</span></span> : null
+              : counts[name] ? <span className="font-normal tabular-nums opacity-70">{counts[name]}</span> : null}
           </Link>)}
         </nav>
         <Button type="button" variant="ghost" size="icon-sm" className="hidden text-muted-foreground lg:inline-flex" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setHelp(true)}><KeyboardIcon aria-hidden="true" /></Button>
@@ -204,7 +205,6 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
       {open.length ? null : <AllDone feed={feed} now={now} filtered={feed.waiting.some(({ round }) => !left.has(round.id))} onAll={() => { setProject(ALL); setKind(ALL); }} />}
       <div className="mx-auto max-w-3xl">
         {stuck.length ? <Section title="No report for a day" count={stuck.length}><RoundList rounds={stuck} /></Section> : null}
-        {results.length ? <Section title="New results" count={results.length}><RoundList rounds={results} /></Section> : null}
       </div>
       {/* Room below, so the last review can also reach the top. */}
       {open.length ? <div aria-hidden="true" className="h-[45vh]" /> : null}
