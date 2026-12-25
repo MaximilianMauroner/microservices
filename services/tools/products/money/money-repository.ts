@@ -1158,8 +1158,8 @@ async function applyCategoryRules(tx: postgres.TransactionSql, own: MoneyOwner) 
   for (const batch of chunks(changes, RELATED_INSERT_CHUNK_SIZE)) {
     // A manual choice made while the rows were read wins over the rule result.
     await tx`update tools.money_transactions t set category = changes.category, category_origin = changes.origin, category_rule_id = changes.rule_id
-      from unnest(${tx.array(batch.map((change) => change.id))}::uuid[], ${tx.array(batch.map((change) => change.category))}::text[],
-        ${tx.array(batch.map((change) => change.origin))}::text[], ${tx.array(batch.map((change) => change.ruleId))}::uuid[]) as changes(id, category, origin, rule_id)
+      from unnest(${batch.map((change) => change.id)}::uuid[], ${batch.map((change) => change.category)}::text[],
+        ${batch.map((change) => change.origin)}::text[], ${batch.map((change) => change.ruleId)}::uuid[]) as changes(id, category, origin, rule_id)
       where t.owner_subject = ${own.subject} and t.id = changes.id and t.category_origin <> 'manual'`;
   }
   return affectedCount;
@@ -1215,8 +1215,8 @@ async function relinkAutomaticTransfers(tx: postgres.TransactionSql, own: MoneyO
   const pairs = [...members].filter(([, ids]) => ids.length === 2);
   if (!pairs.length) return;
   await tx`update tools.money_transactions t set transfer_group_id = previous.group_id
-    from unnest(${tx.array(pairs.map(([groupId]) => groupId))}::uuid[], ${tx.array(pairs.map(([, ids]) => ids[0]!))}::uuid[],
-      ${tx.array(pairs.map(([, ids]) => ids[1]!))}::uuid[]) as previous(group_id, left_id, right_id)
+    from unnest(${pairs.map(([groupId]) => groupId)}::uuid[], ${pairs.map(([, ids]) => ids[0]!)}::uuid[],
+      ${pairs.map(([, ids]) => ids[1]!)}::uuid[]) as previous(group_id, left_id, right_id)
     join ${own.transactions} left_row on left_row.id = previous.left_id
     join ${own.transactions} right_row on right_row.id = previous.right_id
     where t.owner_subject = ${own.subject} and left_row.transfer_group_id = right_row.transfer_group_id and t.transfer_group_id = left_row.transfer_group_id`;
@@ -1267,7 +1267,7 @@ async function linkUnambiguousTransfers(tx: postgres.TransactionSql, own: MoneyO
       const groupIds = batch.map((assignment) => assignment.groupId);
       await tx`update tools.money_transactions t set transfer_group_id = assignments.group_id,
         transfer_disposition = 'internal_transfer', transfer_origin = 'automatic'
-        from unnest(${tx.array(ids)}::uuid[], ${tx.array(groupIds)}::uuid[]) as assignments(id, group_id)
+        from unnest(${ids}::uuid[], ${groupIds}::uuid[]) as assignments(id, group_id)
         where t.owner_subject = ${own.subject} and t.id = assignments.id and t.transfer_group_id is null and t.transfer_disposition is null`;
     }
   }
