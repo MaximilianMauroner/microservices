@@ -87,7 +87,7 @@ const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"
   <path d="m16 13.5 2 1.2v2.6l-2 1.2-2-1.2v-2.6l2-1.2Z" fill="#18211c"/>
 </svg>`;
 const PUBLIC_HTML_CSP =
-  "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
+  "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock";
 export type FetchArtifactAppOptions = {
   activityTracker?: ActivityTracker;
   storage: UploadStorage;

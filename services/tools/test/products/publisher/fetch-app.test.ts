@@ -992,6 +992,10 @@ describe("native artifact fetch handler", () => {
     expect(html).not.toBe(source);
     expect(Number(response.headers.get("content-length"))).toBe(Buffer.byteLength(html));
     expect(storage.pages.get(created.id)?.body.toString()).toBe(source);
+    const sandbox = response.headers.get("content-security-policy")?.split(" ") ?? [];
+    expect(sandbox).toContain("allow-pointer-lock");
+    // Uploaded pages must never share the origin that holds the signed-in tools.
+    expect(sandbox).not.toContain("allow-same-origin");
   });
 
   it("replaces icon links an artifact already declared", async () => {
