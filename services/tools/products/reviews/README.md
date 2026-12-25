@@ -46,8 +46,17 @@ delivers answers.
   round as `open` for the first 15 seconds and refuses actions on it with 409, so
   an agent never acts on answers that were taken back. The database decides both,
   with its own clock.
-- Send names the answers on the screen. When another tab or device has saved
-  others, nothing is sent and the page asks for a reload.
+- The note about the whole round is a draft like the answers.
+- A page that saves a draft names the saved answers it may replace (`bases`).
+  When another tab or device has saved a different one, the server keeps that
+  one, and the page shows both versions until the admin picks one. Send names
+  the answers and the note on the screen and is refused in the same way. An
+  answer is compared by its content, so there is no revision column.
+- A page from before `bases` existed can fill in a missing answer or note, but
+  gets an error when it would replace one.
+- What could not be saved stays in the tab and is there again when the round is
+  opened (`drafts.ts`).
+- Undo of a snooze takes back only that snooze, not a later one.
 - Dismiss works only on an open round, and Mark finished only on a sent one. A
   round that was sent in another tab stays sent.
 - Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
-  askText, hasAnswer, MAX_OWN_IMAGES, parseReviewAnswer, ReviewConflict, ReviewInputError, sendProblems,
+  askText, hasAnswer, MAX_OWN_IMAGES, parseReviewAnswer, ReviewAnswersChanged, ReviewConflict, ReviewInputError, sendProblems,
   HOLD_MS, UNDO_MS, type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
   type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState
 } from "./domain.js";
@@ -16,6 +16,9 @@ type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: stri
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Finished rounds keep their text. Their images go after this time, because they take nearly all of the space. */
 const IMAGE_RETENTION_DAYS = 90;
+
+/** Only a page from before notes were drafts sends a note along, and it cannot say which one it started from. */
+const OLD_PAGE = "This review was changed in another tab, or this page is older than the last update. Copy what you wrote, then reload the page.";
 
 /** Undo holds it alone, and agents share it while they read. */
 const UNDO_LOCK = "reviews:undo";
@@ -163,32 +166,66 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       });
     },
 
-    /** Saves a draft answer on an open round. An empty answer clears it. */
-    async saveDraft(roundId: string, itemId: string, value: unknown): Promise<void> {
-      await sql.begin(async (tx) => {
+    /**
+     * Saves a draft answer on an open round. An empty answer clears it. `bases` holds every answer that can be the saved one
+     * as far as the page knows, with `null` for none: the last one it saved or loaded, and those whose reply was lost.
+     * When another one is saved, a newer answer from another tab or device is there, and it stays. Returns the saved answer.
+     */
+    async saveDraft(roundId: string, itemId: string, value: unknown, bases?: readonly unknown[]): Promise<ReviewAnswer | null> {
+      return sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its answers cannot change.");
         const [item] = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId} and id = ${itemId}`;
         if (!item) throw new ReviewInputError("This item is no longer part of the round.");
-        const answer = parseReviewAnswer(itemFromRow(item), value);
+        const answer = savedForm(item, value);
+        // An answer that is already saved is a repeated request.
+        if (bases && !isDeepStrictEqual(item.answer, answer) && !bases.some((base) => isSaved(item, base))) throw new ReviewAnswersChanged(OLD_PAGE, { answers: { [itemId]: item.answer } });
         await tx`update tools.review_items set answer = ${answer ? tx.json(answer) : null} where round_id = ${roundId} and id = ${itemId}`;
+        return answer;
+      });
+    },
+
+    /** Saves the draft of the note about the whole round. `bases` works as for an answer. */
+    async saveNote(roundId: string, note: string, bases: readonly string[]): Promise<string> {
+      return sql.begin(async (tx) => {
+        await requireState(tx, roundId, ["open"], "This round was already sent, so its note cannot change.");
+        const saved = await savedNote(tx, roundId);
+        if (saved !== note && !bases.includes(saved)) throw new ReviewAnswersChanged(OLD_PAGE, { answers: {}, note: saved });
+        await tx`update tools.review_rounds set note = ${note} where id = ${roundId}`;
+        return note;
       });
     },
 
     /** Puts an open round off, or back. With `until` it comes back by itself. The drafts and the note stay with it. */
-    async postpone(roundId: string, later: boolean, note: string, until?: Date): Promise<void> {
+    async postpone(roundId: string, later: boolean, note?: string, until?: Date): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
-        await tx`update tools.review_rounds set later = ${later}, snoozed_until = ${later && until ? until : null}, note = ${note} where id = ${roundId}`;
+        await addNote(tx, roundId, note);
+        await tx`update tools.review_rounds set later = ${later}, snoozed_until = ${later && until ? until : null} where id = ${roundId}`;
       });
     },
 
-    /** `shown` holds the answers on Max's screen. When another tab or device has saved others, nothing is sent. */
-    async send(roundId: string, note: string, shown?: Readonly<Record<string, unknown>>): Promise<void> {
+    /** Takes back the snooze that ends at `until`. A round that is already back stays as it is, and so does one that was snoozed again since. */
+    async undoSnooze(roundId: string, until: Date): Promise<void> {
+      await sql.begin(async (tx) => {
+        await requireState(tx, roundId, ["open"], "This round was already sent.");
+        const [round] = await tx<{ later: boolean; snoozed_until: Date | null }[]>`select ${putOff} as later, r.snoozed_until from tools.review_rounds r where r.id = ${roundId}`;
+        if (round!.later && round!.snoozed_until?.getTime() !== until.getTime()) throw new ReviewConflict("This review was snoozed again since, so it stays snoozed.");
+        await tx`update tools.review_rounds set later = false, snoozed_until = null where id = ${roundId}`;
+      });
+    },
+
+    /**
+     * `shown` holds the answers on Max's screen. When another tab or device has saved others, nothing is sent.
+     * `noteIsDraft` says that the page saved its note before, so a different one is newer.
+     */
+    async send(roundId: string, note: string, shown?: Readonly<Record<string, unknown>>, noteIsDraft = false): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
         const items = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId}`;
-        if (shown && items.some((item) => !isDeepStrictEqual(JSON.parse(JSON.stringify(parseReviewAnswer(itemFromRow(item), shown[item.id] ?? { picks: [], comment: "" }) ?? null)), item.answer))) {
-          throw new ReviewConflict("You changed these answers in another tab or on another device. Reload the page to see them, then send.");
+        if (shown) {
+          const others = items.filter((item) => !isDeepStrictEqual(savedForm(item, shown[item.id] ?? { picks: [], comment: "" }), item.answer)), saved = await savedNote(tx, roundId);
+          const otherNote = saved !== note && (noteIsDraft || saved !== "");
+          if (others.length || otherNote) throw new ReviewAnswersChanged("You changed these answers in another tab or on another device. Reload the page to see them, then send.", { answers: Object.fromEntries(others.map((item) => [item.id, item.answer])), ...(otherNote ? { note: saved } : {}) });
         }
         if (!note && !items.some((item) => item.answer)) throw new ReviewInputError("Answer at least one item before you send.");
         if (Object.keys(sendProblems(items.map((item) => ({ id: item.id, ...(item.answer ? { answer: item.answer } : {}) })))).length) throw new ReviewInputError("Say what to change on every item marked Change.");
@@ -250,10 +287,11 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     },
 
     /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The note stays for an undo. */
-    async dismiss(roundId: string, note: string): Promise<void> {
+    async dismiss(roundId: string, note?: string): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent or closed.");
-        await tx`update tools.review_rounds set state = 'cancelled', note = ${note}, closed_at = clock_timestamp() where id = ${roundId}`;
+        await addNote(tx, roundId, note);
+        await tx`update tools.review_rounds set state = 'cancelled', closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
 
@@ -279,6 +317,30 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
 async function refuseStarted(tx: TransactionSql, roundId: string) {
   const [started] = await tx`select 1 from tools.review_rounds r where r.id = ${roundId} and (r.note <> '' or exists (select 1 from tools.review_items i where i.round_id = r.id and i.answer is not null))`;
   if (started) throw new ReviewConflict("Max has started answering this round. Wait for the answers.");
+}
+
+/** The answer in the form in which the database returns it, or `null` when it is empty. */
+const savedForm = (item: ItemRow, value: unknown): ReviewAnswer | null => JSON.parse(JSON.stringify(parseReviewAnswer(itemFromRow(item), value) ?? null)) as ReviewAnswer | null;
+
+/** Whether `base` is the saved answer, as it was loaded or as the page sent it. */
+function isSaved(item: ItemRow, base: unknown): boolean {
+  if (base === null || item.answer === null) return base === item.answer;
+  if (isDeepStrictEqual(base, item.answer)) return true;
+  try { return isDeepStrictEqual(savedForm(item, base), item.answer); }
+  catch (error) { if (error instanceof ReviewInputError) return false; throw error; }
+}
+
+async function savedNote(tx: TransactionSql, roundId: string): Promise<string> {
+  const [row] = await tx<{ note: string }[]>`select note from tools.review_rounds where id = ${roundId}`;
+  return row!.note;
+}
+
+/** Keeps the note of a page that does not save it as a draft, but never replaces a saved one with it. */
+async function addNote(tx: TransactionSql, roundId: string, note: string | undefined) {
+  if (note === undefined) return;
+  const saved = await savedNote(tx, roundId);
+  if (saved && saved !== note) throw new ReviewAnswersChanged(OLD_PAGE, { answers: {}, note: saved });
+  await tx`update tools.review_rounds set note = ${note} where id = ${roundId}`;
 }
 
 async function requireState(tx: TransactionSql, id: string, allowed: readonly ReviewState[], refusal: string): Promise<ReviewState> {

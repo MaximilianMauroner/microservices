@@ -44,7 +44,7 @@ export function NoteEditor({ note, kind, about, canSuggest = false, onChange, on
   </div>;
 }
 
-function CommentText({ note }: { note: ReviewNote }) {
+export function CommentText({ note }: { note: ReviewNote }) {
   return <>
     {!isPin(note) ? <span className="mb-1 line-clamp-2 border-l-2 border-warning pl-2 text-xs whitespace-pre-wrap text-muted-foreground">{note.quote}</span> : null}
     {note.tag ? <span className="font-medium">{NOTE_TAGS[note.tag].label}</span> : null}{note.tag && note.comment ? ": " : null}{note.comment}

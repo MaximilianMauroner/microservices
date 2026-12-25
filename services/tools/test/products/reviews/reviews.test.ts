@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
 import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
@@ -7,6 +7,19 @@ import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { migrateReviewProjects } from "../../../products/reviews/migrate-projects.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
 import { formatAgo, snoozeTimes } from "../../../products/reviews/time.js";
+
+/** The server functions as a browser calls them, on the repository of the database suite. */
+const server = vi.hoisted(() => ({ reviews: undefined as unknown }));
+vi.mock("@tanstack/react-start", async (original) => {
+  const createServerFn = () => {
+    let check = (input: unknown) => input;
+    const chain = { middleware: () => chain, validator: (validator: typeof check) => { check = validator; return chain; }, handler: (handler: (call: { data: unknown }) => unknown) => async (call?: { data: unknown }) => handler({ data: check(call?.data) }) };
+    return chain;
+  };
+  return { ...await original<object>(), createServerFn, getGlobalStartContext: () => ({ runtime: { reviews: server.reviews } }) };
+});
+const pages = await import("../../../products/reviews/server-functions.js");
+const { takeBack } = await import("../../../products/reviews/round.js");
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const approve = { id: "merge", type: "approve", title: "Merge PR 21?", approve: "Merges PR 21.", reject: "Closes PR 21." };
@@ -112,6 +125,14 @@ describe("a text to review", () => {
     expect(() => answer([], { hook: "z" })).toThrow(ReviewInputError);
     expect(answer([note, { ...note, id: "n2", rewrite: "ducks" }])).toBeUndefined();
     expect(answer([], { end: "b" })).toEqual({ picks: [], comment: "", versions: { end: "b" } });
+  });
+
+  it("keeps a suggested edit that only adds a space", () => {
+    const notes = [{ ...note, rewrite: " ducks" }], saved = parseReviewAnswer(item(), { picks: [], comment: "", notes })!;
+    expect(saved.notes).toEqual([{ ...note, quote: "ducks", rewrite: " ducks" }]);
+    // Opening the round again and sending it checks the saved answer once more.
+    expect(parseReviewAnswer(item(), saved)).toEqual(saved);
+    expect(() => parseReviewAnswer(item(), { picks: [], comment: "", notes: [{ ...note, rewrite: " ".repeat(4001) }] })).toThrow("longer than 4000");
   });
 
   it("reads as Max would have it: picked versions, rewrites and cuts", () => {
@@ -455,6 +476,92 @@ describe.skipIf(!sql)("the life of a round", () => {
     await reviews.undo(id);
     await reviews.send(id, "", { "caption-1": { ...keep, comment: " " }, script: text });
     expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+  });
+
+  describe("open in two tabs", () => {
+    const approval = { picks: ["approve"], comment: "" }, rejection = { picks: ["reject"], comment: "" }, both = { picks: ["approve"], comment: "after lunch" };
+    const answer = async (id: string) => (await reviews.get(id))!.items[0]!.answer;
+    const open = async () => (await reviews.ask(parseReviewRound(round({ items: [approve, { ...approve, id: "deploy" }] })))).id;
+    const save = (roundId: string, answer: unknown, ...bases: unknown[]) => pages.saveReviewDraft({ data: { roundId, itemId: "merge", answer, bases } as never });
+    beforeEach(() => { server.reviews = reviews; });
+
+    it("never replaces a newer answer with one from a tab that has not seen it", async () => {
+      const id = await open();
+      await save(id, approval, null);
+      await save(id, rejection, approval);
+      // The other tab still shows the approval, and only its comment changed.
+      const refused = await save(id, both, approval);
+      expect(await answer(id)).toEqual(rejection);
+      expect(refused).toEqual({ conflict: { answers: { merge: rejection } } });
+      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: { merge: both }, noteIsDraft: true } })).toEqual({ conflict: { answers: { merge: rejection } } });
+      expect(await reviews.get(id)).toMatchObject({ state: "open" });
+      // Max saw the rejection and chose the other one.
+      expect(await save(id, both, rejection)).toEqual({ saved: both });
+    });
+
+    it("lets only one of two saves at the same moment through", async () => {
+      const id = await open();
+      const results = await Promise.all([save(id, approval, null), save(id, rejection, null)]);
+      expect(results.filter((result) => result.conflict)).toHaveLength(1);
+      expect(results.find((result) => !result.conflict)).toEqual({ saved: await answer(id) });
+    });
+
+    it("sees no conflict in a repeated save, or in the next one after a lost reply", async () => {
+      const id = await open();
+      await save(id, approval, null);
+      expect(await save(id, approval, null)).toEqual({ saved: approval });
+      expect(await save(id, both, null, approval)).toEqual({ saved: both });
+      // What the page typed counts in the form in which it was saved.
+      expect(await save(id, rejection, null, { ...both, comment: " after lunch " })).toEqual({ saved: rejection });
+      expect(await save(id, { picks: [], comment: "" }, rejection)).toEqual({ saved: null });
+    });
+
+    it("lets a page from before the update fill in an answer, but never replace one", async () => {
+      const id = await open(), old = (answer: unknown) => pages.saveReviewDraft({ data: { roundId: id, itemId: "merge", answer } as never });
+      await old(approval);
+      await old(approval);
+      await expect(old(rejection)).rejects.toThrow("reload the page");
+      expect(await answer(id)).toEqual(approval);
+      await pages.saveReviewNote({ data: { roundId: id, note: "Not on Friday.", bases: [""] } });
+      await expect(pages.sendReview({ data: { roundId: id, note: "", answers: { merge: approval } } })).rejects.toThrow("another tab");
+      await expect(pages.postponeReview({ data: { roundId: id, note: "", later: false } })).rejects.toThrow("reload the page");
+      await expect(pages.dismissReview({ data: { roundId: id, note: "" } })).rejects.toThrow("reload the page");
+      expect(await reviews.get(id)).toMatchObject({ state: "open", note: "Not on Friday." });
+      await pages.sendReview({ data: { roundId: id, note: "Not on Friday.", answers: { merge: approval } } });
+      expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+    });
+
+    it("keeps a newer note, and the round of a note alone", async () => {
+      const id = await open(), save = (note: string, ...bases: string[]) => pages.saveReviewNote({ data: { roundId: id, note, bases } });
+      await save("Not on Friday.", "");
+      expect(await save("Fine.", "")).toEqual({ conflict: { answers: {}, note: "Not on Friday." } });
+      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: {}, noteIsDraft: true } })).toEqual({ conflict: { answers: {}, note: "Not on Friday." } });
+      expect((await call("", round())).status).toBe(409);
+      await pages.postponeReview({ data: { roundId: id, later: true, until: new Date(Date.now() + 60_000).toISOString() } });
+      expect(await reviews.get(id)).toMatchObject({ later: true, note: "Not on Friday." });
+    });
+
+    it("takes back only the snooze that the Undo belongs to", async () => {
+      const id = await open(), first = new Date(Date.now() + 3_600_000), second = new Date(Date.now() + 7_200_000);
+      await pages.postponeReview({ data: { roundId: id, note: "", later: true, until: first.toISOString() } });
+      await reviews.postpone(id, true, "ask Sam first", second);
+      const handled = { kind: "snoozed", note: "", until: first } as const;
+      await takeBack(id, handled).catch(() => undefined);
+      expect(await reviews.get(id)).toMatchObject({ later: true, snoozedUntil: second.toISOString(), note: "ask Sam first" });
+      await expect(takeBack(id, handled)).rejects.toThrow("snoozed again");
+      await takeBack(id, { ...handled, until: second });
+      expect(await reviews.get(id)).toMatchObject({ later: false, note: "ask Sam first" });
+      // A repeated Undo after a lost reply changes nothing.
+      await takeBack(id, { ...handled, until: second });
+    });
+
+    it("sends a suggested edit that only adds a space", async () => {
+      const { id } = await reviews.ask(parseReviewRound(round({ items: [script] })));
+      const text = { picks: [], comment: "", notes: [{ id: "n1", line: "hook", version: "a", start: 4, end: 9, comment: "", rewrite: " ducks" }] };
+      await reviews.saveDraft(id, "script", text);
+      await reviews.send(id, "", { script: (await reviews.get(id))!.items[0]!.answer });
+      expect((await call(`/${id}`)).body.items[0].answer.notes[0]).toMatchObject({ quote: "ducks", rewrite: " ducks" });
+    });
   });
 
   it("never dismisses a round that was sent in another tab", async () => {

@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { AlarmClockIcon, CheckIcon, ExternalLinkIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ReactNode } from "react";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../platform/ui/components/ui/alert-dialog.js";
 import { Segmented } from "../../platform/ui/components/segmented.js";
@@ -11,7 +11,9 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
+import { ChangedElsewhere } from "./conflict.js";
 import { DocumentReview } from "./document.js";
+import { draftsOf, EMPTY, NOTE, type SaveDraft } from "./drafts.js";
 import { OrderReview } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
 import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound } from "./domain.js";
@@ -20,9 +22,8 @@ import { SnoozeDialog } from "./snooze.js";
 import { formatAgo, formatWhen, useNow } from "./time.js";
 import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
 import { AnswerBar, RoundOutcome } from "./status.js";
-import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, sendReview, settleReview, undoReview } from "./server-functions.js";
+import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, saveReviewNote, sendReview, settleReview, undoReview, undoSnooze } from "./server-functions.js";
 
-const EMPTY: ReviewAnswer = { picks: [], comment: "" };
 const COMMENT_SAVE_DELAY_MS = 600;
 /** While the agent has the answers, its report shows up without a reload. */
 const REFRESH_MS = 10_000;
@@ -32,16 +33,16 @@ const ONE_BY_ONE_FROM = 4;
 
 type Answers = Readonly<Record<string, ReviewAnswer>>;
 
-/** What Max did with an open round. `note` is what he wrote about it, because an undone snooze saves it again. */
-export type Handled = Readonly<{ kind: "sent" | "snoozed" | "dismissed"; note: string; until?: Date }>;
+/** What Max did with an open round. */
+export type Handled = Readonly<{ kind: "sent" | "dismissed" } | { kind: "snoozed"; until: Date }>;
 
 /** The router would first show the inbox as it was before, with this round still in its old place. */
 const forgetInbox = (router: ReturnType<typeof useRouter>) => router.clearCache({ filter: (match) => match.routeId === "/reviews/" });
 
-export const describe = (handled: Handled) => handled.kind === "sent" ? "Answers sent" : handled.kind === "dismissed" ? "Dismissed" : `Snoozed until ${formatWhen(handled.until!)}`;
+export const describe = (handled: Handled) => handled.kind === "snoozed" ? `Snoozed until ${formatWhen(handled.until)}` : handled.kind === "sent" ? "Answers sent" : "Dismissed";
 
 export async function takeBack(roundId: string, handled: Handled) {
-  if (handled.kind === "snoozed") await postponeReview({ data: { roundId, note: handled.note, later: false } });
+  if (handled.kind === "snoozed") await undoSnooze({ data: { roundId, until: handled.until.toISOString() } });
   else await undoReview({ data: { roundId } });
 }
 
@@ -101,23 +102,25 @@ export function RoundFacts({ round }: { round: ReviewRound }) {
 export function RoundView({ round, history, current, onDone }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void }) {
   const router = useRouter();
   const editable = round.state === "open";
-  const [answers, setAnswers] = useState<Answers>(() => Object.fromEntries(round.items.flatMap((item) => item.answer ? [[item.id, item.answer]] : [])));
-  const [note, setNote] = useState(round.note);
+  const { drafts, failed, conflicts } = useDrafts(round);
+  const [answers, setAnswers] = useState<Answers>(() => Object.fromEntries(round.items.flatMap((item) => { const answer = drafts.unsaved.get(item.id) ?? item.answer; return answer && typeof answer !== "string" ? [[item.id, answer]] : []; })));
+  const [note, setNote] = useState(() => String(drafts.unsaved.get(NOTE) ?? round.note));
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({});
   const [confirming, setConfirming] = useState<"send" | "settle">();
   const [busy, setBusy] = useState(false);
-  const drafts = useDrafts(round.id);
-  const [uploading, setUploading] = useState<string>();
+  /** One entry for each upload that still runs, with its item. */
+  const [uploads, setUploads] = useState<readonly string[]>([]);
+  const uploading = uploads.length > 0;
   const [single, setSingle] = useState(false);
   const [at, setAt] = useState(0);
   const [snoozing, setSnoozing] = useState(false);
   /** The question that the number keys answer, when Max went to one, clicked it or is in it. Otherwise it is the first without an answer. */
   const [chosen, setChosen] = useState<string>();
   const shown = single ? round.items.slice(at, at + 1) : round.items;
-  /** An upload takes a while, so it adds to the answer as it is afterwards. */
-  const latest = useRef(answers);
-  useEffect(() => { latest.current = answers; }, [answers]);
+  /** An upload and a save take a while, so they go on with the answers as they are afterwards. */
+  const latest = useRef(answers), latestNote = useRef(note);
+  useEffect(() => { latest.current = answers; latestNote.current = note; }, [answers, note]);
 
   const unanswered = round.items.filter((item) => !isAnswered(answers[item.id]));
   const left = unanswered.length, answered = round.items.length - left;
@@ -142,6 +145,19 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
     setAnswers((current) => ({ ...current, ...Object.fromEntries(updates) }));
     setProblems((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !targets.some((target) => target.id === id))));
     for (const [id, update] of updates) drafts.save(id, update, delay);
+  }
+
+  function choose(key: string, version: "here" | "saved") {
+    const saved = conflicts.get(key) ?? null;
+    if (version === "saved") { if (key === NOTE) setNote(String(saved ?? "")); else setAnswers((current) => ({ ...current, [key]: saved && typeof saved !== "string" ? saved : EMPTY })); }
+    drafts.choose(key, version);
+  }
+
+  /** Shows the first question with two versions. */
+  function goToConflict(keys: Iterable<string>) {
+    const [first = ""] = keys;
+    setSingle(false);
+    requestAnimationFrame(() => document.getElementById(conflictId(round, first))?.scrollIntoView({ block: "start", behavior: scrollBehavior() }));
   }
 
   /** A number key answers like a click, and then shows the next question. */
@@ -189,7 +205,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
   }
 
   async function addPictures(item: ReviewItem, files: readonly File[]) {
-    setUploading(item.id);
+    setUploads((current) => [...current, item.id]);
     try {
       for (const file of files) {
         const form = new FormData();
@@ -201,10 +217,11 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
         drafts.save(item.id, next, 0);
       }
     } catch (error) { toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }); }
-    finally { setUploading(undefined); }
+    finally { setUploads((current) => { const at = current.indexOf(item.id); return current.filter((_, index) => index !== at); }); }
   }
 
   function requestSend() {
+    if (conflicts.size) { goToConflict(conflicts.keys()); toast.add({ title: "Choose which version counts first", type: "info" }); return; }
     if (!answered && !note.trim()) { toast.add({ title: "Answer at least one question first", type: "info" }); return; }
     const found = sendProblems(round.items.map((item) => ({ id: item.id, ...(answers[item.id] ? { answer: { ...answers[item.id]!, comment: answers[item.id]!.comment.trim() } } : {}) })));
     setProblems(found);
@@ -223,10 +240,17 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
     finally { setBusy(false); }
   }
 
-  const send = () => run(async () => { await drafts.flush(); await sendReview({ data: { roundId: round.id, note, answers } }); }, "The answers were not sent", { kind: "sent", note });
-  const snooze = (until: Date) => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: true, until: until.toISOString() } }); }, "The review was not snoozed", { kind: "snoozed", note, until });
-  const bringBack = () => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); }, "The review was not moved");
-  const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id, note } }); }, "The review was not dismissed", { kind: "dismissed", note });
+  const send = () => run(async () => {
+    await drafts.flush();
+    const { conflict } = await sendReview({ data: { roundId: round.id, note: latestNote.current, answers: latest.current, noteIsDraft: true } });
+    if (!conflict) return;
+    drafts.conflict(conflict, { ...latest.current, [NOTE]: latestNote.current });
+    goToConflict(drafts.state().conflicts.keys());
+    throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
+  }, "The answers were not sent", { kind: "sent" });
+  const snooze = (until: Date) => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, later: true, until: until.toISOString() } }); }, "The review was not snoozed", { kind: "snoozed", until });
+  const bringBack = () => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); }, "The review was not moved");
+  const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id } }); }, "The review was not dismissed", { kind: "dismissed" });
   const settle = () => run(() => settleReview({ data: { roundId: round.id } }), "The review did not change");
 
   return <div>
@@ -237,7 +261,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
       </section>
 
       {editable && round.items.length >= ONE_BY_ONE_FROM ? <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
+        <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); /* The checkboxes are hidden there, and an answer must not go to an item that is not on the screen. */ setSelected(new Set()); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
         {single ? <div className="ml-auto flex items-center gap-1 text-sm text-muted-foreground">
           <Button type="button" variant="ghost" size="sm" disabled={!at} onClick={() => setAt(at - 1)}>Back</Button><span className="tabular-nums">{Math.min(at + 1, round.items.length)} of {round.items.length}</span>
           <Button type="button" variant="ghost" size="sm" disabled={at >= round.items.length} onClick={() => setAt(at + 1)}>Next</Button></div> : null}
@@ -246,17 +270,19 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
 
       <ol className="grid gap-9">
         {shown.map((item) => <li key={item.id} onPointerDownCapture={() => setChosen(item.id)} onFocusCapture={() => setChosen(item.id)}>
+          {editable && conflicts.has(item.id) ? <ChangedElsewhere id={conflictId(round, item.id)} item={item} saved={conflicts.get(item.id) ?? null} here={answers[item.id] ?? EMPTY} onChoose={(version) => choose(item.id, version)} /> : null}
           <ItemCard roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={answers[item.id] ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
             selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}
-            uploading={uploading === item.id} onAddPictures={(files) => void addPictures(item, files)}
+            uploading={uploads.includes(item.id)} onAddPictures={(files) => void addPictures(item, files)}
             onChange={(answer, delay) => { change(item, answer, delay); advance(item, answer); }} onBlur={drafts.saveNow} />
         </li>)}
       </ol>
 
-      {editable && (round.items.length > 1 || note) ? <div className="mt-8 grid gap-1.5">
+      {editable && (round.items.length > 1 || note || conflicts.has(NOTE)) ? <div className="mt-8 grid gap-1.5">
+        {conflicts.has(NOTE) ? <ChangedElsewhere id={conflictId(round, NOTE)} saved={conflicts.get(NOTE) ?? null} here={note} onChoose={(version) => choose(NOTE, version)} /> : null}
         <label htmlFor={`note-${round.id}`} className="text-sm font-medium">Anything about the whole review <span className="font-normal text-muted-foreground">(optional)</span></label>
-        <Textarea id={`note-${round.id}`} value={note} onChange={(event) => setNote(event.target.value)} maxLength={4000} rows={2} />
+        <Textarea id={`note-${round.id}`} value={note} onChange={(event) => { setNote(event.target.value); drafts.save(NOTE, event.target.value, COMMENT_SAVE_DELAY_MS); }} onBlur={drafts.saveNow} maxLength={4000} rows={2} />
       </div> : !editable && round.note ? <p className="mt-6 whitespace-pre-wrap">{round.note}</p> : null}
 
       {editable ? <dl className="mt-6 grid gap-x-4 text-sm sm:grid-cols-[auto_1fr] sm:gap-y-1">
@@ -266,16 +292,17 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
 
       {editable ? <div className={cn("z-10 mt-4 flex flex-wrap items-center gap-x-1 gap-y-1 bg-background py-3", current && "sticky bottom-0 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-t before:from-background")}>
         {round.later
-          ? <Button type="button" variant="ghost" className="-ml-2.5 h-11 text-muted-foreground sm:h-9" disabled={busy || Boolean(uploading)} onClick={() => void bringBack()}>Bring back<Key>B</Key></Button>
+          ? <Button type="button" variant="ghost" className="-ml-2.5 h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void bringBack()}>Bring back<Key>B</Key></Button>
           : null}
-        <Button type="button" variant="ghost" className={cn("h-11 text-muted-foreground sm:h-9", !round.later && "-ml-2.5")} disabled={busy || Boolean(uploading)} onClick={() => setSnoozing(true)}><AlarmClockIcon aria-hidden="true" />Snooze<Key>S</Key></Button>
-        <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" disabled={busy || Boolean(uploading)} onClick={() => void dismiss()}><XIcon aria-hidden="true" />Dismiss<Key>D</Key></Button>
+        <Button type="button" variant="ghost" className={cn("h-11 text-muted-foreground sm:h-9", !round.later && "-ml-2.5")} disabled={busy || uploading} onClick={() => setSnoozing(true)}><AlarmClockIcon aria-hidden="true" />Snooze<Key>S</Key></Button>
+        <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void dismiss()}><XIcon aria-hidden="true" />Dismiss<Key>D</Key></Button>
         <div className="ml-auto flex min-w-0 items-center gap-3">
           {round.items.length > 1 ? <div className="min-w-0 max-sm:hidden"><AnswerBar items={round.items} answered={(item) => isAnswered(answers[item.id])} current={active} onGo={goTo} /></div> : null}
           <p className="text-sm tabular-nums text-muted-foreground" role="status">{round.items.length > 1 ? left ? `${left} left` : "Ready" : null}</p>
-          <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || Boolean(uploading) || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
+          <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || uploading || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
         </div>
-        {drafts.failed ? <p className="w-full text-xs text-destructive">Your last change is not saved yet. Sending tries again.</p>
+        {conflicts.size ? <p className="w-full text-xs text-destructive">You also changed this review in another tab or on another device. Choose which version counts, then send.</p>
+          : failed ? <p className="w-full text-xs text-destructive">Your last change is not saved yet. Sending tries again.</p>
           : selected.size > 1 ? <p className="w-full text-xs text-muted-foreground">{selected.size} selected. An answer on one goes to all of them.</p> : null}
       </div> : null}
       {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setConfirming("settle")}>Mark finished</Button> : null}
@@ -310,6 +337,8 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
 
 /** Item ids repeat between rounds, and the inbox shows many rounds on one page. */
 const elementId = (round: Pick<ReviewRound, "id">, item: Pick<ReviewItem, "id">) => `item-${round.id}-${item.id}`;
+
+const conflictId = (round: Pick<ReviewRound, "id">, key: string) => `conflict-${round.id}-${key}`;
 
 /** These picks only help with a reason. */
 const NEEDS_WORDS = ["change", "cannot"];
@@ -414,45 +443,18 @@ function canShareAnswer(one: ReviewItem, other: ReviewItem) {
   return ["approve", "choice", "rate", "text", "task"].includes(one.type) && one.type === other.type && one.multiple === other.multiple && one.options.map((option) => option.id).join() === other.options.map((option) => option.id).join();
 }
 
-/** Saves drafts one at a time and in order, so a slow save never overwrites a newer answer. */
-function useDrafts(roundId: string) {
-  const waiting = useRef(new Map<string, ReviewAnswer>());
-  const running = useRef<Promise<void>>(undefined);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [failed, setFailed] = useState(false);
+const saveDraft: SaveDraft = (roundId, key, draft, bases) => key === NOTE
+  ? saveReviewNote({ data: { roundId, note: draft as string, bases: bases as readonly string[] } })
+  : saveReviewDraft({ data: { roundId, itemId: key, answer: draft as ReviewAnswer, bases: bases as readonly (ReviewAnswer | null)[] } });
 
-  async function drain() {
-    while (waiting.current.size) {
-      const [itemId, answer] = waiting.current.entries().next().value!;
-      waiting.current.delete(itemId);
-      try { await saveReviewDraft({ data: { roundId, itemId, answer } }); }
-      catch (error) {
-        if (!waiting.current.has(itemId)) waiting.current.set(itemId, answer);
-        throw error;
-      }
-    }
-  }
-
-  function flush(): Promise<void> {
-    clearTimeout(timer.current);
-    running.current ??= drain().then(() => setFailed(false), (error: unknown) => { setFailed(true); throw error; }).finally(() => { running.current = undefined; });
-    return running.current;
-  }
-
-  const saveNow = () => { if (waiting.current.size) flush().catch(() => undefined); };
-
-  function save(itemId: string, answer: ReviewAnswer, delay: number) {
-    waiting.current.set(itemId, answer);
-    clearTimeout(timer.current);
-    if (delay) timer.current = setTimeout(saveNow, delay); else saveNow();
-  }
-
+function useDrafts(round: ReviewRound) {
+  const [drafts] = useState(() => draftsOf(round, saveDraft));
+  const state = useSyncExternalStore(drafts.subscribe, drafts.state, drafts.state);
+  const { title } = round;
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (waiting.current.size) { saveNow(); event.preventDefault(); } };
-    window.addEventListener("beforeunload", warn);
-    // Leaving for another Tools page keeps this script running, so the last comment still saves.
-    return () => { window.removeEventListener("beforeunload", warn); saveNow(); };
-  }, [roundId]);
-
-  return { save, saveNow, flush, failed };
+    drafts.saveNow();
+    // Leaving for another Tools page keeps this script running, so the last comment still saves. When it does not, it waits in this tab.
+    return () => { drafts.flush().catch((error: unknown) => toast.add({ title: `Not saved yet: ${title}`, description: `${safeErrorMessage(error, "Check your connection.")} What you wrote waits in this tab while the review is open.`, type: "error" })); };
+  }, [drafts, title]);
+  return { drafts, ...state };
 }
