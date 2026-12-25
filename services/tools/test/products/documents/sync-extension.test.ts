@@ -54,3 +54,37 @@ it("runs the actual TipTap sync extension, protects unsent text and removes the 
   expect(fetch).toHaveBeenCalledTimes(requestsBeforeDestroy);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("saves offline edits on the browser's online event and stops listening on destroy", async () => {
+  vi.useFakeTimers();
+  let offline = true;
+  const saves = () => fetch.mock.calls.filter(([url]) => url.endsWith("/steps")).length;
+  const fetch = vi.fn(async (url: string, options: RequestInit) => {
+    if (offline) throw new TypeError("Failed to fetch");
+    if (!url.endsWith("/steps")) return new Promise<Response>(() => {});
+    const body = JSON.parse(options.body as string) as SubmitSteps;
+    const update: SyncUpdate = { document: liveDocument, version: body.steps.length, steps: body.steps, clientIds: body.steps.map(() => body.clientId), checkpoints: [], presence: [] };
+    return new Response(JSON.stringify(update), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: [Document, CodeBlock, Text, documentSyncExtension({ token: "test", version: 0, onUpdate: vi.fn(), onError: vi.fn(), onRecovered: vi.fn() })],
+    content: { type: "doc", content: [{ type: "codeBlock", content: [{ type: "text", text: "initial" }] }] },
+  });
+  editor.view.dispatch(editor.state.tr.insertText("offline ", 1));
+  await vi.advanceTimersByTimeAsync(60_000);
+  offline = false;
+  const before = saves();
+  const earlier = fetch.mock.calls.length;
+  window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saves()).toBe(before + 1);
+  expect(sendableSteps(editor.state)).toBeNull();
+  expect(fetch.mock.calls.slice(earlier).some(([url]) => url.endsWith("wait=0"))).toBe(true);
+  editor.destroy();
+  const requests = fetch.mock.calls.length;
+  window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fetch).toHaveBeenCalledTimes(requests);
+});
