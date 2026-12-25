@@ -3,7 +3,7 @@ import { Plugin } from "@tiptap/pm/state";
 import { collab, sendableSteps } from "prosemirror-collab";
 import { documentRequest } from "./transport.js";
 import { createSyncController } from "./sync-controller.js";
-import type { SyncUpdate } from "./types.js";
+import type { PolledUpdate, SyncUpdate } from "./types.js";
 
 export function documentSyncExtension(options: {
   token: string;
@@ -18,9 +18,14 @@ export function documentSyncExtension(options: {
     addProseMirrorPlugins() {
       return [collab({ version: options.version, clientID }), new Plugin({
         view(view) {
+          // What the last answered poll showed. After a failure, a pause or a reconnect the next poll returns at once.
+          let last: PolledUpdate | undefined;
           const controller = createSyncController(view, {
-            pull: (version, signal, wait) => documentRequest(options.token,
-              `/updates?version=${version}${wait ? "" : "&wait=0"}`, undefined, signal),
+            pull: async (version, signal, wait) => {
+              const path = `/updates?version=${version}&${wait && last ? `state=${last.state}` : "wait=0"}`;
+              last = undefined;
+              return last = await documentRequest<PolledUpdate>(options.token, path, undefined, signal);
+            },
             submit: (body, signal) => documentRequest(options.token, "/steps", body, signal),
           }, { update: options.onUpdate, error: options.onError, recovered: options.onRecovered });
           let hideTimer: ReturnType<typeof setTimeout> | undefined;
