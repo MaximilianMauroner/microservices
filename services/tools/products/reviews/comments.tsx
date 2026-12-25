@@ -27,7 +27,7 @@ export function NoteEditor({ note, kind, about, canSuggest = false, onChange, on
     onChange(current === tag ? rest as ReviewNote : { ...rest, tag } as ReviewNote);
   }
   const finish = (event: KeyboardEvent) => { if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) { event.preventDefault(); onClose(); } };
-  return <div role="group" aria-label="Comment" onKeyDown={finish} className="grid gap-2.5 rounded-lg border border-primary/40 bg-background p-3 shadow-lg max-lg:rounded-b-none">
+  return <div role="group" aria-label="Comment" data-note-editor="" onKeyDown={finish} className="grid gap-2.5 rounded-lg border border-primary/40 bg-background p-3 shadow-lg max-lg:rounded-b-none">
     <p className="line-clamp-2 border-l-2 border-warning pl-2 text-xs whitespace-pre-wrap text-muted-foreground">{about}</p>
     <Textarea value={note.comment} onChange={(event) => onChange({ ...note, comment: event.target.value }, TYPING_SAVE_DELAY_MS)} onBlur={onBlur} maxLength={4000} rows={2} aria-label="Comment" placeholder={note.tag === "question" ? "What do you want to know?" : "Comment"} />
     {words?.rewrite !== undefined ? <div className="grid gap-1"><label className="text-xs font-medium" htmlFor={`rewrite-${note.id}`}>Replace with</label>

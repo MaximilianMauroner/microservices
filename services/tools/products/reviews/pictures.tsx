@@ -1,8 +1,9 @@
 import { ImagePlusIcon, XIcon } from "lucide-react";
-import { useRef, useState, type MouseEvent } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { Comment, NoteEditor, OldComment, pinNotes, withNote, withoutNote, type Annotated } from "./comments.js";
+import { Key } from "./keys.js";
 import { hasContent, type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
 
 export const pictureAddress = (roundId: string, itemId: string, pictureId: string) => `/reviews/images/${roundId}/${itemId}/${pictureId}`;
@@ -48,12 +49,12 @@ export function Comparison({ roundId, item, onPick, ...answering }: Pictured & {
   }
   return <div className="grid gap-4">
     <ul className={cn("grid gap-4 sm:grid-cols-2", item.options.length > 2 && item.options.length !== 4 && "lg:grid-cols-3")}>
-      {item.options.map((option) => {
+      {item.options.map((option, index) => {
         const picture = item.pictures.find((entry) => entry.id === `option-${option.id}`);
         return <li key={option.id} className={cn("grid content-start gap-2 rounded-lg border p-3", answer.picks.includes(option.id) && "border-primary")}>
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">{option.label}{option.id === item.recommended ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">Agent's pick</span> : null}</h3>
-            {editable ? <Button type="button" size="sm" variant={answer.picks.includes(option.id) ? "default" : "outline"} aria-pressed={answer.picks.includes(option.id)} aria-label={`Pick ${option.label}`} onClick={() => onPick(option.id)}>{answer.picks.includes(option.id) ? "Picked" : "Pick"}</Button> : null}
+            {editable ? <Button type="button" size="sm" variant={answer.picks.includes(option.id) ? "default" : "outline"} aria-pressed={answer.picks.includes(option.id)} aria-label={`Pick ${option.label}`} onClick={() => onPick(option.id)}>{answer.picks.includes(option.id) ? "Picked" : "Pick"}<Key>{index + 1}</Key></Button> : null}
           </div>
           {picture ? <PictureReview {...answering} title={option.label} id={picture.id} src={pictureAddress(roundId, item.id, picture.id)} /> : null}
           {option.effect ? <p className="text-sm whitespace-pre-wrap">{option.effect}</p> : null}
@@ -82,14 +83,14 @@ export function GoAhead({ roundId, item, ...answering }: Pictured) {
     {shots.length ? <div className={cn("grid gap-3", shots.length > 1 && "sm:grid-cols-2")}>{shots.map((shot) => <figure key={shot.id} className="grid content-start gap-1"><figcaption className="text-xs font-medium text-muted-foreground">{shot.label}</figcaption>
       <PictureReview {...answering} title={shot.label} id={shot.id} src={pictureAddress(roundId, item.id, shot.id)} /></figure>)}</div> : null}
     <dl className="grid gap-3 sm:grid-cols-2">
-      <div className="rounded-lg border p-3"><dt className="font-semibold">What can go wrong</dt><dd className="mt-1 whitespace-pre-wrap">{brief.risk}</dd></div>
-      <div className="rounded-lg border p-3"><dt className="font-semibold">How to undo it</dt><dd className="mt-1 whitespace-pre-wrap">{brief.undo}</dd></div>
+      <div><dt className="font-semibold">What can go wrong</dt><dd className="mt-1 whitespace-pre-wrap">{brief.risk}</dd></div>
+      <div><dt className="font-semibold">How to undo it</dt><dd className="mt-1 whitespace-pre-wrap">{brief.undo}</dd></div>
     </dl>
   </div>;
 }
 
 /** Screenshots Max adds to an answer. Each one takes comments on a spot, like the agent's pictures. */
-export function OwnPictures({ roundId, item, uploading, onAdd, ...answering }: Pictured & { uploading: boolean; onAdd: (files: readonly File[]) => void }) {
+export function OwnPictures({ roundId, item, uploading, onAdd, children, ...answering }: Pictured & { uploading: boolean; onAdd: (files: readonly File[]) => void; children?: ReactNode }) {
   const input = useRef<HTMLInputElement>(null);
   const { answer, editable, onChange } = answering, pictures = answer.pictures ?? [];
   function remove(id: string) {
@@ -101,9 +102,10 @@ export function OwnPictures({ roundId, item, uploading, onAdd, ...answering }: P
         {editable ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove screenshot ${index + 1}`} onClick={() => remove(id)}><XIcon aria-hidden="true" /></Button> : null}</figcaption>
       <PictureReview {...answering} title={`your screenshot ${index + 1}`} id={id} src={pictureAddress(roundId, item.id, id)} />
     </figure>)}
-    {editable ? <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    {editable ? <div className="-mt-2 flex flex-wrap items-center gap-x-5 text-sm text-muted-foreground">
+      {children}
       <input ref={input} type="file" accept={PICTURE_TYPES.join(",")} multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(event) => { onAdd([...event.currentTarget.files ?? []]); event.currentTarget.value = ""; }} />
-      <Button type="button" variant="outline" size="sm" disabled={uploading} onClick={() => input.current?.click()}><ImagePlusIcon aria-hidden="true" />{uploading ? "Adding…" : "Add a screenshot"}</Button><span className="max-lg:hidden">or paste one here</span>
+      <button type="button" title="You can also paste one" className="flex min-h-11 items-center gap-1.5 hover:text-foreground disabled:opacity-50 sm:min-h-9" disabled={uploading} onClick={() => input.current?.click()}><ImagePlusIcon className="size-4" aria-hidden="true" />{uploading ? "Adding…" : "Add a screenshot"}</button>
     </div> : null}
   </div>;
 }

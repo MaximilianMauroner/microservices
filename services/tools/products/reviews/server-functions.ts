@@ -1,7 +1,7 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
-import { nextOpenRound, parseOwnImage, type ReviewAnswer } from "./domain.js";
+import { parseOwnImage, ReviewInputError, type ReviewAnswer } from "./domain.js";
 
 function reviews() {
   const runtime = getGlobalStartContext()?.runtime;
@@ -13,6 +13,14 @@ function reviews() {
 export const getReviewInbox = createServerFn({ method: "GET" })
   .middleware([requirePlatformSession])
   .handler(() => reviews().inbox());
+
+/** The inbox, and every waiting round complete, because Max answers them all on one page. */
+export const getReviewFeed = createServerFn({ method: "GET" })
+  .middleware([requirePlatformSession])
+  .handler(async () => {
+    const [rounds, waiting] = await Promise.all([reviews().inbox(), reviews().waiting()]);
+    return { rounds, waiting: await Promise.all(waiting.map(async (round) => ({ round, history: round.round > 1 ? await reviews().history(round) : {} }))) };
+  });
 
 export const getReviewRound = createServerFn({ method: "GET" })
   .middleware([requirePlatformSession])
@@ -37,27 +45,22 @@ export const addReviewPicture = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => ({ id: await reviews().addPicture(data.roundId, data.itemId, parseOwnImage(new Uint8Array(await data.file.arrayBuffer()))) }));
 
-/** The round to answer next. What Max did is saved by then, so a failed lookup only means that none opens. */
-async function nextRound(after: string) {
-  const next = await reviews().inbox().then((rounds) => nextOpenRound(rounds, after), () => undefined);
-  return next && { id: next.id, title: next.title };
-}
-
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string; note: string }) => ({ roundId: String(input.roundId), note: parseNote(input.note) }))
-  .handler(async ({ data }) => {
-    await reviews().send(data.roundId, data.note);
-    return { next: await nextRound(data.roundId) };
-  });
+  .handler(({ data }) => reviews().send(data.roundId, data.note));
 
+/** `until` is when a snoozed round comes back. */
 export const postponeReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string; later: boolean }) => ({ roundId: String(input.roundId), note: parseNote(input.note), later: input.later === true }))
-  .handler(async ({ data }) => {
-    await reviews().postpone(data.roundId, data.later, data.note);
-    return { next: await nextRound(data.roundId) };
-  });
+  .validator((input: { roundId: string; note: string; later: boolean; until?: string }) => ({ roundId: String(input.roundId), note: parseNote(input.note), later: input.later === true, until: parseUntil(input.until) }))
+  .handler(({ data }) => reviews().postpone(data.roundId, data.later, data.note, data.until));
+
+/** Takes back a Send or a dismissal for a few seconds after it. */
+export const undoReview = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
+  .handler(({ data }) => reviews().undo(data.roundId));
 
 /** The page calls this once it shows a report. Loading is not enough, because hovering over a link already loads the round. */
 export const markReviewRead = createServerFn({ method: "POST" })
@@ -73,4 +76,11 @@ export const settleReview = createServerFn({ method: "POST" })
 
 function parseNote(value: unknown) {
   return String(value ?? "").trim().slice(0, 4000);
+}
+
+function parseUntil(value: unknown) {
+  if (value === undefined) return undefined;
+  const until = new Date(String(value));
+  if (!(until.getTime() > Date.now())) throw new ReviewInputError("Choose a time in the future.");
+  return until;
 }

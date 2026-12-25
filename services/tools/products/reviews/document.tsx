@@ -88,7 +88,7 @@ export function DocumentReview({ title, document: text, answer, previous, replie
             {section.title ? <h3 className="mb-1 text-lg font-semibold">{section.title}</h3> : null}
             {section.lines.map((line) => {
               const old = before?.get(line.id);
-              return <div key={line.id} id={`line-${line.id}`} className="mb-3 grid gap-1">
+              return <div key={line.id} data-paragraph={line.id} className="mb-3 grid gap-1">
                 {line.versions.map((version) => <div key={version.id} className="group flex items-start gap-2">
                   {line.versions.length > 1 ? <VersionButton id={version.id} on={answer.versions?.[line.id] === version.id} disabled={!editable} onClick={() => pickVersion([line], version.id)} /> : null}
                   <Paragraph document={text} line={line.id} version={version} notes={notes} activeId={active?.id} faded={Boolean(answer.versions?.[line.id]) && answer.versions?.[line.id] !== version.id} onOpen={setActive} />
@@ -105,7 +105,7 @@ export function DocumentReview({ title, document: text, answer, previous, replie
             onPointerDown={(event) => event.preventDefault()} onClick={() => comment(picked.anchor)}><MessageSquarePlusIcon aria-hidden="true" />Comment</Button> : null}
         </div>
         <div ref={margin} role="group" aria-label="Comments" className="grid content-start gap-2 lg:relative lg:block lg:min-h-(--fill)">
-          {cards.map(({ note, old }) => <div key={note.id} data-card={note.id} data-anchor={old ? `#line-${note.line}` : `[data-notes~="${note.id}"]`} className={cn("lg:absolute lg:inset-x-0 lg:top-(--top)", !old && active?.id === note.id && "z-10 max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-30 max-lg:max-h-[60dvh] max-lg:overflow-y-auto")}>
+          {cards.map(({ note, old }) => <div key={note.id} data-card={note.id} data-anchor={old ? `[data-paragraph="${note.line}"]` : `[data-notes~="${note.id}"]`} className={cn("lg:absolute lg:inset-x-0 lg:top-(--top)", !old && active?.id === note.id && "z-10 max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-30 max-lg:max-h-[60dvh] max-lg:overflow-y-auto")}>
             {old ? <OldComment note={note} round={previous!.round} reply={previous!.replies[note.id]} />
               : editable && active?.id === note.id ? <NoteEditor note={active} kind="text" about={active.quote} canSuggest={!active.to} onBlur={onBlur} onClose={() => { setActive(undefined); onBlur(); }} onRemove={() => remove(note.id)}
                 onChange={(next, delay) => { setActive(next as LineNote); onChange(withNote(answer, next), delay); }} />

@@ -1,30 +1,24 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { requireRouteSession } from "../../../platform/auth/session.js";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
-import { PageHeader } from "../../../platform/ui/components/page-header.js";
-import { useRefresh } from "../../../platform/ui/lib/use-refresh.js";
-import { getReviewInbox } from "../../../products/reviews/server-functions.js";
-import { ReviewInbox } from "../../../products/reviews/inbox.js";
-
-/** Agents post at any time, so a new round shows up while the inbox is open. */
-const REFRESH_MS = 10_000;
+import { ReviewFeed } from "../../../products/reviews/feed.js";
+import { isFolder, type Folder } from "../../../products/reviews/inbox.js";
+import { getReviewFeed } from "../../../products/reviews/server-functions.js";
 
 export const Route = createFileRoute("/reviews/")({
+  validateSearch: (search: Record<string, unknown>): { folder?: Folder } => isFolder(search.folder) && search.folder !== "inbox" ? { folder: search.folder } : {},
   beforeLoad: ({ location }) => requireRouteSession(location.href),
-  loader: () => getReviewInbox(),
+  loader: () => getReviewFeed(),
   head: () => ({ meta: [{ title: "Reviews — Mauroner Tools" }] }),
   component: ReviewsPage
 });
 
 function ReviewsPage() {
-  const router = useRouter();
-  const rounds = Route.useLoaderData();
-  useRefresh(() => void router.invalidate(), REFRESH_MS);
+  const { folder = "inbox" } = Route.useSearch();
   return <>
     <AppShell product="Reviews" />
-    <main id="main" className="tools-page">
-      <PageHeader title="Reviews" />
-      <ReviewInbox rounds={rounds} />
+    <main id="main" className="tools-page pt-0!">
+      <ReviewFeed feed={Route.useLoaderData()} folder={folder} />
     </main>
   </>;
 }

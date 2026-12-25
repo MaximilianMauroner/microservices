@@ -54,7 +54,7 @@ export function ToolsSidebar() {
   // The Money route loads fresh review counts with its data; elsewhere the attention summary supplies them.
   const moneyRouteReview = useRouterState({ select: (state) => moneyReviewCounts(state.matches.find((match) => match.routeId === "/money")?.loaderData) });
   // The Reviews inbox refreshes more often than the summary, so its own list gives the count while it is open, and until the next summary.
-  const reviewsWaiting = useRouterState({ select: (state) => state.matches.find((match) => match.routeId === "/reviews/")?.loaderData?.filter(isWaiting).length });
+  const reviewsWaiting = useRouterState({ select: (state) => state.matches.find((match) => match.routeId === "/reviews/")?.loaderData?.rounds.filter(isWaiting).length });
   const principal = useLoaderData({ from: "__root__" });
   const isAdmin = principal?.role === "admin";
   const attention = useAttention(pathname, isAdmin, reviewsWaiting);

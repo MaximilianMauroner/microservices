@@ -2,11 +2,11 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { answerLabel, askText, isStuck, nextOpenRound, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
+import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { migrateReviewProjects } from "../../../products/reviews/migrate-projects.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
-import { formatAgo } from "../../../products/reviews/time.js";
+import { formatAgo, snoozeTimes } from "../../../products/reviews/time.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const approve = { id: "merge", type: "approve", title: "Merge PR 21?", approve: "Merges PR 21.", reject: "Closes PR 21." };
@@ -168,11 +168,14 @@ it("shortens a time to its largest unit", () => {
   expect(["2026-01-10T11:59:30Z", "2026-01-10T11:01:00Z", "2026-01-10T10:00:00Z", "2026-01-09T11:00:00Z", "2026-01-01T12:00:00Z"].map((value) => formatAgo(value, now))).toEqual(["now", "59 min", "2 h", "1 day", "9 days"]);
 });
 
-it("goes on to the next waiting round, then to skipped ones, and never to one put off", () => {
-  const rounds = [{ id: "skipped", state: "open", later: false }, { id: "sent", state: "sent", later: false }, { id: "put-off", state: "open", later: true }, { id: "last", state: "open", later: false }] as const;
-  expect(nextOpenRound(rounds, "sent")?.id).toBe("last");
-  expect(nextOpenRound(rounds, "last")?.id).toBe("skipped");
-  expect(nextOpenRound(rounds.slice(1, 3), "sent")).toBeUndefined();
+it("offers snooze times that are never in the past", () => {
+  const times = (now: Date) => snoozeTimes(now).map(({ label, until }) => [label, until.getTime()]);
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  expect(times(new Date(2026, 11, 25, 10))).toEqual([["Later today", at(25, 18)], ["Tomorrow", at(26, 9)], ["Next week", at(28, 9)]]);
+  expect(times(new Date(2026, 11, 25, 23))[0]).toEqual(["In 2 hours", at(26, 1)]);
+  // On a Monday, next week is not today. On a Sunday, it is tomorrow.
+  expect(times(new Date(2026, 11, 28, 8))[2]).toEqual(["Next week", new Date(2027, 0, 4, 9).getTime()]);
+  expect(times(new Date(2026, 11, 27, 8))[2]).toEqual(["Next week", at(28, 9)]);
 });
 
 it("calls a round stuck only after a day without a report", () => {
@@ -215,7 +218,7 @@ afterAll(async () => { await sql?.end(); });
 
 describe.skipIf(!sql)("the life of a round", () => {
   const reviews = sql ? reviewRepository(sql) : undefined as never;
-  const api = { reviews, agentToken: "secret", publicOrigin: "https://tools.example" };
+  const api = { reviews, agentToken: "secret", publicOrigin: "https://tools.example", holdMs: 0 };
   const call = async (path: string, body?: unknown) => {
     const request = new Request(`https://tools.example/api/reviews${path}`, { headers: { authorization: "Bearer secret" }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) });
     const id = /^\/([^?]+)/.exec(path)?.[1];
@@ -356,6 +359,51 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect(await reviews.countOpen()).toBe(1);
     await reviews.send(id, "done");
     await expect(reviews.postpone(id, true, "")).rejects.toThrow(ReviewConflict);
+  });
+
+  it("brings a snoozed round back by itself, with its draft", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    const until = new Date(Date.now() + 60_000);
+    await reviews.postpone(id, true, "", until);
+    expect(await reviews.countOpen()).toBe(0);
+    expect(await reviews.waiting()).toEqual([]);
+    expect((await reviews.inbox())[0]).toMatchObject({ later: true, snoozedUntil: until.toISOString() });
+    await sql!`update tools.review_rounds set snoozed_until = now() - interval '1 second'`;
+    expect(await reviews.countOpen()).toBe(1);
+    const [back] = await reviews.waiting();
+    expect(back).toMatchObject({ id, later: false, items: [{ answer: { picks: ["keep"] } }] });
+    expect(back).not.toHaveProperty("snoozedUntil");
+  });
+
+  it("takes back a Send before the agent can see it, but not later", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    await reviews.send(id, "secret note");
+    const holding = { ...api, holdMs: 15_000 }, headers = { authorization: "Bearer secret" }, address = "https://tools.example/api/reviews";
+    expect(await (await handleReviews(new Request(`${address}?state=sent`, { headers }), holding)).json()).toEqual({ rounds: [] });
+    const seen = JSON.stringify(await (await handleReview(new Request(`${address}/${id}`, { headers }), id, holding)).json());
+    expect(seen).toContain('"state":"open"');
+    expect(seen).not.toMatch(/secret note|"answer"|sentAt/);
+    expect((await handleReview(new Request(`${address}/${id}`, { method: "POST", headers, body: JSON.stringify({ action: "delivered" }) }), id, holding)).status).toBe(409);
+
+    await reviews.undo(id);
+    expect(await reviews.get(id)).toMatchObject({ state: "open", note: "secret note", items: [{ answer: { picks: ["keep"] } }] });
+    await reviews.send(id, "");
+    await sql!`update tools.review_rounds set sent_at = now() - interval '11 seconds'`;
+    await expect(reviews.undo(id)).rejects.toThrow("too late");
+    await reviews.markDelivered(id);
+    await expect(reviews.undo(id)).rejects.toThrow(ReviewConflict);
+  });
+
+  it("takes back a dismissal, unless the agent has asked again", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.end(id, "max");
+    await reviews.undo(id);
+    expect(await reviews.countOpen()).toBe(1);
+    await reviews.end(id, "max");
+    await reviews.ask(parseReviewRound(round()));
+    await expect(reviews.undo(id)).rejects.toThrow("too late");
   });
 
   it("lets Max settle a round no agent will finish", async () => {
