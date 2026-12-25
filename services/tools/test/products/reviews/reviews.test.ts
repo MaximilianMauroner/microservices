@@ -4,6 +4,7 @@ import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
 import { answerLabel, askText, isStuck, nextOpenRound, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
+import { migrateReviewProjects } from "../../../products/reviews/migrate-projects.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
 import { formatAgo } from "../../../products/reviews/time.js";
 
@@ -21,6 +22,14 @@ describe("a round an agent asks for", () => {
   it("needs the asking thread, and reads the id from a T3 link", () => {
     for (const thread of [undefined, "", "https://app.devin.ai/"]) expect(() => parseReviewRound(round({ thread })), String(thread)).toThrow(ReviewInputError);
     expect(parseReviewRound(round({ thread: "t3-thread://v2/env-id/mcp:launch:05ef" })).thread).toBe("mcp:launch:05ef");
+  });
+
+  it("names its project, or says that there is none", () => {
+    expect(() => parseReviewRound(round({ project: undefined }))).toThrow("null for no project");
+    expect(() => parseReviewRound(round({ project: "" }))).toThrow(ReviewInputError);
+    expect(() => parseReviewRound(round({ project: "My App" }))).toThrow("lowercase");
+    expect(parseReviewRound(round()).project).toBe("my-app");
+    expect(parseReviewRound(round({ project: null })).project).toBeNull();
   });
 
   it("says what each decision does and what happens without an answer", () => {
@@ -238,6 +247,30 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect((await call(`/${id}`, { action: "delivered" })).status).toBe(200);
     expect(await call(`/${id}`, { action: "close", outcomes: {} })).toMatchObject({ status: 400, body: { message: "Say what you did with: caption-1." } });
     expect((await call(`/${id}`, { action: "close", outcomes: { "caption-1": "Rewrote it." } })).body.state).toBe("done");
+  });
+
+  it("finds the rounds of a project, and those without one", async () => {
+    await call("", round());
+    expect((await call("", round({ key: "birthday", project: null }))).status).toBe(201);
+    const keys = async (query: string) => (await call(query)).body.rounds.map((found: { key: string }) => found.key).sort();
+    expect(await keys("?project=my-app")).toEqual(["my-app:captions"]);
+    expect(await keys("?project=")).toEqual(["birthday"]);
+    expect(await keys("?state=open")).toEqual(["birthday", "my-app:captions"]);
+    expect((await reviews.inbox()).find((found) => found.key === "birthday")).toMatchObject({ project: null });
+  });
+
+  it("corrects the projects of older rounds once", async () => {
+    const birthday = { key: "birthday", project: "kraehenpfad", thread: "mcp:launch:7c0207e3cb5656fbc511869c40912a60302f6c3329d532b569ded2fd5caa6e8e" };
+    await reviews.ask(parseReviewRound(round()));
+    await reviews.ask(parseReviewRound(round({ key: "try-out", project: "gamba", thread: "011cb8d0-9f4e-44de-a7cb-dc3f0f7fbae6" })));
+    await reviews.ask(parseReviewRound(round(birthday)));
+    const projects = async () => Object.fromEntries((await reviews.find({})).map((found) => [found.key, found.project]));
+    await sql!`alter table tools.review_rounds alter column project set not null`;
+    await migrateReviewProjects(sql!);
+    expect(await projects()).toEqual({ "my-app:captions": "my-app", "try-out": "microservices", birthday: null });
+    await reviews.ask(parseReviewRound(round(birthday)));
+    await migrateReviewProjects(sql!);
+    expect(await projects()).toMatchObject({ birthday: "kraehenpfad" });
   });
 
   it("opens the next round with the last answers, and only after the previous one is finished", async () => {

@@ -77,7 +77,8 @@ export type ReviewRoundSummary = Readonly<{
   id: string;
   key: string;
   round: number;
-  project: string;
+  /** The repository the round is about, or `null` for no project. */
+  project: string | null;
   title: string;
   category: ReviewCategory;
   blocking: boolean;
@@ -113,9 +114,12 @@ export type ReviewHistory = Readonly<Record<string, Readonly<{ round: number; ty
 export type ReviewImage = Readonly<{ contentType: string; bytes: Uint8Array }>;
 export type ReviewItemInput = Omit<ReviewItem, "pictures" | "answer" | "outcome" | "replies"> & Readonly<{ pictures: readonly Readonly<{ id: string; label: string; image: ReviewImage }>[] }>;
 export type ReviewRoundInput = Readonly<{
-  key: string; project: string; thread: string; title: string; category: ReviewCategory; context: string; next: string; ifUnanswered: string;
+  key: string; project: string | null; thread: string; title: string; category: ReviewCategory; context: string; next: string; ifUnanswered: string;
   link?: string; blocking: boolean; items: readonly ReviewItemInput[];
 }>;
+
+/** What T3 Code calls work outside a repository. */
+export const NO_PROJECT = "No project";
 
 export class ReviewInputError extends Error {}
 /** The round changed state, so the request no longer applies to it. */
@@ -141,8 +145,9 @@ export function parseReviewRound(value: unknown): ReviewRoundInput {
   const input = record(value, "The round");
   const key = text(input.key, "key", 200);
   if (!/^[A-Za-z0-9][A-Za-z0-9:._/#-]*$/.test(key)) throw new ReviewInputError("key may use letters, digits and : . _ / # - only, such as my-app:release-4:screens.");
-  const project = text(input.project, "project", 80);
-  if (!/^[a-z0-9][a-z0-9._-]*$/.test(project)) throw new ReviewInputError("project must be the repository name in lowercase, such as my-app.");
+  // Leaving it out is a mistake, so an agent has to say that there is no project.
+  const project = input.project === null ? null : text(input.project, "project (the repository name, or null for no project)", 80);
+  if (project !== null && !/^[a-z0-9][a-z0-9._-]*$/.test(project)) throw new ReviewInputError("project must be the repository name in lowercase, such as my-app, or null for no project.");
   if (!Array.isArray(input.items) || !input.items.length) throw new ReviewInputError("items needs at least one item.");
   if (input.items.length > MAX_ITEMS) throw new ReviewInputError(`A round holds up to ${MAX_ITEMS} items.`);
   const items = input.items.map(parseItem);
