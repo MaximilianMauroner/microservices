@@ -18,6 +18,9 @@ export type ShortLinkWithVisits = ShortLink & Readonly<{ recent: readonly DailyV
 
 export type ShortLinkInput = Readonly<{ slug: string; targetUrl: string; note: string; enabled: boolean; publishAt?: string }>;
 
+/** An edit. Without `publishAt` or `enabled` the stored value stays; a `null` publish time removes it. */
+export type ShortLinkUpdate = Omit<ShortLinkInput, "publishAt" | "enabled"> & Readonly<{ enabled?: boolean; publishAt?: string | null }>;
+
 export const SHORT_LINK_PATH = "/s";
 export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{0,62})$/;
 const MAX_TARGET_LENGTH = 2048;
@@ -75,6 +78,16 @@ export function parseShortLinkInput(input: { slug: unknown; targetUrl: unknown; 
   if (note.length > MAX_NOTE_LENGTH) throw new ShortLinkInputError(`The note is longer than ${MAX_NOTE_LENGTH} characters.`);
   const publishAt = normalizePublishAt(input.publishAt);
   return { slug: normalizeSlug(input.slug), targetUrl: normalizeTargetUrl(input.targetUrl, publicOrigin), note, enabled: input.enabled !== false, ...(publishAt ? { publishAt } : {}) };
+}
+
+/** Keeps "not sent" apart from "removed", so a page that never saw a schedule cannot clear it and publish the link early. */
+export function parseShortLinkUpdate(input: Parameters<typeof parseShortLinkInput>[0], publicOrigin?: string): ShortLinkUpdate {
+  const { publishAt, enabled, ...fields } = parseShortLinkInput(input, publicOrigin);
+  return {
+    ...fields,
+    ...(input.enabled === undefined ? {} : { enabled }),
+    ...(input.publishAt === undefined ? {} : { publishAt: publishAt ?? null })
+  };
 }
 
 /** Takes only a UTC timestamp, so the server's own time zone never shifts the moment the admin picked. */
