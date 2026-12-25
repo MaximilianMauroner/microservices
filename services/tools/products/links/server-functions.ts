@@ -8,7 +8,7 @@ function runtime() {
   return current;
 }
 
-type LinkFields = { slug: unknown; targetUrl: unknown; note?: unknown; enabled?: unknown };
+type LinkFields = { slug: unknown; targetUrl: unknown; note?: unknown; enabled?: unknown; publishAt?: unknown };
 
 /** Only the admin manages short links. The redirects themselves are public. */
 export const getShortLinks = createServerFn({ method: "GET" })
