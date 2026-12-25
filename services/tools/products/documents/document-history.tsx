@@ -1,56 +1,25 @@
 import { documentRequest } from "./transport.js";
 import { ShareError, type CheckpointSummary, type CheckpointComparison } from "./types.js";
 import { countLabel } from "../../platform/ui/lib/count-label.js";
-import { diffLines } from "diff";
+import { diffRowSteps, type DiffRow } from "./checkpoint-diff.js";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 
-
-
-export type DiffRow = {
-  kind: "added" | "removed" | "unchanged";
-  value: string;
-  oldLine: number | null;
-  newLine: number | null;
-};
-
-export function buildDiffRows(older: string, newer: string): DiffRow[] {
-  let oldLine = 1;
-  let newLine = 1;
-
-  return diffLines(older, newer).flatMap((part) => {
-    const lines = part.value.split("\n");
-    if (lines.at(-1) === "") {
-      lines.pop();
-    }
-
-    return lines.map((value) => {
-      const kind = part.added
-        ? "added"
-        : part.removed
-          ? "removed"
-          : "unchanged";
-      const row: DiffRow = {
-        kind,
-        value,
-        oldLine: kind === "added" ? null : oldLine,
-        newLine: kind === "removed" ? null : newLine,
-      };
-      if (kind !== "added") {
-        oldLine += 1;
-      }
-      if (kind !== "removed") {
-        newLine += 1;
-      }
-      return row;
-    });
-  });
-}
+/** Longest uninterrupted stretch of comparing, so typing and scrolling never wait for it. */
+const DIFF_SLICE_MS = 10;
+/** Up to here showing every row at once is quickest. Longer lists would block the page, so they grow. */
+const MAX_ROWS_AT_ONCE = 2000;
+const ROWS_PER_GROUP = 100;
+const FIRST_GROUPS = 4;
+/** Aim for one step of adding rows, layout included: short enough to stay responsive, few enough waits. */
+const ROWS_STEP_MS = 80;
 
 /**
  * Viewer-local, matching LocalTimestamp. Checkpoint labels render inside
@@ -442,13 +411,61 @@ function CheckpointCompareDialog({
   );
 }
 
+/** Runs the steps in short slices with the page free in between. Returns a function that abandons them. */
+function runInSlices<Result>(steps: Generator<void, Result>, onDone: (result: Result) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const runSlice = () => {
+    const end = performance.now() + DIFF_SLICE_MS;
+    do {
+      const step = steps.next();
+      if (step.done) {
+        onDone(step.value);
+        return;
+      }
+    } while (performance.now() < end);
+    timer = setTimeout(runSlice);
+  };
+  runSlice();
+  return () => clearTimeout(timer);
+}
+
 function CheckpointDiff({ comparison }: { comparison: CheckpointComparison }) {
-  const rows = useMemo(
-    () => buildDiffRows(comparison.older.markdown, comparison.newer.markdown),
-    [comparison.newer.markdown, comparison.older.markdown],
-  );
-  const additions = rows.filter((row) => row.kind === "added").length;
-  const removals = rows.filter((row) => row.kind === "removed").length;
+  const [rows, setRows] = useState<DiffRow[]>();
+  useEffect(() => {
+    setRows(undefined);
+    return runInSlices(diffRowSteps(comparison.older.markdown, comparison.newer.markdown), setRows);
+  }, [comparison]);
+
+  return rows ? <DiffTable rows={rows} /> : <div className="diff-status">Loading changes…</div>;
+}
+
+function DiffTable({ rows }: { rows: DiffRow[] }) {
+  const groupCount = Math.ceil(rows.length / ROWS_PER_GROUP);
+  // The first rows of a long list paint at once. Every frame then adds as many as this device can lay out in time.
+  const firstGroups = rows.length <= MAX_ROWS_AT_ONCE ? groupCount : FIRST_GROUPS;
+  const [shownGroups, setShownGroups] = useState(firstGroups);
+  useEffect(() => {
+    let shown = firstGroups;
+    let step = FIRST_GROUPS;
+    let previous: number | undefined;
+    let frame = 0;
+    const addRows = (now: number) => {
+      if (previous !== undefined) {
+        const fitting = Math.floor(step * ROWS_STEP_MS / (now - previous));
+        step = Math.max(FIRST_GROUPS, Math.min(step * 2, fitting));
+      }
+      previous = now;
+      shown += step;
+      flushSync(() => setShownGroups(shown));
+      if (shown < groupCount) frame = requestAnimationFrame(addRows);
+    };
+    if (shown < groupCount) frame = requestAnimationFrame(addRows);
+    return () => cancelAnimationFrame(frame);
+  }, [firstGroups, groupCount]);
+  const [additions, removals] = useMemo(() => [
+    rows.filter((row) => row.kind === "added").length,
+    rows.filter((row) => row.kind === "removed").length,
+  ] as const, [rows]);
 
   return (
     <div className="diff-shell">
@@ -456,26 +473,39 @@ function CheckpointDiff({ comparison }: { comparison: CheckpointComparison }) {
         <span className="diff-added">+{countLabel(additions, "line")}</span>
         <span className="diff-removed">−{countLabel(removals, "line")}</span>
       </div>
-      <div className="diff-table" role="table" aria-label="Checkpoint changes">
+      <div
+        className="diff-table"
+        role="table"
+        aria-label="Checkpoint changes"
+        aria-rowcount={rows.length}
+        aria-busy={shownGroups < groupCount}
+      >
         {rows.length === 0 ? (
           <div className="diff-status">No changes between these checkpoints.</div>
         ) : (
-          rows.map((row, index) => (
-            <div
-              className={`diff-row diff-row-${row.kind}`}
-              role="row"
-              key={`${index}-${row.kind}`}
-            >
-              <span className="diff-line-number" role="cell">{row.oldLine ?? ""}</span>
-              <span className="diff-line-number" role="cell">{row.newLine ?? ""}</span>
-              <span className="diff-marker" role="cell">
-                {row.kind === "added" ? "+" : row.kind === "removed" ? "−" : " "}
-              </span>
-              <code role="cell">{row.value || " "}</code>
-            </div>
+          Array.from({ length: Math.min(shownGroups, groupCount) }, (_, group) => (
+            <DiffRowGroup key={group} rows={rows} group={group} />
           ))
         )}
       </div>
     </div>
   );
 }
+
+const DiffRowGroup = memo(function DiffRowGroup({ rows, group }: { rows: DiffRow[]; group: number }) {
+  const start = group * ROWS_PER_GROUP;
+  return (
+    <div role="rowgroup">
+      {rows.slice(start, start + ROWS_PER_GROUP).map((row, index) => (
+        <div className={`diff-row diff-row-${row.kind}`} role="row" key={index}>
+          <span className="diff-line-number" role="cell">{row.oldLine ?? ""}</span>
+          <span className="diff-line-number" role="cell">{row.newLine ?? ""}</span>
+          <span className="diff-marker" role="cell">
+            {row.kind === "added" ? "+" : row.kind === "removed" ? "−" : " "}
+          </span>
+          <code role="cell">{row.value || " "}</code>
+        </div>
+      ))}
+    </div>
+  );
+});
