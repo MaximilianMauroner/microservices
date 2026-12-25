@@ -14,6 +14,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // A worker thread per file starts faster than a process per file. Files stay isolated.
+    pool: "threads",
     maxWorkers: 1,
     testTimeout: HANG_LIMIT_MS,
     hookTimeout: HANG_LIMIT_MS,
