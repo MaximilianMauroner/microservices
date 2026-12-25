@@ -245,7 +245,8 @@ describe("replaying queued changes", () => {
     expect(missing("refused")).toEqual(["leftover.remove", "leftover.restore", "extra.remove"]);
     // Undoing a cook needs a cook that already worked, so by then the kitchen has no missing rows.
     expect(missing("refused while deriving")).toEqual(["plan.uncook"]);
-  });
+    // About 2 s of work alone, so the default 5 s is too short on a busy machine.
+  }, 30_000);
 
   it("refuses a stock change on a snapshot that points at a missing recipe, until a change repairs it", () => {
     const home = kitchen(10_000, 4, 2, 2);
