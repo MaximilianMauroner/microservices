@@ -15,7 +15,7 @@ import { cn } from "../../platform/ui/lib/utils.js";
 import { DocumentReview } from "./document.js";
 import { OrderReview } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
-import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound } from "./domain.js";
+import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewRound } from "./domain.js";
 import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
 import { AnswerBar, RoundOutcome } from "./status.js";
 import { addReviewPicture, markReviewRead, postponeReview, saveReviewDraft, sendReview, settleReview } from "./server-functions.js";
@@ -131,7 +131,7 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
 
   return <main id="main" className="tools-page">
     <div className={cn("mx-auto", round.items.some((item) => item.document || item.type === "compare") ? "max-w-5xl" : "max-w-3xl")}>
-      <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<>{round.project}{round.round > 1 ? ` · round ${round.round}` : ""}</>}
+      <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<>{round.project ?? NO_PROJECT}{round.round > 1 ? ` · round ${round.round}` : ""}</>}
         actions={<>
           {editable && round.later ? <Badge variant="outline">Later</Badge> : null}
           {editable && round.blocking ? <Badge variant="warning">Agent waits</Badge> : null}

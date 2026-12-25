@@ -27,6 +27,9 @@ delivers answers.
 - A round of 4 or more items can be answered one at a time.
 - A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
   from the item types unless the agent sets it. The inbox filters by it.
+- A round names its project, the repository in lowercase, or `null` for no
+  project. A round that leaves `project` out is refused. The inbox filters by
+  it, and `GET /api/reviews?project=` finds the rounds without one.
 - Answers are drafts until Send. The agent API never shows a draft.
 - Later puts a round off with its drafts. It leaves the waiting list and the
   counts, but stays `open`. The agent sees `later: true`, not the drafts.
