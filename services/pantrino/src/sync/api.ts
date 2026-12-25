@@ -5,14 +5,15 @@ import { accessToken, currentSession, Offline, SignedOut, TOOLS_ORIGIN } from ".
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import { encodeActions, RequestTooLarge } from "./batch";
-import type { OutboxItem } from "./model";
+import type { OutboxItem, Tagged } from "./model";
 
 /**
  * The Kitchen app API on Tools. Every call carries the app's bearer token and retries once with a fresh token after a 401.
  * Both tokens come from the session that was current when the call started, so a call never carries one account's changes with another account's token.
  */
 export type KitchenApi = {
-  pull(): Promise<KitchenSync>;
+  /** Answers `held` itself when Tools still has exactly that content. */
+  pull(held?: Tagged<KitchenSync> | null): Promise<Tagged<KitchenSync>>;
   push(items: readonly OutboxItem[]): Promise<AppActionResult[]>;
 };
 
@@ -56,13 +57,25 @@ async function call(path: string, init: RequestInit = {}, forbidden: "signed-out
       if (typeof body?.message === "string") throw new Refused(body.message, workoutSession.safeParse(body.currentWorkout).data);
     }
     if (response.status === 413 && path === "/api/kitchen/actions") throw new RequestTooLarge();
-    if (!response.ok) throw new Error(`Tools answered ${response.status} on ${path}.`);
+    if (!response.ok && !(response.status === 304 && new Headers(init.headers).has("If-None-Match"))) throw new Error(`Tools answered ${response.status} on ${path}.`);
     return response;
   }
 }
 
+/**
+ * Reads `path`, or answers `held` itself when Tools still has exactly that content. The tag goes out only with the content it came with,
+ * and it covers the whole answer, so it cannot match another day or account. A native HTTP cache may turn the 304 into a 200 with the same tag.
+ */
+async function unlessHeld<T extends object>(path: string, held: Tagged<T> | null | undefined, forbidden?: "no-access"): Promise<Tagged<T>> {
+  const response = await call(path, held?.tag ? { headers: { "If-None-Match": held.tag } } : {}, forbidden);
+  if (held && response.status === 304) return held;
+  const tag = response.headers.get("ETag") ?? undefined;
+  const body = await response.json() as T;
+  return held?.tag && held.tag === tag ? held : { ...body, tag };
+}
+
 export const kitchenApi: KitchenApi = {
-  pull: async () => (await call("/api/kitchen/sync")).json(),
+  pull: (held) => unlessHeld("/api/kitchen/sync", held),
   async push(items) {
     const body = encodeActions(items);
     const response = await call("/api/kitchen/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body });
@@ -89,8 +102,8 @@ export const bodyshopApi = {
   async workouts(day: string): Promise<Pick<BodyshopAppSnapshot, "workouts" | "olderWorkoutsThrough">> {
     return (await call(`/api/bodyshop/app/today?${new URLSearchParams({ day, view: "workouts" })}`, {}, "no-access")).json();
   },
-  async today(day?: string): Promise<BodyshopAppSnapshot> {
-    return (await call(`/api/bodyshop/app/today${day ? `?${new URLSearchParams({ day })}` : ""}`, {}, "no-access")).json();
+  async today(day?: string, held?: Tagged<BodyshopAppSnapshot> | null): Promise<Tagged<BodyshopAppSnapshot>> {
+    return unlessHeld(`/api/bodyshop/app/today${day ? `?${new URLSearchParams({ day })}` : ""}`, held, "no-access");
   },
   async day(day: string): Promise<Pick<BodyshopAppSnapshot, "day" | "today" | "entries" | "summary" | "targets" | "weights" | "checkIn" | "foods" | "templates">> {
     const response = await call(`/api/bodyshop/app/today?${new URLSearchParams({ day, view: "day" })}`, {}, "no-access");

@@ -1,7 +1,7 @@
 import type { AppActionResult } from "@tools-platform/service/kitchen-contract";
 import { BlockedChange, pushChanges } from "./batch";
 import type { KitchenApi } from "./api";
-import type { KitchenSync, OutboxItem, QueuedAction, RefusedPortion, SyncNotice, SyncStatus } from "./model";
+import type { KitchenSync, OutboxItem, QueuedAction, RefusedPortion, SyncNotice, SyncStatus, Tagged } from "./model";
 import type { Vault } from "../storage/vault";
 
 /** What the screens read: the server snapshot with the unconfirmed changes applied on top. */
@@ -37,6 +37,7 @@ export const INITIAL: SyncState = { mode: "inactive", view: null, pending: 0, no
  * Keeps the local copy and the server in step. A sync sends the outbox in order, then replaces the snapshot.
  * The sent changes leave the outbox only together with a snapshot that contains them; until then they are sent
  * again, and the server answers a repeat with its first outcome.
+ * When the server still has the stored snapshot, the snapshot stays and only the answered changes are settled.
  * Only one sync runs at a time; a request during a sync runs one more sync after it.
  * A change asks for a sync once the taps settle, so a run of changes costs one sync and not one per change.
  *
@@ -46,7 +47,7 @@ export const INITIAL: SyncState = { mode: "inactive", view: null, pending: 0, no
  */
 export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOffline, diaryChanged, now = () => new Date() }: Deps) {
   let state: SyncState = INITIAL;
-  let snapshot: KitchenSync | null = null;
+  let snapshot: Tagged<KitchenSync> | null = null;
   let outbox: OutboxItem[] = [];
   // Keep the retry shortcut only for this account session. Never copy notes into a notice.
   const portions = new Map<string, RefusedPortion>();
@@ -108,9 +109,10 @@ export function createSyncEngine({ vault, api, project, newId, isSignedOut, isOf
       const sending = await vault.outbox();
       const results = await pushChanges(sending, api.push, () => mine === epoch);
       if (mine !== epoch) return;
-      const fresh = await api.pull();
+      const fresh = await api.pull(snapshot);
       if (mine !== epoch) return;
-      const committed = writes.catch(() => undefined).then(() => vault.commit(fresh, results.map((one) => one.clientActionId), results.filter(isRejected).map(({ clientActionId, message }) => ({ clientActionId, message }))));
+      const unchanged = fresh === snapshot;
+      const committed = writes.catch(() => undefined).then(() => unchanged && !results.length ? undefined : vault.commit(unchanged ? null : fresh, results.map((one) => one.clientActionId), results.filter(isRejected).map(({ clientActionId, message }) => ({ clientActionId, message }))));
       writes = committed;
       await committed;
       if (mine !== epoch) return;

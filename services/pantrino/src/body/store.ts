@@ -4,13 +4,14 @@ import { Offline, SignedOut } from "../auth/session";
 import { healthSync } from "../health/sync";
 import { vault } from "../storage/vault";
 import { bodyshopApi, NoAccess, Refused } from "../sync/api";
+import type { Tagged } from "../sync/model";
 
 /**
  * `unknown` until the first answer. `no-access` when the account has no Bodyshop, so the app hides it.
  * Offline, the last day read stays on screen and changes wait for a connection.
  */
 export type BodyStatus = "unknown" | "ready" | "loading" | "offline" | "no-access" | "failed";
-export type BodyState = Readonly<{ snapshot: BodyshopAppSnapshot | null; status: BodyStatus; savedAwaitingRefresh?: boolean }>;
+export type BodyState = Readonly<{ snapshot: Tagged<BodyshopAppSnapshot> | null; status: BodyStatus; savedAwaitingRefresh?: boolean }>;
 export type BodyResult = { ok: true; repeated: boolean; id?: string } | { ok: false; reason: "offline" | "refused" | "failed" | "cancelled"; message?: string; currentWorkout?: Workout };
 
 const CACHE = "bodyshop";
@@ -28,10 +29,11 @@ function activeDay(): string | undefined {
 }
 const listeners = new Set<() => void>();
 
-function set(next: Partial<BodyState>) {
+/** Stores a new snapshot. The one already shown is stored already, or came from the vault. */
+function set(next: Partial<BodyState>, store = Boolean(next.snapshot) && next.snapshot !== state.snapshot) {
   state = { ...state, ...next };
   if (next.status === "ready" || next.snapshot === null) state = { snapshot: state.snapshot, status: state.status };
-  if (next.snapshot) void vault.saveSetting(CACHE, JSON.stringify(next.snapshot));
+  if (store) void vault.saveSetting(CACHE, JSON.stringify(next.snapshot));
   listeners.forEach((listener) => listener());
 }
 
@@ -62,7 +64,7 @@ export const bodyStore = {
     if (cached === DENIED) set({ snapshot: null, status: "no-access" });
     else if (cached) {
       try {
-        const snapshot = JSON.parse(cached) as BodyshopAppSnapshot;
+        const snapshot = JSON.parse(cached) as Tagged<BodyshopAppSnapshot>;
         if (parseDay(snapshot.day) === snapshot.day && parseDay(snapshot.today) === snapshot.today &&
           snapshot.targets && typeof snapshot.targets === "object" &&
           [snapshot.entries, snapshot.foods, snapshot.templates, snapshot.weights, snapshot.history].every(Array.isArray) &&
@@ -71,7 +73,7 @@ export const bodyStore = {
           snapshot.entries.every(entry => entry?.nutrients && typeof entry.food === "string") &&
           snapshot.history.every(row => Number.isFinite(row?.kg) && parseDay(row.day) === row.day) &&
           (!snapshot.trends || Array.isArray(snapshot.trends) && snapshot.trends.every(row => parseDay(row.day) === row.day)) &&
-          (!snapshot.workouts || workoutSession.array().safeParse(snapshot.workouts).success)) set({ snapshot });
+          (!snapshot.workouts || workoutSession.array().safeParse(snapshot.workouts).success)) set({ snapshot }, false);
       } catch { /* A damaged cache must not prevent online recovery. */ }
     }
     await bodyStore.refresh();
@@ -87,11 +89,12 @@ export const bodyStore = {
       if (mode !== "full" && day && state.snapshot) {
         const panel = await bodyshopApi.day(day);
         if (mine !== epoch || version !== readVersion) return;
-        const snapshot = { ...state.snapshot, ...panel };
+        // Two answers in one: no tag describes it, so the next full read downloads it.
+        const snapshot = { ...state.snapshot, ...panel, tag: undefined };
         if (mode === "day" && !state.savedAwaitingRefresh) return set({ snapshot, status: "ready" });
         set({ snapshot });
       }
-      const snapshot = await bodyshopApi.today(day);
+      const snapshot = await bodyshopApi.today(day, state.snapshot);
       if (mine === epoch && version === readVersion) set({ snapshot, status: "ready" });
     } catch (error) {
       if (mine !== epoch || version !== readVersion) return;

@@ -3,7 +3,7 @@ import { principalSeesProduct } from "../../platform/access/product-access.js";
 import type { KitchenStore } from "../kitchen/repository.js";
 import { foodLibraryAction } from "./food-library.js";
 import { applyFoodLibraryAction } from "./food-library-service.js";
-import { asAppProduct, type AppTokenResolver } from "../../platform/app-api.js";
+import { asAppProduct, type AppTokenResolver, taggedJson } from "../../platform/app-api.js";
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
 import { weeklyCheckIn } from "./coaching.js";
 import { bodyshopAction, supportsCommandReceipt } from "./actions.js";
@@ -107,8 +107,8 @@ export function handleBodyshopToday(request: Request, resolveAppToken: AppTokenR
       if (params.get("view") === "workouts" && day) {
         return Response.json(await workoutPage(store.owner(who.subject), day), { headers: NO_STORE });
       }
-      const view = params.get("view") === "day" ? await appDay(store.owner(who.subject), day) : await snapshot(store, who.subject, day);
-      return Response.json(view, { headers: NO_STORE });
+      if (params.get("view") === "day") return Response.json(await appDay(store.owner(who.subject), day), { headers: NO_STORE });
+      return taggedJson(request, await snapshot(store, who.subject, day));
     } catch (error) {
       return failure(error);
     }
