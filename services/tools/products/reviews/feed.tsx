@@ -14,7 +14,7 @@ import { describe, isWide, RoundFacts, RoundView, takeBack, type Handled } from 
 import { getReviewInbox } from "./server-functions.js";
 import { formatWhen, useNow } from "./time.js";
 
-export type Feed = Readonly<{ rounds: readonly InboxRound[]; waiting: readonly Readonly<{ round: ReviewRound; history: ReviewHistory }>[]; /** When this page asked for it. */ startedAt: number }>;
+export type Feed = Readonly<{ rounds: readonly InboxRound[]; waiting: readonly Readonly<{ round: ReviewRound; history: ReviewHistory }>[]; /** When this page asked for it, in milliseconds since it opened. The server's first feed has 0. */ startedAt: number }>;
 
 /** Agents post at any time, so a new round shows up while the inbox is open. */
 const REFRESH_MS = 10_000;
@@ -43,7 +43,6 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
   /** A new round goes to the end, so nothing moves while Max answers. */
   const [order, setOrder] = useState<readonly string[]>(() => feed.waiting.map(({ round }) => round.id));
   const [left, setLeft] = useState<ReadonlyMap<string, Left>>(() => new Map());
-  const [notes, setNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [chosen, setChosen] = useState<string>();
   const [help, setHelp] = useState(false);
   /** The round whose Undo is in the header. A message at the bottom would cover Send of the next review. */
@@ -119,7 +118,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
   function finished(round: ReviewRound, handled: Handled) {
     const at = open.indexOf(round.id), next = open[at + 1] ?? open.find((id) => id !== round.id) ?? "";
     undoable.current.push(round.id);
-    setLeft((before) => new Map(before).set(round.id, { ...handled, title: round.title, at: Date.now() }));
+    setLeft((before) => new Map(before).set(round.id, { ...handled, title: round.title, at: performance.now() }));
     setNotice(round.id);
     goTo(next);
     // The refresh tries again when this fails.
@@ -134,8 +133,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
     try {
       await takeBack(id, entry);
       // The new feed can already show the review again. When it does not load, the next refresh brings the review back.
-      setNotes((before) => new Map(before).set(id, entry.note));
-      setLeft((before) => new Map(before).set(id, { ...entry, at: Date.now() }));
+      setLeft((before) => new Map(before).set(id, { ...entry, at: performance.now() }));
       try { await reload(); } catch { toast.add({ title: "Undone. The review is back once you are online again.", type: "info" }); return; }
       setLeft((before) => { const next = new Map(before); next.delete(id); return next; });
       if (folder !== "inbox") openFolder("inbox");
@@ -198,7 +196,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
               className={cn("mx-auto scroll-mt-35 pt-8 pb-4 outline-none transition-opacity duration-150 motion-reduce:transition-none sm:scroll-mt-26 md:scroll-mt-13", isWide(round) ? "max-w-5xl" : "max-w-3xl", id !== current && "opacity-55 hover:opacity-80")}>
               <p className="text-sm text-muted-foreground"><RoundFacts round={round} /></p>
               <h2 id={`review-title-${id}`} className="mt-1 mb-2 text-xl leading-snug font-semibold tracking-[-0.012em]">{round.title}</h2>
-              <RoundView round={round} history={history} current={folder === "inbox" && id === current} initialNote={notes.get(id)} onDone={(handled) => finished(round, handled)} />
+              <RoundView round={round} history={history} current={folder === "inbox" && id === current} onDone={(handled) => finished(round, handled)} />
             </article>
           </li>;
         })}

@@ -32,7 +32,7 @@ const ONE_BY_ONE_FROM = 4;
 
 type Answers = Readonly<Record<string, ReviewAnswer>>;
 
-/** What Max did with an open round. `note` is what he wrote about it, so that an undo can bring it back. */
+/** What Max did with an open round. `note` is what he wrote about it, because an undone snooze saves it again. */
 export type Handled = Readonly<{ kind: "sent" | "snoozed" | "dismissed"; note: string; until?: Date }>;
 
 /** The router would first show the inbox as it was before, with this round still in its old place. */
@@ -98,11 +98,11 @@ export function RoundFacts({ round }: { round: ReviewRound }) {
  * The questions of one round and what to do with it. Answers save as drafts while Max works, and the agent sees nothing until they are sent.
  * Only the `current` round listens to the keyboard, because the inbox shows many.
  */
-export function RoundView({ round, history, current, initialNote, onDone }: { round: ReviewRound; history: ReviewHistory; current: boolean; initialNote?: string | undefined; onDone: (handled: Handled) => void }) {
+export function RoundView({ round, history, current, onDone }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void }) {
   const router = useRouter();
   const editable = round.state === "open";
   const [answers, setAnswers] = useState<Answers>(() => Object.fromEntries(round.items.flatMap((item) => item.answer ? [[item.id, item.answer]] : [])));
-  const [note, setNote] = useState(initialNote ?? round.note);
+  const [note, setNote] = useState(round.note);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({});
   const [confirming, setConfirming] = useState<"send" | "settle">();
@@ -226,7 +226,7 @@ export function RoundView({ round, history, current, initialNote, onDone }: { ro
   const send = () => run(async () => { await drafts.flush(); await sendReview({ data: { roundId: round.id, note } }); }, "The answers were not sent", { kind: "sent", note });
   const snooze = (until: Date) => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: true, until: until.toISOString() } }); }, "The review was not snoozed", { kind: "snoozed", note, until });
   const bringBack = () => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); }, "The review was not moved");
-  const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id } }); }, "The review was not dismissed", { kind: "dismissed", note });
+  const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id, note } }); }, "The review was not dismissed", { kind: "dismissed", note });
   const settle = () => run(() => settleReview({ data: { roundId: round.id } }), "The review did not change");
 
   return <div>

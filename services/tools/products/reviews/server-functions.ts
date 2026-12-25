@@ -71,8 +71,8 @@ export const markReviewRead = createServerFn({ method: "POST" })
 /** Max does not want to answer this round. */
 export const dismissReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
-  .handler(({ data }) => reviews().dismiss(data.roundId));
+  .validator((input: { roundId: string; note: string }) => ({ roundId: String(input.roundId), note: parseNote(input.note) }))
+  .handler(({ data }) => reviews().dismiss(data.roundId, data.note));
 
 /** Ends a sent round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })

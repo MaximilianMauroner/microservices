@@ -45,6 +45,8 @@ describe("a round an agent asks for", () => {
     }
   });
 
+  it("refuses an item id that every object already has", () => expect(() => parseReviewRound(round({ items: [{ ...rate, id: "constructor" }] }))).toThrow("cannot be constructor"));
+
   it("accepts only real pictures, by their bytes", () => {
     expect(parseReviewRound(round({ items: [{ ...rate, image: PNG.toString("base64") }] })).items[0]!.pictures[0]?.image.contentType).toBe("image/png");
     expect(() => parseReviewRound(round({ items: [{ ...rate, image: Buffer.from("<svg onload=alert(1)>").toString("base64") }] }))).toThrow("PNG");
@@ -411,20 +413,44 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect(await reviews.get(id)).toMatchObject({ state: "open", items: [{ answer: { picks: ["keep"] } }] });
   });
 
+  it("waits for an Undo that is still being saved before an agent reads", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
+    await reviews.send(id, "");
+    await sql!`update tools.review_rounds set sent_at = now() - interval '5 seconds'`;
+    const other = postgres(databaseUrl!, { max: 2 }), waitingFor = async (count: number) => { while ((await other`select 1 from pg_locks where not granted`).length < count) await new Promise((next) => setTimeout(next, 10)); };
+    try {
+      let undo: Promise<void> | undefined, read: Promise<unknown> | undefined, found: Promise<unknown> | undefined;
+      await sql!.begin(async (tx) => {
+        await tx`select 1 from tools.review_rounds where id = ${id} for update`;
+        undo = reviews.undo(id);
+        await waitingFor(1);
+        const agent = reviewRepository(other, 1000);
+        read = agent.forAgent(id);
+        await new Promise((next) => setTimeout(next, 100));
+      });
+      await undo;
+      expect(await read).toMatchObject({ state: "open" });
+      found = reviewRepository(other, 1000).find({ state: "sent" });
+      expect(await found).toEqual([]);
+    } finally { await other.end(); }
+  });
+
   it("never dismisses a round that was sent in another tab", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     await reviews.send(id, "");
-    await expect(reviews.dismiss(id)).rejects.toThrow(ReviewConflict);
+    await expect(reviews.dismiss(id, "not now")).rejects.toThrow(ReviewConflict);
     expect(await reviews.get(id)).toMatchObject({ state: "sent" });
   });
 
   it("takes back a dismissal, unless the agent has asked again", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
-    await reviews.dismiss(id);
+    await reviews.dismiss(id, "not now");
     await reviews.undo(id);
+    expect(await reviews.get(id)).toMatchObject({ state: "open", note: "not now" });
     expect(await reviews.countOpen()).toBe(1);
-    await reviews.dismiss(id);
+    await reviews.dismiss(id, "not now");
     await reviews.ask(parseReviewRound(round()));
     await expect(reviews.undo(id)).rejects.toThrow("too late");
   });

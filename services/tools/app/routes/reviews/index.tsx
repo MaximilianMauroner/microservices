@@ -9,7 +9,8 @@ import { getReviewFeed } from "../../../products/reviews/server-functions.js";
 import { setWaitingCount } from "../../../products/reviews/waiting-count.js";
 
 async function loadFeed() {
-  const startedAt = Date.now();
+  // The server's clock can differ from the browser's, so its feed counts as the oldest.
+  const startedAt = typeof window === "undefined" ? 0 : performance.now();
   return { ...await getReviewFeed(), startedAt };
 }
 
@@ -17,8 +18,9 @@ export const Route = createFileRoute("/reviews/")({
   validateSearch: (search: Record<string, unknown>): { folder?: Folder } => isFolder(search.folder) && search.folder !== "inbox" ? { folder: search.folder } : {},
   beforeLoad: ({ location }) => requireRouteSession(location.href),
   loader: loadFeed,
-  // The answers in it are drafts that change on the page, so a later visit never starts from an old copy.
+  // The answers in it are drafts that change on the page, so a visit never starts from an old copy.
   gcTime: 0,
+  preload: false,
   head: () => ({ meta: [{ title: "Reviews — Mauroner Tools" }] }),
   component: ReviewsPage
 });

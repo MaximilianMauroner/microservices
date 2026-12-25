@@ -175,6 +175,8 @@ function parseItem(value: unknown, index: number): ReviewItemInput {
   const input = record(value, where);
   const id = text(input.id, `${where}.id`, 64);
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) throw new ReviewInputError(`${where}.id may use lowercase letters, digits, hyphens and underscores. Keep it the same in every round.`);
+  // Answers are looked up by id, and every object already has a property with this name.
+  if (id in {}) throw new ReviewInputError(`${where}.id cannot be ${id}.`);
   if (!REVIEW_ITEM_TYPES.includes(input.type as ReviewItemType)) throw new ReviewInputError(`${where}.type must be one of ${REVIEW_ITEM_TYPES.join(", ")}.`);
   const type = input.type as ReviewItemType;
   const options = parseOptions(type, input, where);

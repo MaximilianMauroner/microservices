@@ -16,6 +16,9 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Finished rounds keep their text. Their images go after this time, because they take nearly all of the space. */
 const IMAGE_RETENTION_DAYS = 90;
 
+/** Undo holds it alone, and agents share it while they read. */
+const UNDO_LOCK = "reviews:undo";
+
 export type ReviewRepository = ReturnType<typeof reviewRepository>;
 /** `project: null` finds the rounds without a project. */
 export type ReviewFilter = Readonly<{ state?: ReviewState; project?: string | null; key?: string }>;
@@ -25,8 +28,8 @@ export function createPostgresReviewRepository(databaseUrl: string, options: { r
 }
 
 export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
-  /** Max can still take these answers back. The database decides, so a slow answer from it never shows more than was true when it read the round. */
-  const held = sql`(r.state = 'sent' and r.sent_at > clock_timestamp() - make_interval(secs => ${holdMs / 1000}))`;
+  /** Max can still take these answers back. The database decides, with one time for the whole statement. */
+  const held = sql`(r.state = 'sent' and r.sent_at > statement_timestamp() - make_interval(secs => ${holdMs / 1000}))`;
   /** What an agent may know of the state: a round it cannot have yet is still open. */
   const agentState = sql`(case when ${held} then 'open' else r.state end)`;
   // A snooze ends by itself, so nothing has to run when its time comes.
@@ -50,6 +53,12 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     return (await withItems(await sql<RoundRow[]>`select ${roundColumns} from tools.review_rounds r where r.id = ${id}`))[0];
   }
 
+  /** Reads rounds for an agent. Waits for an Undo that is not committed yet, because the round would still look sent. */
+  const readForAgent = async (read: (tx: TransactionSql) => PromiseLike<RoundRow[]>) => withItems(await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock_shared(hashtextextended(${UNDO_LOCK}, 0))`;
+    return read(tx);
+  }));
+
   /** An agent changes nothing on a round that Max can still take back. Locks the round, so a Send at the same moment is seen. */
   async function refuseHeld(tx: TransactionSql, id: string) {
     if (!UUID.test(id)) return;
@@ -64,7 +73,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     /** One round as an agent may see it. */
     async forAgent(id: string): Promise<ReviewRound | undefined> {
       if (!UUID.test(id)) return undefined;
-      return (await withItems(await sql<RoundRow[]>`select ${agentColumns} from tools.review_rounds r where r.id = ${id}`))[0];
+      return (await readForAgent((tx) => tx<RoundRow[]>`select ${agentColumns} from tools.review_rounds r where r.id = ${id}`))[0];
     },
 
     /**
@@ -102,7 +111,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
 
     /** Rounds as an agent may see them. */
     async find(filter: ReviewFilter): Promise<ReviewRound[]> {
-      return withItems(await sql<RoundRow[]>`select ${agentColumns} from tools.review_rounds r
+      return readForAgent((tx) => tx<RoundRow[]>`select ${agentColumns} from tools.review_rounds r
         where ${filter.state ? sql`${agentState} = ${filter.state}` : sql`true`} and ${filter.project === undefined ? sql`true` : sql`r.project is not distinct from ${filter.project}`} and ${filter.key ? sql`r.key = ${filter.key}` : sql`true`}
         order by r.created_at desc limit 50`);
     },
@@ -111,7 +120,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     async inbox(): Promise<InboxRound[]> {
       const items = sql`(select jsonb_agg(jsonb_build_object('type', i.type, 'options', jsonb_array_length(i.options), 'multiple', i.multiple, 'answer', i.answer, 'outcome', i.outcome) order by i.position) from tools.review_items i where i.round_id = r.id) as items`;
       const rows = await sql<InboxRow[]>`
-        (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('open', 'sent', 'delivered') order by r.blocking desc, r.created_at limit 200)
+        (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('open', 'sent', 'delivered') order by r.blocking desc, r.created_at)
         union all
         (select ${roundColumns}, ${items} from tools.review_rounds r where r.state in ('done', 'cancelled') order by r.unread desc, r.closed_at desc limit 20)`;
       return rows.map((row) => ({ ...summary(row), ask: askText(row.items), answered: row.items.map((item) => hasAnswer(item.answer ?? undefined)), result: [...new Set(row.items.flatMap((item) => item.outcome || []))].map((outcome) => /[.!?]$/.test(outcome) ? outcome : `${outcome}.`).join(" ") }));
@@ -119,7 +128,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
 
     /** The rounds that wait for Max, complete, in inbox order. */
     async waiting(): Promise<ReviewRound[]> {
-      return withItems(await sql<RoundRow[]>`select ${roundColumns} from tools.review_rounds r where r.state = 'open' and not ${putOff} order by r.blocking desc, r.created_at limit 200`);
+      return withItems(await sql<RoundRow[]>`select ${roundColumns} from tools.review_rounds r where r.state = 'open' and not ${putOff} order by r.blocking desc, r.created_at`);
     },
 
     async countOpen(): Promise<number> {
@@ -188,6 +197,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     /** Takes back a Send or a dismissal shortly after it, with every draft in place. The agent does not see the answers before that time is over. */
     async undo(roundId: string): Promise<void> {
       await sql.begin(async (tx) => {
+        await tx`select pg_advisory_xact_lock(hashtextextended(${UNDO_LOCK}, 0))`;
         await requireState(tx, roundId, ["sent", "cancelled"], "The agent already has this round.");
         const [undone] = await tx`update tools.review_rounds r set state = 'open', sent_at = null, closed_at = null where r.id = ${roundId}
           and coalesce(r.closed_at, r.sent_at) > clock_timestamp() - make_interval(secs => ${UNDO_MS / 1000}) and not exists (select 1 from tools.review_rounds n where n.key = r.key and n.round > r.round) returning r.id`;
@@ -234,11 +244,11 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       });
     },
 
-    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. */
-    async dismiss(roundId: string): Promise<void> {
+    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The note stays for an undo. */
+    async dismiss(roundId: string, note: string): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent or closed.");
-        await tx`update tools.review_rounds set state = 'cancelled', closed_at = clock_timestamp() where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'cancelled', note = ${note}, closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
 
