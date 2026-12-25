@@ -9,6 +9,7 @@ import { documentSyncExtension } from "./sync-extension.js";
 import { ShareError, type PublicDocument, type DocumentSnapshot, type PresenceEntry, type SyncUpdate, type CheckpointSummary } from "./types.js";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -110,6 +111,28 @@ export function CollaborativeWorkspace({ snapshot }: { snapshot: DocumentSnapsho
     syncFailure={syncFailure} onSyncRecovered={onSyncRecovered} />;
 }
 
+const LINES_PER_GROUP = 50;
+
+function groupLines(lines: string[]): string[] {
+  const groups: string[] = [];
+  for (let start = 0; start < lines.length; start += LINES_PER_GROUP) {
+    groups.push(lines.slice(start, start + LINES_PER_GROUP).join("\n"));
+  }
+  return groups;
+}
+
+/** Line numbers and their hidden wrap copies. Grouped, so an edit renders only the lines near it. */
+const LineGroup = memo(function LineGroup({ firstLine, text }: { firstLine: number; text: string }) {
+  return markdownSourceLines(text).map((line, index) => (
+    <Fragment key={index}>
+      <span className="line-number">{firstLine + index}</span>
+      <span className="line-wrap-measure">
+        {line || "\u200b"}
+      </span>
+    </Fragment>
+  ));
+});
+
 function EditorWorkspace({
   document,
   anonymousName,
@@ -157,7 +180,12 @@ function EditorWorkspace({
     }, [editor]),
   });
   const navigation = hasPendingSteps ? { target: "_blank", rel: "noopener noreferrer" } : {};
-  const viewport = useWorkspaceViewport();
+  const shownSource = useRef<string | null>(null);
+  const { readMarkdown } = session;
+  const viewport = useWorkspaceViewport(useCallback(
+    () => shownSource.current !== null && shownSource.current !== readMarkdown(),
+    [readMarkdown],
+  ));
   const history = useDocumentHistory({
     token: document.token,
     createdBy: anonymousName,
@@ -167,8 +195,8 @@ function EditorWorkspace({
   });
   const online = presence.filter((entry) => entry.online);
   const viewerCount = Math.max(1, online.length);
-  const sourceLines = useMemo(
-    () => markdownSourceLines(session.markdown),
+  const lineGroups = useMemo(
+    () => groupLines(markdownSourceLines(session.markdown)),
     [session.markdown],
   );
 
@@ -228,7 +256,7 @@ function EditorWorkspace({
   const copyLink = () => copy(window.location.href);
 
   const downloadSource = () => {
-    const url = URL.createObjectURL(new Blob([session.markdown], { type: "text/plain;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([session.readMarkdown()], { type: "text/plain;charset=utf-8" }));
     const link = window.document.createElement("a");
     link.href = url;
     link.download = document.filename;
@@ -508,13 +536,8 @@ function EditorWorkspace({
           >
             <div className="editor-document">
               <div className="line-number-layout" aria-hidden="true">
-                {sourceLines.map((line, index) => (
-                  <Fragment key={index}>
-                    <span className="line-number">{index + 1}</span>
-                    <span className="line-wrap-measure">
-                      {line || "\u200b"}
-                    </span>
-                  </Fragment>
+                {lineGroups.map((text, index) => (
+                  <LineGroup key={index} firstLine={index * LINES_PER_GROUP + 1} text={text} />
                 ))}
               </div>
               <div className="editor-source">
@@ -547,7 +570,7 @@ function EditorWorkspace({
                 <h2>LaTeX source document</h2>
                 <p>PDF compilation is not available yet. Edit together and download the .tex source.</p>
               </section>
-            ) : <MarkdownPreview source={session.markdown} />}
+            ) : <MarkdownPreview source={session.markdown} readSource={readMarkdown} shownSource={shownSource} onCaughtUp={viewport.placeCaughtUpPreview} />}
           </article>
         </section>
       </section>
