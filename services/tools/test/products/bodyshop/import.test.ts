@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DaySummary } from "../../../products/bodyshop/domain.js";
 import { IMPORT_SHEETS, planImport, reconcile } from "../../../products/bodyshop/import/plan.js";
-import { readWorkbook } from "../../../products/bodyshop/import/workbook.js";
+import { type Cell, readWorkbook, type Sheet } from "../../../products/bodyshop/import/workbook.js";
 import { entryNutrients } from "../../../products/bodyshop/model/day.js";
 import { eatingWorkbook, HEADERS, row, workbook } from "./workbook-fixture.js";
 
@@ -48,5 +48,45 @@ describe("Bodyshop workbook import", () => {
     expect(result.differences).toEqual([{ day: "2026-09-22", field: "protein", sheet: 12, bodyshop: 10 }]);
     expect(result).toMatchObject({ days: 1, matchingDays: 0, weights: 1, matchingWeights: 0 });
     expect(result.weightDifferences).toEqual([{ day: "2026-09-22", field: "trend weight", sheet: 104.2, bodyshop: 104.1 }]);
+  });
+
+  describe("comments", () => {
+    const text = (value: string): Cell => ({ value, type: "str", formula: false });
+    /** A Settings sheet with `rows` data rows. `Notes` heads two columns, as a careless copy would leave it. */
+    const settings = (rows: number, comments: ReadonlyMap<string, string>): Sheet => ({ name: "Settings", comments, rows: new Map([
+      [1, new Map([["A", text("Setting")], ["B", text("Value")], ["C", text("Unit")], ["D", text("Notes")], ["E", text("Notes")]])],
+      ...Array.from({ length: rows }, (_, index) => [index + 2, new Map([["A", text(`Setting ${index}`)], ["E", text(index % 3 ? "" : "Typed note")]])] as const)
+    ]) });
+    const notes = (sheet: Sheet) => planImport(new Map([["Settings", sheet]])).records.setting.map((one) => one.record.notes);
+
+    /** The reference: scan every comment for each row. */
+    function reference(sheet: Sheet, row: number): string {
+      const names = new Map([...sheet.rows.get(1)!].map(([column, cell]) => [cell.value, column]));
+      const headers = new Map([...names].map(([name, column]) => [column, name]));
+      return [...sheet.comments].filter(([ref]) => Number(/\d+/.exec(ref)?.[0]) === row)
+        .map(([ref, value]) => `Comment on ${headers.get(/^[A-Z]+/.exec(ref)?.[0] ?? "") ?? ref}: ${value}`).join("\n");
+    }
+
+    it("keeps every comment's text and file order, as a scan per row did", () => {
+      let seed = 20261225;
+      const pick = (count: number) => Math.floor((seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32 * count);
+      for (let round = 0; round < 40; round += 1) {
+        const refs = ["A", "B", "D", "E", "ZZ", "a", "$A$", "", "A0"];
+        const comments = new Map(Array.from({ length: pick(80) }, (_, index) => [`${refs[pick(refs.length)]}${pick(8) ? pick(24) : ""}`, pick(6) ? `Note ${index}\nsecond line` : ""]));
+        const sheet = settings(20, comments);
+        expect(notes(sheet)).toEqual(Array.from({ length: 20 }, (_, index) => [index % 3 ? "" : "Typed note", reference(sheet, index + 2)].filter(Boolean).join("\n")));
+      }
+    });
+
+    it("reads the comments once, however many rows there are", () => {
+      let reads = 0;
+      class Counted extends Map<string, string> {
+        override [Symbol.iterator]() { reads += 1; return super[Symbol.iterator](); }
+      }
+      const comments = new Counted(Array.from({ length: 500 }, (_, index) => [`A${index + 2}`, `Note ${index}`]));
+      reads = 0;
+      expect(notes(settings(500, comments))[499]).toBe("Comment on Setting: Note 499");
+      expect(reads).toBe(1);
+    });
   });
 });

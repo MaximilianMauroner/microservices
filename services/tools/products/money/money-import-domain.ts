@@ -614,11 +614,27 @@ function parseBerlinTimestamp(value: string | undefined, sourceRow: number, fiel
   const calendar = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   if (!validCalendarDate(calendar) || hour! > 23 || minute! > 59 || second! > 59) throw invalid("invalid_date", `Row ${sourceRow} has an invalid ${field}.`);
   const localMillis = Date.UTC(year!, month! - 1, day!, hour!, minute!, second!);
-  const candidates = [localMillis - 2 * 3_600_000, localMillis - 3_600_000]
-    .map((millis) => new Date(millis)).filter((candidate) => berlinParts(candidate) === `${calendar} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}`);
-  if (!candidates.length) throw invalid("invalid_date", `Row ${sourceRow} has a nonexistent Europe/Berlin time in ${field}.`);
-  // Fall-back-hour ambiguity is resolved to the first occurrence (summer offset).
-  return candidates.sort((left, right) => left.getTime() - right.getTime())[0]!;
+  const offset = berlinDayOffset(Date.UTC(year!, month! - 1, day!));
+  const instant = offset === undefined ? berlinInstant(localMillis) : localMillis - offset;
+  if (instant === undefined) throw invalid("invalid_date", `Row ${sourceRow} has a nonexistent Europe/Berlin time in ${field}.`);
+  return new Date(instant);
+}
+/** The instant of a Berlin wall-clock time, given as if it were UTC. The hour repeated in autumn means its first occurrence (summer offset). */
+function berlinInstant(localMillis: number) {
+  const local = new Date(localMillis).toISOString().slice(0, 19).replace("T", " ");
+  return [localMillis - 2 * 3_600_000, localMillis - 3_600_000].find((millis) => berlinParts(new Date(millis)) === local);
+}
+const BERLIN_DAY_CACHE_LIMIT = 4_096;
+const berlinDayOffsets = new Map<number, number | undefined>();
+/** The offset shared by every time of a Berlin day, or undefined when the clocks change that day and each time needs its own check. */
+function berlinDayOffset(day: number) {
+  if (berlinDayOffsets.has(day)) return berlinDayOffsets.get(day);
+  const [first, last] = [day, day + 86_399_000].map((local) => local - (berlinInstant(local) ?? NaN));
+  const offset = first === last ? first : undefined;
+  // A file may name any date, so the cache starts over instead of growing with it.
+  if (berlinDayOffsets.size >= BERLIN_DAY_CACHE_LIMIT) berlinDayOffsets.clear();
+  berlinDayOffsets.set(day, offset);
+  return offset;
 }
 const berlinFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 function berlinParts(value: Date) { const parts = Object.fromEntries(berlinFormatter.formatToParts(value).map((part) => [part.type, part.value])); return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`; }
