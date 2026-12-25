@@ -1,20 +1,20 @@
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import * as SQLite from "expo-sqlite";
-import type { KitchenSync, Notice, OutboxItem, QueuedAction } from "../sync/model";
+import type { KitchenSync, Notice, OutboxItem, QueuedAction, Tagged } from "../sync/model";
 
 /** One SQLCipher store with a device-only key in the Keychain or Keystore. */
 export type Vault = {
-  snapshot(): Promise<KitchenSync | null>;
+  snapshot(): Promise<Tagged<KitchenSync> | null>;
   saveSnapshot(snapshot: KitchenSync): Promise<void>;
   outbox(): Promise<OutboxItem[]>;
   repair(id: string, replacement: { id: string; action: QueuedAction } | null): Promise<void>;
   enqueue(item: Omit<OutboxItem, "seq">): Promise<void>;
   /**
-   * Stores a new snapshot, removes the changes the server answered, and keeps a notice for each change it refused.
+   * Stores a new snapshot with its tag in one value, or keeps the stored one for `null`. Removes the changes the server answered, and keeps a notice for each change it refused.
    * One transaction, so the phone never shows a snapshot without the changes it does not yet contain.
    */
-  commit(snapshot: KitchenSync, answered: readonly string[], refused: readonly Notice[]): Promise<void>;
+  commit(snapshot: Tagged<KitchenSync> | null, answered: readonly string[], refused: readonly Notice[]): Promise<void>;
   notices(): Promise<Notice[]>;
   dismiss(clientActionId: string): Promise<void>;
   setting(key: string): Promise<string | null>;
@@ -24,7 +24,7 @@ export type Vault = {
 const SECURE = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
 /**
- * Raise this when the tables change, and add the step from the old layout to `migrate`.
+ * Raise this when the tables or the stored content change, and add the step from the old layout to `migrate`.
  * The snapshot can be filled again by the next sync, but the outbox holds changes the server has not seen, so a step must keep them.
  */
 const SCHEMA_VERSION = 1;
@@ -33,6 +33,8 @@ const SCHEMA = `
   create table if not exists outbox (seq integer primary key autoincrement, client_action_id text not null unique, kitchen_id text not null, queued_at text not null, action text not null);
   create table if not exists notices (client_action_id text primary key, message text not null);
 `;
+/** After a layout change the next sync downloads everything again, whatever the step did to the stored content. */
+const FORGET_TAGS = "update settings set value = case when json_valid(value) then json_remove(value, '$.tag') else value end where key in ('snapshot', 'bodyshop');";
 
 export type LocalVault = Pick<Vault, "snapshot" | "saveSnapshot" | "setting" | "saveSetting">;
 
@@ -85,7 +87,7 @@ function encryptedVault(file: string, keyName: string, recoverFromServer: boolea
   const vault: Vault = {
     async snapshot() {
       const raw = await this.setting("snapshot");
-      return raw ? JSON.parse(raw) as KitchenSync : null;
+      return raw ? JSON.parse(raw) as Tagged<KitchenSync> : null;
     },
     async saveSnapshot(snapshot) {
       await this.saveSetting("snapshot", JSON.stringify(snapshot));
@@ -108,7 +110,7 @@ function encryptedVault(file: string, keyName: string, recoverFromServer: boolea
     async commit(snapshot, answered, refused) {
       const db = await database();
       await db.withTransactionAsync(async () => {
-        await db.runAsync("insert or replace into settings (key, value) values ('snapshot', ?)", JSON.stringify(snapshot));
+        if (snapshot) await db.runAsync("insert or replace into settings (key, value) values ('snapshot', ?)", JSON.stringify(snapshot));
         for (const id of answered) await db.runAsync("delete from outbox where client_action_id = ?", id);
         for (const notice of refused) await db.runAsync("insert or replace into notices (client_action_id, message) values (?, ?)", notice.clientActionId, notice.message);
       });
@@ -136,7 +138,7 @@ function encryptedVault(file: string, keyName: string, recoverFromServer: boolea
     const addQueuedAt = columns.length > 0 && !columns.some((column) => column.name === "queued_at")
       ? `alter table outbox add column queued_at text not null default '${new Date().toISOString()}';`
       : "";
-    await db.execAsync(`${addQueuedAt} ${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
+    await db.execAsync(`${addQueuedAt} ${SCHEMA} ${FORGET_TAGS} PRAGMA user_version = ${SCHEMA_VERSION};`);
   }
 
   /** Deletes this vault and its key. The account vault is the only vault with a public wipe operation. */

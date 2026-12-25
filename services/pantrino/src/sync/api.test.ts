@@ -12,6 +12,43 @@ vi.mock("../auth/session", () => ({
 
 afterEach(() => { allowKitchenNetwork(false); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+describe("reads that did not change", () => {
+  const held = { today: "2026-11-07", planFrom: "2026-10-05", kitchens: [], tag: 'W/"one"' };
+  const answer = (...responses: Response[]) => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => responses.shift()!);
+    vi.stubGlobal("fetch", fetch);
+    allowKitchenNetwork(true);
+    return () => fetch.mock.calls.map(([, init]) => new Headers(init.headers).get("If-None-Match"));
+  };
+
+  it("answers the held content for a 304, and for a 200 that a native cache made from it", async () => {
+    const sent = answer(new Response(null, { status: 304 }), Response.json(held, { headers: { ETag: held.tag } }), new Response(null, { status: 304 }));
+    expect(await kitchenApi.pull(held)).toBe(held);
+    expect(await kitchenApi.pull(held)).toBe(held);
+    const diary = { day: "2026-11-07", tag: 'W/"two"' } as unknown as Awaited<ReturnType<typeof bodyshopApi.today>>;
+    expect(await bodyshopApi.today(undefined, diary)).toBe(diary);
+    expect(sent()).toEqual([held.tag, held.tag, 'W/"two"']);
+  });
+
+  it("keeps the tag through a token refresh", async () => {
+    const sent = answer(new Response(null, { status: 401 }), new Response(null, { status: 304 }));
+    expect(await kitchenApi.pull(held)).toBe(held);
+    expect(sent()).toEqual([held.tag, held.tag]);
+  });
+
+  it("asks for everything without held content, and never accepts a 304 it did not ask for", async () => {
+    const sent = answer(Response.json({ today: "2026-11-08" }, { headers: { ETag: 'W/"new"' } }), new Response(null, { status: 304 }));
+    expect(await kitchenApi.pull(null)).toEqual({ today: "2026-11-08", tag: 'W/"new"' });
+    await expect(kitchenApi.pull(null)).rejects.toThrow("304");
+    expect(sent()).toEqual([null, null]);
+  });
+
+  it("drops the old tag when the server sends none", async () => {
+    answer(Response.json({ today: "2026-11-08" }));
+    expect((await kitchenApi.pull(held)).tag).toBeUndefined();
+  });
+});
+
 describe("Kitchen API account boundary", () => {
   it("does not refresh a token or make requests in local mode: sync, catalogue search, barcode lookup, or Bodyshop", async () => {
     const fetch = vi.fn();
