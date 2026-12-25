@@ -54,3 +54,33 @@ it("runs the actual TipTap sync extension, protects unsent text and removes the 
   expect(fetch).toHaveBeenCalledTimes(requestsBeforeDestroy);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("sends back the last state, and polls without waiting after a failure or a pause", async () => {
+  vi.useFakeTimers();
+  const polls: { query: string; finish: (response: Response) => void }[] = [];
+  vi.stubGlobal("fetch", (url: string, options: RequestInit) => new Promise<Response>((resolve, reject) => {
+    options.signal!.addEventListener("abort", () => reject(options.signal!.reason));
+    polls.push({ query: url.split("?")[1]!, finish: resolve });
+  }));
+  const answer = (state: string) => new Response(JSON.stringify({ document: liveDocument, version: 0, steps: [], clientIds: [], checkpoints: [], presence: [], state }));
+  let hidden = false;
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const show = (visible: boolean) => { hidden = !visible; document.dispatchEvent(new Event("visibilitychange")); };
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: [Document, CodeBlock, Text, documentSyncExtension({ token: "test", version: 0, onUpdate: vi.fn(), onError: vi.fn(), onRecovered: vi.fn() })],
+    content: { type: "doc", content: [{ type: "codeBlock" }] },
+  });
+  polls.at(-1)!.finish(answer("one"));
+  await vi.advanceTimersByTimeAsync(50);
+  polls.at(-1)!.finish(new Response("{}", { status: 503 }));
+  await vi.advanceTimersByTimeAsync(500);
+  polls.at(-1)!.finish(answer("two"));
+  await vi.advanceTimersByTimeAsync(50);
+  show(false);
+  await vi.advanceTimersByTimeAsync(5_000);
+  show(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(polls.map(({ query }) => query)).toEqual(["version=0&wait=0", "version=0&state=one", "version=0&wait=0", "version=0&state=two", "version=0&wait=0"]);
+  editor.destroy();
+});

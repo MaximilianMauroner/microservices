@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import type { createMarkdownShareRepository } from "./repository.js";
 import type { createDocumentChanges } from "./changes.js";
-import { ShareError } from "./types.js";
+import { ShareError, type PolledUpdate, type SyncUpdate } from "./types.js";
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
 import { clientAddress, createRateLimit } from "../../platform/security/rate-limit.js";
 
@@ -44,14 +45,20 @@ export function createShareHandler(repository: Repository, changes: Changes, pub
             const version = Number(url.searchParams.get("version"));
             if (!url.searchParams.has("version") || !Number.isSafeInteger(version) || version < 0) throw invalid("Invalid editor version.");
             const subscription = changes.subscribe(token, request.signal);
+            let lapse: ReturnType<typeof setTimeout> | undefined;
             try {
               await subscription.ready;
               const initial = await repository.updates(token, version);
-              if (initial.steps.length > 0 || url.searchParams.get("wait") === "0") return json(initial);
+              const seen = url.searchParams.get("state");
+              // Answer at once if something changed between the client's last poll and this one. No later wake would report it.
+              if (initial.steps.length > 0 || url.searchParams.get("wait") === "0" || (seen !== null && seen !== stateKey(initial))) return json(withState(initial));
+              // A viewer who vanishes sends nothing, so check again when their time runs out.
+              if (initial.nextLapse !== undefined) lapse = setTimeout(subscription.cancel, initial.nextLapse - Date.now());
               await subscription.promise;
               if (request.signal.aborted) return new Response(null, { status: 499 });
-              return json(await repository.updates(token, version));
+              return json(withState(await repository.updates(token, version)));
             } finally {
+              clearTimeout(lapse);
               subscription.cancel();
             }
           }
@@ -89,6 +96,11 @@ export function createShareHandler(repository: Repository, changes: Changes, pub
   };
 }
 
+/** Identifies what a viewer sees besides the text: document details, checkpoints and who is online. */
+function stateKey({ document, checkpoints, presence }: SyncUpdate) {
+  return createHash("sha256").update(JSON.stringify([document, checkpoints, presence])).digest("base64url");
+}
+function withState(update: SyncUpdate): PolledUpdate { return { ...update, state: stateKey(update) }; }
 function json(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: {
     "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store",
