@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { isRobot, normalizeSlug, normalizeTargetUrl, recentVisitDays, visitDay, parseShortLinkInput, ShortLinkInputError, shortLinkUrl } from "../../../products/links/domain.js";
+import { isRobot, isScheduled, normalizeSlug, normalizeTargetUrl, recentVisitDays, visitDay, parseShortLinkInput, ShortLinkInputError, shortLinkUrl } from "../../../products/links/domain.js";
 import { handleShortLink } from "../../../products/links/redirect-handler.js";
 import { shortLinkRepository } from "../../../products/links/repository.js";
 
@@ -34,6 +34,26 @@ describe("short link input", () => {
     expect(parseShortLinkInput({ slug: "Nat27_Wow", targetUrl: "example.com", note: " party " })).toEqual({ slug: "nat27_wow", targetUrl: "https://example.com/", note: "party", enabled: true });
     expect(parseShortLinkInput({ slug: "x", targetUrl: "https://example.com", enabled: false }).enabled).toBe(false);
     expect(shortLinkUrl("https://www.tools.mauroner.net/", "nat27_wow")).toBe("https://www.tools.mauroner.net/s/nat27_wow");
+  });
+});
+
+describe("publish time", () => {
+  const input = { slug: "x", targetUrl: "https://example.com/" };
+
+  it("accepts a UTC moment or nothing", () => {
+    expect(parseShortLinkInput({ ...input, publishAt: "2026-12-26T08:00:00Z" }).publishAt).toBe("2026-12-26T08:00:00.000Z");
+    for (const none of [undefined, null, ""]) expect(parseShortLinkInput({ ...input, publishAt: none })).not.toHaveProperty("publishAt");
+    for (const bad of ["2026-12-26T09:00", "2026-13-26T08:00:00Z", "tomorrow", 1]) {
+      expect(() => parseShortLinkInput({ ...input, publishAt: bad }), String(bad)).toThrow(ShortLinkInputError);
+    }
+  });
+
+  it("is scheduled only while the link is on and the time is ahead", () => {
+    const publishAt = "2026-12-26T08:00:00.000Z";
+    expect(isScheduled({ enabled: true, publishAt }, new Date("2026-12-26T07:59:59Z"))).toBe(true);
+    expect(isScheduled({ enabled: true, publishAt }, new Date(publishAt))).toBe(false);
+    expect(isScheduled({ enabled: false, publishAt }, new Date("2026-12-26T07:00:00Z"))).toBe(false);
+    expect(isScheduled({ enabled: true }, new Date(publishAt))).toBe(false);
   });
 });
 
@@ -142,6 +162,27 @@ describe.skipIf(!sql)("short link repository", () => {
     expect(await links.delete("nat27")).toBe(true);
     expect(await links.delete("nat27")).toBe(false);
     await expect(links.update("nat27", { slug: "nat27", targetUrl: "https://example.com", note: "", enabled: true })).rejects.toThrow("no longer exists");
+  });
+});
+
+describe.skipIf(!sql)("scheduled links", () => {
+  it("open at their publish time, not before, and only while on", async () => {
+    const links = shortLinkRepository(sql!);
+    const input = { slug: "soon", targetUrl: "https://example.com/", note: "", enabled: true, publishAt: "2026-12-26T08:00:00.000Z" };
+    const before = new Date("2026-12-26T07:59:59.999Z");
+    const due = new Date(input.publishAt);
+    expect(await links.create(input)).toMatchObject({ publishAt: input.publishAt });
+    for (const count of [true, false]) {
+      expect(await links.resolve("soon", count, before)).toBeUndefined();
+      expect(await links.resolve("soon", count, due)).toBe(input.targetUrl);
+    }
+    expect((await links.list(due))[0]).toMatchObject({ clicks: 2, publishAt: input.publishAt });
+
+    await links.update("soon", { ...input, enabled: false });
+    expect(await links.resolve("soon", true, due)).toBeUndefined();
+    const { publishAt: _, ...unscheduled } = input;
+    expect(await links.update("soon", unscheduled)).not.toHaveProperty("publishAt");
+    expect(await links.resolve("soon", true, before)).toBe(input.targetUrl);
   });
 });
 

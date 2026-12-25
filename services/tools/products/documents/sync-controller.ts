@@ -17,8 +17,12 @@ export function receiveUpdate(view: EditorView, update: SyncUpdate): boolean {
   return clientId !== undefined && clientIds.includes(String(clientId));
 }
 
+/** Shortest time between two reconnects, so a flapping connection cannot cause a request storm. */
+const RECONNECT_INTERVAL_MS = 5000;
+
 type SyncTransport = {
-  pull: (version: number, signal: AbortSignal) => Promise<SyncUpdate>;
+  /** With `wait`, the server holds the request until something changes. */
+  pull: (version: number, signal: AbortSignal, wait: boolean) => Promise<SyncUpdate>;
   submit: (steps: SubmitSteps, signal: AbortSignal) => Promise<SyncUpdate>;
 };
 
@@ -27,7 +31,6 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
   error: (error: Error) => void;
   recovered: () => void;
 }) {
-  const abort = new AbortController();
   let stopped = false;
   let paused = false;
   let saving = false;
@@ -35,16 +38,21 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
   let failures = 0;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectedAt = -Infinity;
+  let saveAbort: AbortController | undefined;
   let pollAbort: AbortController | undefined;
+  let connected = false;
   let metadataVersion = getVersion(view.state);
   let pollGeneration = 0;
 
   const stop = () => {
     stopped = true;
-    abort.abort();
+    saveAbort?.abort();
     pollAbort?.abort();
     clearTimeout(saveTimer);
     clearTimeout(pollTimer);
+    clearTimeout(reconnectTimer);
   };
   const fail = (caught: unknown) => {
     if (stopped) return;
@@ -79,9 +87,10 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
     const pending = sendableSteps(view.state);
     if (stopped || saving || !pending) return;
     saving = true;
+    saveAbort = new AbortController();
     try {
       accept(await transport.submit({ version: pending.version, clientId: String(pending.clientID),
-        steps: pending.steps.slice(0, 1000).map((step) => step.toJSON()) }, abort.signal));
+        steps: pending.steps.slice(0, 1000).map((step) => step.toJSON()) }, saveAbort.signal));
     } catch (error) {
       fail(error);
     } finally {
@@ -94,25 +103,54 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
     const generation = pollGeneration;
     pollAbort = new AbortController();
     try {
-      const update = await transport.pull(getVersion(view.state), pollAbort.signal);
+      const update = await transport.pull(getVersion(view.state), pollAbort.signal, connected);
       if (generation !== pollGeneration) return;
+      connected = true;
       accept(update);
       scheduleSave();
     } catch (error) {
+      if (generation !== pollGeneration) return;
+      connected = false;
       fail(error);
     }
     if (!stopped && !paused && generation === pollGeneration) pollTimer = setTimeout(() => void poll(), Math.max(50, retryAt - Date.now()));
+  };
+  const cancelPoll = () => { pollGeneration += 1; clearTimeout(pollTimer); pollAbort?.abort(); };
+  const saveNow = () => {
+    retryAt = 0;
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    scheduleSave();
+  };
+  const reconnect = () => {
+    reconnectTimer = undefined;
+    reconnectedAt = Date.now();
+    failures = 0;
+    // Requests from before the outage can hang on the dead connection. The server ignores a save it already
+    // accepted, so sending it again is safe. An aborted save schedules its own successor.
+    saveAbort?.abort();
+    cancelPoll();
+    saveNow();
+    void poll();
   };
   void poll();
   scheduleSave();
   return {
     changed: scheduleSave,
-    pause() { paused = true; pollGeneration += 1; clearTimeout(pollTimer); pollAbort?.abort(); },
+    /** The network is back: stop waiting out the backoff. A hidden tab still saves, but does not poll. */
+    online() {
+      if (stopped || reconnectTimer) return;
+      const delay = reconnectedAt + RECONNECT_INTERVAL_MS - Date.now();
+      if (delay > 0) reconnectTimer = setTimeout(reconnect, delay);
+      else reconnect();
+    },
+    pause() { paused = true; cancelPoll(); },
+    /** Tries once right away. Unlike `online`, this keeps the backoff, because the server may be what failed. */
     resume() {
       if (!paused || stopped) return;
       paused = false;
       void poll();
-      scheduleSave();
+      saveNow();
     },
     destroy: stop,
   };

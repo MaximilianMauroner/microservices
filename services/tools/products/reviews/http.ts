@@ -12,7 +12,7 @@ function reply(status: number, body: unknown, headers?: Record<string, string>) 
   return Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
-/** `GET` finds rounds by state, project or key. `POST` asks for a review. */
+/** `GET` finds rounds by state, project or key. An empty project finds rounds without one. `POST` asks for a review. */
 export function handleReviews(request: Request, api: ReviewApi) {
   return asAgent(request, api, async () => {
     if (request.method === "POST") {
@@ -22,8 +22,8 @@ export function handleReviews(request: Request, api: ReviewApi) {
     const query = new URL(request.url).searchParams;
     const state = query.get("state") ?? undefined;
     if (state && !REVIEW_STATES.includes(state as ReviewState)) throw new ReviewInputError(`state must be one of ${REVIEW_STATES.join(", ")}.`);
-    const project = query.get("project") ?? undefined, key = query.get("key") ?? undefined;
-    const rounds = await api.reviews.find({ ...(state ? { state: state as ReviewState } : {}), ...(project ? { project } : {}), ...(key ? { key } : {}) });
+    const project = query.has("project") ? query.get("project") || null : undefined, key = query.get("key") ?? undefined;
+    const rounds = await api.reviews.find({ ...(state ? { state: state as ReviewState } : {}), ...(project === undefined ? {} : { project }), ...(key ? { key } : {}) });
     return reply(200, { rounds: rounds.map((round) => agentView(round, api.publicOrigin)) });
   });
 }

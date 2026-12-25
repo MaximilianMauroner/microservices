@@ -7,7 +7,7 @@ import {
   type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState
 } from "./domain.js";
 
-type SummaryRow = { id: string; key: string; round: number; project: string; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; later: boolean; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
+type SummaryRow = { id: string; key: string; round: number; project: string | null; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; later: boolean; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
 type InboxRow = SummaryRow & { items: { type: ReviewItemType; options: number; multiple: boolean; answer: ReviewAnswer | null; outcome: string }[] };
 type RoundRow = SummaryRow & { thread: string; context: string; next_step: string; if_unanswered: string; link: string | null; note: string };
 type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: string; body: string; link: string | null; pictures: ReviewPicture[]; document: ReviewDocument | null; parts: ReviewOption[] | null; brief: ReviewBrief | null; options: ReviewOption[]; multiple: boolean; recommended: string | null; changed: string; answer: ReviewAnswer | null; outcome: string; replies: ReviewReplies };
@@ -17,7 +17,8 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const IMAGE_RETENTION_DAYS = 90;
 
 export type ReviewRepository = ReturnType<typeof reviewRepository>;
-export type ReviewFilter = Readonly<{ state?: ReviewState; project?: string; key?: string }>;
+/** `project: null` finds the rounds without a project. */
+export type ReviewFilter = Readonly<{ state?: ReviewState; project?: string | null; key?: string }>;
 
 export function createPostgresReviewRepository(databaseUrl: string, options: { readOnly?: boolean }) {
   return reviewRepository(connectPostgres(databaseUrl, { max: 2, idle_timeout: 120, connection: options.readOnly ? { default_transaction_read_only: true } : undefined }));
@@ -78,7 +79,7 @@ export function reviewRepository(sql: Sql) {
 
     async find(filter: ReviewFilter): Promise<ReviewRound[]> {
       return withItems(await sql<RoundRow[]>`select ${roundColumns} from tools.review_rounds r
-        where ${filter.state ? sql`r.state = ${filter.state}` : sql`true`} and ${filter.project ? sql`r.project = ${filter.project}` : sql`true`} and ${filter.key ? sql`r.key = ${filter.key}` : sql`true`}
+        where ${filter.state ? sql`r.state = ${filter.state}` : sql`true`} and ${filter.project === undefined ? sql`true` : sql`r.project is not distinct from ${filter.project}`} and ${filter.key ? sql`r.key = ${filter.key}` : sql`true`}
         order by r.created_at desc limit 50`);
     },
 

@@ -4,6 +4,8 @@ export type ShortLink = Readonly<{
   targetUrl: string;
   note: string;
   enabled: boolean;
+  /** An enabled link opens from this moment on. Without it, the link opens at once. */
+  publishAt?: string;
   clicks: number;
   lastClickedAt?: string;
   createdAt: string;
@@ -14,7 +16,7 @@ export type DailyVisits = Readonly<{ day: string; visits: number }>;
 /** A link with one entry per day for the last 30 days, oldest first. */
 export type ShortLinkWithVisits = ShortLink & Readonly<{ recent: readonly DailyVisits[] }>;
 
-export type ShortLinkInput = Readonly<{ slug: string; targetUrl: string; note: string; enabled: boolean }>;
+export type ShortLinkInput = Readonly<{ slug: string; targetUrl: string; note: string; enabled: boolean; publishAt?: string }>;
 
 export const SHORT_LINK_PATH = "/s";
 export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{0,62})$/;
@@ -68,10 +70,24 @@ export function normalizeTargetUrl(value: unknown, publicOrigin?: string): strin
   return url.toString();
 }
 
-export function parseShortLinkInput(input: { slug: unknown; targetUrl: unknown; note?: unknown; enabled?: unknown }, publicOrigin?: string): ShortLinkInput {
+export function parseShortLinkInput(input: { slug: unknown; targetUrl: unknown; note?: unknown; enabled?: unknown; publishAt?: unknown }, publicOrigin?: string): ShortLinkInput {
   const note = String(input.note ?? "").trim();
   if (note.length > MAX_NOTE_LENGTH) throw new ShortLinkInputError(`The note is longer than ${MAX_NOTE_LENGTH} characters.`);
-  return { slug: normalizeSlug(input.slug), targetUrl: normalizeTargetUrl(input.targetUrl, publicOrigin), note, enabled: input.enabled !== false };
+  const publishAt = normalizePublishAt(input.publishAt);
+  return { slug: normalizeSlug(input.slug), targetUrl: normalizeTargetUrl(input.targetUrl, publicOrigin), note, enabled: input.enabled !== false, ...(publishAt ? { publishAt } : {}) };
+}
+
+/** Takes only a UTC timestamp, so the server's own time zone never shifts the moment the admin picked. */
+function normalizePublishAt(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const at = typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) ? new Date(value) : undefined;
+  if (!at || Number.isNaN(at.getTime())) throw new ShortLinkInputError("Enter a valid publish date and time.");
+  return at.toISOString();
+}
+
+/** Whether the link is on but its publish time is still ahead. */
+export function isScheduled(link: Pick<ShortLink, "enabled" | "publishAt">, now = new Date()): boolean {
+  return link.enabled && link.publishAt !== undefined && Date.parse(link.publishAt) > now.getTime();
 }
 
 export function isShortLinkPath(pathname: string): boolean {

@@ -12,8 +12,12 @@ sidebar footer.
   another `/s/` link on the same site.
 - A redirect is a `302` with `Cache-Control: no-store`, so an edit or pause
   takes effect at once. An unknown or paused slug returns a `404` page.
+- A link can have a publish time. Until then it returns the same `404` page as
+  a paused link. Each request compares the time with the clock, so no scheduled
+  job is involved and the link opens on time even if the service was asleep.
+  A link that is off stays closed when its publish time comes.
 - A `GET` adds one to the visit count and to that day's count, and sets the
-  last visit time. Opening a paused link counts too. `HEAD` requests,
+  last visit time. Opening a paused or not yet published link counts too. `HEAD` requests,
   read-only mode, and chat preview or search robots, recognized by user agent,
   do not count.
 - `/links` charts each link's last 30 days. A day is a Vienna calendar day.

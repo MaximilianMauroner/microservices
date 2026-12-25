@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AppActionResult } from "@tools-platform/service/kitchen-contract";
 import { RequestTooLarge } from "./batch";
 import { createSyncEngine } from "./engine";
-import type { KitchenSync, Notice, OutboxItem } from "./model";
+import type { KitchenSync, Notice, OutboxItem, Tagged } from "./model";
 
 class SignedOut extends Error {}
 class Offline extends Error {}
@@ -11,14 +11,14 @@ const empty: KitchenSync = { today: "2026-11-05", planFrom: "2026-10-05", kitche
 
 function fakeVault() {
   let seq = 0;
-  const data = { snapshot: null as KitchenSync | null, outbox: [] as OutboxItem[], notices: [] as Notice[] };
+  const data = { snapshot: null as Tagged<KitchenSync> | null, outbox: [] as OutboxItem[], notices: [] as Notice[] };
   return {
     data,
     snapshot: async () => data.snapshot,
     outbox: async () => [...data.outbox],
     enqueue: async (item: Omit<OutboxItem, "seq">) => { data.outbox.push({ ...item, seq: ++seq }); },
-    commit: async (snapshot: KitchenSync, answered: readonly string[], refused: readonly Notice[]) => {
-      data.snapshot = snapshot;
+    commit: async (snapshot: Tagged<KitchenSync> | null, answered: readonly string[], refused: readonly Notice[]) => {
+      if (snapshot) data.snapshot = snapshot;
       data.outbox = data.outbox.filter((one) => !answered.includes(one.clientActionId));
       data.notices.push(...refused);
     },
@@ -30,7 +30,7 @@ function fakeVault() {
   };
 }
 
-function setup(server: { push?: (items: readonly OutboxItem[]) => Promise<AppActionResult[]>; pull?: () => Promise<KitchenSync> } = {}) {
+function setup(server: { push?: (items: readonly OutboxItem[]) => Promise<AppActionResult[]>; pull?: (held?: Tagged<KitchenSync> | null) => Promise<Tagged<KitchenSync>> } = {}) {
   const vault = fakeVault();
   const sent: string[][] = [];
   let ids = 0;
@@ -313,5 +313,50 @@ describe("sync engine", () => {
     finish();
     await Promise.all([syncing, changing]);
     expect(order).toEqual(["commit starts", "commit ends", "write"]);
+  });
+
+  describe("when the server still has the stored snapshot", () => {
+    const stored = { ...empty, tag: 'W/"one"' };
+    async function holding(push?: (items: readonly OutboxItem[]) => Promise<AppActionResult[]>) {
+      const helds: unknown[] = [];
+      const parts = setup({ push, pull: async (held) => { helds.push(held?.tag); return held ?? stored; } });
+      const commits: unknown[][] = [];
+      const commit = parts.vault.commit;
+      parts.vault.commit = async (...args) => { commits.push(args); await commit(...args); };
+      parts.vault.data.snapshot = stored;
+      await parts.engine.load();
+      return { ...parts, helds, commits };
+    }
+
+    it("writes nothing for repeated syncs and still says they are done", async () => {
+      const { engine, helds, commits } = await holding();
+      for (let i = 0; i < 5; i += 1) await engine.sync();
+      expect(helds).toEqual(Array(5).fill(stored.tag));
+      expect(commits).toEqual([]);
+      expect(engine.getState()).toMatchObject({ status: { kind: "idle", syncedAt: "2026-11-05T10:00:00.000Z" }, view: { today: empty.today } });
+    });
+
+    it("settles applied and refused changes, but does not write the snapshot again", async () => {
+      const { engine, vault, commits } = await holding(async ([one, two]) => [
+        { clientActionId: one!.clientActionId, status: "applied" }, { clientActionId: two!.clientActionId, status: "rejected", message: "Gone." }]);
+      await engine.change("home", addMilk);
+      await engine.change("home", { type: "extra.remove", id: "x" });
+      await engine.sync();
+      const refusal = { clientActionId: "change-3", message: "Gone." };
+      expect(commits).toEqual([[null, ["change-1", "change-3"], [refusal]]]);
+      expect(vault.data).toEqual({ snapshot: stored, outbox: [], notices: [refusal] });
+      expect(engine.getState()).toMatchObject({ pending: 0, notices: [refusal], view: { today: empty.today } });
+    });
+
+    it("asks without a tag after the account changes", async () => {
+      const { engine, vault, helds } = await holding();
+      await engine.sync();
+      await engine.stop();
+      vault.data.snapshot = null;
+      await engine.load();
+      await engine.sync();
+      expect(helds).toEqual([stored.tag, undefined]);
+      expect(vault.data.snapshot).toEqual(stored);
+    });
   });
 });

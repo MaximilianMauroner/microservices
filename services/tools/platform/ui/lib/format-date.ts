@@ -21,3 +21,8 @@ export function formatDate(value: DateInput, language: Language = "en") {
 export function formatDateTime(value: DateInput, language: Language = "en") {
   return formatters[language].dateTime.format(new Date(value));
 }
+
+/** The value of a `datetime-local` input for a moment, in the browser's own time zone. */
+export function formatDateTimeLocal(date: Date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}

@@ -1,7 +1,7 @@
 import type { BodyshopStore } from "../bodyshop/repository.js";
 import { principalSeesProduct } from "../../platform/access/product-access.js";
 import type { PlatformPrincipal } from "#security";
-import { asAppProduct, type AppTokenResolver } from "../../platform/app-api.js";
+import { asAppProduct, type AppTokenResolver, taggedJson } from "../../platform/app-api.js";
 import { MAX_ACTION_BYTES, addDays, type Ingredient, type Kitchen, type Leftover, type PlanEntry, type Recipe, type StockItem, type StoredExtra, today, weekStart } from "./domain.js";
 import { applyAppActions, appActionBatch } from "./actions.js";
 import type { KitchenCatalog } from "./catalog.js";
@@ -41,7 +41,7 @@ export async function kitchenSync(store: KitchenStore, who: PlatformPrincipal, n
 }
 
 export function handleKitchenSync(request: Request, resolveAppToken: AppTokenResolver, store: KitchenStore): Promise<Response> {
-  return asAppProduct(request, resolveAppToken, "kitchen", async (who) => Response.json(await kitchenSync(store, who), { headers: { "Cache-Control": "no-store" } }));
+  return asAppProduct(request, resolveAppToken, "kitchen", async (who) => taggedJson(request, await kitchenSync(store, who)));
 }
 
 export function handleKitchenCatalog(request: Request, resolveAppToken: AppTokenResolver, catalog: KitchenCatalog): Promise<Response> {
