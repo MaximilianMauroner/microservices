@@ -767,6 +767,8 @@ export const shortLinks = toolsSchema.table("short_links", {
   targetUrl: text("target_url").notNull(),
   note: text("note").notNull().default(""),
   enabled: boolean("enabled").notNull().default(true),
+  /** An enabled link opens from this moment on. Null means at once. */
+  publishAt: timestamp("publish_at", { withTimezone: true }),
   clicks: integer("clicks").notNull().default(0),
   lastClickedAt: timestamp("last_clicked_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
