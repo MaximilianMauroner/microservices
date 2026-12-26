@@ -181,8 +181,8 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         if (!row) throw new ReviewInputError("This item is no longer part of the round.");
         const item = itemFromRow(row), answer = parseReviewAnswer(item, value) ?? null, { revisions } = await savedNote(tx, roundId);
         refuseStale(revisions, itemId, row.answer, write);
-        // An earlier save of this page can still arrive. A new revision refuses that one, so this answer stays.
-        if (sameDraft(item, row.answer, answer)) return { draft: row.answer, revision: revision(write?.mine.length ? await setRevision(tx, roundId, itemId, write.id) : revisions, itemId, row.answer) };
+        // An earlier save from this or another page can still arrive. A new revision refuses that one, so this answer stays.
+        if (sameDraft(item, row.answer, answer)) return { draft: row.answer, revision: revision(write ? await setRevision(tx, roundId, itemId, write.id) : revisions, itemId, row.answer) };
         const [now] = await tx<{ answer: ReviewAnswer | null }[]>`update tools.review_items set answer = ${answer ? tx.json(answer) : null} where round_id = ${roundId} and id = ${itemId} returning answer`;
         return { draft: now!.answer, revision: revision(await setRevision(tx, roundId, itemId, write?.id), itemId, now!.answer) };
       });
@@ -194,7 +194,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its note cannot change.");
         const note = parseNote(value), { note: saved, revisions } = await savedNote(tx, roundId);
         refuseStale(revisions, NOTE, saved, write);
-        if (sameDraft(undefined, saved, note)) return { draft: saved, revision: revision(write?.mine.length ? await setRevision(tx, roundId, NOTE, write.id) : revisions, NOTE, saved) };
+        if (sameDraft(undefined, saved, note)) return { draft: saved, revision: revision(write ? await setRevision(tx, roundId, NOTE, write.id) : revisions, NOTE, saved) };
         await tx`update tools.review_rounds set note = ${note} where id = ${roundId}`;
         return { draft: note, revision: revision(await setRevision(tx, roundId, NOTE, write?.id), NOTE, note) };
       });

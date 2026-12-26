@@ -545,6 +545,15 @@ describe.skipIf(!sql)("the life of a round", () => {
       expect(await reviews.get(id)).toMatchObject({ note: "Not on Friday.", items: [{ answer: rejection }, {}] });
     });
 
+    it("lets no save from another tab replace an answer that this one has just confirmed", async () => {
+      const id = await open(), { revision: start } = (await save(id, rejection, await base(id))).saved!;
+      const confirmed = (await save(id, rejection, start)).saved!;
+      expect((await save(id, approval, start)).conflict).toEqual({ merge: confirmed });
+      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!, again = (await saveNote(id, "Not on Friday.", note.revision)).saved!;
+      expect((await saveNote(id, "Fine.", note.revision)).conflict).toEqual({ ":note": again });
+      expect(await reviews.get(id)).toMatchObject({ note: "Not on Friday.", items: [{ answer: rejection }, {}] });
+    });
+
     it.each(["a\0b", "half \ud83e"])("refuses text that the database cannot store: %j", async (text) => {
       const id = await open();
       expect((await save(id, { ...approval, comment: text }, await base(id))).refused).toContain("a character that cannot be saved");

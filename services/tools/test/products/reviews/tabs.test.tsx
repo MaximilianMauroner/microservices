@@ -275,6 +275,25 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     expect(await payload(id)).toMatchObject({ state: "sent", items: [{ answer: rejected }] });
   });
 
+  it("marks only the Send finished that the question was about", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    await reviews.send(id, "");
+    await open(id);
+    await click("Mark finished");
+    await reviews.undo(id);
+    await reviews.send(id, "");
+    // The refresh shows the later Send while the question is still open.
+    const later = await saved(id);
+    await act(async () => root!.render(<Toaster timeout={0}><RoundView round={later} history={{}} current onDone={done} reload={async () => undefined} /></Toaster>));
+    await click("Mark finished", document.querySelector("[role=alertdialog]")!);
+    expect((await saved(id)).state).toBe("sent");
+    expect(document.body.textContent).toContain("Look at it again");
+    await click("Mark finished");
+    await click("Mark finished", document.querySelector("[role=alertdialog]")!);
+    expect((await saved(id)).state).toBe("done");
+  });
+
   it("offers Undo again on the page of one review when neither the Undo nor the first answer about it arrived", async () => {
     const id = await ask([approval("a")]);
     await reviews.saveDraft(id, "a", approved);

@@ -127,7 +127,9 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
   const answers = Object.fromEntries(round.items.map((item) => [item.id, drafts.answer(item.id)])), note = String(here.get(NOTE) ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({});
-  const [confirming, setConfirming] = useState<"send" | "settle">();
+  const [confirming, setConfirming] = useState(false);
+  /** The Send that Max is asked about finishing. The page can load a later one while the question is open. */
+  const [finishing, setFinishing] = useState<string>();
   const [settling, setSettling] = useState(false);
   const busy = frozen || settling, uploading = uploads.length > 0, conflicted = Object.keys(conflicts);
   /** Counts up when an item takes the saved version. Its open editors hold the replaced one, so they start again. */
@@ -228,7 +230,7 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
     setProblems(found);
     const first = round.items.find((item) => found[item.id]);
     if (first) { setSingle(false); requestAnimationFrame(() => document.getElementById(`${elementId(round, first)}-comment`)?.focus()); return; }
-    if (left) setConfirming("send"); else void send();
+    if (left) setConfirming(true); else void send();
   }
 
   /** Saves everything as Max sees it now and then does `run`. The review takes no change until it is known whether that happened, and all of it stays when it did not. */
@@ -256,10 +258,10 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
   const snooze = (until: Date) => finish((action) => postponeReview({ data: { roundId, later: true, until: until.toISOString(), action } }), "The review was not snoozed", { kind: "snoozed", until });
   const bringBack = () => finish((action) => postponeReview({ data: { roundId, later: false, action } }), "The review was not moved", async () => { forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${roundId}` }); });
   const dismiss = () => finish((action) => dismissReview({ data: { roundId, action } }), "The review was not dismissed", { kind: "dismissed" });
-  async function settle() {
+  async function settle(base: string) {
     setSettling(true);
     try {
-      const { reply } = await act(roundId, lastAction(round), (action) => settleReview({ data: { roundId, action } }), () => undefined);
+      const { reply } = await act(roundId, base, (action) => settleReview({ data: { roundId, action } }), () => undefined);
       await router.invalidate();
       if ("refused" in reply) throw new Error(reply.refused);
     }
@@ -324,10 +326,10 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
           : failed ? <p className="w-full text-xs text-destructive">{failed}</p>
           : selected.size > 1 ? <p className="w-full text-xs text-muted-foreground">{selected.size} selected. An answer on one goes to all of them.</p> : null}
       </div> : null}
-      {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setConfirming("settle")}>Mark finished</Button> : null}
+      {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setFinishing(lastAction(round))}>Mark finished</Button> : null}
 
     <SnoozeDialog open={snoozing} onOpenChange={setSnoozing} onSnooze={(until) => void snooze(until)} />
-    <AlertDialog open={confirming === "send"} onOpenChange={(open) => { if (!open) setConfirming(undefined); }}>
+    <AlertDialog open={confirming} onOpenChange={setConfirming}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Send with {left} unanswered?</AlertDialogTitle>
@@ -335,11 +337,11 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep answering</AlertDialogCancel>
-          <AlertDialogAction onClick={() => { setConfirming(undefined); void send(); }}>Send anyway</AlertDialogAction>
+          <AlertDialogAction onClick={() => { setConfirming(false); void send(); }}>Send anyway</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <AlertDialog open={confirming === "settle"} onOpenChange={(open) => { if (!open) setConfirming(undefined); }}>
+    <AlertDialog open={finishing !== undefined} onOpenChange={(open) => { if (!open) setFinishing(undefined); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Mark this review finished?</AlertDialogTitle>
@@ -347,7 +349,7 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={() => { setConfirming(undefined); void settle(); }}>Mark finished</AlertDialogAction>
+          <AlertDialogAction onClick={() => { setFinishing(undefined); void settle(finishing ?? ""); }}>Mark finished</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -107,9 +107,10 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(undefined), NOTICE_MS);
+    const entry = left.get(notice);
+    const timer = setTimeout(() => setNotice(undefined), entry ? NOTICE_MS - entry.agoMs - (performance.now() - entry.at) : 0);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, left]);
 
   /** An empty id is the top of the page. */
   function goTo(id: string) { jump.current = id; setChosen(id || open[0]); setHelp(false); }
