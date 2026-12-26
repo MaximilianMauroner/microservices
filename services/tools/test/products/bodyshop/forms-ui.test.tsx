@@ -86,6 +86,32 @@ describe("profile", () => {
     profile: { birthday: "1990-05-01", sex: null }
   } as unknown as Parameters<typeof SettingsPage>[0]["data"];
 
+  it("warns before import about weights on a day without food", async () => {
+    const { previewImport } = await import("../../../products/bodyshop/service.js");
+    const { HEADERS, workbook, row } = await import("./workbook-fixture.js");
+    const sheets = Object.fromEntries(Object.entries(HEADERS).map(([name, headers]) => [name, [[...headers]]]));
+    const bytes = workbook({ ...sheets,
+      Weight: [[...HEADERS.Weight], ...[80, 82].map((kg) => row("Weight", { Date: 46287, "Weight (kg)": kg }))],
+      "Food Log": [[...HEADERS["Food Log"]], row("Food Log", { Date: 46288, Meal: "Snack", Food: "Cake", Amount: 30, Unit: "g", Calories: 98 })]
+    });
+    const scope = {
+      imports: async () => [], changedImports: async () => ({ records: 0, edits: 0 }),
+      native: async (kind: string) => kind === "weight" ? [{ day: "2026-09-22", kg: 80 }] : []
+    } as unknown as Parameters<typeof previewImport>[0];
+    const preview = await previewImport(scope, bytes, "test.xlsx", new Date("2026-09-24T12:00:00Z"));
+    expect(preview.errors).toEqual([]);
+    const fetchPreview = vi.fn(async () => Response.json(preview));
+    vi.stubGlobal("fetch", fetchPreview);
+    await show(<SettingsPage data={data} />, async () => {
+      const picker = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(picker, "files", { value: [new File([], "test.xlsx")] });
+      await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(document.body.textContent).toContain("1 weight in Bodyshop");
+      expect(fetchPreview).toHaveBeenCalledTimes(1);
+      expect(preview.overlap).toEqual({ weights: 1, entries: 0, days: ["2026-09-22"] });
+    });
+  });
+
   it("does not save the birthday while the height is not a number", () => show(<SettingsPage data={data} />, async () => {
     run.mockResolvedValue({});
     const saveProfile = () => [...document.querySelectorAll("section")].find((one) => one.querySelector("h2")?.textContent === "You")!.querySelector<HTMLButtonElement>("button:not([role=radio])")!;
