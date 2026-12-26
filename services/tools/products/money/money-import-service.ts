@@ -150,11 +150,11 @@ export class MoneyLedger {
     return this.repository.previewCategoryRule(validateCategoryRule(input));
   }
 
-  saveCategoryRule(input: CategoryRuleFields & Readonly<{ actor: string; expectedMatchCount: number }>) {
-    if (!Number.isSafeInteger(input.expectedMatchCount) || input.expectedMatchCount < 0 || input.expectedMatchCount > 100_000) {
+  saveCategoryRule(input: CategoryRuleFields & Readonly<{ actor: string; expectedMatchCount: number; previewToken: string }>) {
+    if (!Number.isSafeInteger(input.expectedMatchCount) || input.expectedMatchCount < 0 || input.expectedMatchCount > 100_000 || !/^[0-9a-f]{64}$/.test(input.previewToken)) {
       throw new MoneyImportValidationError("invalid_rule_preview", "Preview the rule before saving it.");
     }
-    return this.repository.saveCategoryRule({ ...validateCategoryRule(input), actor: input.actor, expectedMatchCount: input.expectedMatchCount });
+    return this.repository.saveCategoryRule({ ...validateCategoryRule(input), actor: input.actor, expectedMatchCount: input.expectedMatchCount, previewToken: input.previewToken });
   }
 
   async deleteCategoryRule(ruleId: string) {
@@ -168,11 +168,11 @@ export class MoneyLedger {
     return this.repository.previewTransferRule(validateTransferRule(input));
   }
 
-  createTransferRule(input: TransferRuleFields & Readonly<{ actor: string; expectedMatchCount: number }>) {
-    if (!Number.isSafeInteger(input.expectedMatchCount) || input.expectedMatchCount < 0 || input.expectedMatchCount > 100_000) {
+  createTransferRule(input: TransferRuleFields & Readonly<{ actor: string; expectedMatchCount: number; previewToken: string }>) {
+    if (!Number.isSafeInteger(input.expectedMatchCount) || input.expectedMatchCount < 0 || input.expectedMatchCount > 100_000 || !/^[0-9a-f]{64}$/.test(input.previewToken)) {
       throw new MoneyImportValidationError("invalid_rule_preview", "Preview the rule before saving it.");
     }
-    return this.repository.createTransferRule({ ...validateTransferRule(input), actor: input.actor, expectedMatchCount: input.expectedMatchCount });
+    return this.repository.createTransferRule({ ...validateTransferRule(input), actor: input.actor, expectedMatchCount: input.expectedMatchCount, previewToken: input.previewToken });
   }
 
   async deleteTransferRule(ruleId: string) {

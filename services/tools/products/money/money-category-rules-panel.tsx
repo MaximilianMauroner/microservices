@@ -160,7 +160,7 @@ function RuleBuilder({
     setSaving(true);
     setSaveError(undefined);
     try {
-      const result = await ruleRequest<{ affectedCount: number }>("/api/money/categories", { action: "saveRule", ...request, expectedMatchCount: current.matchCount });
+      const result = await ruleRequest<{ affectedCount: number }>("/api/money/categories", { action: "saveRule", ...request, expectedMatchCount: current.matchCount, previewToken: current.previewToken });
       await router.invalidate();
       onDone(`Rule saved. ${countLabel(result.affectedCount, "row")} changed category.`);
     } catch (caught) {

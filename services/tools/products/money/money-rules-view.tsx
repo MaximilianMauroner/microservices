@@ -112,7 +112,7 @@ function TransferRuleBuilder({ options, unresolved }: { options: MoneyTrackerPag
         setPreview(await ruleRequest<MoneyTransferRulePreview>("/api/money/transfer-rules", { action, ...rule }));
         return;
       }
-      const result = await ruleRequest<{ affectedCount: number }>("/api/money/transfer-rules", { action, ...rule, expectedMatchCount: preview?.matchCount });
+      const result = await ruleRequest<{ affectedCount: number }>("/api/money/transfer-rules", { action, ...rule, expectedMatchCount: preview?.matchCount, previewToken: preview?.previewToken });
       setPreview(undefined);
       setSuccess(`Rule saved. ${countLabel(result.affectedCount, "unresolved row")} ${result.affectedCount === 1 ? "was" : "were"} classified.`);
       await router.invalidate();
