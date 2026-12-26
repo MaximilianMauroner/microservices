@@ -238,7 +238,7 @@ export async function fetchBillaPage(page: number, signal: AbortSignal, pauseMs:
   const list = parseBillaList(await response.json(), page);
   const products: CatalogProduct[] = [];
   for (const [index, sku] of list.skus.entries()) {
-    if (index > 0 && !(await pause(pauseMs, signal))) throw new Error(`Billa page ${page} stopped before its end.`);
+    if (index > 0 && !(await pause(pauseMs, signal))) throw signal.reason;
     const detail = await getJson(new URL(`https://shop.billa.at/api/product-discovery/products/${encodeURIComponent(sku)}`), signal, fetcher);
     if (detail.status === 404) continue;
     if (!detail.ok) throw new Error(`Billa answered ${detail.status} for product ${sku}.`);

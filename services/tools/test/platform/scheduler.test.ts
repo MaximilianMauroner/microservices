@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ScheduledTaskLeaseRepository } from "../../platform/scheduler/leases.ts";
 import { startAlignedScheduler } from "../../platform/scheduler/scheduler.ts";
 
 describe("aligned scheduler", () => {
@@ -117,7 +118,7 @@ describe("aligned scheduler", () => {
     await scheduler.close();
   });
 
-  it("waits for a waking database before claiming the slot", async () => {
+  it.each([false, true])("waits for a waking database before claiming the slot (single run: %s)", async (once) => {
     const repository = {
       acquire: vi.fn()
         .mockRejectedValueOnce(new AggregateError([], "connect ECONNREFUSED"))
@@ -128,6 +129,7 @@ describe("aligned scheduler", () => {
     const run = vi.fn().mockResolvedValue(undefined);
     const logger = { info: vi.fn(), error: vi.fn() };
     const scheduler = startAlignedScheduler({
+      once,
       intervalMs: 300_000,
       lease: { repository, taskId: "checker", ownerId: "instance-4", durationMs: 270_000 },
       leaseRetryDelaysMs: [0],
@@ -136,6 +138,8 @@ describe("aligned scheduler", () => {
       now: () => 0
     });
 
+    // `jobs:run` closes a single run right after its start.
+    if (!once) await scheduler.wait();
     await scheduler.close();
 
     expect(repository.acquire).toHaveBeenCalledTimes(2);
@@ -149,14 +153,16 @@ describe("aligned scheduler", () => {
       complete: vi.fn().mockResolvedValue(undefined),
       close: vi.fn().mockResolvedValue(undefined)
     };
+    const run = vi.fn().mockRejectedValue(new TypeError("broken"));
     const scheduler = startAlignedScheduler({
       intervalMs: 300_000,
       lease: { repository, taskId: "checker", ownerId: "instance-3", durationMs: 270_000 },
-      run: vi.fn().mockRejectedValue(new TypeError("broken")),
+      run,
       logger: { info: vi.fn(), error: vi.fn() },
       now: () => 0
     });
 
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
     await scheduler.close();
 
     expect(repository.complete).toHaveBeenCalledWith(expect.objectContaining({
@@ -190,4 +196,95 @@ it("uses the persisted retry time and skips missed catalog slots after sleep", a
     await scheduler.close();
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
+});
+
+describe("a task that a restart interrupts", () => {
+  const day = 86_400_000, minute = 60_000;
+  /** Follows the rules of the PostgreSQL leases for one slot. */
+  function leases() {
+    let row: { ownerId: string; leaseUntil: number; attempts: number; completed: boolean; retryAt?: number } | undefined;
+    const repository = (): ScheduledTaskLeaseRepository => ({
+      async acquire({ ownerId, leaseDurationMs }) {
+        if (row && (row.completed ? row.retryAt === undefined || row.retryAt > Date.now() : row.leaseUntil > Date.now())) return false;
+        row = { ownerId, leaseUntil: Date.now() + leaseDurationMs, attempts: (row?.attempts ?? 0) + 1, completed: false };
+        return true;
+      },
+      async complete({ result }) {
+        row!.completed = true;
+        if (result.outcome === "failed" && result.retryable) row!.retryAt = Date.now() + minute;
+        return row!.retryAt === undefined ? undefined : new Date(row!.retryAt);
+      },
+      close: async () => undefined
+    });
+    return { repository };
+  }
+  function start(repository: ScheduledTaskLeaseRepository, ownerId: string, run: () => Promise<void>) {
+    return startAlignedScheduler({ intervalMs: day, lease: { repository, taskId: "prices", ownerId, durationMs: 30 * minute }, run, logger: { info: vi.fn(), error: vi.fn() } });
+  }
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(10 * day); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("goes on in the next process on the same day", async () => {
+    const { repository } = leases(), stop = new AbortController();
+    const first = start(repository(), "old", () => new Promise((_, reject) => { stop.signal.addEventListener("abort", () => reject(stop.signal.reason as Error)); }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    const run = vi.fn().mockResolvedValue(undefined), second = start(repository(), "new", run);
+    await second.wait();
+    expect(run).not.toHaveBeenCalled();
+    // As startJobs().close() does.
+    stop.abort();
+    await first.close();
+    await vi.advanceTimersByTimeAsync(5 * minute);
+    expect(run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2 * 60 * minute);
+    expect(run).toHaveBeenCalledOnce();
+    await second.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("goes on once the lease of a crashed process ends", async () => {
+    const { repository } = leases();
+    await repository().acquire({ taskId: "prices", slot: new Date(), ownerId: "crashed", leaseDurationMs: 30 * minute });
+    const run = vi.fn().mockResolvedValue(undefined), second = start(repository(), "new", run);
+    await vi.advanceTimersByTimeAsync(35 * minute);
+    expect(run).toHaveBeenCalledOnce();
+    await second.close();
+  });
+
+  it("starts nothing when the database comes back during a shutdown", async () => {
+    const lease = leases().repository(), acquire = vi.spyOn(lease, "acquire").mockRejectedValue(new Error("The database is asleep.")), run = vi.fn();
+    const first = start(lease, "old", run);
+    await vi.advanceTimersByTimeAsync(100);
+    const asked = acquire.mock.calls.length;
+    const closed = first.close();
+    acquire.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(minute);
+    await closed;
+    expect([acquire.mock.calls.length, run.mock.calls.length, vi.getTimerCount()]).toEqual([asked, 0, 0]);
+  });
+
+  it("leaves the work to the next process when the lease arrives during a shutdown", async () => {
+    const { repository } = leases(), slow = repository(), run = vi.fn();
+    let answer = () => {};
+    const acquire = slow.acquire.bind(slow);
+    slow.acquire = async (input) => { await new Promise<void>((resolve) => { answer = resolve; }); return acquire(input); };
+    const first = start(slow, "old", run), closed = first.close();
+    answer();
+    await closed;
+    expect(run).not.toHaveBeenCalled();
+    const next = vi.fn().mockResolvedValue(undefined), second = start(repository(), "new", next);
+    await vi.advanceTimersByTimeAsync(5 * minute);
+    expect(next).toHaveBeenCalledOnce();
+    await second.close();
+  });
+
+  it("looks at finished work only twice more", async () => {
+    const { repository } = leases(), done = repository();
+    await done.acquire({ taskId: "prices", slot: new Date(), ownerId: "old", leaseDurationMs: 30 * minute });
+    await done.complete({ taskId: "prices", slot: new Date(), ownerId: "old", result: { outcome: "complete" } });
+    const mine = repository(), acquire = vi.spyOn(mine, "acquire"), run = vi.fn(), second = start(mine, "new", run);
+    await vi.advanceTimersByTimeAsync(20 * 60 * minute);
+    expect([acquire.mock.calls.length, run.mock.calls.length]).toEqual([3, 0]);
+    await second.close();
+  });
 });

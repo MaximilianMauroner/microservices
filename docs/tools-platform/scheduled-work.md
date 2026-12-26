@@ -29,7 +29,9 @@ from runs order by task_id, slot desc;
 
 A missing task has no recorded claim. A null completion with an expired lease
 means the next invocation can take over. Transient failures allow three retries
-in the same slot, after 1, 5 and 15 minutes. A newer slot supersedes older work.
+in the same slot, after 1, 5 and 15 minutes. A task that a shutdown interrupts
+counts as one of them. The web process looks again at a task that another
+process holds, after 5 minutes and once more after its lease. A newer slot supersedes older work.
 The runner checks ownership in each write transaction. Publisher commits a
 delete intent before removing bytes, so recovery can repeat an idempotent object
 delete. It cannot retract a request already sent to storage.
