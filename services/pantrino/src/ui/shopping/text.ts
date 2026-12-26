@@ -43,6 +43,7 @@ const en = {
   addedToReminders: (count: number) =>
     count === 0 ? "Everything is already in Reminders" : count === 1 ? "1 item added to Reminders" : `${count} items added to Reminders`,
   remindersDenied: "Pantrino may not use Reminders. Allow it in Settings.",
+  noDestination: "No writable Reminders list is available. Set up a list in Reminders and try again.",
   remindersFailed: "Could not add the list to Reminders",
   settings: "Settings",
 };
@@ -93,6 +94,7 @@ export const TEXT: Record<KitchenLanguage, typeof en> = {
     addedToReminders: (count: number) =>
       count === 0 ? "Alles ist schon in Erinnerungen" : count === 1 ? "1 Artikel zu Erinnerungen hinzugefügt" : `${count} Artikel zu Erinnerungen hinzugefügt`,
     remindersDenied: "Pantrino darf Erinnerungen nicht nutzen. Erlaube es in den Einstellungen.",
+    noDestination: "Keine beschreibbare Liste verfügbar. Erstelle eine Liste in Erinnerungen und versuche es erneut.",
     remindersFailed: "Die Liste konnte nicht zu Erinnerungen hinzugefügt werden",
     settings: "Einstellungen",
   },

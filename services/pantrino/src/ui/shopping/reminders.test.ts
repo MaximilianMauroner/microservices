@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addToReminders, newReminders } from "./reminders";
 
 const calendars = vi.hoisted(() => vi.fn());
+const sources = vi.hoisted(() => vi.fn());
+const createCalendar = vi.hoisted(() => vi.fn());
 vi.mock("expo-calendar", () => ({
+  getSourcesSync: sources, createCalendar,
   getCalendars: calendars, EntityTypes: { REMINDER: "reminder" }, ReminderStatus: { INCOMPLETE: "open" },
   requestRemindersPermissions: async () => ({ status: "granted" }),
 }));
@@ -76,4 +79,31 @@ it("releases the queue after an interrupted export and skips completed writes", 
   await expect(addToReminders("Shopping list", ["Milk", "Tea"], destination)).rejects.toThrow("interrupted");
   expect(await addToReminders("Shopping list", ["Milk", "Tea"], destination)).toEqual({ kind: "added", added: 1 });
   expect(await personal.listReminders()).toEqual([{ title: "Milk" }, { title: "Tea" }]);
+});
+
+const calendarOnly = [
+  { id: "one", type: "birthdays", name: "Birthdays" },
+  { id: "two", type: "subscribed", name: "Holidays" },
+];
+
+it("offers only eligible sources when no Reminders list is writable", async () => {
+  calendars.mockResolvedValue([{ ...list("shared"), allowsModifications: false }]);
+  sources.mockReturnValue([...calendarOnly, { id: "three", type: "local", name: "On device" },
+    { id: "four", type: "caldav", name: "Cloud" }]);
+  choose.mockResolvedValue("new:four");
+  createCalendar.mockResolvedValue(list("shopping"));
+  await addToReminders("Shopping list", ["Tea"], destination);
+  expect(choose).toHaveBeenCalledWith([
+    { id: "new:three", source: "On device", title: "Shopping list", create: true },
+    { id: "new:four", source: "Cloud", title: "Shopping list", create: true },
+  ]);
+  expect(createCalendar).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "four" }));
+});
+
+it("reports that no destination is available without opening an empty picker", async () => {
+  calendars.mockResolvedValue([]);
+  sources.mockReturnValue(calendarOnly);
+  choose.mockResolvedValue(null);
+  expect(await addToReminders("Shopping list", ["Tea"], destination)).toEqual({ kind: "unavailable" });
+  expect(choose).not.toHaveBeenCalled();
 });

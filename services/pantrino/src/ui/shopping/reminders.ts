@@ -1,6 +1,6 @@
 import { createCalendar, EntityTypes, getCalendars, getSourcesSync, ReminderStatus, requestRemindersPermissions } from "expo-calendar";
 
-export type RemindersResult = Readonly<{ kind: "cancelled" } | { kind: "denied" } | { kind: "added"; added: number }>;
+export type RemindersResult = Readonly<{ kind: "unavailable" } | { kind: "cancelled" } | { kind: "denied" } | { kind: "added"; added: number }>;
 
 /** The items that are not already open in the list, without repeats, in their order. */
 export function newReminders(items: readonly string[], open: readonly string[]): string[] {
@@ -30,9 +30,13 @@ async function send(listTitle: string, items: readonly string[], { kitchenId, st
   const lists = (await getCalendars(EntityTypes.REMINDER)).filter(list => list.allowsModifications);
   let list = lists.find(candidate => candidate.id === saved);
   if (!list) {
-    const sources = new Map((lists.length ? lists.map(list => list.source) : getSourcesSync()).map(source => [source.id, source.name]));
+    // Expo returns all EventKit sources, including calendar-only subscriptions and birthdays.
+    const candidates = lists.length ? lists.map(list => list.source)
+      : getSourcesSync().filter(source => ["local", "caldav", "mobileme", "exchange"].includes(source.type));
+    const sources = new Map(candidates.map(source => [source.id, source.name]));
     const options = lists.map(({ id, title, source }) => ({ id, title, source: source.name }));
     const create = [...sources].flatMap(([id, source]) => id ? [{ id: `new:${id}`, title: listTitle, source, create: true }] : []);
+    if (!options.length && !create.length) return { kind: "unavailable" };
     const selected = await choose([...options, ...create]);
     if (!selected) return { kind: "cancelled" };
     list = lists.find(candidate => candidate.id === selected);
