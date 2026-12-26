@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { hostname } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -114,33 +114,79 @@ async function sentinel(sql) {
     'The owned disposable database sentinel is required');
 }
 
-async function databaseState(sql) {
+// Format 2 is JSON Lines. [table] records preserve empty tables, and each
+// [table, row] contains the same ordered PostgreSQL JSON text as format 1.
+async function* databaseRows(sql, artifactsOnly = false) {
   const tables = await sql`select n.nspname as schema, c.relname as name
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname in ('tools', 'artifacts') and c.relkind in ('r', 'p')
     order by n.nspname collate "C", c.relname collate "C"`;
-  const state = {};
   for (const table of tables) {
-    const name = `${quote(table.schema)}.${quote(table.name)}`;
-    const rows = await sql.unsafe(`select to_jsonb(t)::text as value from ${name} t order by to_jsonb(t)::text collate "C"`);
-    state[`${table.schema}.${table.name}`] = rows.map(row => row.value);
+    const name = `${table.schema}.${table.name}`;
+    if (artifactsOnly && table.schema !== 'artifacts') continue;
+    yield [name];
+    const relation = `${quote(table.schema)}.${quote(table.name)}`;
+    const query = sql.unsafe(`select to_jsonb(t)::text as value from ${relation} t order by to_jsonb(t)::text collate "C"`);
+    for await (const batch of query.cursor(1)) {
+      for (const row of batch) yield [name, row.value];
+    }
   }
-  for (const name of ['artifacts.objects', 'artifacts.operations', 'artifacts.upload_sessions', 'artifacts.upload_links']) {
-    assert(Array.isArray(state[name]), `Required table is absent: ${name}`);
-  }
-  return state;
 }
 
-function pending(state) {
-  const canonicalIds = new Set(state['artifacts.objects'].map(raw => JSON.parse(raw).id));
-  const retainedRecoveryEvidence = state['artifacts.operations'].map(raw => JSON.parse(raw)).filter(row => {
-    const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
-    return payload && !payload.expectedObjectKey && !canonicalIds.has(row.artifact_id)
-      && !['pages/' + row.artifact_id + '.html', 'files/' + row.artifact_id].includes(payload.objectKey);
-  }).length;
-  const sessions = state['artifacts.upload_sessions'].map(row => JSON.parse(row));
-  return { operations: state['artifacts.operations'].length, retainedRecoveryEvidence,
-    activeSessions: sessions.filter(row => ['creating', 'uploading', 'completing'].includes(row.state)).length };
+function* legacyRows(database) {
+  for (const [name, rows] of Object.entries(database)) {
+    yield [name];
+    for (const raw of rows) yield [name, raw];
+  }
+}
+
+async function* storedRows(file) {
+  const input = await open(file);
+  try {
+    for await (const line of input.readLines()) yield JSON.parse(line);
+  } finally { await input.close(); }
+}
+
+function pendingChecks() {
+  // The C ordering puts objects before operations and upload sessions.
+  const canonicalIds = new Set();
+  const status = { operations: 0, retainedRecoveryEvidence: 0, activeSessions: 0 };
+  function check(name, raw) {
+    if (name === 'artifacts.objects') canonicalIds.add(JSON.parse(raw).id);
+    if (name === 'artifacts.operations') {
+      status.operations++;
+      const row = JSON.parse(raw);
+      const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
+      if (payload && !payload.expectedObjectKey && !canonicalIds.has(row.artifact_id)
+        && !['pages/' + row.artifact_id + '.html', 'files/' + row.artifact_id].includes(payload.objectKey)) {
+        status.retainedRecoveryEvidence++;
+      }
+    }
+    if (name === 'artifacts.upload_sessions' && ['creating', 'uploading', 'completing'].includes(JSON.parse(raw).state)) {
+      status.activeSessions++;
+    }
+  }
+  return { check, status };
+}
+
+async function databaseState(rows, { destination, check } = {}) {
+  const artifacts = createHash('sha256');
+  const tables = new Set();
+  async function* lines() {
+    for await (const record of rows) {
+      const [name, raw] = record;
+      if (record.length === 1) tables.add(name);
+      else check?.(name, raw);
+      const line = JSON.stringify(record) + '\n';
+      if (name.startsWith('artifacts.')) artifacts.update(line);
+      yield line;
+    }
+  }
+  const { sha256 } = await hashStream(lines(), destination);
+  for (const name of ['artifacts.objects', 'artifacts.operations', 'artifacts.upload_sessions', 'artifacts.upload_links']) {
+    assert(tables.has(name), `Required table is absent: ${name}`);
+  }
+  return { sha256, artifacts: artifacts.digest('hex') };
 }
 
 export async function legacyInventory(directories) {
@@ -278,20 +324,22 @@ async function writeJson(file, value) {
   return digest(raw);
 }
 
-export function references(state, objects) {
+function referenceChecker(objects) {
   const bodies = new Map(objects.map(object => [object.key, object]));
   const liveIds = new Set();
-  for (const raw of state['artifacts.objects']) {
-    const row = JSON.parse(raw);
-    if (row.revoked_at) continue;
-    liveIds.add(row.id);
-    const body = bodies.get(row.object_key);
-    assert(body && body.bytes === row.bytes && (!row.sha256 || body.sha256 === row.sha256),
-      'A canonical object body is missing or has the wrong digest');
-  }
-  for (const raw of state['artifacts.upload_sessions']) {
+  return (name, raw) => {
+    if (name === 'artifacts.objects') {
+      const row = JSON.parse(raw);
+      if (row.revoked_at) return;
+      liveIds.add(row.id);
+      const body = bodies.get(row.object_key);
+      assert(body && body.bytes === row.bytes && (!row.sha256 || body.sha256 === row.sha256),
+        'A canonical object body is missing or has the wrong digest');
+      return;
+    }
+    if (name !== 'artifacts.upload_sessions') return;
     const { target_id, receipt, state: status, expected_object_key, sha256 } = JSON.parse(raw);
-    if (!liveIds.has(target_id) || (!receipt && status !== 'completed')) continue;
+    if (!liveIds.has(target_id) || (!receipt && status !== 'completed')) return;
     assert(receipt?.format === 1 && receipt.before?.id === target_id && receipt.after?.id === target_id
       && receipt.before.object_key === expected_object_key && receipt.after.sha256 === sha256,
       'Invalid retained replacement receipt');
@@ -300,6 +348,13 @@ export function references(state, objects) {
       assert(body && body.bytes === Number(snapshot.bytes) && (snapshot.sha256 === null || body.sha256 === snapshot.sha256),
         'A retained replacement body is missing or has the wrong size or digest');
     }
+  };
+}
+
+export function references(state, objects) {
+  const check = referenceChecker(objects);
+  for (const name of ['artifacts.objects', 'artifacts.upload_sessions']) {
+    for (const raw of state[name]) check(name, raw);
   }
 }
 
@@ -319,18 +374,14 @@ function requireSourceHost(config) {
     'Production legacy inventory must run inside the exact Railway project, environment, and service');
 }
 
-function stableDatabase(state, config) {
-  return config.productionSource ? Object.fromEntries(Object.entries(state).filter(([name]) => name.startsWith('artifacts.'))) : state;
-}
-
 export async function preflight(config, directories) {
   requireSourceHost(config);
   const { sql, client } = connections(config);
   try {
     if (!config.productionSource) await sentinel(sql);
     const legacy = await legacyInventory(directories);
-    const state = await sql.begin('isolation level repeatable read read only', databaseState);
-    const status = pending(state);
+    const { status, check } = pendingChecks();
+    await sql.begin('isolation level repeatable read read only', tx => databaseState(databaseRows(tx, true), { check }));
     await bucketInventory(client, config.bucket);
     const report = { format: 1, ...(config.sourceInstance ? { sourceInstance: config.sourceInstance } : {}), releaseReady: !legacy.length && !status.operations && !status.activeSessions,
       legacy, ...status };
@@ -348,13 +399,14 @@ export async function backup(config, directories, directory) {
     await mkdir(path.join(directory, 'bodies'), { mode: 0o700 });
     const legacyBefore = await legacyInventory(directories);
     assert(!legacyBefore.length, 'Legacy temporary files block a paired backup');
-    const manifest = await sql.begin('isolation level repeatable read read only', async tx => {
+    const file = path.join(directory, 'database.jsonl');
+    const { manifest, databaseBefore } = await sql.begin('isolation level repeatable read read only', async tx => {
       const [{ snapshot }] = await tx`select pg_export_snapshot() as snapshot`;
-      const database = await databaseState(tx);
-      assert(!pending(database).activeSessions, 'Active direct sessions block a paired backup');
+      const { status, check } = pendingChecks();
+      const databaseBefore = await databaseState(databaseRows(tx), { destination: file, check });
+      assert(!status.activeSessions, 'Active direct sessions block a paired backup');
       const before = await bucketInventory(client, config.bucket);
       const bucketBeforeSha256 = await writeJson(path.join(directory, 'bucket-before.json'), before);
-      const databaseSha256 = await writeJson(path.join(directory, 'database.json'), database);
       const dump = path.join(directory, 'database.dump');
       await pgCommand('pg_dump', ['--format=custom', '--no-owner', '--no-acl', '--schema=tools', '--schema=artifacts',
         '--snapshot=' + snapshot, '--file=' + dump], config);
@@ -366,17 +418,20 @@ export async function backup(config, directories, directory) {
       const checked = await bucketBodies(client, config.bucket, after);
       equal(checked, objects, 'Bucket body bytes, metadata, or tags changed during the backup');
       equal(await bucketInventory(client, config.bucket), before, 'The bucket changed during verification');
-      references(database, objects);
-      return { format: 1, source: sourceIdentity(config),
+      const stored = await databaseState(storedRows(file), { check: referenceChecker(objects) });
+      assert.equal(stored.sha256, databaseBefore.sha256, 'The database manifest changed');
+      const manifest = { format: 2, source: sourceIdentity(config),
         ...(config.sourceInstance ? { sourceInstance: config.sourceInstance } : {}),
         consistency: { requiresQuiescentSource: true, bucketObservation: "two-full-reads", atomicBucketSnapshot: false },
-        databaseSha256, bucketBeforeSha256, bucketAfterSha256, dump: dumpHash, objects, status: pending(database),
+        databaseSha256: databaseBefore.sha256, bucketBeforeSha256, bucketAfterSha256, dump: dumpHash, objects, status,
         snapshot, startedAt, temporaryDirectories: directories, legacy: legacyBefore };
+      return { manifest, databaseBefore };
     });
-    const databaseAfter = await sql.begin('isolation level repeatable read read only', databaseState);
-    const databaseBefore = JSON.parse(await readFile(path.join(directory, 'database.json'), 'utf8'));
-    manifest.databaseAfterSha256 = await writeJson(path.join(directory, 'database-after.json'), databaseAfter);
-    equal(stableDatabase(databaseAfter, config), stableDatabase(databaseBefore, config), 'Concurrent database writes or cleanup invalidated the backup');
+    const databaseAfter = await sql.begin('isolation level repeatable read read only', tx =>
+      databaseState(databaseRows(tx), { destination: path.join(directory, 'database-after.jsonl') }));
+    manifest.databaseAfterSha256 = databaseAfter.sha256;
+    const scope = config.productionSource ? 'artifacts' : 'sha256';
+    assert.equal(databaseAfter[scope], databaseBefore[scope], 'Concurrent database writes or cleanup invalidated the backup');
     equal(await legacyInventory(directories), legacyBefore, 'Legacy temporary files appeared during the backup');
     manifest.completedAt = new Date().toISOString();
     const manifestSha256 = await writeJson(path.join(directory, 'manifest.json'), manifest);
@@ -385,14 +440,15 @@ export async function backup(config, directories, directory) {
   } finally { await sql.end(); client.destroy(); }
 }
 
-async function loadBackup(directory) {
+export async function loadBackup(directory) {
   const raw = await readFile(path.join(directory, 'manifest.json'), 'utf8');
   assert.equal((await readFile(path.join(directory, 'COMPLETE'), 'utf8')).trim(), digest(raw), 'Invalid backup completion digest');
   const manifest = JSON.parse(raw);
-  assert.equal(manifest.format, 1, 'Unsupported backup format');
-  const databaseRaw = await readFile(path.join(directory, 'database.json'), 'utf8');
-  assert.equal(digest(databaseRaw), manifest.databaseSha256, 'The database manifest changed');
-  const database = JSON.parse(databaseRaw);
+  assert([1, 2].includes(manifest.format), 'Unsupported backup format');
+  const file = path.join(directory, manifest.format === 1 ? 'database.json' : 'database.jsonl');
+  const legacy = manifest.format === 1 ? await readFile(file, 'utf8') : null;
+  const fileHash = legacy === null ? (await hashStream(createReadStream(file))).sha256 : digest(legacy);
+  assert.equal(fileHash, manifest.databaseSha256, 'The database manifest changed');
   equal(await hashStream(createReadStream(path.join(directory, 'database.dump'))), manifest.dump, 'The PostgreSQL dump changed');
   assert(Array.isArray(manifest.objects), 'Invalid object manifest');
   assert.equal(new Set(manifest.objects.map(object => object.key)).size, manifest.objects.length, 'Duplicate backup object keys');
@@ -404,7 +460,9 @@ async function loadBackup(directory) {
     assert((await lstat(file)).isFile(), 'The backup body must be a regular file');
     equal(await hashStream(createReadStream(file)), { bytes: object.bytes, sha256: object.sha256 }, 'The backup body changed');
   }
-  references(database, manifest.objects);
+  const rows = legacy === null ? storedRows(file) : legacyRows(JSON.parse(legacy));
+  const database = await databaseState(rows, { check: referenceChecker(manifest.objects) });
+  if (legacy === null) assert.equal(database.sha256, manifest.databaseSha256, 'The database manifest changed');
   return { manifest, database };
 }
 
@@ -443,14 +501,15 @@ function restoredObject(object) {
 }
 
 async function verifyRestored(sql, client, config, stored, source = false) {
-  const scope = state => source ? stableDatabase(state, config) : state;
-  const database = async () => scope(await sql.begin('isolation level repeatable read read only', databaseState));
-  equal(await database(), scope(stored.database), 'The restored canonical rows, journal, sessions, or receipts differ');
+  const artifactsOnly = source && config.productionSource;
+  const scope = artifactsOnly ? 'artifacts' : 'sha256';
+  const database = () => sql.begin('isolation level repeatable read read only', tx => databaseState(databaseRows(tx, artifactsOnly)));
+  assert.equal((await database())[scope], stored.database[scope], 'The restored canonical rows, journal, sessions, or receipts differ');
   const inventory = await bucketInventory(client, config.bucket);
   const objects = await bucketBodies(client, config.bucket, inventory);
   equal(objects.map(restoredObject), stored.manifest.objects.map(restoredObject), 'Restored raw bodies or metadata differ');
   equal(await bucketInventory(client, config.bucket), inventory, 'The bucket changed during verification');
-  equal(await database(), scope(stored.database), 'The database changed during verification');
+  assert.equal((await database())[scope], stored.database[scope], 'The database changed during verification');
   return { verified: true, objects: objects.length, databaseSha256: stored.manifest.databaseSha256 };
 }
 
