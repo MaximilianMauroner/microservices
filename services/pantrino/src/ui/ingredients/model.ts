@@ -112,6 +112,16 @@ export function withScan(draft: IngredientDraft, existing: Ingredient | undefine
 /** The amount a quick add to a recipe starts with, so one tap is enough for the usual case. */
 export const USUAL_AMOUNT: Readonly<Record<IngredientUnit, number>> = { g: 100, ml: 100, piece: 1, can: 1 };
 
+/**
+ * The draft after a tap on a unit. A new ingredient keeps the typed nutrition. A saved one goes back to its saved nutrition,
+ * which then waits for the conversion. Nutrition of a product is per 100 g or ml, so it is wrong for one piece.
+ */
+export function chooseUnit(draft: IngredientDraft, existing: Ingredient | undefined, unit: IngredientUnit, language: "en" | "de"): IngredientDraft {
+  if (unit === draft.unit) return draft;
+  const keep = !existing && !(draft.product && isCountedUnit(unit) !== isCountedUnit(draft.unit));
+  return { ...withUnit(draft, unit, language), size: "", values: keep ? draft.values : nutritionFields(existing?.nutrition, language) };
+}
+
 /** The draft in another unit. A recipe amount that is still the usual amount of the old unit takes the usual amount of the new one. */
 export function withUnit(draft: IngredientDraft, unit: IngredientUnit, language: "en" | "de"): IngredientDraft {
   const before = fieldNumber(USUAL_AMOUNT[draft.unit], language);

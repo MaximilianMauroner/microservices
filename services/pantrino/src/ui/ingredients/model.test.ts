@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { kitchenAction, type Ingredient, type KitchenSnapshot, type KitchenSync } from "@tools-platform/service/kitchen-contract";
 import { project } from "../../sync/project";
-import { changeSize, ingredientDraft, ingredientSave, oldPerNew, withGroup, withProduct, withScan, withUnit } from "./model";
+import { changeSize, chooseUnit, ingredientDraft, ingredientSave, oldPerNew, withGroup, withProduct, withScan, withUnit } from "./model";
 
 const ingredient: Ingredient = {
   id: "tomato", name: "Tomato", unit: "g", section: "Vegetables", otherGroups: ["Basics"],
@@ -22,6 +22,18 @@ function snapshot(): KitchenSnapshot {
 }
 
 describe("ingredient form", () => {
+  it("keeps typed nutrition when the unit is tapped again, and for a new ingredient also when it changes", () => {
+    const typed = (draft: ReturnType<typeof ingredientDraft>) => ({ ...draft, values: { ...draft.values, kcal: "350", protein: "12" } });
+    const saved = ingredientDraft(ingredient, "", "en"), fresh = typed(ingredientDraft(undefined, "Oats", "en"));
+    expect(chooseUnit(typed(saved), ingredient, "g", "en").values).toMatchObject({ kcal: "350", protein: "12" });
+    expect(chooseUnit(fresh, undefined, "ml", "en")).toMatchObject({ unit: "ml", values: { kcal: "350", protein: "12" } });
+    // A saved ingredient converts its saved nutrition, so that comes back first.
+    expect(chooseUnit(typed(saved), ingredient, "can", "en")).toMatchObject({ unit: "can", values: saved.values });
+    const product = { ...fresh, product: { code: "1", brand: "", quantity: "" } };
+    expect(chooseUnit(product, undefined, "ml", "en").values.kcal).toBe("350");
+    expect(chooseUnit(product, undefined, "piece", "en").values.kcal).toBe("");
+  });
+
   it("saves the new unit, nutrition, stock, recipe amounts, and recipe additions in one queued change", () => {
     const kitchen = snapshot();
     const draft = changeSize({ ...ingredientDraft(ingredient, "", "de"), unit: "can" }, ingredient, "250", "de");

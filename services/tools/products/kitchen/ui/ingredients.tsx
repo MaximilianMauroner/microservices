@@ -153,9 +153,11 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
   };
 
   function chooseUnit(next: IngredientUnit) {
+    if (next === unit) return;
     setUnit(next);
     setSize("");
-    setValues(shown(existing?.nutrition));
+    // A saved ingredient converts its saved nutrition. A product's is per 100 g or ml, so it is wrong for one piece. What was typed stays.
+    if (existing || (pickedName !== undefined && isCountedUnit(next) !== isCountedUnit(unit))) setValues(shown(existing?.nutrition));
   }
 
   function pick(product: CatalogProduct) {
