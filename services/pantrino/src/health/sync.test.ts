@@ -157,3 +157,18 @@ it("reads the diary once after importing weight, steps, and sleep", async () => 
   await vi.waitFor(() => expect(saved().lastSync).toBeDefined());
   expect(afterImport).toHaveBeenCalledOnce();
 });
+
+it("reads the diary when only the first part of an import reached Tools, but not when nothing did", async () => {
+  mocks.storage.set("health-connect:owner", JSON.stringify({ steps: true }));
+  mocks.permissions.mockResolvedValue(["steps"]);
+  mocks.stepCount.mockResolvedValue(1000);
+  mocks.importCheckIns.mockResolvedValueOnce(undefined).mockRejectedValue(new Error("offline"));
+  const afterImport = vi.fn();
+  await healthSync.connectSession(afterImport);
+  await vi.waitFor(() => expect(healthSync.snapshot().status).toBe("failed"));
+  expect(mocks.importCheckIns).toHaveBeenCalledTimes(2);
+  expect(afterImport).toHaveBeenCalledOnce();
+  await healthSync.sync();
+  expect(healthSync.snapshot().status).toBe("failed");
+  expect(afterImport).toHaveBeenCalledOnce();
+});
