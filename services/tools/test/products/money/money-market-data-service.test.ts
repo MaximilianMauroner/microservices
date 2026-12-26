@@ -5,6 +5,31 @@ import type { MoneyMarketDataRepository } from "../../../products/money/money-ma
 import { moneyFinancialHistory } from "../../../products/money/money-tracker-domain.js";
 
 describe("money market-data service", () => {
+  it.each(["daily", "monthly"] as const)("clears %s history on an unquoted liquidation day until repurchase", async (history) => {
+    const repository = fakeRepository();
+    const events = [
+      investmentEvent("2026-01-01", "buy", "1", -10_000),
+      investmentEvent("2026-01-25", "sell", "1", 10_000),
+      investmentEvent("2026-04-01", "buy", "1", -10_000)
+    ];
+    repository.readValuationInputs = vi.fn().mockResolvedValue({ events, prices: [] });
+    repository.readHistoryInputs = vi.fn().mockResolvedValue({
+      prices: ["2026-01-01", "2026-03-01", "2026-04-01"].map((date) => ({
+        canonicalKey: "listing:XNAS:AAPL", date, close: "100", currency: "EUR"
+      })),
+      usdRates: [], inflationIndices: []
+    });
+    const snapshot = await new MoneyMarketDataService(repository).snapshot("owner", { history });
+    const cash = ["2026-01-25", "2026-03-01", "2026-04-01"].map((date) => ({
+      date, cashValue: 100, observedCashAccountCount: 1, cashAccountCount: 1
+    }));
+    expect(moneyFinancialHistory(cash, snapshot.history)).toMatchObject([
+      { stocks: 0, total: 100, observed: true, portfolioDate: "2026-01-25" },
+      { stocks: 0, total: 100, observed: true },
+      { stocks: 100, total: 200, observed: true }
+    ]);
+  });
+
   it("keeps monthly balances and check-in moves equal when daily chart data is omitted", async () => {
     const repository = fakeRepository();
     const events = [investmentEvent("2026-01-01", "buy", "2", -20_000)];
