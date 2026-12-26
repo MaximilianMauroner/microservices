@@ -24,13 +24,33 @@ delivers answers.
 - The agent can reply to each comment when it closes the round. It must reply
   to a Question.
 - The admin can add up to 10 screenshots to an answer and comment on them.
-- A round of 4 or more items can be answered one at a time.
-- `/reviews` shows every waiting round in full on one page. Send, Snooze and
-  Dismiss turn a round into one line, and the page moves on to the next. After
-  the last one it goes back to the top. A round that arrives meanwhile goes to
-  the end, so nothing moves while the admin answers.
+- `/reviews` shows one question at a time, and Send is the last step of each
+  round. The keys are always for what is on the screen, so nothing has to guess
+  which question a key is for. Numbers and arrows only show or mark something
+  (`marks` in `round.tsx`) until Enter decides. Several picks, a score and moves in
+  an order save at once, because they have to add up first. `↑` and
+  `↓` go to another question without an answer, also into the next round. A key
+  that does nothing says so.
+- A click on an answer decides at once, because it is aimed at that answer.
+- `L` changes to the list with every waiting round in full on one page, and back.
+  The browser remembers the choice (`mode.tsx`). The page of one round follows it
+  while the round is open.
+- Send, Snooze and Dismiss go on to the next round. In the list they turn a round
+  into one line, and after the last one the page goes back to the top. A round that
+  arrives meanwhile goes to the end, so nothing moves while the admin answers.
 - The keyboard works everywhere on the page. `?` lists the shortcuts
-  (`keys.tsx`). They apply to the current round, which is the one being read.
+  (`keys.tsx`). In the list they apply to the current round, which is the one
+  being read, and to its current question, which has a line beside it. A question
+  out of sight is never answered there: the first press only shows it.
+- An answer goes on to the next question without one, by key or click. The list
+  comes back to what was left out, and the steps leave that to Send. Change,
+  "I can't" and "I need more context" go to the comment instead. In the list,
+  questions with several picks, a text or an order have a Next question button.
+- Versions, and before and after, take turns on one spot of the page. `B` puts them
+  side by side. The list starts side by side, and `X` switches there.
+- `V` or "Compare large" shows the pictures over the whole window (`viewer.tsx`):
+  one at a time on the same spot, or side by side with the same scroll position.
+  Narrow screenshots start side by side.
 - A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
   from the item types unless the agent sets it. The inbox filters by it.
 - A round names its project, the repository in lowercase, or `null` for no
@@ -75,9 +95,10 @@ delivers answers.
 - `U` takes back a snooze for as long as a Send.
 - Dismiss works only on an open round, and Mark finished only on a sent one. A
   round that was sent in another tab stays sent.
-- Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,
-  which sends the round.
-- The bar beside Send has one segment for each item. A segment jumps to its
+- Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter.
+  In the comment of a question that goes to the next question without an answer.
+  When there is none, it goes to the step with Send, and in the list it sends.
+- In the list, the bar beside Send has one segment for each item. A segment jumps to its
   item. After Send, the top of the round says what the agent did. The page
   refreshes while the agent has the answers.
 - The open inbox refreshes every 10 seconds, the counts elsewhere every minute.

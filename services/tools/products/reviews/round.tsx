@@ -1,9 +1,8 @@
 import { useRouter } from "@tanstack/react-router";
-import { AlarmClockIcon, CheckIcon, ExternalLinkIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ReactNode } from "react";
+import { AlarmClockIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, XIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type MouseEvent, type ReactNode } from "react";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../platform/ui/components/ui/alert-dialog.js";
-import { Segmented } from "../../platform/ui/components/segmented.js";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { Checkbox } from "../../platform/ui/components/ui/checkbox.js";
 import { Textarea } from "../../platform/ui/components/ui/textarea.js";
@@ -15,14 +14,17 @@ import { act, failedOr, lastAction, Unclear } from "./act.js";
 import { ChangedElsewhere, NotSent } from "./conflict.js";
 import { DocumentReview } from "./document.js";
 import { draftsOf, EMPTY, type DraftServer } from "./drafts.js";
-import { OrderReview } from "./order.js";
+import { ModeButton, setAnswerMode, useAnswerMode } from "./mode.js";
+import { movedInOrder, OrderReview, setAside } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
 import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, NOTE, sendProblems, type ActionReply, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound, type RoundAction } from "./domain.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
 import { SnoozeDialog } from "./snooze.js";
+import { PictureViewer, type Shot } from "./viewer.js";
 import { formatAgo, formatWhen, useNow } from "./time.js";
+import { folderOf } from "./inbox.js";
 import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
-import { AnswerBar, RoundOutcome } from "./status.js";
+import { AnswerBar, RoundOutcome, StepTrack } from "./status.js";
 import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, saveReviewNote, sendReview, settleReview, undoReview } from "./server-functions.js";
 
 const COMMENT_SAVE_DELAY_MS = 600;
@@ -32,8 +34,11 @@ const REFRESH_MS = 10_000;
 /** How long the pages offer Undo. The server allows a little more. */
 export const NOTICE_MS = 8000;
 
-/** Shorter rounds are quicker to answer as a list. */
-const ONE_BY_ONE_FROM = 4;
+/** A second Enter this soon after a new question was meant for the one before. */
+const TOO_SOON_MS = 250;
+
+/** The page scrolls by itself for about this long after a jump to a question. */
+const JUMP_MS = 1000;
 
 /** What Max did with an open round. Undo takes back the action `id`, which happened `agoMs` before the page knew. */
 export type Handled = Readonly<{ id: string; agoMs: number }> & Done;
@@ -58,14 +63,17 @@ export async function takeBack(roundId: string, handled: Handled, onUnknown: () 
 export function ReviewRoundPage({ round, history }: { round: ReviewRound; history: ReviewHistory }) {
   const router = useRouter();
   const [help, setHelp] = useState(false);
-  const wide = isWide(round);
+  const mode = useAnswerMode(), open = round.state === "open", steps = open && mode === "steps";
   const shown = useRef(true);
   useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
 
   useRefresh(() => { if (round.state === "sent" || round.state === "delivered") void router.invalidate(); }, REFRESH_MS);
   useEffect(() => { if (round.unread) markReviewRead({ data: { roundId: round.id } }).catch(() => undefined); }, [round.id, round.unread]);
   useKeys((key) => {
-    if (key === "h" || key === "escape") void router.navigate({ to: "/reviews" });
+    if (key === "h") void router.navigate({ to: "/reviews" });
+    // Back to the list that this review is in.
+    else if (key === "escape") { const folder = folderOf(round); void router.navigate({ to: "/reviews", search: folder === "inbox" ? {} : { folder } }); }
+    else if (key === "l" && open) setAnswerMode(steps ? "list" : "steps");
     else if (key === "?") setHelp(true);
     else return false;
     return true;
@@ -97,16 +105,17 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   }
 
   return <main id="main" className="tools-page">
-    <div className={cn("mx-auto", wide ? "max-w-5xl" : "max-w-3xl")}>
+    <div className={cn("mx-auto", steps ? "max-w-[90rem]" : widthOf(round))}>
       <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<RoundFacts round={round} />} />
-      <RoundView round={round} history={history} current onDone={finished} reload={() => router.invalidate()} />
+      {open ? <div className="-mt-2 mb-2 flex justify-end"><ModeButton mode={mode} /></div> : null}
+      <RoundView round={round} history={history} current steps={steps} onDone={finished} reload={() => router.invalidate()} />
     </div>
-    <ShortcutsDialog open={help} onOpenChange={setHelp} />
+    <ShortcutsDialog mode={steps ? "steps" : "list"} open={help} onOpenChange={setHelp} />
   </main>;
 }
 
-/** Texts with comments beside them and versions side by side need the room. */
-export const isWide = (round: ReviewRound) => round.items.some((item) => item.document || item.type === "compare");
+/** Texts with comments beside them need room, and screenshots side by side all there is. */
+export const widthOf = (round: Pick<ReviewRound, "items">) => round.items.some((item) => item.type === "compare" && item.pictures.length) ? "max-w-[90rem]" : round.items.some((item) => item.document || item.type === "compare") ? "max-w-5xl" : "max-w-3xl";
 
 /** The line of small facts: project, age, and whether an agent waits. */
 export function RoundFacts({ round }: { round: ReviewRound }) {
@@ -122,8 +131,9 @@ export function RoundFacts({ round }: { round: ReviewRound }) {
 /**
  * The questions of one round and what to do with it. Answers save as drafts while Max works, and the agent sees nothing until they are sent.
  * Only the `current` round listens to the keyboard, because the inbox shows many.
+ * With `steps` one question is on the screen, and Send is the last step. Every key is for what is on the screen: numbers and arrows only show or mark, and Enter decides.
  */
-export function RoundView({ round, history, current, onDone, reload }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void; /** Gets the round again, because it was changed elsewhere. */ reload: () => Promise<void> }) {
+export function RoundView({ round, history, current, steps = false, soon = false, heading, onEdge, onDone, reload }: { round: ReviewRound; history: ReviewHistory; current: boolean; steps?: boolean; /** It comes next, so its pictures load now. */ soon?: boolean; /** Stands beside the steps. */ heading?: ReactNode; /** Goes to the review before or after this one, and tells whether there is one. */ onEdge?: (by: -1 | 1) => boolean; onDone: (handled: Handled) => void; /** Gets the round again, because it was changed elsewhere. */ reload: () => Promise<void> }) {
   const router = useRouter();
   const editable = round.state === "open";
   const { drafts, here, failed, conflicts, uploads, frozen, unknown } = useDrafts(round);
@@ -137,27 +147,97 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
   const busy = frozen || settling, uploading = uploads.length > 0, conflicted = Object.keys(conflicts);
   /** Counts up when an item takes the saved version. Its open editors hold the replaced one, so they start again. */
   const [replaced, setReplaced] = useState<Readonly<Record<string, number>>>({});
-  const [single, setSingle] = useState(false);
-  const [at, setAt] = useState(0);
+  /** The step on the screen. The one after the last question is Send. */
+  const [at, setAt] = useState(() => { const first = round.items.findIndex((item) => !isAnswered(answers[item.id])); return first < 0 ? round.items.length : first; });
+  /** What the keys pointed at, by item. It is no answer until Enter. */
+  const [marks, setMarks] = useState<Readonly<Record<string, string | undefined>>>({});
+  /** The items whose versions are side by side in a step. */
+  const [besides, setBesides] = useState<Readonly<Record<string, boolean>>>({});
+  /** What the last key did when the page itself does not show it. */
+  const [said, setSaid] = useState("");
   const [snoozing, setSnoozing] = useState(false);
   /** The question that the number keys answer, when Max went to one, clicked it or is in it. Otherwise it is the first without an answer. */
   const [chosen, setChosen] = useState<string>();
-  const shown = single ? round.items.slice(at, at + 1) : round.items;
+  /** The item whose pictures are open over the page, and the one to start with. */
+  const [viewing, setViewing] = useState<Readonly<{ item: string; picture: string }>>();
+  /** The version on the screen, by item, where Max switches between them on the page. */
+  const [versionAt, setVersionAt] = useState<Readonly<Record<string, number | undefined>>>({});
+  const jumpedAt = useRef(-JUMP_MS), arrivedAt = useRef(-TOO_SOON_MS);
   const unanswered = round.items.filter((item) => !isAnswered(answers[item.id]));
   const left = unanswered.length, answered = round.items.length - left;
 
-  const active = single ? round.items[at] : round.items.find((item) => item.id === chosen) ?? unanswered[0] ?? round.items.at(-1);
-
-  function goTo(item: ReviewItem) {
-    if (single) setAt(round.items.indexOf(item)); else setChosen(item.id);
-    const show = () => {
-      const card = document.getElementById(elementId(round, item));
-      card?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-      card?.focus({ preventScroll: true });
-    };
-    // One at a time, the question is not on the page yet. Otherwise waiting would take the focus away from the next key.
-    if (single) requestAnimationFrame(show); else show();
+  const [stepped, setStepped] = useState(steps);
+  if (stepped !== steps) {
+    // The question stays the same one when Max changes between the steps and the list.
+    setStepped(steps);
+    if (steps) { const index = round.items.findIndex((item) => item.id === chosen); if (index >= 0) setAt(index); setSelected(new Set()); }
+    else setChosen(round.items[at]?.id);
   }
+
+  // On the step with Send there is no question.
+  const active = steps ? round.items[at] : round.items.find((item) => item.id === chosen) ?? unanswered[0] ?? round.items.at(-1);
+
+  const cardOf = (item: ReviewItem) => document.getElementById(elementId(round, item));
+
+  // While Max scrolls on, the question on the screen takes the keys. One that is out of sight never does.
+  const follow = useEffectEvent(() => {
+    if (steps || performance.now() - jumpedAt.current < JUMP_MS || document.activeElement?.matches("input, textarea, select")) return;
+    const card = active && cardOf(active);
+    if (!card || inSight(card)) return;
+    const find = (test: (card: HTMLElement) => boolean) => round.items.find((item) => { const other = cardOf(item); return other && test(other); });
+    const read = find(isRead) ?? find(inSight);
+    if (read) setChosen(read.id);
+  });
+  const follows = !steps && current && editable && round.items.length > 1;
+  useEffect(() => {
+    if (!follows) return;
+    let frame = 0;
+    const listen = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => follow()); };
+    window.addEventListener("scroll", listen, { passive: true });
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("scroll", listen); };
+  }, [follows]);
+
+  // Each step starts at its top.
+  const stepBefore = useRef(at);
+  useLayoutEffect(() => {
+    if (stepBefore.current === at) return;
+    stepBefore.current = at;
+    arrivedAt.current = performance.now();
+    if (steps && current) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [steps, current, at]);
+
+  const sendStep = useRef<HTMLElement>(null);
+  function goToStep(step: number, write = false) {
+    setAt(step);
+    setSaid("");
+    const item = round.items[step];
+    // Its place is on the page only after the change.
+    requestAnimationFrame(() => (item ? write ? document.getElementById(`${elementId(round, item)}-comment`) : cardOf(item) : sendStep.current)?.focus({ preventScroll: true }));
+  }
+
+  function goTo(item: ReviewItem, write = false) {
+    if (steps) { goToStep(round.items.indexOf(item), write); return; }
+    setChosen(item.id);
+    jumpedAt.current = performance.now();
+    const focus = () => (write ? document.getElementById(`${elementId(round, item)}-comment`) : cardOf(item))?.focus({ preventScroll: true });
+    // Waiting would take the focus away from the next key.
+    focus();
+    // An answer can change the height of its question, so the page moves after that.
+    requestAnimationFrame(() => {
+      const card = cardOf(item);
+      if (!card || allInSight(card)) return;
+      card.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+      holdWhileLoading(card);
+    });
+  }
+
+  // The list opens at the question that was on the screen.
+  const listed = useRef(!steps);
+  const openList = useEffectEvent(() => { if (current && active) goTo(active); });
+  useEffect(() => {
+    if (!steps && !listed.current) openList();
+    listed.current = !steps;
+  }, [steps]);
 
   /** On a selected item, the part that changed also goes to the other selected items. What Max wrote on those stays. */
   function change(item: ReviewItem, answer: ReviewAnswer, delay = 0) {
@@ -174,23 +254,41 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
 
   /** Shows the first question with two versions. */
   function goToConflict([first = ""]: readonly string[]) {
-    setSingle(false);
+    if (steps) { const index = round.items.findIndex((item) => item.id === first); setAt(index < 0 ? round.items.length : index); }
     requestAnimationFrame(() => document.getElementById(conflictId(round, first))?.scrollIntoView({ block: "start", behavior: scrollBehavior() }));
   }
 
-  /** A number key answers like a click, and then shows the next question. */
+  /** The next question without an answer, or an earlier one that was left out. */
+  function goOn(item: ReviewItem | undefined, except: readonly string[] = []) {
+    const rest = unanswered.filter((other) => other !== item && !except.includes(other.id)), from = item ? round.items.indexOf(item) : -1;
+    const later = rest.find((other) => round.items.indexOf(other) > from);
+    // The steps only go forward. Send lists what was left out.
+    const next = steps ? later : later ?? rest[0];
+    // A touch screen would cover the question with its keyboard.
+    if (next) goTo(next, next.type === "text" && !window.matchMedia("(pointer: coarse)").matches);
+    else if (steps) goToStep(round.items.length);
+    else if (item) { setChosen(item.id); cardOf(item)?.focus({ preventScroll: true }); }
+  }
+
+  /** Saves the answer. One that is complete goes on to the next question, and one that needs words goes to the comment. */
+  function answer(item: ReviewItem, next: ReviewAnswer, delay = 0) {
+    const before = answers[item.id] ?? EMPTY, picked = next.picks.find((pick) => !before.picks.includes(pick));
+    change(item, next, delay);
+    if (picked) setMarks((all) => ({ ...all, [item.id]: undefined }));
+    // With one version on screen, a pick shows the picked one, so the screen never shows another version than the answer.
+    const shown = item.type === "compare" ? item.options.findIndex((option) => option.id === picked) : -1;
+    if (shown >= 0) setVersionAt((all) => all[item.id] === undefined ? all : { ...all, [item.id]: shown });
+    if (picked && NEEDS_WORDS.includes(picked)) { setChosen(item.id); writeComment(item); return; }
+    const agreed = !before.order && next.order && !next.later && next.order.join() === item.options.map((option) => option.id).join();
+    if ((picked && !item.multiple) || agreed) goOn(item, selected.has(item.id) ? [...selected].filter((id) => canShareAnswer(item, round.items.find((other) => other.id === id)!)) : []);
+  }
+
+  /** A number key answers like a click. */
   function pickByKey(number: number): boolean {
     const option = active && choicesOf(active)[number - 1];
     if (!active || !option) return false;
-    const before = answers[active.id] ?? EMPTY, answer = togglePick(active, before, option.id);
-    change(active, answer);
-    if (NEEDS_WORDS.includes(option.id) && answer.picks.includes(option.id)) { setChosen(active.id); writeComment(active); return true; }
-    if (single) { advance(active, answer); return true; }
-    if (active.multiple || !answer.picks.length) { setChosen(active.id); return true; }
-    const next = round.items.slice(round.items.indexOf(active) + 1).find((item) => !isAnswered(answers[item.id])) ?? unanswered.find((item) => item !== active);
-    setChosen(next?.id ?? active.id);
-    if (next) requestAnimationFrame(() => document.getElementById(elementId(round, next))?.scrollIntoView({ block: "nearest", behavior: scrollBehavior() }));
-    if (next?.type === "text") writeComment(next);
+    setChosen(active.id);
+    answer(active, togglePick(active, answers[active.id] ?? EMPTY, option.id));
     return true;
   }
 
@@ -201,26 +299,131 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
     field?.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
   }
 
+  /** The place of the version on the screen, or nothing while they are side by side. */
+  function versionOf(item: ReviewItem): number | undefined {
+    if (!steps) return versionAt[item.id];
+    if (versionsOf(item) < 2 || besides[item.id]) return undefined;
+    return versionAt[item.id] ?? Math.max(0, item.type === "compare" ? item.options.findIndex((option) => answers[item.id]?.picks.includes(option.id)) : 0);
+  }
+  function showVersion(item: ReviewItem, version: number | undefined) {
+    if (!steps) { setVersionAt((before) => ({ ...before, [item.id]: version })); return; }
+    setSaid("");
+    setBesides((before) => ({ ...before, [item.id]: version === undefined }));
+    if (version !== undefined) setVersionAt((before) => ({ ...before, [item.id]: version }));
+    if (item.type === "compare") setMarks((before) => ({ ...before, [item.id]: version === undefined ? undefined : item.options[version]?.id }));
+  }
+  /** What Enter takes in a step. */
+  function markOf(item: ReviewItem): string | undefined {
+    // In an order, a mark is only the line that moves.
+    if (item.multiple || item.type === "order") return undefined;
+    const given = answers[item.id]?.picks[0], version = versionOf(item);
+    return marks[item.id] ?? given ?? (item.type === "compare" && version !== undefined ? item.options[version]?.id : undefined);
+  }
+
+  /** Enter, or the button for it. */
+  function decide() {
+    if (performance.now() - arrivedAt.current < TOO_SOON_MS) return;
+    if (!active) { if (!uploading) requestSend(); return; }
+    const given = answers[active.id] ?? EMPTY, mark = markOf(active);
+    if (mark && !given.picks.includes(mark)) answer(active, { ...given, picks: [mark] });
+    else if (mark && NEEDS_WORDS.includes(mark) && !given.comment.trim() && !given.notes?.length) writeComment(active);
+    else if (isAnswered(given) || active.type === "document") goOn(active);
+    else if (active.type === "order") answer(active, { ...given, order: active.options.map((option) => option.id) });
+    else if (active.type === "text") writeComment(active);
+    else setSaid(besides[active.id] && versionsOf(active) > 1 ? "Show one version first, with its number." : "Choose an answer first, with its number. ↓ goes on without one.");
+  }
+
+  /** Goes on without an answer, also to the review before or after this one. */
+  function step(by: -1 | 1) {
+    const next = at + by;
+    if (next >= 0 && next <= round.items.length) goToStep(next);
+    else if (!onEdge?.(by)) setSaid(by < 0 ? "This is the first question." : "This is the last step.");
+  }
+
+  /** The keys of a step. Every one of them does something or says why not. */
+  function stepKey(key: string): boolean {
+    if (/^[jkufhl?]$/.test(key) || key === "escape") return false;
+    setSaid("");
+    const given = active && (answers[active.id] ?? EMPTY), versions = active ? versionsOf(active) : 0;
+    const nothing = () => setSaid(`${key === "[" ? "←" : key === "]" ? "→" : key.toUpperCase()} does nothing here.`);
+    if (key === "up" || key === "down") step(key === "up" ? -1 : 1);
+    else if (key === "enter") decide();
+    else if (key === "send") {
+      const written = active && document.activeElement?.id === `${elementId(round, active)}-comment`;
+      if (!active) decide(); else if (written) goOn(active); else goToStep(round.items.length);
+    }
+    else if (key === "s") setSnoozing(true);
+    else if (key === "d") void dismiss();
+    else if (key === "i" && round.later) void bringBack();
+    else if (!active || !given) { if (key === "r") document.getElementById(`note-${round.id}`)?.focus(); else nothing(); }
+    else if (key === "r") writeComment(active);
+    else if (key === "c") answer(active, togglePick(active, given, NEEDS_CONTEXT));
+    else if (key === "v" && shotsOf(round, active, undefined).length) view(active);
+    else if (key === "b" && versions > 1) showVersion(active, versionOf(active) === undefined ? versionAt[active.id] ?? 0 : undefined);
+    else if (/^[[\]x]$/.test(key) && versions > 1) { const shown = versionOf(active); showVersion(active, shown === undefined ? key === "[" ? versions - 1 : 0 : (shown + (key === "[" ? -1 : 1) + versions) % versions); }
+    else if (/^[[\]]$/.test(key) && active.type === "rate") answer(active, { ...given, score: Math.min(10, Math.max(1, given.score === undefined ? 5 : given.score + (key === "[" ? -1 : 1))) });
+    else if (active.type === "order" && /^[1-9]$/.test(key)) {
+      const option = [...given.order ?? active.options.map((entry) => entry.id), ...given.later ?? []][Number(key) - 1];
+      if (option) setMarks((before) => ({ ...before, [active.id]: option })); else nothing();
+    }
+    else if (active.type === "order" && (key === "moveup" || key === "movedown" || key === "n")) {
+      const option = marks[active.id];
+      if (!option) setSaid("Mark a line first, with its number.");
+      else answer(active, key === "n" ? setAside(active, given, option) : movedInOrder(active, given, option, key === "moveup" ? -1 : 1));
+    }
+    else if (/^[1-9]$/.test(key)) {
+      const index = Number(key) - 1, option = choicesOf(active)[index];
+      if (!option) nothing();
+      else if (active.multiple) answer(active, togglePick(active, given, option.id));
+      else if (active.type === "compare" && versions > 1 && index < versions) showVersion(active, index);
+      else setMarks((before) => ({ ...before, [active.id]: option.id }));
+    }
+    else if (key === "moveup" || key === "movedown") return false;
+    else nothing();
+    return true;
+  }
+
+  /** Opens the pictures large, from the version on the screen. */
+  function view(item: ReviewItem, picture?: string) {
+    const version = versionOf(item);
+    setViewing({ item: item.id, picture: picture ?? (version === undefined ? "" : item.type === "compare" ? `option-${item.options[version]?.id}` : version ? "after" : "before") });
+  }
+
   useKeys((key) => {
-    if (!current || !editable || busy) return false;
+    if (!current || !editable) return false;
+    if (busy) { if (steps && key !== "escape") setSaid("Wait until this is done."); return false; }
+    if (steps) return stepKey(key);
+    // These keys are for one question. When it is out of sight, the first press only shows it.
+    if (/^[1-9rcvx]$/.test(key) && active) {
+      const card = cardOf(active);
+      if (card && !inSight(card)) { goTo(active); return true; }
+    }
     if (/^[1-9]$/.test(key)) return pickByKey(Number(key));
     if (key === "[" || key === "]") {
-      const item = active && round.items[round.items.indexOf(active) + (key === "]" ? 1 : -1)];
+      const item = round.items[(active ? round.items.indexOf(active) : round.items.length) + (key === "]" ? 1 : -1)];
       if (item) goTo(item);
     }
+    else if (key === "enter") { if (!left) return false; goOn(active); }
+    else if (key === "c") { if (active) answer(active, togglePick(active, answers[active.id] ?? EMPTY, NEEDS_CONTEXT)); }
+    else if (key === "x") {
+      const count = active ? versionsOf(active) : 0;
+      if (!active || count < 2) return false;
+      setVersionAt((before) => ({ ...before, [active.id]: ((before[active.id] ?? -1) + 1) % count }));
+    }
+    else if (key === "v") { if (!active || !shotsOf(round, active, undefined).length) return false; view(active); }
     else if (key === "r") { if (active) writeComment(active); }
     else if (key === "s") setSnoozing(true);
-    else if (key === "b" && round.later) void bringBack();
+    else if (key === "i" && round.later) void bringBack();
     else if (key === "d") void dismiss();
-    else if (key === "send") { if (!uploading) requestSend(); }
+    else if (key === "send") {
+      // In the comment of one question, the others still wait.
+      const written = round.items.find((item) => document.activeElement?.id === `${elementId(round, item)}-comment`);
+      if (written && unanswered.some((item) => item !== written)) goOn(written);
+      else if (!uploading) requestSend();
+    }
     else return false;
     return true;
   });
-
-  /** One at a time, a clear verdict moves on by itself. Change stays, because it needs a comment. */
-  function advance(item: ReviewItem, answer: ReviewAnswer) {
-    if (single && item.type === "rate" && ["keep", "drop"].includes(answer.picks[0] ?? "") && answer.picks[0] !== answers[item.id]?.picks[0]) setAt((current) => Math.min(current + 1, round.items.length));
-  }
 
   function addPictures(item: ReviewItem, files: readonly File[]) {
     drafts.upload(item.id, files).catch((error: unknown) => toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }));
@@ -232,8 +435,9 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
     const found = sendProblems(round.items.map((item) => ({ id: item.id, ...(answers[item.id] ? { answer: { ...answers[item.id]!, comment: answers[item.id]!.comment.trim() } } : {}) })));
     setProblems(found);
     const first = round.items.find((item) => found[item.id]);
-    if (first) { setSingle(false); requestAnimationFrame(() => document.getElementById(`${elementId(round, first)}-comment`)?.focus()); return; }
-    if (left) setConfirming(true); else void send();
+    if (first) { if (steps) setAt(round.items.indexOf(first)); requestAnimationFrame(() => document.getElementById(`${elementId(round, first)}-comment`)?.focus()); return; }
+    // The step with Send already shows what has no answer.
+    if (left && !steps) setConfirming(true); else void send();
   }
 
   /** Saves everything as Max sees it now and then does `run`. The review takes no change until it is known whether that happened, and all of it stays when it did not. */
@@ -274,58 +478,77 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
     finally { setSettling(false); }
   }
 
+  const viewed = viewing && round.items.find((item) => item.id === viewing.item);
   const unsent = editable ? [] : drafts.unsent();
-  return <div>
-      <section aria-label="About this review" className="mb-5 grid gap-3">
+  const mark = active && steps ? markOf(active) : undefined, given = active && answers[active.id];
+  /** What Enter does in this step. */
+  const next = !active ? busy ? "Saving…" : "Send" : mark && !given?.picks.includes(mark) ? `${active.type === "compare" && mark !== NONE_OF_THESE ? "Pick " : ""}${choicesOf(active).find((option) => option.id === mark)?.label ?? ""}`
+    : isAnswered(given) || active.type === "document" ? "Next" : active.type === "order" ? "This order is right" : active.type === "text" ? "Write the answer" : undefined;
+  /** A button that was clicked would keep Enter for itself. */
+  function release(event: MouseEvent) {
+    const button = event.target instanceof Element ? event.target.closest("button, [role=radio], [role=checkbox]") : null;
+    if (steps && event.detail && button && button === document.activeElement && !button.closest("[data-note-editor]")) (active ? cardOf(active) : sendStep.current)?.focus({ preventScroll: true });
+  }
+  return <div onClick={release} className={cn(steps && "flex min-h-[calc(100dvh-4rem)] flex-col")}>
+      {steps ? <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">{heading}<StepTrack items={round.items} answered={(item) => isAnswered(answers[item.id])} at={at} onGo={goToStep} /></div> : null}
+      <section aria-label="About this review" className={cn("mb-5 grid gap-3", steps && (at > 0 || (!round.context && !round.link)) && "hidden")}>
         {editable ? null : <RoundOutcome round={round} />}
         {round.context ? <p className="max-w-3xl whitespace-pre-wrap">{round.context}</p> : null}
         {round.link ? <OutsideLink href={round.link} /> : null}
       </section>
       {unsent.length ? <NotSent items={round.items} drafts={new Map(unsent.map((key) => [key, here.get(key) ?? null]))} onDiscard={() => drafts.discard()} /> : null}
 
-      <fieldset disabled={frozen} inert={frozen} className="min-w-0">
-      {editable && round.items.length >= ONE_BY_ONE_FROM ? <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); /* The checkboxes are hidden there, and an answer must not go to an item that is not on the screen. */ setSelected(new Set()); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
-        {single ? <div className="ml-auto flex items-center gap-1 text-sm text-muted-foreground">
-          <Button type="button" variant="ghost" size="sm" disabled={!at} onClick={() => setAt(at - 1)}>Back</Button><span className="tabular-nums">{Math.min(at + 1, round.items.length)} of {round.items.length}</span>
-          <Button type="button" variant="ghost" size="sm" disabled={at >= round.items.length} onClick={() => setAt(at + 1)}>Next</Button></div> : null}
-      </div> : null}
-      {single && !shown.length ? <p className="rounded-xl bg-muted p-6 text-center text-sm">{left ? `That was the last one. ${left} still without an answer.` : "That was the last one. Everything has an answer."}</p> : null}
-
+      <fieldset disabled={frozen} inert={frozen} className="min-w-0 scroll-mt-32 md:scroll-mt-18">
       <ol className="grid gap-9">
-        {shown.map((item) => <li key={item.id} onPointerDownCapture={() => setChosen(item.id)} onFocusCapture={() => setChosen(item.id)}>
+        {/* All questions stay on the page, so the pictures of the next one are there before it is. */}
+        {round.items.map((item, index) => <li key={item.id} hidden={steps && index !== at} className={steps ? cn("mx-auto w-full motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-3 motion-safe:duration-200", stepWidth(item)) : undefined} onPointerDownCapture={() => setChosen(item.id)} onFocusCapture={() => setChosen(item.id)}>
           {editable && conflicts[item.id] ? <ChangedElsewhere id={conflictId(round, item.id)} roundId={round.id} item={item} saved={conflicts[item.id]!.draft} here={answers[item.id] ?? EMPTY} onChoose={(version) => choose(item.id, version)} /> : null}
-          <ItemCard key={replaced[item.id] ?? 0} roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={editable ? answers[item.id] ?? EMPTY : item.answer ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
-            selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
+          <ItemCard key={replaced[item.id] ?? 0} roundId={round.id} item={item} number={!steps && round.items.length > 1 ? index + 1 : undefined} active={current && item === active} eager={current || soon} steps={steps} marked={steps ? marks[item.id] ?? (item.multiple ? undefined : markOf(item)) : undefined} answer={editable ? answers[item.id] ?? EMPTY : item.answer ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
+            selected={selected.has(item.id)} selectable={editable && !steps && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}
             uploading={uploads.includes(item.id)} onAddPictures={(files) => addPictures(item, files)}
-            onChange={(answer, delay) => { change(item, answer, delay); advance(item, answer); }} onBlur={drafts.saveNow} />
+            at={versionOf(item)} onSwitch={(version) => showVersion(item, version)}
+            onView={(picture) => view(item, picture || undefined)} onNext={!steps && round.items.length > 1 && unanswered.some((other) => other !== item) ? () => goOn(item) : undefined}
+            onChange={(next, delay) => answer(item, next, delay)} onBlur={drafts.saveNow} />
         </li>)}
       </ol>
 
-      {editable && (round.items.length > 1 || note || conflicts[NOTE]) ? <div className="mt-8 grid gap-1.5">
+      {steps ? <section ref={sendStep} hidden={at < round.items.length} tabIndex={-1} aria-labelledby={`send-${round.id}`} className="mx-auto w-full max-w-3xl outline-none motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-3 motion-safe:duration-200">
+        <h3 id={`send-${round.id}`} className="mb-4 text-2xl font-semibold tracking-[-0.012em]">{left === round.items.length ? "Nothing answered yet" : "Send these answers?"}</h3>
+        <ul className="border-b">{round.items.map((item, index) => { const given = answers[item.id]; return <li key={item.id} className="border-t"><button type="button" onClick={() => goToStep(index)} className="grid min-h-11 w-full gap-x-6 py-2.5 text-left hover:bg-accent/60 sm:grid-cols-2">
+          <span className="text-muted-foreground">{item.title}</span>
+          <span className="min-w-0">{isAnswered(given) ? <><span className="font-medium">{answerLabel(item, given!)}</span>{given!.comment ? <span className="line-clamp-2 text-sm whitespace-pre-wrap">{given!.comment}</span> : null}</> : <span className="text-warning">No answer</span>}</span>
+        </button></li>; })}</ul>
+        {left ? <p className="mt-3 text-sm text-muted-foreground">The agent is told what has no answer. That is not an approval.</p> : null}
+      </section> : null}
+      {editable && (steps ? at === round.items.length : round.items.length > 1 || note || conflicts[NOTE]) ? <div className={cn("mt-8 grid gap-1.5", steps && "mx-auto max-w-3xl")}>
         {conflicts[NOTE] ? <ChangedElsewhere id={conflictId(round, NOTE)} roundId={round.id} saved={conflicts[NOTE].draft} here={note} onChoose={(version) => choose(NOTE, version)} /> : null}
         <label htmlFor={`note-${round.id}`} className="text-sm font-medium">Anything about the whole review <span className="font-normal text-muted-foreground">(optional)</span></label>
         <Textarea id={`note-${round.id}`} value={note} onChange={(event) => drafts.save(NOTE, event.target.value, COMMENT_SAVE_DELAY_MS)} onBlur={drafts.saveNow} maxLength={4000} rows={2} />
       </div> : !editable && round.note ? <p className="mt-6 whitespace-pre-wrap">{round.note}</p> : null}
       </fieldset>
 
-      {editable ? <dl className="mt-6 grid gap-x-4 text-sm sm:grid-cols-[auto_1fr] sm:gap-y-1">
+      {editable && (!steps || at === round.items.length) ? <dl className={cn("mt-6 grid gap-x-4 text-sm sm:grid-cols-[auto_1fr] sm:gap-y-1", steps && "mx-auto max-w-3xl")}>
         <dt className="text-muted-foreground">After you send</dt><dd className="max-sm:mb-2">{round.next}</dd>
         <dt className="text-muted-foreground">Without an answer</dt><dd>{round.ifUnanswered}</dd>
       </dl> : null}
 
-      {editable ? <div className={cn("z-10 mt-4 flex flex-wrap items-center gap-x-1 gap-y-1 bg-background py-3", current && "sticky bottom-0 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-t before:from-background")}>
+      {editable ? <div data-review-actions={current || undefined} className={cn("z-10 flex flex-wrap items-center gap-x-1 gap-y-1 bg-background py-3", steps ? "mt-auto" : "mt-4", current && "sticky bottom-0 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-t before:from-background")}>
         {round.later
-          ? <Button type="button" variant="ghost" className="-ml-2.5 h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void bringBack()}>Bring back<Key>B</Key></Button>
+          ? <Button type="button" variant="ghost" className="-ml-2.5 h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void bringBack()}>Bring back<Key>I</Key></Button>
           : null}
-        <Button type="button" variant="ghost" className={cn("h-11 text-muted-foreground sm:h-9", !round.later && "-ml-2.5")} disabled={busy || uploading} onClick={() => setSnoozing(true)}><AlarmClockIcon aria-hidden="true" />Snooze<Key>S</Key></Button>
-        <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void dismiss()}><XIcon aria-hidden="true" />Dismiss<Key>D</Key></Button>
-        <div className="ml-auto flex min-w-0 items-center gap-3">
+        <Button type="button" variant="ghost" className={cn("h-11 text-muted-foreground sm:h-9", !round.later && "-ml-2.5")} disabled={busy || uploading} onClick={() => setSnoozing(true)}><AlarmClockIcon aria-hidden="true" /><span className={cn(steps && "max-sm:sr-only")}>Snooze</span><Key>S</Key></Button>
+        <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void dismiss()}><XIcon aria-hidden="true" /><span className={cn(steps && "max-sm:sr-only")}>Dismiss</span><Key>D</Key></Button>
+        {steps ? <div className="ml-auto flex min-w-0 items-center gap-1 max-sm:flex-1">
+          <p role="status" className="mr-2 min-w-0 text-sm text-muted-foreground max-sm:sr-only">{said}</p>
+          <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" aria-label="Previous question" disabled={!at} onClick={() => step(-1)}><ArrowUpIcon aria-hidden="true" /></Button>
+          <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" aria-label="Next question, without an answer" disabled={!active} onClick={() => step(1)}><ArrowDownIcon aria-hidden="true" /></Button>
+          <Button type="button" className="h-11 min-w-0 px-4 max-sm:flex-1 sm:h-9 sm:max-w-80" disabled={busy || !next || (!active && (uploading || (!answered && !note.trim())))} onClick={decide}><span className="truncate">{next ?? "Choose an answer"}</span><Key className="bg-background/20 text-current">Enter</Key></Button>
+        </div> : <div className="ml-auto flex min-w-0 items-center gap-3">
           {round.items.length > 1 ? <div className="min-w-0 max-sm:hidden"><AnswerBar items={round.items} answered={(item) => isAnswered(answers[item.id])} current={active} onGo={goTo} /></div> : null}
           <p className="text-sm tabular-nums text-muted-foreground" role="status">{round.items.length > 1 ? left ? `${left} left` : "Ready" : null}</p>
           <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || uploading || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
-        </div>
+        </div>}
         {conflicted.length ? <p className="w-full text-xs text-destructive">You also changed this review in another tab or on another device. Choose which version counts, then send.</p>
           : unknown ? <p className="w-full text-xs text-destructive" role="alert">The connection was lost. It is not known yet whether this arrived. Checking until the server answers.</p>
           : failed ? <p className="w-full text-xs text-destructive">{failed}</p>
@@ -333,16 +556,18 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
       </div> : null}
       {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setFinishing(lastAction(round))}>Mark finished</Button> : null}
 
+    {viewed && viewing ? <PictureViewer title={viewed.title} shots={shotsOf(round, viewed, editable ? answers[viewed.id] ?? EMPTY : undefined)} first={viewing.picture} onClose={() => setViewing(undefined)}
+      onPick={(option) => answer(viewed, { ...togglePick(viewed, EMPTY, option), ...withoutPicks(answers[viewed.id] ?? EMPTY) })} /> : null}
     <SnoozeDialog open={snoozing} onOpenChange={setSnoozing} onSnooze={(until) => void snooze(until)} />
     <AlertDialog open={confirming} onOpenChange={setConfirming}>
-      <AlertDialogContent>
+      <AlertDialogContent onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.repeat) { event.preventDefault(); setConfirming(false); void send(); } }}>
         <AlertDialogHeader>
           <AlertDialogTitle>Send with {left} unanswered?</AlertDialogTitle>
           <AlertDialogDescription>The agent is told that you did not answer {left === 1 ? "it" : "them"}. That is not an approval.</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep answering</AlertDialogCancel>
-          <AlertDialogAction onClick={() => { setConfirming(false); void send(); }}>Send anyway</AlertDialogAction>
+          <AlertDialogAction onClick={() => { setConfirming(false); void send(); }}>Send anyway<Key className="bg-background/20 text-current">Ctrl ↵</Key></AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -361,13 +586,46 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
   </div>;
 }
 
+/** A question with pictures takes all the room there is. */
+const stepWidth = (item: ReviewItem) => item.pictures.length ? "max-w-[90rem]" : widthOf({ items: [item] });
+
 /** Item ids repeat between rounds, and the inbox shows many rounds on one page. */
 const elementId = (round: Pick<ReviewRound, "id">, item: Pick<ReviewItem, "id">) => `item-${round.id}-${item.id}`;
+
+/** The part of the window between the bar at the top and the one with Send. */
+const TOP = 60, BOTTOM = 72;
+const allInSight = (card: HTMLElement) => { const box = card.getBoundingClientRect(); return box.top >= TOP && box.bottom <= window.innerHeight - BOTTOM; };
+/** Max reads about here. The inbox uses the same line to tell which review is the current one. */
+const isRead = (card: HTMLElement) => { const box = card.getBoundingClientRect(), line = window.innerHeight * .35; return box.top <= line && box.bottom > line; };
+/** Its title is on the screen, or Max is in the middle of it. A strip of its end does not count. */
+const inSight = (card: HTMLElement) => { const { top } = card.getBoundingClientRect(); return isRead(card) || (top >= TOP - 24 && top < window.innerHeight - BOTTOM - 48); };
+
+/** A picture that loads during the jump moves the page, so the question goes to its place again, unless Max has moved on. */
+function holdWhileLoading(card: HTMLElement) {
+  const stop = new AbortController(), { signal } = stop;
+  const again = (event: Event) => { if (event.target instanceof HTMLImageElement) card.scrollIntoView({ block: "start", behavior: "instant" }); };
+  document.addEventListener("load", again, { capture: true, signal });
+  for (const name of ["wheel", "touchstart", "pointerdown", "keydown"]) window.addEventListener(name, () => stop.abort(), { capture: true, passive: true, signal });
+  setTimeout(() => stop.abort(), JUMP_MS);
+}
+
+/** The agent's pictures of an item, in the order on screen. With an `answer`, versions can be picked. */
+function shotsOf(round: Pick<ReviewRound, "id">, item: ReviewItem, answer: ReviewAnswer | undefined): readonly Shot[] {
+  return item.pictures.filter((picture) => !picture.own).map((picture) => {
+    const index = item.options.findIndex((option) => picture.id === `option-${option.id}`), option = item.options[index];
+    return { id: picture.id, label: option?.label ?? picture.label, src: pictureAddress(round.id, item.id, picture.id), ...(option && answer ? { pick: { number: index + 1, option: option.id, on: answer.picks.includes(option.id) } } : {}) };
+  });
+}
+
+/** How many pictures Max can switch between: the versions of a comparison, or before and after. */
+const versionsOf = (item: ReviewItem) => item.type === "compare" ? item.pictures.some((picture) => picture.id.startsWith("option-")) ? item.options.length : 0 : item.pictures.filter((picture) => picture.id === "before" || picture.id === "after").length;
+
+const withoutPicks = ({ picks: _picks, ...rest }: ReviewAnswer) => rest;
 
 const conflictId = (round: Pick<ReviewRound, "id">, key: string) => `conflict-${round.id}-${key}`;
 
 /** These picks only help with a reason. */
-const NEEDS_WORDS = ["change", "cannot"];
+const NEEDS_WORDS = ["change", "cannot", NEEDS_CONTEXT];
 
 /** What the number keys pick, in the order on screen. */
 function choicesOf(item: ReviewItem): readonly ReviewOption[] {
@@ -381,11 +639,12 @@ function togglePick(item: ReviewItem, answer: ReviewAnswer, id: string): ReviewA
   return { ...answer, picks: on ? answer.picks.filter((current) => current !== id) : alone ? [id] : [...answer.picks.filter((current) => current !== NEEDS_CONTEXT && current !== NONE_OF_THESE), id] };
 }
 
-function ItemCard({ roundId, item, number, active, answer, previous, editable, problem, selected, selectable, uploading, onAddPictures, onSelect, onChange, onBlur }: {
-  roundId: string; item: ReviewItem; number: number | undefined; active: boolean; answer: ReviewAnswer; previous: ReviewHistory[string] | undefined; editable: boolean; problem: string | undefined;
-  selected: boolean; selectable: boolean; uploading: boolean; onAddPictures: (files: readonly File[]) => void; onSelect: (on: boolean) => void; onChange: (answer: ReviewAnswer, delay?: number) => void; onBlur: () => void;
+function ItemCard({ roundId, item, number, active, eager, answer, previous, editable, problem, selected, selectable, uploading, onAddPictures, onSelect, at, onSwitch, onView, onNext, onChange, onBlur, steps, marked }: {
+  roundId: string; item: ReviewItem; number: number | undefined; active: boolean; eager: boolean; answer: ReviewAnswer; previous: ReviewHistory[string] | undefined; editable: boolean; problem: string | undefined;
+  selected: boolean; selectable: boolean; uploading: boolean; onAddPictures: (files: readonly File[]) => void; onSelect: (on: boolean) => void; at: number | undefined; onSwitch: (at: number | undefined) => void; onView: (picture: string) => void; /** Missing when no other question waits. */ onNext: (() => void) | undefined; onChange: (answer: ReviewAnswer, delay?: number) => void; onBlur: () => void; steps: boolean; marked: string | undefined;
 }) {
-  const answering = { answer, previous, replies: item.replies, editable, onChange, onBlur };
+  const answering = { answer, previous, replies: item.replies, editable, eager, onChange, onBlur };
+  const needsWords = answer.picks.some((pick) => NEEDS_WORDS.includes(pick));
   const needsContext = answer.picks.includes(NEEDS_CONTEXT);
 
   const id = elementId({ id: roundId }, item), choices = choicesOf(item);
@@ -398,11 +657,11 @@ function ItemCard({ roundId, item, number, active, answer, previous, editable, p
     onAddPictures(files);
   }
 
-  return <div role="group" id={id} tabIndex={-1} onPaste={paste} aria-labelledby={`${id}-title`} className={cn("grid scroll-mt-32 scroll-mb-24 gap-3 outline-none", selected && "-mx-3 rounded-xl bg-muted/60 p-3")}>
+  return <div role="group" id={id} data-question="" tabIndex={-1} onPaste={paste} aria-labelledby={`${id}-title`} aria-current={(active && number !== undefined) || undefined} className={cn("relative grid scroll-mt-32 gap-3 outline-none md:scroll-mt-18", steps && (item.brief ? "[--shot:max(14rem,calc(100dvh-26rem))]" : "[--shot:max(14rem,calc(100dvh-21rem))]"), active && number !== undefined && "before:absolute before:inset-y-0 before:-left-3 before:w-0.75 before:rounded-full before:bg-primary", selected && "-mx-3 rounded-xl bg-muted/60 p-3")}>
     <div className="flex items-start gap-3">
       {number ? <span className={cn("min-w-4 text-sm leading-6 tabular-nums text-muted-foreground", active && "font-semibold text-foreground")}>{editable && isAnswered(answer) ? <CheckIcon className="mt-1 size-4 text-positive" aria-label="Answered" /> : number}</span> : null}
       <div className="min-w-0 flex-1">
-        <h3 id={`${id}-title`} className="text-base font-semibold whitespace-pre-wrap">{item.title}</h3>
+        <h3 id={`${id}-title`} className={cn("font-semibold whitespace-pre-wrap", steps ? "text-2xl leading-tight tracking-[-0.012em]" : "text-base")}>{item.title}</h3>
         {item.body ? <p className="mt-1 text-sm whitespace-pre-wrap text-muted-foreground">{item.body}</p> : null}
       </div>
       {selectable ? <label className="-m-2 flex items-center gap-2 p-2 text-xs text-muted-foreground"><Checkbox checked={selected} onCheckedChange={(checked) => onSelect(checked === true)} />Select</label> : null}
@@ -414,17 +673,17 @@ function ItemCard({ roundId, item, number, active, answer, previous, editable, p
       {item.changed ? <p><span className="text-muted-foreground">Changed since: </span>{item.changed}</p> : null}
     </div> : null}
 
-    {item.pictures.some((picture) => picture.id === "main") ? <PictureReview {...answering} title={item.title} id="main" src={pictureAddress(roundId, item.id, "main")} /> : null}
-    {item.brief ? <GoAhead {...answering} roundId={roundId} item={item} /> : null}
-    {item.type === "compare" ? <Comparison {...answering} roundId={roundId} item={item} onPick={pick} /> : null}
-    {item.type === "order" ? <OrderReview item={item} answer={answer} editable={editable} onChange={onChange} /> : null}
+    {item.pictures.some((picture) => picture.id === "main") ? <PictureReview {...answering} onView={onView} title={item.title} id="main" src={pictureAddress(roundId, item.id, "main")} /> : null}
+    {item.brief ? <GoAhead {...answering} steps={steps} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} /> : null}
+    {item.type === "compare" ? <Comparison {...answering} steps={steps} marked={marked} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} onPick={pick} /> : null}
+    {item.type === "order" ? <OrderReview item={item} answer={answer} editable={editable} marked={marked} onChange={onChange} /> : null}
     {item.document ? <DocumentReview {...answering} title={item.title} document={item.document} /> : null}
     {item.link ? <OutsideLink href={item.link} /> : null}
 
     {editable ? <>
-      {choices.length ? <div role="group" aria-label={`Answer for ${item.title}`} className={cn("-mx-3 grid gap-0.5", item.type === "rate" && "grid-cols-3")}>
+      {choices.length ? <div role="group" aria-label={`Answer for ${item.title}`} className={cn("grid", steps ? "gap-2" : "-mx-3 gap-0.5", item.type === "rate" && "grid-cols-3", steps && item.pictures.some((picture) => !picture.own) && item.type !== "compare" && choices.length <= 3 && "sm:grid-cols-3")}>
         {choices.map((option, index) => item.type === "compare" && option.id !== NONE_OF_THESE ? null
-          : <Pick key={option.id} number={index + 1} active={active} on={answer.picks.includes(option.id)} onClick={() => pick(option.id)} label={option.label} effect={option.effect} recommended={option.id === item.recommended} />)}
+          : <Pick key={option.id} number={index + 1} active={active} on={answer.picks.includes(option.id)} marked={marked === option.id} steps={steps} onClick={() => pick(option.id)} label={option.label} effect={option.effect} recommended={option.id === item.recommended} />)}
       </div> : null}
       {item.multiple ? <p className="-mt-1 text-xs text-muted-foreground">Choose as many as you like.</p> : null}
       {item.type === "rate" ? <div role="group" aria-label={`Score for ${item.title}`} className="flex items-center gap-1">
@@ -434,13 +693,14 @@ function ItemCard({ roundId, item, number, active, answer, previous, editable, p
       </div> : null}
       <div className="grid gap-1.5">
         <Textarea id={`${id}-comment`} value={answer.comment} onChange={(event) => onChange({ ...answer, comment: event.target.value }, COMMENT_SAVE_DELAY_MS)} onBlur={onBlur} maxLength={4000} rows={item.type === "text" ? 4 : 2}
-          aria-label={`${item.type === "text" ? "Answer" : "Comment"} for ${item.title}`} aria-invalid={Boolean(problem) || undefined} placeholder={item.type === "text" ? "Your answer" : answer.picks.includes("change") ? "What should change?" : answer.picks.includes("cannot") ? "What is in the way?" : item.document ? "Anything about the whole text" : "Comment"} />
+          aria-label={`${item.type === "text" ? "Answer" : "Comment"} for ${item.title}`} aria-invalid={Boolean(problem) || undefined} placeholder={item.type === "text" ? "Your answer" : answer.picks.includes("change") ? "What should change?" : answer.picks.includes("cannot") ? "What is in the way?" : needsContext ? "What do you need to know?" : item.document ? "Anything about the whole text" : "Comment"} />
         {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
       </div>
       <OwnPictures {...answering} roundId={roundId} item={item} uploading={uploading} onAdd={onAddPictures}>
         <button type="button" aria-pressed={needsContext} className="flex min-h-11 w-fit items-center gap-1.5 sm:min-h-9 text-sm text-muted-foreground hover:text-foreground aria-pressed:font-medium aria-pressed:text-foreground" onClick={() => pick(NEEDS_CONTEXT)}>
-          {needsContext ? <CheckIcon className="size-3.5" aria-hidden="true" /> : null}I need more context
+          {needsContext ? <CheckIcon className="size-3.5" aria-hidden="true" /> : null}I need more context{active ? <Key>C</Key> : null}
         </button>
+        {onNext && (item.multiple || item.type === "text" || item.type === "order" || needsWords) ? <Button type="button" variant="outline" size="sm" className="ml-auto max-sm:h-11" onClick={onNext}>Next question<Key>{item.type === "text" || needsWords ? "Ctrl ↵" : "→"}</Key></Button> : null}
       </OwnPictures>
     </> : <div className="grid gap-1 text-sm">
       {item.answer?.pictures ? <OwnPictures {...answering} roundId={roundId} item={item} uploading={false} onAdd={onAddPictures} /> : null}
@@ -451,8 +711,8 @@ function ItemCard({ roundId, item, number, active, answer, previous, editable, p
   </div>;
 }
 
-function Pick({ number, active, on, label, effect, recommended, onClick }: { number: number; active: boolean; on: boolean; label: string; effect?: string | undefined; recommended: boolean; onClick: () => void }) {
-  return <button type="button" aria-pressed={on} onClick={onClick} className="group flex min-h-11 items-start gap-3 rounded-lg px-3 py-2.5 text-left text-[0.9375rem] leading-5 hover:bg-accent/60 aria-pressed:bg-accent">
+function Pick({ number, active, on, marked, steps, label, effect, recommended, onClick }: { number: number; active: boolean; on: boolean; /** Enter takes this one. */ marked: boolean; steps: boolean; label: string; effect?: string | undefined; recommended: boolean; onClick: () => void }) {
+  return <button type="button" aria-pressed={on} onClick={onClick} className={cn("group flex min-h-11 items-start gap-3 rounded-lg px-3 py-2.5 text-left text-[0.9375rem] leading-5 hover:bg-accent/60 aria-pressed:bg-accent", steps && "border", marked && "border-foreground ring-1 ring-foreground")}>
     <span aria-hidden="true" className={cn("grid size-5 shrink-0 place-items-center rounded-sm bg-foreground/10 font-mono text-[0.6875rem] font-medium text-muted-foreground", active && "text-foreground", on && "bg-primary text-primary-foreground")}>
       {on ? <CheckIcon className="size-3.5" /> : <><span className="max-lg:hidden">{number}</span><span className="size-1.5 rounded-full bg-current opacity-50 lg:hidden" /></>}
     </span>

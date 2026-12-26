@@ -10,7 +10,7 @@ export const FOLDERS = { inbox: "Inbox", snoozed: "Snoozed", agents: "With agent
 export type Folder = keyof typeof FOLDERS;
 export const isFolder = (value: unknown): value is Folder => typeof value === "string" && Object.hasOwn(FOLDERS, value);
 
-export function folderOf(round: InboxRound): Folder {
+export function folderOf(round: Pick<InboxRound, "state" | "later">): Folder {
   if (round.state === "open") return round.later ? "snoozed" : "inbox";
   return round.state === "sent" || round.state === "delivered" ? "agents" : "done";
 }
@@ -32,7 +32,7 @@ export function RoundList({ rounds }: { rounds: readonly InboxRound[] }) {
     {rounds.map((round) => {
       const time = round.closedAt ?? round.sentAt ?? round.createdAt, fresh = isFresh(round);
       return <li key={round.id}>
-        <Link to="/reviews/$roundId" params={{ roundId: round.id }} preload="intent" className="flex min-h-14 items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-accent/60 focus-visible:bg-accent">
+        <Link data-review-row="" to="/reviews/$roundId" params={{ roundId: round.id }} preload="intent" className="flex min-h-14 items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-accent/60 focus-visible:bg-accent">
           <span className="min-w-0 flex-1">
             <span className={cn("line-clamp-2 leading-snug font-medium", fresh && "font-semibold")}>{round.title}</span>
             <span className="mt-0.5 line-clamp-2 text-sm text-muted-foreground"><RoundLine round={round} now={now} /></span>

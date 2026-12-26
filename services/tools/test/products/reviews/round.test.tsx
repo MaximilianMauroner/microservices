@@ -41,9 +41,9 @@ beforeEach(() => {
 });
 afterEach(async () => { await close(); host.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
-async function show(value: ReviewRound) {
+async function show(value: ReviewRound, steps = false) {
   root = createRoot(host);
-  await act(async () => root!.render(<Toaster timeout={0}><RoundView round={value} history={{}} current onDone={done} reload={async () => undefined} /></Toaster>));
+  await act(async () => root!.render(<Toaster timeout={0}><RoundView round={value} history={{}} current steps={steps} onDone={done} reload={async () => undefined} /></Toaster>));
 }
 async function close() { await act(async () => root?.unmount()); root = undefined; }
 const settle = () => act(async () => { await new Promise((next) => setTimeout(next, 30)); });
@@ -64,17 +64,6 @@ async function write(label: string, value: string) {
 }
 const savedDrafts = () => server.saveReviewDraft.mock.calls.map(([{ data }]) => [data.itemId, data.answer.picks.join()]);
 const isDisabled = (name: string) => (button(name) as HTMLButtonElement).disabled;
-
-it("answers only the item on the screen when Max goes on one at a time", async () => {
-  await show(round([item("a"), item("b", rejected), item("c"), item("d")]));
-  const boxes = [...document.querySelectorAll<HTMLElement>("li label [role=checkbox]")];
-  for (const box of boxes.slice(0, 2)) await act(async () => { box.click(); });
-  expect(document.body.textContent).toContain("2 selected");
-  await click("One at a time");
-  await click("Approve", answers("Merge a?"));
-  await settle();
-  expect(savedDrafts()).toEqual([["a", "approve"]]);
-});
 
 it("saves the note about the whole review while Max writes, and when he leaves", async () => {
   await show(round([item("a"), item("b")]));
@@ -272,4 +261,196 @@ it("takes back a snooze with U only for as long as the page offers it", async ()
   expect(server.undoReview).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).toContain("Nothing to undo");
   clock.mockRestore();
+});
+
+const press = async (key: string, init: KeyboardEventInit = {}) => { await act(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); }); await settle(); };
+const currentQuestion = () => document.querySelector("[data-question][aria-current] h3")?.textContent;
+/** jsdom has no layout, so each question gets a place in the window. */
+const place = (title: string, top: number) => { [...document.querySelectorAll<HTMLElement>("[data-question]")].find((card) => card.querySelector("h3")?.textContent === title)!.getBoundingClientRect = () => ({ top, bottom: top + 200, height: 200 }) as DOMRect; };
+
+it("goes on to the next question after a click", async () => {
+  await show(round(["a", "b", "c", "d"].map((id) => item(id))));
+  await click("Approve", answers("Merge a?"));
+  await settle();
+  expect(currentQuestion() ?? document.querySelector("[data-question] h3")?.textContent).toBe("Merge b?");
+  expect(document.activeElement?.querySelector("h3")?.textContent).toBe("Merge b?");
+});
+
+it("stays for the reason after Change, and goes on from the comment with Ctrl and Enter", async () => {
+  await show(round([item("a"), item("b")]));
+  place("Merge a?", 100);
+  await press("2");
+  expect(document.activeElement).toBe(field("Comment for Merge a?"));
+  await press("Enter", { ctrlKey: true });
+  expect(currentQuestion()).toBe("Merge b?");
+  expect(document.body.textContent).not.toContain("Send with");
+});
+
+it("never answers a question that is out of sight", async () => {
+  await show(round([item("a"), item("b")]));
+  place("Merge a?", -900);
+  await press("1");
+  expect(server.saveReviewDraft).not.toHaveBeenCalled();
+  place("Merge a?", 100);
+  await press("1");
+  expect(savedDrafts()).toEqual([["a", "approve"]]);
+});
+
+it("goes between questions with the arrows and with brackets typed with AltGr", async () => {
+  await show(round([item("a"), item("b"), item("c")]));
+  await press("ArrowRight");
+  expect(currentQuestion()).toBe("Merge b?");
+  await press("]", { ctrlKey: true, altKey: true });
+  expect(currentQuestion()).toBe("Merge c?");
+  await press("[", { altKey: true });
+  expect(currentQuestion()).toBe("Merge b?");
+});
+
+it("takes what Max types after a click on a picture as the comment, not as shortcuts", async () => {
+  await show(round([{ ...item("a"), pictures: [{ id: "main", label: "", own: false }] }]));
+  await click("Comment on the picture");
+  expect(document.activeElement).toBe(field("Comment"));
+  await press("d");
+  expect(server.dismissReview).not.toHaveBeenCalled();
+});
+
+it("picks a version in the large view and goes on", async () => {
+  const versions = [{ id: "one", label: "One" }, { id: "two", label: "Two" }];
+  await show(round([{ ...item("a"), type: "compare", options: versions, pictures: versions.map(({ id, label }) => ({ id: `option-${id}`, label, own: false })) }, item("b")]));
+  place("Merge a?", 100);
+  await press("v");
+  const seen = () => document.querySelector("[data-slot=dialog-content] img:not([aria-hidden])")?.getAttribute("alt");
+  expect(seen()).toBe("One");
+  await press("ArrowRight");
+  expect(seen()).toBe("Two");
+  await press("Enter");
+  expect(savedDrafts()).toEqual([["a", "two"]]);
+  expect(currentQuestion()).toBe("Merge b?");
+  expect(document.querySelector("[data-slot=dialog-content][data-open]")).toBeNull();
+});
+
+it("switches between three versions on the page with X, and still picks with a number", async () => {
+  const versions = ["One", "Two", "Three"].map((label) => ({ id: label.toLowerCase(), label }));
+  await show(round([{ ...item("a"), type: "compare", options: versions, pictures: versions.map(({ id, label }) => ({ id: `option-${id}`, label, own: false })) }]));
+  place("Merge a?", 100);
+  const seen = () => [...document.querySelectorAll("[data-question] li")].filter((version) => !version.classList.contains("invisible")).map((version) => version.querySelector("h3")!.textContent);
+  expect(seen()).toEqual(["One", "Two", "Three"]);
+  const order = [];
+  for (let press_ = 0; press_ < 4; press_++) { await press("x"); order.push(...seen()); }
+  expect(order).toEqual(["One", "Two", "Three", "One"]);
+  await press("2");
+  expect(savedDrafts()).toEqual([["a", "two"]]);
+  expect(seen()).toEqual(["Two"]);
+  await click("Side by side");
+  expect(seen()).toHaveLength(3);
+});
+
+/** Until a second Enter counts for the question that is now on the screen. */
+const arrive = () => act(async () => { await new Promise((next) => setTimeout(next, 260)); });
+const enter = async () => { await arrive(); await press("Enter"); };
+const stepTitle = () => document.querySelector("li:not([hidden]) > [data-question] h3, section[tabindex]:not([hidden]) h3")?.textContent;
+const three = ["One", "Two", "Three"].map((label) => ({ id: label.toLowerCase(), label }));
+const compared = (id: string): ReviewItem => ({ ...item(id), type: "compare", options: three, pictures: three.map(({ id, label }) => ({ id: `option-${id}`, label, own: false })) });
+const versionsSeen = (id: string) => [...document.querySelectorAll(`[id$="-${id}"][data-question] li`)].filter((version) => !version.classList.contains("invisible")).map((version) => version.querySelector("h3")!.textContent);
+
+it("only looks with numbers and arrows in a step, and decides with Enter", async () => {
+  await show(round([compared("a"), item("b")]), true);
+  expect(versionsSeen("a")).toEqual(["One"]);
+  await press("ArrowRight");
+  await press("3");
+  expect(versionsSeen("a")).toEqual(["Three"]);
+  await press("b");
+  expect(versionsSeen("a")).toHaveLength(3);
+  await enter();
+  expect(document.body.textContent).toContain("Show one version first");
+  await press("2");
+  expect(server.saveReviewDraft).not.toHaveBeenCalled();
+  await press("Enter");
+  expect(savedDrafts()).toEqual([["a", "two"]]);
+  expect(stepTitle()).toBe("Merge b?");
+  // Right after it, a second Enter would hit a question that Max has not seen.
+  await press("1");
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(stepTitle()).toBe("Merge a?");
+  expect(savedDrafts()).toHaveLength(1);
+});
+
+it("goes through a review with the keys alone, and sends it as the last step", async () => {
+  await show(round([item("a"), item("b"), item("c")]), true);
+  await enter();
+  expect(document.body.textContent).toContain("Choose an answer first");
+  await press("1");
+  await press("Enter");
+  await press("ArrowDown");
+  expect(stepTitle()).toBe("Merge c?");
+  await press("3");
+  await press("t");
+  expect(document.body.textContent).toContain("T does nothing here.");
+  await enter();
+  // The question that was left out does not come back by itself.
+  expect(stepTitle()).toBe("Send these answers?");
+  expect(document.querySelector("section[tabindex]")!.textContent).toMatch(/Merge a\?Approve.*Merge b\?No answer.*Merge c\?Reject/s);
+  await press("ArrowUp");
+  await press("2");
+  await enter();
+  expect(document.activeElement).toBe(field("Comment for Merge c?"));
+  await write("Comment for Merge c?", "Smaller.");
+  await press("Enter", { ctrlKey: true });
+  expect(stepTitle()).toBe("Send these answers?");
+  expect(server.sendReview).not.toHaveBeenCalled();
+  await enter();
+  expect(server.sendReview.mock.calls[0]![0].data.answers).toMatchObject({ a: approved, c: { picks: ["change"], comment: "Smaller." } });
+  expect(server.sendReview.mock.calls[0]![0].data.answers.b ?? null).toBeNull();
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an answer when Enter goes over its question again", async () => {
+  await show(round([item("a", approved), item("b")]), true);
+  await press("ArrowUp");
+  await enter();
+  expect(stepTitle()).toBe("Merge b?");
+  expect(server.saveReviewDraft).not.toHaveBeenCalled();
+});
+
+it("stays at the same question between the steps and the list", async () => {
+  const value = round([item("a"), item("b"), item("c")]);
+  const change = (steps: boolean) => act(async () => root!.render(<Toaster timeout={0}><RoundView round={value} history={{}} current steps={steps} onDone={done} reload={async () => undefined} /></Toaster>));
+  await show(value, true);
+  await press("ArrowDown");
+  await change(false);
+  await settle();
+  expect(currentQuestion()).toBe("Merge b?");
+  await press("ArrowRight");
+  await change(true);
+  expect(stepTitle()).toBe("Merge c?");
+});
+
+it("puts options in order with the keys", async () => {
+  await show(round([{ ...item("a"), type: "order", options: three }]), true);
+  await press("3");
+  await press("ArrowUp", { shiftKey: true });
+  await press("1");
+  await press("n");
+  await enter();
+  expect(server.saveReviewDraft.mock.calls.at(-1)![0].data.answer).toEqual({ picks: [], comment: "", order: ["three", "two"], later: ["one"] });
+  expect(stepTitle()).toBe("Send these answers?");
+});
+
+it("shows one review at a time in the inbox, goes between them, and changes to the list", async () => {
+  const first = round([item("a")], { title: "First" }), second = round([item("b")], { title: "Second" });
+  root = createRoot(host);
+  await act(async () => root!.render(<Toaster timeout={0}><ReviewFeed feed={{ rounds: [], waiting: [first, second].map((value) => ({ round: value, history: {} })), startedAt: 0 }} folder="inbox" reload={async () => undefined} /></Toaster>));
+  const titles = () => [...document.querySelectorAll("li:not([hidden]) > article h2")].map((title) => title.textContent);
+  expect(titles()).toEqual(["First"]);
+  await press("ArrowDown");
+  expect(titles()).toEqual(["First"]);
+  await press("ArrowDown");
+  expect(titles()).toEqual(["Second"]);
+  await press("k");
+  expect(titles()).toEqual(["First"]);
+  await press("l");
+  expect(titles()).toEqual(["First", "Second"]);
+  await press("l");
+  expect(titles()).toEqual(["First"]);
 });

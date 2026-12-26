@@ -3,8 +3,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import { Segmented } from "../../platform/ui/components/segmented.js";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { Comment, lineNotes, NoteEditor, OldComment, withNote, withoutNote, type Annotated } from "./comments.js";
-import { documentLines, hasContent, noteSpans, readLine, type LineAnchor, type LineNote, type ReviewAnswer, type ReviewDocument, type ReviewLine } from "./domain.js";
+import { Comment, focusEditor, lineNotes, NoteEditor, OldComment, withNote, withoutNote, type Annotated } from "./comments.js";
+import { documentLines, noteSpans, readLine, type LineAnchor, type LineNote, type ReviewAnswer, type ReviewDocument, type ReviewLine } from "./domain.js";
 
 /**
  * A script, plan or draft as one page. Selecting any words offers a comment, which stays beside them in the margin,
@@ -66,7 +66,7 @@ export function DocumentReview({ title, document: text, answer, previous, replie
   // Runs after the cards are in place, so the page does not jump to where the new card was first drawn.
   useLayoutEffect(() => {
     if (!active) return;
-    if (!hasContent(active)) margin.current?.querySelector<HTMLElement>(`[data-card="${active.id}"] textarea`)?.focus({ preventScroll: true });
+    focusEditor(margin.current?.querySelector<HTMLElement>(`[data-card="${active.id}"] [data-note-editor]`), active);
     const mark = prose.current?.querySelector(`[data-notes~="${active.id}"]`);
     // The sheet covers the lower half of a phone.
     if (mark && window.matchMedia("(width < 64rem)").matches && mark.getBoundingClientRect().bottom > window.innerHeight * .4) mark.scrollIntoView({ block: "start" });
