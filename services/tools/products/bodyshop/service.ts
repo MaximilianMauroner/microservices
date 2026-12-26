@@ -575,10 +575,11 @@ function prepare(bytes: Uint8Array, fileName: string, now: Date) {
 /** Reads a workbook and shows what an import would write. It writes nothing. */
 export async function previewImport(scope: BodyshopScope, bytes: Uint8Array, fileName: string, now = new Date()): Promise<ImportPreview> {
   const { plan, receipt } = prepare(bytes, fileName, now);
-  const covered = new Set(plan.records.entry.map((one) => one.record.day));
+  const foodDays = new Set(plan.records.entry.map((one) => one.record.day));
+  const weightDays = new Set(plan.records.weight.map((one) => one.record.day));
   const [imports, entries, weights, changed] = await Promise.all([scope.imports<ImportReceipt>(), scope.native("entry"), scope.native("weight"), scope.changedImports()]);
-  const ownEntries = entries.filter((one) => covered.has(one.day));
-  const ownWeights = weights.filter((one) => covered.has(one.day));
+  const ownEntries = entries.filter((one) => foodDays.has(one.day));
+  const ownWeights = weights.filter((one) => weightDays.has(one.day));
   const last = imports[0];
   return {
     ...receipt, errors: plan.errors,
