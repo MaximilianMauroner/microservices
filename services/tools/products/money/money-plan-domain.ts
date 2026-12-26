@@ -23,6 +23,7 @@ export type MoneyTrajectoryPrediction = Readonly<{
 export type PortfolioProjectionPoint = Readonly<{
   date: string;
   costBasisMinor: number;
+  cumulativeRealizedGainMinor?: number;
   knownMarketValueMinor: number;
   inflationBenchmarkMinor?: number;
   complete: boolean;
@@ -52,11 +53,15 @@ export function projectMoneyTrajectory(
   const intervals = portfolio.slice(1).flatMap((point, index) => {
     const previous = portfolio[index]!;
     const basisChange = point.costBasisMinor - previous.costBasisMinor;
+    // FIFO removes the sold cost from basis. Subtract the realized gain too
+    // to reflect the full net proceeds withdrawn from the portfolio.
+    const netFlow = basisChange - ((point.cumulativeRealizedGainMinor ?? 0) -
+      (previous.cumulativeRealizedGainMinor ?? 0));
     const growthFactor =
-      (point.knownMarketValueMinor - basisChange) /
+      (point.knownMarketValueMinor - netFlow) /
       previous.knownMarketValueMinor;
     return growthFactor > 0
-      ? [{ basisChange, logReturn: Math.log(growthFactor) }]
+      ? [{ netFlow, logReturn: Math.log(growthFactor) }]
       : [];
   });
   if (intervals.length < 5) return undefined;
@@ -80,7 +85,7 @@ export function projectMoneyTrajectory(
     Math.exp((meanLogReturn + returnMargin) * 12) - 1,
   ] as const;
   const historicalMonthlyContribution =
-    mean(intervals.slice(-12).map(({ basisChange }) => basisChange)) / 100;
+    mean(intervals.slice(-12).map(({ netFlow }) => netFlow)) / 100;
   const monthlyContribution =
     monthlyContributionOverride !== undefined &&
     Number.isFinite(monthlyContributionOverride) &&
