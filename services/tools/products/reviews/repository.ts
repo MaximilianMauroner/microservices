@@ -184,9 +184,8 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         const [row] = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId} and id = ${itemId}`;
         if (!row) throw new ReviewInputError("This item is no longer part of the round.");
         const item = itemFromRow(row), answer = parseReviewAnswer(item, value) ?? null, { revisions } = await savedNote(tx, roundId);
+        if (sameDraft(item, row.answer, answer)) return { draft: row.answer, revision: revision(await confirmDraft(tx, roundId, revisions, itemId, row.answer, write), itemId, row.answer) };
         refuseStale(revisions, itemId, row.answer, write);
-        // An earlier save from this or another page can still arrive. A new revision refuses that one, so this answer stays.
-        if (sameDraft(item, row.answer, answer)) return { draft: row.answer, revision: revision(write ? await setRevision(tx, roundId, itemId, write.id) : revisions, itemId, row.answer) };
         const [now] = await tx<{ answer: ReviewAnswer | null }[]>`update tools.review_items set answer = ${answer ? tx.json(answer) : null} where round_id = ${roundId} and id = ${itemId} returning answer`;
         return { draft: now!.answer, revision: revision(await setRevision(tx, roundId, itemId, write?.id), itemId, now!.answer) };
       });
@@ -197,8 +196,8 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       return sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its note cannot change.");
         const note = parseNote(value), { note: saved, revisions } = await savedNote(tx, roundId);
+        if (sameDraft(undefined, saved, note)) return { draft: saved, revision: revision(await confirmDraft(tx, roundId, revisions, NOTE, saved, write), NOTE, saved) };
         refuseStale(revisions, NOTE, saved, write);
-        if (sameDraft(undefined, saved, note)) return { draft: saved, revision: revision(write ? await setRevision(tx, roundId, NOTE, write.id) : revisions, NOTE, saved) };
         await tx`update tools.review_rounds set note = ${note} where id = ${roundId}`;
         return { draft: note, revision: revision(await setRevision(tx, roundId, NOTE, write?.id), NOTE, note) };
       });
@@ -348,11 +347,21 @@ async function refuseStarted(tx: TransactionSql, roundId: string) {
  */
 const revision = (revisions: Revisions | null | undefined, key: string, draft: Draft) => `${revisions?.[key] ?? ""}:${createHash("sha256").update(JSON.stringify(draft)).digest("base64url").slice(0, 16)}`;
 
-/** Refuses a save by a page that has not seen what it would replace, also when that says the same as before. */
+/** Whether the page has seen the saved draft, or wrote it. */
+const hasSeen = (revisions: Revisions | null, key: string, saved: Draft, write: DraftWrite) => write.base === revision(revisions, key, saved) || write.mine.includes(revisions?.[key] ?? "");
+
+/** Refuses a save by a page that has not seen what it would replace. */
 function refuseStale(revisions: Revisions | null, key: string, saved: Draft, write: DraftWrite | undefined) {
-  const current = revision(revisions, key, saved);
-  if (!write || write.base === current || write.mine.includes(revisions?.[key] ?? "")) return;
-  throw new ReviewAnswersChanged("You changed this in another tab or on another device.", { [key]: { draft: saved, revision: current } });
+  if (!write || hasSeen(revisions, key, saved, write)) return;
+  throw new ReviewAnswersChanged("You changed this in another tab or on another device.", { [key]: { draft: saved, revision: revision(revisions, key, saved) } });
+}
+
+/**
+ * A save of what is saved already. An earlier save from any page can still be on its way, and a new revision refuses that one.
+ * When the page had not seen the saved draft, the revision gets no id of that page, so it never passes for its own later.
+ */
+async function confirmDraft(tx: TransactionSql, roundId: string, revisions: Revisions | null, key: string, saved: Draft, write: DraftWrite | undefined) {
+  return write ? setRevision(tx, roundId, key, hasSeen(revisions, key, saved, write) ? write.id : undefined) : revisions;
 }
 
 /** Records an action on the whole round. Refuses it when the page has not seen the last one, such as a Send that was taken back. */

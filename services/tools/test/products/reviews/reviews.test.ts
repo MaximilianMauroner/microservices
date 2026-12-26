@@ -526,8 +526,6 @@ describe.skipIf(!sql)("the life of a round", () => {
       const { saved } = await save(id, cleared, start, second, [first, again]);
       expect(saved!.draft).toBeNull();
       expect((await save(id, approval, start, first)).conflict).toEqual({ merge: saved });
-      // The same content from a tab that has not seen this one is no reason to give it the new revision.
-      expect((await save(id, cleared, start)).conflict).toEqual({ merge: saved });
       expect((await save(id, { picks: ["nothing like this"], comment: "" }, saved!.revision)).refused).toContain("not one of the options");
     });
 
@@ -543,6 +541,18 @@ describe.skipIf(!sql)("the life of a round", () => {
       expect((await saveNote(id, "", note.revision)).conflict).toEqual({ ":note": kept });
       expect(await pages.sendReview({ data: { roundId: id, note: "Not on Friday.", answers: { merge: rejection }, action: await action(id) } })).toMatchObject({ done: {} });
       expect(await reviews.get(id)).toMatchObject({ note: "Not on Friday.", items: [{ answer: rejection }, {}] });
+    });
+
+    it("protects the same answer from a tab that had not seen the saved one", async () => {
+      const id = await open(), start = await base(id), { revision: seen } = (await save(id, rejection, start)).saved!;
+      const own = randomUUID(), again = (await save(id, rejection, start, own)).saved!;
+      expect(again.draft).toEqual(rejection);
+      // The approval was sent when only the first rejection was there.
+      expect((await save(id, approval, seen)).conflict).toEqual({ merge: again });
+      // It is not this tab's own save, so another tab's newer answer is not taken for one.
+      expect((await save(id, approval, start, randomUUID(), [own])).conflict).toEqual({ merge: again });
+      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!, same = (await saveNote(id, "Not on Friday.", "an older one")).saved!;
+      expect((await saveNote(id, "Fine.", note.revision)).conflict).toEqual({ ":note": same });
     });
 
     it("lets no save from another tab replace an answer that this one has just confirmed", async () => {
