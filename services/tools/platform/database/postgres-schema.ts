@@ -808,6 +808,8 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
   /** The agent reported back and Max has not opened the result yet. */
   unread: boolean("unread").notNull().default(false),
+  /** Max dismissed the round, and whether its thread knows. Null for a round the agent cancelled itself. */
+  dismissal: text("dismissal"),
   note: text("note").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   sentAt: timestamp("sent_at", { withTimezone: true }),
@@ -816,6 +818,7 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   uniqueIndex("review_rounds_key_round_idx").on(table.key, table.round),
   index("review_rounds_state_idx").on(table.state, table.createdAt),
   check("review_rounds_state_check", sql`${table.state} in ('open', 'sent', 'delivered', 'done', 'cancelled')`),
+  check("review_rounds_dismissal_check", sql`${table.dismissal} in ('pending', 'delivered')`),
   check("review_rounds_category_check", sql`${table.category} in ('go', 'decide', 'read', 'look', 'do')`),
 ]);
 
