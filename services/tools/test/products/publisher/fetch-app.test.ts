@@ -425,6 +425,8 @@ describe("native artifact fetch handler", () => {
     expect(await get({ "If-Match": etag("a") })).toMatchObject({ status: 412, body: "" });
     // Both were stored in the same second, so the date says nothing.
     expect(await get({ "If-Range": "Thu, 01 Jan 2026 00:00:00 GMT" })).toMatchObject({ status: 200, body: "NEW VERSION" });
+    expect(await get({})).toMatchObject({ status: 200, etag: etag("b"), body: "NEW VERSION" });
+    expect(await get({}, false)).toMatchObject({ status: 206, body: "version" });
     next = stored("NEW", "b");
     expect(await get({ "If-Range": etag("a") })).toMatchObject({ status: 200, etag: etag("b"), body: "NEW" });
     expect(await get({ "If-Match": etag("a") })).toMatchObject({ status: 412, body: "" });

@@ -41,10 +41,12 @@ export async function serveTemporaryFile(
     return rangeNotSatisfiable(metadata.bytes);
   }
 
+  // A date has whole seconds, so after a replacement it cannot tell the two files apart. The whole new file is always right.
+  if (replaced) range = undefined;
+
   const ifRange = range ? request.headers.get("if-range") : undefined;
   if (range && ifRange) {
-    // A date has whole seconds, so after a replacement it cannot tell the two files apart.
-    if (replaced || !ifRangeAllowsPartialResponse(ifRange, metadata.sha256, metadata.lastModified)) {
+    if (!ifRangeAllowsPartialResponse(ifRange, metadata.sha256, metadata.lastModified)) {
       range = undefined;
     }
   }
@@ -93,7 +95,7 @@ export async function serveTemporaryFile(
   }
 
   /** The checks above were about the first file, and this part would come from another one. */
-  const startAgain = range !== undefined && !replaced && Boolean(ifRange || conditional);
+  const startAgain = range !== undefined && !replaced;
 
   try {
     const file = request.method === "HEAD" ? metadata : await options.storage.getTemporaryFile(id, {
