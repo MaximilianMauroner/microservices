@@ -342,6 +342,12 @@ async function revoke(sql: Sql, id: string, ownerSubject: string): Promise<Opera
     }
     if (row.payload) {
       if (typeof row.payload === "object") await abandonReplacement(tx, row.operation_id, { ...row.payload, ownerSubject });
+      // The file of a first upload can still arrive later. This hidden row keeps the metadata import of a deployment from listing it.
+      if (!page) {
+        const { kind, filename, contentType, bytes, objectKey, sha256 } = hydratePayload(row.payload);
+        await tx`insert into artifacts.objects (id, owner_subject, kind, filename, content_type, bytes, object_key, created_at, updated_at, sha256, revoked_at)
+          values (${id}, ${ownerSubject}, ${kind}, ${filename}, ${contentType}, ${bytes}, ${objectKey}, now(), now(), ${sha256 ?? null}, now()) on conflict (id) do nothing`;
+      }
       await tx`update artifacts.operations set payload = null where operation_id = ${row.operation_id}`;
     }
     await tx`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${id}`;
@@ -365,9 +371,9 @@ async function removeUnpublished(bodies: UploadBodyStorage, sql: Sql, id: string
           where pending.owner_subject = excluded.owner_subject and pending.operation_kind = 'delete'
         returning operation_id`;
       if (!held) return undefined;
-      const [page] = await tx`select 1 from artifacts.objects where id = ${id}`;
+      const [page] = await tx<{ revoked_at: Date | null }[]>`select revoked_at from artifacts.objects where id = ${id}`;
       // The recovery has published it after all. A revoke that was taken over goes on below.
-      if (page && held.operation_id === operationId) {
+      if (page && !page.revoked_at && held.operation_id === operationId) {
         await tx`delete from artifacts.operations where operation_id = ${operationId}`;
         return undefined;
       }

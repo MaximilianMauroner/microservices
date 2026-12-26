@@ -19,10 +19,10 @@ const sql = databaseUrl && process.env.TOOLS_TEST_DATABASE_CONFIRM === "tools-pl
 
 /** The bucket. `down` counts the calls that still fail. */
 const stored = new Map<string, Buffer>();
-let down = 0, damaged = false, during: (() => Promise<unknown>) | undefined, beforeDelete: (() => Promise<unknown>) | undefined;
+let down = 0, damaged = false, during: (() => Promise<unknown>) | undefined, beforeDelete: (() => Promise<unknown>) | undefined, arrived: (() => Promise<unknown>) | undefined;
 const call = () => { if (down > 0) { down--; throw new Error("The bucket does not answer."); } };
 const bodies = {
-  async putHtml(id: string, path: string, _: unknown, options: { objectKey?: string }) { const run = during; during = undefined; await run?.(); call(); stored.set(options.objectKey ?? htmlKey(id), damaged ? Buffer.from("half") : await readFile(path)); if (damaged) throw new Error("The file arrived damaged."); },
+  async putHtml(id: string, path: string, _: unknown, options: { objectKey?: string }) { const run = during; during = undefined; await run?.(); call(); stored.set(options.objectKey ?? htmlKey(id), damaged ? Buffer.from("half") : await readFile(path)); const next = arrived; arrived = undefined; await next?.(); if (damaged) throw new Error("The file arrived damaged."); },
   async getHtml(id: string, options: { objectKey?: string } = {}) {
     call();
     const body = stored.get(options.objectKey ?? htmlKey(id));
@@ -39,7 +39,7 @@ beforeEach(async () => {
     readRelationKind: async () => (await sql<{ kind: string }[]>`select c.relkind::text kind from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = ${DISPOSABLE_DATABASE_SENTINEL.relation}`)[0]?.kind,
     readValue: async () => (await sql<{ value: string }[]>`select sentinel_value value from public.tools_runtime_test_sentinel where sentinel_key = ${DISPOSABLE_DATABASE_SENTINEL.key}`)[0]?.value,
   }, async () => { await sql`truncate artifacts.objects, artifacts.operations, artifacts.upload_sessions cascade`; });
-  stored.clear(); down = 0; damaged = false; during = beforeDelete = undefined;
+  stored.clear(); down = 0; damaged = false; during = beforeDelete = arrived = undefined;
   folder = await mkdtemp(join(tmpdir(), "interrupted-update-"));
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -212,6 +212,25 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
       expect(looks).toEqual([gone, going, kept, gone]);
       // Only the interrupted upload is still pending, for its own recovery.
       expect(await sql!`select artifact_id, operation_kind from artifacts.operations`).toEqual([{ artifact_id: busy, operation_kind: "put_html" }]);
+    } finally { bucket.closeAllConnections(); await new Promise((resolve) => bucket.close(resolve)); }
+  });
+
+  it("stays revoked when a deployment imports the metadata right after the file of a revoked first upload arrives", async () => {
+    let looks = 0;
+    const bucket = createServer((request, response) => {
+      const url = new URL(request.url!, "http://bucket");
+      if (!url.searchParams.has("list-type")) { looks++; return response.setHeader("content-length", "5").end(); }
+      const page = url.searchParams.get("prefix") === "pages/" ? `<Contents><Key>${htmlKey(id)}</Key><Size>5</Size></Contents>` : "";
+      return response.setHeader("content-type", "application/xml").end(`<ListBucketResult><IsTruncated>false</IsTruncated>${page}</ListBucketResult>`);
+    });
+    await new Promise<void>((resolve) => bucket.listen(0, "127.0.0.1", resolve));
+    try {
+      const env = { DATABASE_URL: databaseUrl, AUTH_ALLOWED_GOOGLE_SUBJECT: "admin", ARTIFACT_S3_BUCKET: "bucket", ARTIFACT_S3_REGION: "local", ARTIFACT_S3_FORCE_PATH_STYLE: "true",
+        ARTIFACT_S3_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`, ARTIFACT_S3_ACCESS_KEY_ID: "test", ARTIFACT_S3_SECRET_ACCESS_KEY: "test" } as unknown as NodeJS.ProcessEnv;
+      during = () => mine.deleteUpload(id);
+      arrived = async () => { expect(stored.size).toBe(1); await backfillArtifactMetadata(env); };
+      await expect(put("first")).rejects.toThrow("no longer owned");
+      expect([await sql!`select id from artifacts.objects where revoked_at is null`, await pending(), stored.size, looks]).toEqual([[], [], 0, 0]);
     } finally { bucket.closeAllConnections(); await new Promise((resolve) => bucket.close(resolve)); }
   });
 
