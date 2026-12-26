@@ -46,8 +46,33 @@ delivers answers.
   or dismissed round as `open` for the first 15 seconds and refuses actions on it with 409, so
   an agent never acts on answers that were taken back. The database decides both,
   with its own clock.
-- Send names the answers on the screen. When another tab or device has saved
-  others, nothing is sent and the page asks for a reload.
+- The note about the whole round is a draft like the answers.
+- Every save has an id, and the last one of each draft is kept in
+  `review_rounds.revisions`, also for a draft that was cleared. A page names the
+  revision that it replaces. When another tab or device has saved since, the
+  server keeps that version, also when it says the same as an older one, and the
+  page shows both until the admin picks one. When both say the same, there is
+  nothing to pick.
+- When the reply to a save is lost, the next save names it. So the server knows
+  that it replaces a save of the same page and not one from elsewhere. A draft
+  that cannot be saved holds up no other one.
+- Send, Snooze, Dismiss, Bring back and Undo work the same way with the whole
+  round (`:round` in the same column). Each follows the last one that the page
+  has seen. So a Send that arrives late does nothing after it was taken back,
+  and Undo takes back only the action that it belongs to.
+- These actions freeze the review. Send names the answers and the note on the
+  screen, and exactly those are sent or none. When the reply is lost, the page
+  says that it does not know yet and asks the server (`act.ts`). If the action
+  had not arrived, the server makes sure that it never will.
+- `sameDraft` in `domain.ts` is the only place that decides whether two drafts
+  are the same.
+- A page from before revisions changes nothing. It gets an error that asks to
+  copy the text and reload.
+- What could not be saved, and an upload that still runs, stay in the tab and
+  are there again when the round is opened (`drafts.ts`). When the round was
+  sent elsewhere meanwhile, its page shows what was not sent. A reload or a crash
+  before the save loses them.
+- `U` takes back a snooze for as long as a Send.
 - Dismiss works only on an open round, and Mark finished only on a sent one. A
   round that was sent in another tab stays sent.
 - Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,

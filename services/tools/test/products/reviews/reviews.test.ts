@@ -1,12 +1,26 @@
+import { randomUUID } from "node:crypto";
 import postgres from "postgres";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
+import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange, ReviewAnswersChanged } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { migrateReviewProjects } from "../../../products/reviews/migrate-projects.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
 import { formatAgo, snoozeTimes } from "../../../products/reviews/time.js";
+
+/** The server functions as a browser calls them, on the repository of the database suite. */
+const server = vi.hoisted(() => ({ reviews: undefined as unknown }));
+vi.mock("@tanstack/react-start", async (original) => {
+  const createServerFn = () => {
+    let check = (input: unknown) => input;
+    const chain = { middleware: () => chain, validator: (validator: typeof check) => { check = validator; return chain; }, handler: (handler: (call: { data: unknown }) => unknown) => async (call?: { data: unknown }) => handler({ data: check(call?.data) }) };
+    return chain;
+  };
+  return { ...await original<object>(), createServerFn, getGlobalStartContext: () => ({ runtime: { reviews: server.reviews } }) };
+});
+const pages = await import("../../../products/reviews/server-functions.js");
+const { takeBack } = await import("../../../products/reviews/round.js");
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const approve = { id: "merge", type: "approve", title: "Merge PR 21?", approve: "Merges PR 21.", reject: "Closes PR 21." };
@@ -356,27 +370,28 @@ describe.skipIf(!sql)("the life of a round", () => {
 
   it("puts a round off with its note, hides the note from the agent, and takes it back", async () => {
     const first = await reviews.ask(parseReviewRound(round()));
-    await reviews.postpone(first.id, true, "");
+    await reviews.postpone(first.id, true);
     const { id } = await reviews.ask(parseReviewRound(round({ title: "Better title" })));
     expect(await reviews.get(id)).toMatchObject({ later: true });
-    await reviews.postpone(id, true, "after lunch");
+    await reviews.saveNote(id, "after lunch");
+    await reviews.postpone(id, true);
     expect(await reviews.countOpen()).toBe(0);
     expect(await reviews.get(id)).toMatchObject({ state: "open", later: true, note: "after lunch" });
     const seen = await call(`/${id}`);
     expect(seen.body).toMatchObject({ state: "open", later: true });
     expect(JSON.stringify(seen.body)).not.toContain("after lunch");
     expect((await call("", round())).status).toBe(409);
-    await reviews.postpone(id, false, "after lunch");
+    await reviews.postpone(id, false);
     expect(await reviews.countOpen()).toBe(1);
     await reviews.send(id, "done");
-    await expect(reviews.postpone(id, true, "")).rejects.toThrow(ReviewConflict);
+    await expect(reviews.postpone(id, true)).rejects.toThrow(ReviewConflict);
   });
 
   it("brings a snoozed round back by itself, with its draft", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     const until = new Date(Date.now() + 60_000);
-    await reviews.postpone(id, true, "", until);
+    await reviews.postpone(id, true, until);
     expect(await reviews.countOpen()).toBe(0);
     expect(await reviews.waiting()).toEqual([]);
     expect((await reviews.inbox())[0]).toMatchObject({ later: true, snoozedUntil: until.toISOString() });
@@ -465,17 +480,227 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect(await reviews.get(id)).toMatchObject({ state: "sent" });
   });
 
+  describe("open in two tabs", () => {
+    const approval = { picks: ["approve"], comment: "" }, rejection = { picks: ["reject"], comment: "" }, both = { picks: ["approve"], comment: "after lunch" }, cleared = { picks: [], comment: "" };
+    const answer = async (id: string) => (await reviews.get(id))!.items[0]!.answer;
+    const open = async () => (await reviews.ask(parseReviewRound(round({ items: [approve, { ...approve, id: "deploy" }] })))).id;
+    const base = async (id: string, key = "merge") => (await reviews.get(id))!.revisions![key]!;
+    const save = async (roundId: string, answer: unknown, base: string, id = randomUUID(), mine: string[] = []) => (await pages.saveReviewDraft({ data: { roundId, itemId: "merge", answer, write: { id, base, mine } } as never })) as { saved?: { draft: unknown; revision: string; unseen?: true }; conflict?: Record<string, { draft: unknown; revision: string }>; refused?: string };
+    const action = async (id: string) => ({ id: randomUUID(), base: await base(id, ":round") });
+    const saveNote = async (roundId: string, note: string, base: string, mine: string[] = []) => (await pages.saveReviewNote({ data: { roundId, note, write: { id: randomUUID(), base, mine } } })) as Awaited<ReturnType<typeof save>>;
+    beforeEach(() => { server.reviews = reviews; });
+
+    it("never replaces a newer answer with one from a tab that has not seen it", async () => {
+      const id = await open(), first = (await save(id, approval, await base(id))).saved!;
+      const second = (await save(id, rejection, first.revision)).saved!;
+      // The other tab still shows the approval, and only its comment changed.
+      const refused = await save(id, both, first.revision);
+      expect(await answer(id)).toEqual(rejection);
+      expect(refused).toEqual({ conflict: { merge: { draft: rejection, revision: second.revision } } });
+      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: { merge: both }, action: await action(id) } })).toEqual(refused);
+      expect(await reviews.get(id)).toMatchObject({ state: "open" });
+      // Max saw the rejection and chose the other one.
+      expect((await save(id, both, second.revision)).saved!.draft).toEqual(both);
+    });
+
+    it("gives the same answer a new revision each time it is saved again", async () => {
+      const id = await open(), before = (await save(id, rejection, await base(id))).saved!;
+      const between = (await save(id, approval, before.revision)).saved!;
+      const after = (await save(id, rejection, between.revision)).saved!;
+      expect(after.revision).not.toBe(before.revision);
+      expect((await save(id, both, before.revision)).conflict).toEqual({ merge: after });
+    });
+
+    it("lets only one of two saves at the same moment through", async () => {
+      const id = await open(), start = await base(id);
+      const results = await Promise.all([save(id, approval, start), save(id, rejection, start)]);
+      expect(results.filter((result) => result.conflict)).toHaveLength(1);
+      expect(results.find((result) => result.saved)!.saved!.draft).toEqual(await answer(id));
+    });
+
+    it("knows this page's own saves without a reply, and lets none arrive after a newer one", async () => {
+      const id = await open(), start = await base(id), first = randomUUID(), again = randomUUID(), second = randomUUID();
+      await save(id, approval, start, first);
+      // The page got no reply. The same again changes nothing, and a newer one replaces it.
+      expect((await save(id, { ...approval, comment: "  " }, start, again, [first])).saved).toEqual({ draft: approval, revision: await base(id) });
+      const { saved } = await save(id, cleared, start, second, [first, again]);
+      expect(saved!.draft).toBeNull();
+      expect((await save(id, approval, start, first)).conflict).toEqual({ merge: saved });
+      expect((await save(id, { picks: ["nothing like this"], comment: "" }, saved!.revision)).refused).toContain("not one of the options");
+    });
+
+    it("never lets a save arrive after the correction that takes it back, also when that says what is already saved", async () => {
+      const id = await open(), late = randomUUID();
+      const { revision: start } = (await save(id, rejection, await base(id))).saved!;
+      // An approval is still on its way when Max goes back to the rejection.
+      const corrected = (await save(id, rejection, start, randomUUID(), [late])).saved!;
+      expect((await save(id, approval, start, late)).conflict).toEqual({ merge: corrected });
+      expect(await answer(id)).toEqual(rejection);
+      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!;
+      const kept = (await saveNote(id, "Not on Friday.", note.revision, [late])).saved!;
+      expect((await saveNote(id, "", note.revision)).conflict).toEqual({ ":note": kept });
+      expect(await pages.sendReview({ data: { roundId: id, note: "Not on Friday.", answers: { merge: rejection }, action: await action(id) } })).toMatchObject({ done: {} });
+      expect(await reviews.get(id)).toMatchObject({ note: "Not on Friday.", items: [{ answer: rejection }, {}] });
+    });
+
+    it("protects the same answer from a tab that had not seen the saved one", async () => {
+      const id = await open(), start = await base(id), { revision: seen } = (await save(id, rejection, start)).saved!;
+      const own = randomUUID(), { unseen, ...again } = (await save(id, rejection, start, own)).saved!;
+      expect([again.draft, unseen]).toEqual([rejection, true]);
+      // The approval was sent when only the first rejection was there.
+      expect((await save(id, approval, seen)).conflict).toEqual({ merge: again });
+      // It is not this tab's own save, so another tab's newer answer is not taken for one.
+      expect((await save(id, approval, start, randomUUID(), [own])).conflict).toEqual({ merge: again });
+      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!, { unseen: _, ...same } = (await saveNote(id, "Not on Friday.", "an older one")).saved!;
+      expect((await saveNote(id, "Fine.", note.revision)).conflict).toEqual({ ":note": same });
+    });
+
+    it("lets no save from another tab replace an answer that this one has just confirmed", async () => {
+      const id = await open(), { revision: start } = (await save(id, rejection, await base(id))).saved!;
+      const confirmed = (await save(id, rejection, start)).saved!;
+      expect((await save(id, approval, start)).conflict).toEqual({ merge: confirmed });
+      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!, again = (await saveNote(id, "Not on Friday.", note.revision)).saved!;
+      expect((await saveNote(id, "Fine.", note.revision)).conflict).toEqual({ ":note": again });
+      expect(await reviews.get(id)).toMatchObject({ note: "Not on Friday.", items: [{ answer: rejection }, {}] });
+    });
+
+    it.each(["a\0b", "half \ud83e"])("refuses text that the database cannot store: %j", async (text) => {
+      const id = await open();
+      expect((await save(id, { ...approval, comment: text }, await base(id))).refused).toContain("a character that cannot be saved");
+      expect((await saveNote(id, text, await base(id, ":note"))).refused).toContain("a character that cannot be saved");
+      expect((await save(id, { ...approval, comment: "\ud83e\udd86" }, await base(id))).saved!.draft).toEqual({ ...approval, comment: "\ud83e\udd86" });
+    });
+
+    it("works with rounds from before revisions, and with a server that writes without them during a deploy", async () => {
+      const id = await open();
+      await sql!`update tools.review_items set answer = ${sql!.json(approval)} where id = 'merge'`;
+      await sql!`update tools.review_rounds set note = 'Old note.', revisions = null`;
+      const seen = (await reviews.get(id))!;
+      await sql!`update tools.review_items set answer = ${sql!.json(rejection)} where id = 'merge'`;
+      expect((await save(id, both, seen.revisions!.merge!)).conflict).toMatchObject({ merge: { draft: rejection } });
+      expect((await save(id, both, await base(id))).saved!.draft).toEqual(both);
+      expect((await saveNote(id, "New note.", seen.revisions![":note"]!)).saved!.draft).toBe("New note.");
+    });
+
+    it("lets a page from before the update change nothing, and tells it to reload", async () => {
+      const id = await open(), before = await reviews.get(id), old = (data: object) => ({ data: { roundId: id, ...data } }) as never;
+      for (const change of [
+        () => pages.saveReviewDraft(old({ itemId: "merge", answer: approval })), () => pages.saveReviewNote(old({ note: "Any day." })), () => pages.sendReview(old({ note: "Any day.", answers: {} })),
+        () => pages.postponeReview(old({ note: "", later: true })), () => pages.postponeReview(old({ note: "", later: false })), () => pages.dismissReview(old({ note: "" })), () => pages.undoReview(old({}))
+      ]) await expect(change()).rejects.toThrow("Copy what you wrote, then reload the page.");
+      expect(await reviews.get(id)).toEqual(before);
+    });
+
+    it("keeps a newer note, and the round of a note alone", async () => {
+      const id = await open(), start = await base(id, ":note");
+      const { saved } = await saveNote(id, "Not on Friday.", start);
+      expect(await saveNote(id, "Fine.", start)).toEqual({ conflict: { ":note": saved } });
+      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: {}, action: await action(id) } })).toEqual({ conflict: { ":note": saved } });
+      expect((await call("", round())).status).toBe(409);
+      await pages.postponeReview({ data: { roundId: id, later: true, until: new Date(Date.now() + 60_000).toISOString(), action: await action(id) } });
+      expect(await reviews.get(id)).toMatchObject({ later: true, note: "Not on Friday." });
+    });
+
+    it("takes back only the snooze that the Undo belongs to", async () => {
+      const id = await open(), until = new Date(Date.now() + 3_600_000);
+      const snooze = async () => { const next = await action(id); await pages.postponeReview({ data: { roundId: id, later: true, until: until.toISOString(), action: next } }); return { kind: "snoozed", until, agoMs: 0, id: next.id } as const; };
+      const first = await snooze();
+      await reviews.saveNote(id, "ask Sam first");
+      const second = await snooze();
+      await expect(takeBack(id, first)).rejects.toThrow("Look at it again");
+      expect(await reviews.get(id)).toMatchObject({ later: true, snoozedUntil: until.toISOString(), note: "ask Sam first" });
+      await takeBack(id, second);
+      expect(await reviews.get(id)).toMatchObject({ later: false, note: "ask Sam first" });
+    });
+
+    it("never opens a round again that the agent withdrew after a snooze", async () => {
+      const id = await open(), next = await action(id);
+      await reviews.postpone(id, true, undefined, next);
+      await reviews.cancel(id);
+      await expect(takeBack(id, { kind: "snoozed", until: new Date(), agoMs: 0, id: next.id })).rejects.toThrow("Look at it again");
+      expect((await reviews.get(id))!.state).toBe("cancelled");
+    });
+
+    it("says how long ago a Send was that got no reply", async () => {
+      const id = await open(), next = await action(id);
+      await reviews.saveDraft(id, "merge", approval);
+      await reviews.send(id, "", undefined, next);
+      await sql!`update tools.review_rounds set sent_at = now() - interval '5 seconds'`;
+      expect((await reviews.resolve(id, next) as { agoMs: number }).agoMs).toBeGreaterThanOrEqual(5000);
+      // Another tab took it back, so it no longer counts.
+      await reviews.undo(id);
+      expect(await reviews.resolve(id, next)).toEqual({ last: undefined });
+    });
+
+    it("counts the time since the Send, not since the round was finished", async () => {
+      const id = await open(), next = await action(id);
+      await reviews.saveDraft(id, "merge", approval);
+      await reviews.send(id, "", undefined, next);
+      await sql!`update tools.review_rounds set sent_at = now() - interval '1 minute', state = 'done', closed_at = now()`;
+      expect((await reviews.resolve(id, next) as { agoMs: number }).agoMs).toBeGreaterThanOrEqual(60_000);
+    });
+
+    it("says the same again when its own reply about a lost action was lost too", async () => {
+      const id = await open(), next = await action(id), first = await reviews.resolve(id, next);
+      expect(first).toEqual({ last: expect.any(String) });
+      expect(await reviews.resolve(id, next)).toEqual(first);
+      await reviews.postpone(id, true);
+      expect(await reviews.resolve(id, next)).toEqual({ last: undefined });
+    });
+
+    it("marks only the Send finished that Max saw", async () => {
+      const id = await open();
+      await reviews.saveDraft(id, "merge", approval);
+      await reviews.send(id, "");
+      const late = await action(id);
+      await reviews.undo(id);
+      await reviews.send(id, "");
+      expect(await pages.settleReview({ data: { roundId: id, action: late } })).toMatchObject({ refused: expect.stringContaining("Look at it again") });
+      expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+      await expect(pages.settleReview({ data: { roundId: id } } as never)).rejects.toThrow("reload the page");
+      expect(await pages.settleReview({ data: { roundId: id, action: await action(id) } })).toMatchObject({ done: {} });
+      expect(await reviews.get(id)).toMatchObject({ state: "done" });
+    });
+
+    it("tells the agent the answers in the same form as before, and nothing of revisions", async () => {
+      const id = await open();
+      const known = Object.keys((await call(`/${id}`)).body);
+      await save(id, both, await base(id));
+      await saveNote(id, "Not on Friday.", await base(id, ":note"));
+      const seen = async () => { const [listed, single] = [(await call("?key=my-app:captions")).body.rounds[0], (await call(`/${id}`)).body]; expect(listed).toEqual(single); return single; };
+      expect(Object.keys(await seen())).toEqual(known);
+      expect(JSON.stringify(await seen())).not.toMatch(/revision|after lunch|Friday/);
+      await pages.sendReview({ data: { roundId: id, note: "Not on Friday.", answers: { merge: both }, action: await action(id) } });
+      const sent = await seen();
+      expect(Object.keys(sent).filter((key) => !known.includes(key)).sort()).toEqual(["answeredCount", "note", "sentAt"]);
+      expect(sent).toMatchObject({ state: "sent", note: "Not on Friday.", answeredCount: 1 });
+      expect(sent.items.map((item: { answer?: unknown }) => item.answer)).toEqual([both, undefined]);
+      expect(JSON.stringify(sent)).not.toContain("revision");
+    });
+
+    it("sends a suggested edit that only adds a space", async () => {
+      const { id } = await reviews.ask(parseReviewRound(round({ items: [script] })));
+      const text = { picks: [], comment: "", notes: [{ id: "n1", line: "hook", version: "a", start: 4, end: 9, comment: "", rewrite: " ducks" }] };
+      await reviews.saveDraft(id, "script", text);
+      await reviews.send(id, "", { script: (await reviews.get(id))!.items[0]!.answer });
+      expect((await call(`/${id}`)).body.items[0].answer.notes[0]).toMatchObject({ quote: "ducks", rewrite: " ducks" });
+    });
+  });
+
   it("never dismisses a round that was sent in another tab", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     await reviews.send(id, "");
-    await expect(reviews.dismiss(id, "not now")).rejects.toThrow(ReviewConflict);
+    await expect(reviews.dismiss(id, "")).rejects.toThrow(ReviewConflict);
     expect(await reviews.get(id)).toMatchObject({ state: "sent" });
   });
 
   it("tells the agent once about a dismissal and its note, but not the drafts", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "secret draft" });
+    await reviews.saveNote(id, "wrong captions");
+    // The other tab does not show this note, so it cannot hand it over.
+    await expect(reviews.dismiss(id, "")).rejects.toThrow(ReviewAnswersChanged);
     await reviews.dismiss(id, "wrong captions");
     const { body } = await call("?dismissal=pending");
     expect(body.rounds).toMatchObject([{ id, state: "cancelled", dismissal: "pending", note: "wrong captions" }]);
@@ -502,7 +727,7 @@ describe.skipIf(!sql)("the life of a round", () => {
 
   it("says nothing about a dismissal that Max can still take back, or about the agent's own cancellation", async () => {
     const held = reviewRepository(sql!, 60_000), { id } = await held.ask(parseReviewRound(round()));
-    await held.dismiss(id, "not now");
+    await held.dismiss(id, "");
     expect(await held.find({ dismissal: "pending" })).toEqual([]);
     expect(await held.forAgent(id)).not.toHaveProperty("dismissal");
     expect(await held.forAgent(id)).toMatchObject({ state: "open" });
@@ -516,6 +741,7 @@ describe.skipIf(!sql)("the life of a round", () => {
 
   it("takes back a dismissal, unless the agent has asked again", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveNote(id, "not now");
     await reviews.dismiss(id, "not now");
     await reviews.undo(id);
     expect(await reviews.get(id)).toMatchObject({ state: "open", note: "not now" });

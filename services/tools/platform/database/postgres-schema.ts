@@ -813,6 +813,8 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   /** A secret address that starts the asking thread. Only the agent API returns it, and it goes once the thread knows. */
   callback: text("callback"),
   note: text("note").notNull().default(""),
+  /** The id of the last write to each draft, by item id, and to the note and the snooze. Null, or a missing entry, on rounds from before this column. */
+  revisions: jsonb("revisions"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   sentAt: timestamp("sent_at", { withTimezone: true }),
   closedAt: timestamp("closed_at", { withTimezone: true }),
