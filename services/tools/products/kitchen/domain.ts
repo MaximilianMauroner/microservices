@@ -99,6 +99,8 @@ export type BatchFacts = Readonly<{
   perServing: BatchNutrition;
   missing: readonly { ingredient: string; nutrients: readonly BatchNutrient[] }[];
   revision: number;
+  /** Portions taken by weight, and the servings they counted as. A corrected weight counts them again. Missing on batches from before this was kept. */
+  weighed?: Readonly<{ grams: number; servings: number }>;
 }>;
 export type Leftover = Readonly<{ id: string; name: string; servings: number; useBy: string; batch?: BatchFacts }>;
 
@@ -138,6 +140,17 @@ export function remainingServings(available: number, taken: number): number {
   return remaining;
 }
 
+type BatchState = Readonly<{ servings: number; batch: BatchFacts }>;
+
+/** What is left of a batch after one portion. */
+export function takenPortion({ servings, batch }: BatchState, amount: number, unit: "g" | "portion"): BatchState {
+  const taken = portionServings(batch, amount, unit);
+  const remaining = remainingServings(servings, taken);
+  if (unit !== "g") return { servings: remaining, batch };
+  const weighed = { grams: (batch.weighed?.grams ?? 0) + amount, servings: (batch.weighed?.servings ?? 0) + taken };
+  return { servings: remaining, batch: { ...batch, weighed } };
+}
+
 export type BatchCorrection = Readonly<{ revision: number; cookedGrams: number | null; perServing: BatchNutrition }>;
 
 export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): BatchFacts {
@@ -146,6 +159,18 @@ export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): 
     .filter((item) => item.nutrients.length);
   return { ...batch, cookedGrams: correction.cookedGrams, perServing: correction.perServing, missing, revision: batch.revision + 1 };
 }
+
+/** A corrected batch and what is left of it. 250 g are more servings of a batch that weighs 800 g than of one that weighs 1,000 g. */
+export function correctedLeftover({ servings, batch: before }: BatchState, correction: BatchCorrection): BatchState {
+  const batch = correctedBatch(before, correction);
+  // A finished or removed batch stays that way.
+  if (!before.weighed || !batch.cookedGrams || servings <= 0) return { servings, batch };
+  const weighed = { grams: before.weighed.grams, servings: before.weighed.grams / batch.cookedGrams * batch.totalServings };
+  const remaining = Math.round((servings + before.weighed.servings - weighed.servings) * 1e9) / 1e9;
+  if (remaining < 0) throw new KitchenError("More of this batch is already logged than this weight allows. Check the cooked weight.");
+  return { servings: remaining, batch: { ...batch, weighed } };
+}
+
 /**
  * An item on the shopping list that no meal needs. A one-time item leaves the list when you buy it.
  * An every-week item stays: `bought` says if it is bought for the week the list shows.

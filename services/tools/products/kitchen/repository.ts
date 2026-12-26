@@ -4,7 +4,7 @@ import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { type Sql, type TransactionSql } from "postgres";
 import type { PlatformPrincipal } from "#security";
 import {
-  addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, today,
+  addDays, cookedBatch, correctedLeftover, manualBatch, takenPortion, today,
   type BatchCorrection, type BatchFacts,
   type ExtraItem,
   type Ingredient,
@@ -701,17 +701,17 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     async correctBatch(id, correction) {
       return begin(async (tx) => {
         const item = await lockBatch(tx, id);
-        const batch = correctedBatch(item.batch, correction);
-        await tx`update tools.kitchen_leftovers set batch = ${tx.json(batch)} where kitchen_id = ${k} and id = ${id}`;
-        return { ...item, batch };
+        const { servings, batch } = correctedLeftover(item, correction);
+        await tx`update tools.kitchen_leftovers set servings = ${servings}, batch = ${tx.json(batch)} where kitchen_id = ${k} and id = ${id}`;
+        return { ...item, servings, batch };
       });
     },
     async takePortion(id, amount, unit, revision) {
       return begin(async (tx) => {
         const item = await lockBatch(tx, id);
         if (item.batch.revision !== revision) throw new KitchenError("This batch changed. Open it again.", "conflict");
-        const servings = remainingServings(item.servings, portionServings(item.batch, amount, unit));
-        await tx`update tools.kitchen_leftovers set servings = ${servings}, undo = null, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+        const { servings, batch } = takenPortion(item, amount, unit);
+        await tx`update tools.kitchen_leftovers set servings = ${servings}, undo = null, batch = ${tx.json(batch)} where kitchen_id = ${k} and id = ${id}`;
         return item;
       });
     },

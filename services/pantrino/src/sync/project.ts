@@ -1,5 +1,5 @@
 import {
-  editedFiber, matchScannedIngredient, scannedInput, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
+  editedFiber, matchScannedIngredient, scannedInput, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedLeftover, manualBatch, takenPortion, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
   parseIngredientInput, cookedRemaining, parseLeftoverServings, parseLines, parseMeal, parseRecipeInput,
   parseRecipeUses, parseServings, parseStockAmount, requiredName, scaledLines, weekStart,
   type KitchenSnapshot, type KitchenSync, type RecipeLine, type RecipeLineInput,
@@ -92,14 +92,14 @@ function take(kitchen: KitchenSnapshot, id: string, amount: number, unit: "g" | 
   const item = find(kitchen.leftovers, id);
   const batch = item.batch ?? manualBatch(item.servings);
   if (revision !== undefined && batch.revision !== revision) throw new KitchenError("This batch changed.");
-  const servings = remainingServings(item.servings, portionServings(batch, amount, unit));
-  return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === id ? { ...one, servings, batch } : one).filter((one) => one.servings > 0) };
+  const taken = takenPortion({ servings: item.servings, batch }, amount, unit);
+  return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === id ? { ...one, ...taken } : one).filter((one) => one.servings > 0) };
 }
 
 function correct(kitchen: KitchenSnapshot, action: Extract<QueuedAction, { type: "batch.correct" | "batch.correctDiary" }>): KitchenSnapshot {
   const item = find(kitchen.leftovers, action.id);
-  const batch = correctedBatch(item.batch ?? manualBatch(item.servings), action);
-  return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === item.id ? { ...one, batch } : one) };
+  const corrected = correctedLeftover({ servings: item.servings, batch: item.batch ?? manualBatch(item.servings) }, action);
+  return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === item.id ? { ...one, ...corrected } : one).filter((one) => one.servings > 0) };
 }
 
 /** Exported for replay.test.ts, which replays them against a plain rebuild after every change. */

@@ -461,3 +461,28 @@ it("scales all servings before rounding recipe nutrition", () => {
   const food = fromRecipe(kitchen.recipes[0]!, new Map([[riceId, kitchen.ingredients[0]!]]));
   expect(scaled(food, 10)).toMatchObject({ kcal: 101, protein: 4, fiber: 4 });
 });
+
+describe("a corrected cooked weight", () => {
+  const perServing = { kcal: 100, protein: null, carbs: null, fat: null, fiber: null };
+  const log = (amount: number, unit: "g" | "portion" = "g", revision = 1) => ({ type: "batch.log" as const, revision, id: planId, amount, unit, day: "2026-11-05", meal: "Lunch" as const, time: null });
+  const weigh = (cookedGrams: number | null, revision = 1) => ({ type: "batch.correct" as const, id: planId, revision, cookedGrams, perServing });
+  const cooked = () => project(planned(), queue([{ type: "plan.update", id: planId, servings: 4, day: "2026-11-05", meal: "dinner" }, { type: "plan.cook", id: planId, cookedGrams: 1000 }]));
+  const left = (...actions: Parameters<typeof queue>[0]) => home(project(cooked(), queue(actions))).leftovers[0];
+
+  it("leaves only the food that is really there", () => {
+    expect(left(log(250), weigh(800))?.servings).toBeCloseTo(2.75);
+    // 550 g remain of 800 g, not 600 g.
+    expect(left(log(250), weigh(800), log(551, "g", 2))?.servings).toBeCloseTo(2.75);
+    expect(left(log(250), weigh(800), log(550, "g", 2))).toBeUndefined();
+  });
+
+  it("counts back a wrong correction, keeps whole portions, and survives a removed weight", () => {
+    expect(left(log(250), log(1, "portion"), weigh(800), weigh(1000, 2))?.servings).toBeCloseTo(2);
+    expect(left(log(250), weigh(null), weigh(800, 2))?.servings).toBeCloseTo(2.75);
+    expect(left(log(1, "portion"), weigh(800))?.servings).toBe(3);
+  });
+
+  it("refuses a weight below what is already logged", () => {
+    expect(left(log(250), weigh(200))).toMatchObject({ servings: 3, batch: { cookedGrams: 1000, revision: 1 } });
+  });
+});
