@@ -108,7 +108,9 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
   const [confirming, setConfirming] = useState<"send" | "settle">();
   const [busy, setBusy] = useState(false);
   const drafts = useDrafts(round.id);
-  const [uploading, setUploading] = useState<string>();
+  /** The item of each upload that still runs. Several can, and Send waits for all of them. */
+  const [uploads, setUploads] = useState<readonly string[]>([]);
+  const uploading = uploads.length > 0;
   const [single, setSingle] = useState(false);
   const [at, setAt] = useState(0);
   const [snoozing, setSnoozing] = useState(false);
@@ -189,7 +191,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
   }
 
   async function addPictures(item: ReviewItem, files: readonly File[]) {
-    setUploading(item.id);
+    setUploads((current) => [...current, item.id]);
     try {
       for (const file of files) {
         const form = new FormData();
@@ -201,7 +203,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
         drafts.save(item.id, next, 0);
       }
     } catch (error) { toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }); }
-    finally { setUploading(undefined); }
+    finally { setUploads((current) => current.toSpliced(current.indexOf(item.id), 1)); }
   }
 
   function requestSend() {
@@ -237,7 +239,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
       </section>
 
       {editable && round.items.length >= ONE_BY_ONE_FROM ? <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
+        <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); /* The checkboxes are hidden there, and an answer must not go to an item that is not on the screen. */ setSelected(new Set()); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
         {single ? <div className="ml-auto flex items-center gap-1 text-sm text-muted-foreground">
           <Button type="button" variant="ghost" size="sm" disabled={!at} onClick={() => setAt(at - 1)}>Back</Button><span className="tabular-nums">{Math.min(at + 1, round.items.length)} of {round.items.length}</span>
           <Button type="button" variant="ghost" size="sm" disabled={at >= round.items.length} onClick={() => setAt(at + 1)}>Next</Button></div> : null}
@@ -249,7 +251,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
           <ItemCard roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={answers[item.id] ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
             selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}
-            uploading={uploading === item.id} onAddPictures={(files) => void addPictures(item, files)}
+            uploading={uploads.includes(item.id)} onAddPictures={(files) => void addPictures(item, files)}
             onChange={(answer, delay) => { change(item, answer, delay); advance(item, answer); }} onBlur={drafts.saveNow} />
         </li>)}
       </ol>
@@ -266,14 +268,14 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
 
       {editable ? <div className={cn("z-10 mt-4 flex flex-wrap items-center gap-x-1 gap-y-1 bg-background py-3", current && "sticky bottom-0 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-t before:from-background")}>
         {round.later
-          ? <Button type="button" variant="ghost" className="-ml-2.5 h-11 text-muted-foreground sm:h-9" disabled={busy || Boolean(uploading)} onClick={() => void bringBack()}>Bring back<Key>B</Key></Button>
+          ? <Button type="button" variant="ghost" className="-ml-2.5 h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void bringBack()}>Bring back<Key>B</Key></Button>
           : null}
-        <Button type="button" variant="ghost" className={cn("h-11 text-muted-foreground sm:h-9", !round.later && "-ml-2.5")} disabled={busy || Boolean(uploading)} onClick={() => setSnoozing(true)}><AlarmClockIcon aria-hidden="true" />Snooze<Key>S</Key></Button>
-        <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" disabled={busy || Boolean(uploading)} onClick={() => void dismiss()}><XIcon aria-hidden="true" />Dismiss<Key>D</Key></Button>
+        <Button type="button" variant="ghost" className={cn("h-11 text-muted-foreground sm:h-9", !round.later && "-ml-2.5")} disabled={busy || uploading} onClick={() => setSnoozing(true)}><AlarmClockIcon aria-hidden="true" />Snooze<Key>S</Key></Button>
+        <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void dismiss()}><XIcon aria-hidden="true" />Dismiss<Key>D</Key></Button>
         <div className="ml-auto flex min-w-0 items-center gap-3">
           {round.items.length > 1 ? <div className="min-w-0 max-sm:hidden"><AnswerBar items={round.items} answered={(item) => isAnswered(answers[item.id])} current={active} onGo={goTo} /></div> : null}
           <p className="text-sm tabular-nums text-muted-foreground" role="status">{round.items.length > 1 ? left ? `${left} left` : "Ready" : null}</p>
-          <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || Boolean(uploading) || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
+          <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || uploading || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
         </div>
         {drafts.failed ? <p className="w-full text-xs text-destructive">Your last change is not saved yet. Sending tries again.</p>
           : selected.size > 1 ? <p className="w-full text-xs text-muted-foreground">{selected.size} selected. An answer on one goes to all of them.</p> : null}
