@@ -124,6 +124,18 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     expect(await payload(id)).toMatchObject({ state: "sent", items: [{ id: "a", answer: rejected }, { id: "b" }] });
   });
 
+  it("never gives the agent a note from another tab with a dismissal", async () => {
+    const id = await ask();
+    await open(id);
+    await otherNote(id, "Not finished yet.");
+    await click("Dismiss");
+    expect(await saved(id)).toMatchObject({ state: "open", note: "Not finished yet." });
+    expect(versions("note")).not.toBeNull();
+    await click("Use this page's");
+    await click("Dismiss");
+    expect(await saved(id)).toMatchObject({ state: "cancelled", dismissal: "pending", note: "" });
+  });
+
   it("does the same for the note", async () => {
     const id = await ask();
     await otherNote(id, "Not on Friday.");
@@ -212,7 +224,7 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     await click("Send");
     const arrive = delay("undo"), undo = takeBack(id, done.mock.calls[0]![0]).catch(() => undefined);
     await reviews.undo(id);
-    await (later === "send" ? reviews.send(id, "") : reviews.dismiss(id));
+    await (later === "send" ? reviews.send(id, "") : reviews.dismiss(id, ""));
     arrive();
     await undo;
     expect((await saved(id)).state).toBe(later === "send" ? "sent" : "cancelled");
@@ -224,7 +236,7 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     await open(id);
     const arrive = delay("saveDraft");
     await click("Approve", answersFor("a"));
-    await (action === "send" ? reviews.send(id, "") : reviews.dismiss(id));
+    await (action === "send" ? reviews.send(id, "") : reviews.dismiss(id, ""));
     await reviews.undo(id);
     arrive();
     await settle();

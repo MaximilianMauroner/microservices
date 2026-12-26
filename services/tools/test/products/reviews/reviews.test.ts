@@ -3,7 +3,7 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange } from "../../../products/reviews/domain.js";
+import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange, ReviewAnswersChanged } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { migrateReviewProjects } from "../../../products/reviews/migrate-projects.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
@@ -691,7 +691,7 @@ describe.skipIf(!sql)("the life of a round", () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "" });
     await reviews.send(id, "");
-    await expect(reviews.dismiss(id)).rejects.toThrow(ReviewConflict);
+    await expect(reviews.dismiss(id, "")).rejects.toThrow(ReviewConflict);
     expect(await reviews.get(id)).toMatchObject({ state: "sent" });
   });
 
@@ -699,7 +699,9 @@ describe.skipIf(!sql)("the life of a round", () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "secret draft" });
     await reviews.saveNote(id, "wrong captions");
-    await reviews.dismiss(id);
+    // The other tab does not show this note, so it cannot hand it over.
+    await expect(reviews.dismiss(id, "")).rejects.toThrow(ReviewAnswersChanged);
+    await reviews.dismiss(id, "wrong captions");
     const { body } = await call("?dismissal=pending");
     expect(body.rounds).toMatchObject([{ id, state: "cancelled", dismissal: "pending", note: "wrong captions" }]);
     expect(JSON.stringify(body)).not.toContain("secret draft");
@@ -710,7 +712,7 @@ describe.skipIf(!sql)("the life of a round", () => {
 
   it("says nothing about a dismissal that Max can still take back, or about the agent's own cancellation", async () => {
     const held = reviewRepository(sql!, 60_000), { id } = await held.ask(parseReviewRound(round()));
-    await held.dismiss(id);
+    await held.dismiss(id, "");
     expect(await held.find({ dismissal: "pending" })).toEqual([]);
     expect(await held.forAgent(id)).not.toHaveProperty("dismissal");
     expect(await held.forAgent(id)).toMatchObject({ state: "open" });
@@ -725,11 +727,11 @@ describe.skipIf(!sql)("the life of a round", () => {
   it("takes back a dismissal, unless the agent has asked again", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveNote(id, "not now");
-    await reviews.dismiss(id);
+    await reviews.dismiss(id, "not now");
     await reviews.undo(id);
     expect(await reviews.get(id)).toMatchObject({ state: "open", note: "not now" });
     expect(await reviews.countOpen()).toBe(1);
-    await reviews.dismiss(id);
+    await reviews.dismiss(id, "not now");
     await reviews.ask(parseReviewRound(round()));
     await expect(reviews.undo(id)).rejects.toThrow("too late");
   });

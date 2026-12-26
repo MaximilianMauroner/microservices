@@ -314,11 +314,13 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       });
     },
 
-    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The agent gets the note, but no draft. */
-    async dismiss(roundId: string, action?: RoundAction): Promise<void> {
+    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The agent gets the note, but no draft. `shown` is the note on Max's screen. When another tab or device has saved another one, nothing happens. */
+    async dismiss(roundId: string, shown: unknown, action?: RoundAction): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent or closed.");
         await follow(tx, roundId, action);
+        const { note, revisions } = await savedNote(tx, roundId);
+        if (!sameDraft(undefined, note, parseNote(shown))) throw new ReviewAnswersChanged("You changed the note in another tab or on another device.", { [NOTE]: { draft: note, revision: revision(revisions, NOTE, note) } });
         await tx`update tools.review_rounds set state = 'cancelled', dismissal = 'pending', closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },

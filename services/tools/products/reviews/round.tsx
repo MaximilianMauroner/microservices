@@ -260,7 +260,7 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
   const send = () => { const shown = drafts.snapshot(); return finish((action) => sendReview({ data: { roundId, ...shown, action } }), "The answers were not sent", { kind: "sent" }); };
   const snooze = (until: Date) => finish((action) => postponeReview({ data: { roundId, later: true, until: until.toISOString(), action } }), "The review was not snoozed", { kind: "snoozed", until });
   const bringBack = () => finish((action) => postponeReview({ data: { roundId, later: false, action } }), "The review was not moved", async () => { forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${roundId}` }); });
-  const dismiss = () => finish((action) => dismissReview({ data: { roundId, action } }), "The review was not dismissed", { kind: "dismissed" });
+  const dismiss = () => { const { note: shown } = drafts.snapshot(); return finish((action) => dismissReview({ data: { roundId, note: shown, action } }), "The review was not dismissed", { kind: "dismissed" }); };
   async function settle(base: string) {
     setSettling(true);
     try {
