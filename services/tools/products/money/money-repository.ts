@@ -373,6 +373,22 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
 
         const deletedEvents = await tx<{ id: string }[]>`delete from tools.money_investment_events
           where owner_subject = ${own.subject} and transaction_id in (${onlyHere}) returning id`;
+        // A second statement with the same observation shares the transaction, but
+        // the snapshot upsert keeps the first import ID. Transfer only exact matches.
+        await tx`with surviving as (
+          select distinct on (s.account_id, s.snapshot_date) s.account_id, s.snapshot_date, i.id
+          from ${own.snapshots} s
+          join ${own.transactions} t on t.account_id = s.account_id and t.local_date = s.snapshot_date
+            and coalesce(t.completed_at, t.occurred_at) = s.observed_at
+            and t.balance_after_minor = s.value_minor and t.currency = s.currency
+          join tools.money_import_transactions m on m.transaction_id = t.id
+          join ${own.imports} i on i.id = m.import_id and i.id <> ${importId}
+          where s.origin = 'import' and s.import_id = ${importId}
+          order by s.account_id, s.snapshot_date, i.committed_at desc, i.id
+        )
+        update tools.money_balance_snapshots s set import_id = surviving.id from surviving
+        where s.owner_subject = ${own.subject} and s.import_id = ${importId} and s.origin = 'import'
+          and s.account_id = surviving.account_id and s.snapshot_date = surviving.snapshot_date`;
         const deletedSnapshots = await tx<{ account_id: string }[]>`delete from tools.money_balance_snapshots
           where owner_subject = ${own.subject} and import_id = ${importId} returning account_id`;
         const deletedTransactions = await tx<{ id: string }[]>`delete from tools.money_transactions
