@@ -101,6 +101,18 @@ async function publicId(sessionId: string): Promise<string> {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 16);
 }
 
+/** Sends a camera that was turned on during a call, without setting the connection up again where it already carries video. */
+export function sendCamera(pc: RTCPeerConnection, track: MediaStreamTrack, stream: MediaStream) {
+  const transceiver = pc.getTransceivers().find(entry => entry.receiver.track.kind === "video" && entry.sender.track === null);
+  if (!transceiver) { pc.addTrack(track, stream); return; }
+  void transceiver.sender.replaceTrack(track).catch(() => {});
+  // Someone who joined while the camera was off only agreed to send video here. This asks them to receive it too.
+  if (transceiver.direction === "recvonly" || transceiver.direction === "inactive") {
+    transceiver.sender.setStreams?.(stream);
+    transceiver.direction = "sendrecv";
+  }
+}
+
 export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const [joined, setJoined] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -505,11 +517,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     const track = camera?.getVideoTracks()[0];
     if (!track || localRef.current !== stream) { track?.stop(); return; }
     stream.addTrack(track);
-    for (const link of links.current.values()) {
-      const transceiver = link.pc.getTransceivers().find(entry => entry.receiver.track.kind === "video" && entry.sender.track === null);
-      if (transceiver) void transceiver.sender.replaceTrack(track).catch(() => {});
-      else link.pc.addTrack(track, stream);
-    }
+    for (const link of links.current.values()) sendCamera(link.pc, track, stream);
     setVideo(true);
   }, [hasCamera]);
 

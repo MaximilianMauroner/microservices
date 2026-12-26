@@ -136,8 +136,11 @@ export const deleteFeedbackForm = createServerFn({ method: "POST" })
 
 export const updateFeedbackSubmission = createServerFn({ method: "POST" })
   .middleware([feedbackSession])
-  .validator((input: { submissionId: string; reviewState: FeedbackReviewState; followUpState: FeedbackFollowUpState }) => input)
-  .handler(({ data, context }) => mine(context).updateSubmission(data.submissionId, { reviewState: assertFeedbackReviewState(data.reviewState), followUpState: assertFeedbackFollowUpState(data.followUpState) }));
+  .validator((input: { submissionId: string; reviewState?: FeedbackReviewState; followUpState?: FeedbackFollowUpState }) => input)
+  .handler(({ data, context }) => mine(context).updateSubmission(data.submissionId, {
+    ...(data.reviewState === undefined ? {} : { reviewState: assertFeedbackReviewState(data.reviewState) }),
+    ...(data.followUpState === undefined ? {} : { followUpState: assertFeedbackFollowUpState(data.followUpState) })
+  }));
 
 export const deleteFeedbackSubmission = createServerFn({ method: "POST" })
   .middleware([feedbackSession])

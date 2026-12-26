@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { diagnoseFailure } from "../../../products/watch/call.js";
+import { describe, expect, it, vi } from "vitest";
+import { diagnoseFailure, sendCamera } from "../../../products/watch/call.js";
 
 const host = "candidate:1 1 udp 2122260223 4b1f6a2e-1c8d-4a55-9d6c-3f2e1a0b9c7d.local 54321 typ host generation 0";
 const srflx = "candidate:2 1 udp 1686052607 203.0.113.5 46154 typ srflx raddr 0.0.0.0 rport 0 generation 0";
@@ -23,5 +23,32 @@ describe("call failure diagnosis", () => {
   it("counts a public IPv6 address or a relay as reaching out", () => {
     expect(diagnoseFailure([ipv6], [srflx])).toBe("strict");
     expect(diagnoseFailure([relay], [srflx])).toBe("strict");
+  });
+});
+
+describe("turning the camera on during a call", () => {
+  const track = { kind: "video" } as MediaStreamTrack, stream = {} as MediaStream;
+  const connection = (direction?: string) => {
+    const video = { direction, receiver: { track: { kind: "video" } }, sender: { track: null, replaceTrack: vi.fn(async () => undefined), setStreams: vi.fn() } };
+    const audio = { direction: "sendrecv", receiver: { track: { kind: "audio" } }, sender: { track: {} } };
+    const addTrack = vi.fn();
+    return { video, addTrack, pc: { getTransceivers: () => direction ? [audio, video] : [audio], addTrack } as unknown as RTCPeerConnection };
+  };
+
+  it("starts sending to someone who joined while it was off", () => {
+    const { pc, video, addTrack } = connection("recvonly");
+    sendCamera(pc, track, stream);
+    expect(video.sender.replaceTrack).toHaveBeenCalledWith(track);
+    expect(video.direction).toBe("sendrecv");
+    expect(addTrack).not.toHaveBeenCalled();
+  });
+
+  it("leaves a connection that already sends video as it is, and adds video where there was none", () => {
+    const sending = connection("sendrecv");
+    sendCamera(sending.pc, track, stream);
+    expect(sending.video.sender.setStreams).not.toHaveBeenCalled();
+    const none = connection();
+    sendCamera(none.pc, track, stream);
+    expect(none.addTrack).toHaveBeenCalledWith(track, stream);
   });
 });
