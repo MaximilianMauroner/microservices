@@ -131,6 +131,13 @@ type Who = Pick<PlatformPrincipal, "role" | "subject">;
 
 export async function applyKitchenAction(store: KitchenStore, who: Who, kitchenId: string, action: KitchenAction): Promise<unknown> {
   if (action.type === "recipe.copy") return store.copyRecipe(who, kitchenId, action.id, action.toKitchenId);
+  if ((action.type === "stock.add" || action.type === "stock.subtract") && action.operationId) {
+    await store.forgetOldAppliedActions(who);
+    const fingerprint = JSON.stringify(["web", kitchenId, action.type, action.ingredientId, action.amount, action.unit]);
+    const result = await store.applyOnce(who, action.operationId, kitchenId, (kitchen) => apply(kitchen, action), fingerprint);
+    if (result.status === "rejected") throw new KitchenError(result.message, "conflict");
+    return result;
+  }
   return apply(await store.open(who, kitchenId), action);
 }
 

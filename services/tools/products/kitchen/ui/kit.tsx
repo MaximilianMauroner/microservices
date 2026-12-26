@@ -341,6 +341,10 @@ export function useKitchenAction(kitchenId: string) {
     }
   }
   async function run(action: KitchenAction, done?: { title: string; undo?: KitchenAction }): Promise<{ id?: string } | undefined> {
+    // A retry reuses this action, including its original receipt ID.
+    if ((action.type === "stock.add" || action.type === "stock.subtract") && !action.operationId) {
+      action = { ...action, operationId: crypto.randomUUID() };
+    }
     if (retryToast.current) {
       toast.close(retryToast.current);
       retryToast.current = undefined;
