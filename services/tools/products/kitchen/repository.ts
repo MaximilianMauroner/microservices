@@ -39,7 +39,8 @@ import {
   requiredName,
   scaledLines,
   shoppingList,
-  UNSORTED_SECTION
+  UNSORTED_SECTION,
+  STOCK_CHANGED
 } from "./domain.js";
 
 type Db = Sql | TransactionSql;
@@ -683,7 +684,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
         const [updated] = await sql`update tools.kitchen_stock s set amount = ${parseStockAmount(amount)}, updated_at = now()
           from tools.kitchen_ingredients i where s.kitchen_id = ${k} and s.ingredient_id = ${ingredientId}
           and i.id = s.ingredient_id and i.unit = ${expected.unit} and abs(s.amount - ${expected.amount}) < 0.0000001 returning s.ingredient_id`;
-        if (!updated) throw new KitchenError("Stock changed. Check the current amount and try again.", "conflict");
+        if (!updated) throw new KitchenError(STOCK_CHANGED, "conflict");
         return;
       }
       await ingredient(sql, ingredientId);
