@@ -56,7 +56,7 @@ function verifyDevelopmentEnvironment(environment: Environment, databaseHostname
   if (environment.TOOLS_ENVIRONMENT !== "development") throw new Error("Development schema push requires TOOLS_ENVIRONMENT=development.");
   const railwayEnvironment = environment.RAILWAY_ENVIRONMENT_NAME?.trim();
   if (railwayEnvironment && railwayEnvironment !== "dev") throw new Error("Development schema push may only target the Railway dev environment.");
-  if (!railwayEnvironment && !["localhost", "127.0.0.1", "::1", "postgres"].includes(databaseHostname)) {
+  if (!railwayEnvironment && !["localhost", "127.0.0.1", "[::1]", "postgres"].includes(databaseHostname)) {
     throw new Error("Development schema push requires the Railway dev environment or a local PostgreSQL host.");
   }
 }
