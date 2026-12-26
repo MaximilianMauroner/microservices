@@ -84,7 +84,11 @@ function toPercent(cell: Cell | undefined): number | null {
 
 function toDay(cell: Cell | undefined): string | null {
   const text = cell?.value.trim() ?? "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    // 2026-02-30 parses, but as a day in March.
+    const at = new Date(`${text}T00:00:00Z`);
+    return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text ? text : null;
+  }
   const serial = toNumber(cell);
   if (serial === null || serial < 1 || serial > 100_000) return null;
   return new Date(EPOCH + Math.floor(serial) * 86_400_000).toISOString().slice(0, 10);
@@ -216,9 +220,13 @@ export function planImport(sheets: ReadonlyMap<string, Sheet>): ImportPlan {
   });
 
   const CHECKS = ["Date", "Reported status (history)", "Training", "Training notes", "Steps", "Activity notes", "Hunger (1-5)", "Fatigue (1-5)", "Recovery (1-5)", "Sleep (h)", "Notes", "Completion basis", "Completion override"] as const;
+  const checkInSources = new Map<string, string>();
   each("Check-ins", CHECKS, (rows, row) => rows.text(row, "Date") !== "", (rows, row, skip) => {
     const day = rows.day(row, "Date");
     if (!day) { errors.push({ source: rows.source(row), message: "The date is not a date." }); return skip("No date."); }
+    const earlier = checkInSources.get(day);
+    if (earlier) { errors.push({ source: rows.source(row), message: `${earlier} is already the check-in for ${day}. Keep one row for each day.` }); return skip("A second check-in for the same day."); }
+    checkInSources.set(day, rows.source(row));
     const reported = rows.text(row, "Reported status (history)");
     const override = rows.text(row, "Completion override");
     if (reported && !isDayStatus(reported)) warnings.push({ source: rows.source(row), message: `The reported status "${reported}" is not Complete, Partial, or Unknown. It is kept in the notes.` });
