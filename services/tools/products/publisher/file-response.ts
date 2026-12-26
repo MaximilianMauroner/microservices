@@ -15,7 +15,9 @@ type FileResponseOptions = {
 
 export async function serveTemporaryFile(
   request: Request,
-  options: FileResponseOptions
+  options: FileResponseOptions,
+  /** The file was replaced while the first try answered this request. */
+  replaced = false
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
   const match = matchFilePath(url.pathname);
@@ -41,7 +43,8 @@ export async function serveTemporaryFile(
 
   const ifRange = range ? request.headers.get("if-range") : undefined;
   if (range && ifRange) {
-    if (!ifRangeAllowsPartialResponse(ifRange, metadata.sha256, metadata.lastModified)) {
+    // A date has whole seconds, so after a replacement it cannot tell the two files apart.
+    if (replaced || !ifRangeAllowsPartialResponse(ifRange, metadata.sha256, metadata.lastModified)) {
       range = undefined;
     }
   }
@@ -89,15 +92,17 @@ export async function serveTemporaryFile(
     }
   }
 
+  /** The checks above were about the first file, and this part would come from another one. */
+  const startAgain = range !== undefined && !replaced && Boolean(ifRange || conditional);
+
   try {
-    let file = request.method === "HEAD" ? metadata : await options.storage.getTemporaryFile(id, {
+    const file = request.method === "HEAD" ? metadata : await options.storage.getTemporaryFile(id, {
       range,
       signal: request.signal
     });
-    // The file can be replaced after the check above. A part of the new one must not continue a download of the old one.
-    if (range && ifRange && file && !ifRangeAllowsPartialResponse(ifRange, file.sha256, file.lastModified)) {
+    if (startAgain && file && (file.sha256 !== metadata.sha256 || file.lastModified?.getTime() !== metadata.lastModified?.getTime())) {
       file.body.destroy();
-      file = await options.storage.getTemporaryFile(id, { signal: request.signal });
+      return await serveTemporaryFile(request, options, true);
     }
     if (!file || isExpired(file.expiresAt, getNow())) {
       file?.body.destroy();
@@ -134,6 +139,7 @@ export async function serveTemporaryFile(
     return new Response(toWebStream(file.body), { status, headers });
   } catch (error) {
     if (error instanceof RangeNotSatisfiableError) {
+      if (startAgain && error.totalBytes !== metadata.bytes) return serveTemporaryFile(request, options, true);
       if (isExpired(error.expiresAt, getNow())) {
         return new Response(null, { status: 404 });
       }

@@ -10,6 +10,7 @@ import { attachPlatformPrincipal, type PlatformPrincipal } from "#security";
 import { createFetchApp } from "../../../products/publisher/fetch-app.js";
 import type { DirectUploads } from "../../../products/publisher/direct-uploads.js";
 import type { CreatedUploadLink, OwnedUploadLinks, UploadLink, UploadLinkListOptions, UploadLinkRepository } from "../../../products/publisher/upload-links.js";
+import { RangeNotSatisfiableError } from "../../../products/publisher/storage.js";
 import type {
   GetStoredObjectOptions,
   GetTemporaryFileOptions,
@@ -400,12 +401,14 @@ describe("native artifact fetch handler", () => {
       body: Buffer.from(body), metadata: { originalName: "notes.pdf", contentType: "application/pdf", bytes: body.length, sha256: letter.repeat(64) }
     });
     /** Replaces the file after the first look at it, as an update at that moment does. */
+    let next = stored("NEW VERSION", "b");
     class ReplacedStorage extends MemoryUploadStorage {
       override async getTemporaryFile(name: string, options?: GetTemporaryFileOptions) {
         const file = await super.getTemporaryFile(name, options);
-        if (options?.headOnly) this.files.set(id, stored("NEW VERSION", "b"));
+        if (options?.headOnly) this.files.set(id, next);
         if (!file || !options?.range) return file;
         const body = this.files.get(name)!.body, start = Number(/\d+/.exec(options.range)![0]);
+        if (start >= body.length) throw new RangeNotSatisfiableError(body.length);
         return { ...file, body: Readable.from([body.subarray(start)]), bytes: body.length - start, contentRange: `bytes ${start}-${body.length - 1}/${body.length}` };
       }
     }
@@ -420,6 +423,13 @@ describe("native artifact fetch handler", () => {
     expect(await get({ "If-Range": etag("a") }, false)).toEqual({ status: 206, etag: etag("a"), range: "bytes 4-10/11", length: "7", body: "version" });
     expect(await get({ "If-Range": etag("a") })).toEqual({ status: 200, etag: etag("b"), range: null, length: "11", body: "NEW VERSION" });
     expect(await get({ "If-Match": etag("a") })).toMatchObject({ status: 412, body: "" });
+    // Both were stored in the same second, so the date says nothing.
+    expect(await get({ "If-Range": "Thu, 01 Jan 2026 00:00:00 GMT" })).toMatchObject({ status: 200, body: "NEW VERSION" });
+    next = stored("NEW", "b");
+    expect(await get({ "If-Range": etag("a") })).toMatchObject({ status: 200, etag: etag("b"), body: "NEW" });
+    expect(await get({ "If-Match": etag("a") })).toMatchObject({ status: 412, body: "" });
+    // Nothing was replaced, and the download is already complete.
+    expect(await get({ "If-Range": etag("a"), Range: "bytes=11-" }, false)).toMatchObject({ status: 416, range: "bytes */11" });
   });
 
   it.each(["files", "f"])("retains HEAD and 304 representation headers through /%s without opening a stored body", async (prefix) => {
