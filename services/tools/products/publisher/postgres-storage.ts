@@ -454,6 +454,7 @@ async function reconcileOperation(bodies: UploadBodyStorage, sql: Sql, operation
   }
   if (!operation.payload) throw new Error(`Artifact operation ${operation.operation_id} has no payload`);
   const payload = { ...hydratePayload(operation.payload), ownerSubject: operation.owner_subject };
+  let unpublished = false;
   if (!payload.expectedObjectKey) {
     const [current] = await sql<{ object_key: string; revoked_at: Date | null }[]>`
       select object_key, revoked_at from artifacts.objects where id = ${payload.id}`;
@@ -466,6 +467,7 @@ async function reconcileOperation(bodies: UploadBodyStorage, sql: Sql, operation
         operationId: operation.operation_id, artifactId: operation.artifact_id, reason: "legacy_base_missing" }));
       return;
     }
+    unpublished = !current;
   }
   if (await matchesStoredBody(bodies, payload, options)) {
     const operationOwner = owner(operation);
@@ -475,7 +477,11 @@ async function reconcileOperation(bodies: UploadBodyStorage, sql: Sql, operation
       await finalizeDelete(sql, operationOwner, operation.artifact_id);
     }
   }
-  else await sql`delete from artifacts.operations where operation_id = ${operation.operation_id} and owner_id = ${operation.owner_id}`;
+  else {
+    // Nothing else knows about what a damaged first upload left behind.
+    if (unpublished) await bodies.deleteUpload(operation.artifact_id, options);
+    await sql`delete from artifacts.operations where operation_id = ${operation.operation_id} and owner_id = ${operation.owner_id}`;
+  }
 }
 
 async function deleteArtifactBodies(bodies: UploadBodyStorage, sql: Sql, id: string, options?: { signal?: AbortSignal }) {

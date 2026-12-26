@@ -16,10 +16,10 @@ const sql = databaseUrl && process.env.TOOLS_TEST_DATABASE_CONFIRM === "tools-pl
 
 /** The bucket. `down` counts the calls that still fail. */
 const stored = new Map<string, Buffer>();
-let down = 0, during: (() => Promise<unknown>) | undefined;
+let down = 0, damaged = false, during: (() => Promise<unknown>) | undefined;
 const call = () => { if (down > 0) { down--; throw new Error("The bucket does not answer."); } };
 const bodies = {
-  async putHtml(id: string, path: string, _: unknown, options: { objectKey?: string }) { const run = during; during = undefined; await run?.(); call(); stored.set(options.objectKey ?? htmlKey(id), await readFile(path)); },
+  async putHtml(id: string, path: string, _: unknown, options: { objectKey?: string }) { const run = during; during = undefined; await run?.(); call(); stored.set(options.objectKey ?? htmlKey(id), damaged ? Buffer.from("half") : await readFile(path)); if (damaged) throw new Error("The file arrived damaged."); },
   async getHtml(id: string, options: { objectKey?: string } = {}) {
     call();
     const body = stored.get(options.objectKey ?? htmlKey(id));
@@ -36,7 +36,7 @@ beforeEach(async () => {
     readRelationKind: async () => (await sql<{ kind: string }[]>`select c.relkind::text kind from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = ${DISPOSABLE_DATABASE_SENTINEL.relation}`)[0]?.kind,
     readValue: async () => (await sql<{ value: string }[]>`select sentinel_value value from public.tools_runtime_test_sentinel where sentinel_key = ${DISPOSABLE_DATABASE_SENTINEL.key}`)[0]?.value,
   }, async () => { await sql`truncate artifacts.objects, artifacts.operations, artifacts.upload_sessions cascade`; });
-  stored.clear(); down = 0; during = undefined;
+  stored.clear(); down = 0; damaged = false; during = undefined;
   folder = await mkdtemp(join(tmpdir(), "interrupted-update-"));
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -125,6 +125,17 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     });
     await revoked;
     expect([await read(), await pending(), stored.size]).toEqual(["first", [], 1]);
+  });
+
+  it("leaves nothing of a first upload that arrived damaged, and the old page after a damaged update", async () => {
+    damaged = true;
+    await expect(put("first")).rejects.toThrow("damaged");
+    expect([await pending(), stored.size]).toEqual([[], 0]);
+    damaged = false;
+    await put("old");
+    damaged = true;
+    await expect(put("new")).rejects.toThrow("damaged");
+    expect(await read()).toBe("old");
   });
 
   it("keeps the file of an upload that is published after someone else asked", async () => {
