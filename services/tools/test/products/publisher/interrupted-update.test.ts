@@ -164,6 +164,22 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect([await read(), await pending(), stored.size]).toEqual([null, [], 0]);
   });
 
+  it("stays hidden when the metadata import of a deployment lists its file during the delete", async () => {
+    const listed = () => sql!`insert into artifacts.objects (id, owner_subject, kind, filename, content_type, bytes, object_key, created_at, updated_at)
+      values (${id}, 'admin', 'html', 'page.html', 'text/html', 5, ${htmlKey(id)}, now(), now()) on conflict (id) do nothing`;
+    const visible = () => sql!`select id from artifacts.objects where revoked_at is null`;
+    await interrupt("first");
+    stored.set(htmlKey(id), Buffer.from("first"));
+    beforeDelete = listed;
+    await mine.deleteUpload(id);
+    expect([await visible(), await pending(), stored.size]).toEqual([[], [], 0]);
+    // The same while the failed upload itself removes what it stored after the revoke.
+    await sql!`delete from artifacts.objects`;
+    during = async () => { await mine.deleteUpload(id); beforeDelete = listed; };
+    await expect(put("first")).rejects.toThrow("no longer owned");
+    expect([await visible(), await pending(), stored.size]).toEqual([[], [], 0]);
+  });
+
   it("tries again when the bucket fails while the file of a revoked first upload is removed", async () => {
     let goOn: (() => void) | undefined, revoked: Promise<void> | undefined;
     during = async () => {

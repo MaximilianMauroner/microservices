@@ -94,8 +94,7 @@ export function createMetadataBackedUploadStorage(
     if (!operation) return;
     // Keep the durable intent on failure: a later read/list/cleanup retries the idempotent delete.
     await releaseOnFailure(sql, operation, () => deleteArtifactBodies(bodies, sql, id, options));
-    // It is revoked already. Another revoke that took this over meanwhile finishes the rest.
-    await sql`delete from artifacts.operations where operation_id = ${operation.operationId} and owner_id = ${operation.ownerId}`;
+    await finishRevoke(sql, operation, id);
   }
 
   return {
@@ -378,11 +377,22 @@ async function removeUnpublished(bodies: UploadBodyStorage, sql: Sql, id: string
     });
     if (!remove) return;
     await releaseOnFailure(sql, remove, () => deleteArtifactBodies(bodies, sql, id));
-    await sql`delete from artifacts.operations where operation_id = ${remove.operationId} and owner_id = ${ownerId}`;
+    await finishRevoke(sql, remove, id);
   } catch (error) {
     // The upload has its own error to report, and the operation lets a later request try again.
     console.error(JSON.stringify({ event: "publisher.unpublished_cleanup_failed", artifactId: id, errorType: error instanceof Error ? error.name : "UnknownError" }));
   }
+}
+
+/**
+ * Another revoke that took this over meanwhile finishes the rest. The metadata import of a deployment can have listed the page
+ * while its file still existed, so this hides it again.
+ */
+async function finishRevoke(sql: Sql, operation: OperationOwner, id: string) {
+  await sql.begin(async (tx) => {
+    const mine = await tx`delete from artifacts.operations where operation_id = ${operation.operationId} and owner_id = ${operation.ownerId} returning 1`;
+    if (mine.length) await tx`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${id}`;
+  });
 }
 
 /** Leaves the unpublished body of a replacement to the cleanup of failed uploads. */
