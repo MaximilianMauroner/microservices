@@ -50,8 +50,13 @@ export function projectMoneyTrajectory(
     .slice(-60);
   if (observed.length < 6 || portfolio.length < 6) return undefined;
 
-  const intervals = portfolio.slice(1).flatMap((point, index) => {
+  const adjacent = portfolio.slice(1).flatMap((point, index) => {
     const previous = portfolio[index]!;
+    return addCalendarMonths(previous.date, 1) === point.date.slice(0, 7)
+      ? [{ previous, point }]
+      : [];
+  });
+  const intervals = adjacent.flatMap(({ previous, point }) => {
     const basisChange = point.costBasisMinor - previous.costBasisMinor;
     // FIFO removes the sold cost from basis. Subtract the realized gain too
     // to reflect the full net proceeds withdrawn from the portfolio.
@@ -92,8 +97,7 @@ export function projectMoneyTrajectory(
     monthlyContributionOverride >= 0
       ? monthlyContributionOverride
       : historicalMonthlyContribution;
-  const inflationReturns = portfolio.slice(1).flatMap((point, index) => {
-    const previous = portfolio[index]!;
+  const inflationReturns = adjacent.flatMap(({ previous, point }) => {
     if (
       point.inflationBenchmarkMinor === undefined ||
       previous.inflationBenchmarkMinor === undefined ||
