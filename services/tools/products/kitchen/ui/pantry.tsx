@@ -153,11 +153,23 @@ export function KitchenPantryPage(data: PantryData) {
                     </div>
                     <div className="mt-3 flex gap-2">
                       <Button size="sm" variant="outline" disabled={pending}
-                        onClick={() => run({ type: "leftover.eat", id: leftover.id, servings: Math.min(1, leftover.servings) }, { title: text.ate(leftover.name), undo: leftover.servings <= 1 ? { type: "leftover.add", name: leftover.name, servings: leftover.servings, useBy: leftover.useBy } : undefined })}>
+                        onClick={() => {
+                          const undoId = leftover.servings <= 1 ? crypto.randomUUID() : undefined;
+                          return run({ type: "leftover.eat", id: leftover.id, servings: Math.min(1, leftover.servings), undoId }, {
+                            title: text.ate(leftover.name),
+                            undo: undoId ? { type: "leftover.restore", id: leftover.id, undoId, revision: leftover.batch?.revision ?? 1 } : undefined
+                          });
+                        }}>
                         {text.eatOne}
                       </Button>
                       <Button size="sm" variant="destructive-outline" disabled={pending}
-                        onClick={() => run({ type: "leftover.remove", id: leftover.id }, { title: text.thrownAway(leftover.name), undo: { type: "leftover.add", name: leftover.name, servings: leftover.servings, useBy: leftover.useBy } })}>
+                        onClick={() => {
+                          const undoId = crypto.randomUUID();
+                          return run({ type: "leftover.remove", id: leftover.id, undoId }, {
+                            title: text.thrownAway(leftover.name),
+                            undo: { type: "leftover.restore", id: leftover.id, undoId, revision: leftover.batch?.revision ?? 1 }
+                          });
+                        }}>
                         {text.throwAway}
                       </Button>
                     </div>
