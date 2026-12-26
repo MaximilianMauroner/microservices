@@ -65,3 +65,15 @@ describe("local vault ownership", () => {
     expect(storage.deleted).toEqual([]);
   });
 });
+
+it("never resets an encrypted account when its key is temporarily unavailable", async () => {
+  storage.files.set("kitchen.db", new Map([["training-v1:a", "draft"]]));
+  storage.unreadable.add("kitchen.db");
+  const { vault } = await import("./vault");
+  await vault.snapshot().catch(() => undefined);
+  expect(storage.deleted).toEqual([]);
+  expect(storage.keys.has("kitchen.database-key")).toBe(false);
+  storage.unreadable.clear();
+  storage.keys.set("kitchen.database-key", "original");
+  expect(await vault.setting("training-v1:a")).toBe("draft");
+});

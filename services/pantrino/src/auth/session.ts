@@ -44,7 +44,7 @@ export async function storedAccount(): Promise<string | null> {
   return (await stored())?.account ?? null;
 }
 
-/** A finished sign-in that is not stored yet: the app first makes sure the vault holds only this account's data. */
+/** A finished sign-in that is not stored yet: the app can still cancel account replacement. */
 export type NewSession = Readonly<{ account: string; install: () => Promise<void> }>;
 
 /** Opens the Tools sign-in page in the system browser. Returns null when the person cancels. The stored session does not change. */
@@ -71,8 +71,9 @@ export async function signIn(): Promise<NewSession | null> {
     async install() {
       generation += 1;
       await settled();
-      access = { token, expiresAt };
+      access = undefined;
       await SecureStore.setItemAsync(SESSION, JSON.stringify({ account, refreshToken } satisfies Stored), SECURE);
+      access = { token, expiresAt };
     }
   };
 }
