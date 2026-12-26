@@ -127,6 +127,12 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect([await read(), await pending(), stored.size]).toEqual(["first", [], 1]);
   });
 
+  it("keeps the file of an upload that is published after someone else asked", async () => {
+    stored.set(htmlKey(id), Buffer.from("first"));
+    await storage.owner("someone else").deleteUpload(id);
+    expect([stored.size, await pending()]).toEqual([1, []]);
+  });
+
   it("cannot be revoked by someone else", async () => {
     // The first upload was interrupted, so there is no page yet that says whose it is.
     await interrupt("first");

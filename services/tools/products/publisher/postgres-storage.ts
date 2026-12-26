@@ -324,22 +324,19 @@ async function prepare(sql: Sql | TransactionSql, artifactId: string, kind: Pend
  * turns that one into the delete. Its writer no longer owns it then and cannot publish any more.
  */
 async function revoke(sql: Sql, id: string, ownerSubject: string): Promise<OperationOwner | undefined> {
-  const ownerId = crypto.randomUUID();
+  const ownerId = crypto.randomUUID(), operationId = crypto.randomUUID();
   return sql.begin(async (tx) => {
-    // The caller has checked the owner already, but a first upload can have published the page since. An upload that commits after this waits for the operation below.
-    const mayRevoke = async () => {
-      const [page] = await tx<{ owner_subject: string }[]>`select owner_subject from artifacts.objects where id = ${id}`;
-      return !page || page.owner_subject === ownerSubject;
-    };
     const [row] = await tx<{ operation_id: string; payload: UpsertArtifact | string | null }[]>`
       insert into artifacts.operations as pending (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
-      values (${crypto.randomUUID()}, ${id}, ${ownerId}, ${ownerSubject}, now() + ${OPERATION_LEASE_MS} * interval '1 millisecond', 'delete')
+      values (${operationId}, ${id}, ${ownerId}, ${ownerSubject}, now() + ${OPERATION_LEASE_MS} * interval '1 millisecond', 'delete')
       on conflict (artifact_id) do update set owner_id = excluded.owner_id, lease_until = excluded.lease_until, operation_kind = 'delete'
         where pending.owner_subject = excluded.owner_subject
       returning operation_id, payload`;
     if (!row) return undefined;
-    if (!(await mayRevoke())) {
-      // Only an operation of this call can be here: the owner's upload has removed its own.
+    // The caller has checked the owner already, but someone's first upload can publish the page at any time. So without a page of
+    // this owner, or an interrupted upload of theirs, there is nothing to revoke.
+    const [page] = await tx<{ owner_subject: string }[]>`select owner_subject from artifacts.objects where id = ${id} for update`;
+    if (page ? page.owner_subject !== ownerSubject : row.operation_id === operationId) {
       await tx`delete from artifacts.operations where operation_id = ${row.operation_id} and owner_id = ${ownerId}`;
       return undefined;
     }
