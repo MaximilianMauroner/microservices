@@ -66,6 +66,7 @@ export type MoneyInvestmentEventKind = "buy" | "sell" | "dividend" | "fee" | "ta
 
 export type MoneyLedgerTransaction = Readonly<{
   sourceKey: string;
+  tradingMatchKey?: string;
   sourceRow: number;
   provider: MoneyProvider;
   accountRole: MoneyAccountRole;
@@ -383,6 +384,13 @@ export function revolutCashSourceKey(transaction: Pick<MoneyLedgerTransaction, "
     transaction.balanceAfterMinor === undefined ? "" : String(transaction.balanceAfterMinor)]);
 }
 
+export function revolutTradingMatchKey(occurredAt: string, type: string, amountMinor: number, currency: string,
+  symbol: string | null, quantity: string | null, unitPrice: string | null, priceCurrency: string | null, fxRate: string | null) {
+  const numeric = (value: string | null) => value?.replace(/^(-?)0+(?=\d)/, "$1").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") ?? "";
+  return fingerprint([REVOLUT_TRADING_FORMAT, occurredAt, type, String(amountMinor), currency, symbol ?? "",
+    numeric(quantity), numeric(unitPrice), priceCurrency ?? "", numeric(fxRate)]);
+}
+
 function parseTrading(dataRows: string[][], digest: string): ParsedMoneyImport {
   const transactions: MoneyLedgerTransaction[] = [];
   const investmentEvents: MoneyInvestmentEventInput[] = [];
@@ -396,7 +404,6 @@ function parseTrading(dataRows: string[][], digest: string): ParsedMoneyImport {
     const occurredAt = parseIsoTimestamp(date, sourceRow, "Date");
     const total = parseCurrencyAmount(totalText, currency!, sourceRow, "Total Amount");
     const price = parseOptionalCurrencyAmount(priceText, currency!, sourceRow, "Price per share");
-    const sourceKey = fingerprint([REVOLUT_TRADING_FORMAT, ...row]);
     const eventKind = tradingEventKind(type);
     const amountMinor = tradingSignedAmount(type, total);
     if (currency !== "EUR" && !fxRate) throw invalid("missing_fx_rate", `Row ${sourceRow} requires an FX Rate.`);
@@ -404,8 +411,13 @@ function parseTrading(dataRows: string[][], digest: string): ParsedMoneyImport {
     const feeMinor = type.includes("FEE") ? -total : 0;
     const taxMinor = type.includes("TAX") ? -total : 0;
     const flowKind = tradingFlow(type);
+    const shares = quantity ? investmentQuantity(eventKind, quantity, sourceRow, "Quantity") : null;
+    const rate = fxRate ? positiveDecimal(fxRate, sourceRow, "FX Rate") : null;
+    const sourceKey = fingerprint([REVOLUT_TRADING_FORMAT, ...row]);
+    const tradingMatchKey = revolutTradingMatchKey(occurredAt.toISOString(), type, amountMinor, currency!,
+      ticker || null, shares, price?.amount ?? null, price?.currency ?? null, rate);
     transactions.push({
-      sourceKey, sourceRow, provider: "revolut", accountRole: "investment", accountExternalRef: "revolut:investment:trading",
+      sourceKey, tradingMatchKey, sourceRow, provider: "revolut", accountRole: "investment", accountExternalRef: "revolut:investment:trading",
       accountName: "Revolut Trading", occurredAt: occurredAt.toISOString(), completedAt: occurredAt.toISOString(),
       localDate: occurredAt.toISOString().slice(0, 10), description: sanitizeDescription([type, ticker].filter(Boolean).join(" · ")),
       amountMinor, feeMinor, taxMinor, baseAmountMinor,
@@ -415,9 +427,9 @@ function parseTrading(dataRows: string[][], digest: string): ParsedMoneyImport {
     });
     investmentEvents.push({
       transactionSourceKey: sourceKey, eventKind, ...(ticker ? { symbol: ticker } : {}),
-      ...(quantity ? { quantity: investmentQuantity(eventKind, quantity, sourceRow, "Quantity") } : {}),
+      ...(shares ? { quantity: shares } : {}),
       ...(price ? { unitPrice: price.amount, priceCurrency: price.currency } : {}),
-      ...(fxRate ? { fxRate: positiveDecimal(fxRate, sourceRow, "FX Rate") } : {})
+      ...(rate ? { fxRate: rate } : {})
     });
   }
   return result(REVOLUT_TRADING_FORMAT, digest, transactions, investmentEvents, [], accountPreviews(transactions), []);
