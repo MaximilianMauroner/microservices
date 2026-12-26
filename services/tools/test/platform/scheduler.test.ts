@@ -246,6 +246,33 @@ describe("a task that a restart interrupts", () => {
     await second.close();
   });
 
+  it("starts nothing when the database comes back during a shutdown", async () => {
+    const lease = leases().repository(), acquire = vi.spyOn(lease, "acquire").mockRejectedValue(new Error("The database is asleep.")), run = vi.fn();
+    const first = start(lease, "old", run);
+    await vi.advanceTimersByTimeAsync(100);
+    const asked = acquire.mock.calls.length;
+    const closed = first.close();
+    acquire.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(minute);
+    await closed;
+    expect([acquire.mock.calls.length, run.mock.calls.length, vi.getTimerCount()]).toEqual([asked, 0, 0]);
+  });
+
+  it("leaves the work to the next process when the lease arrives during a shutdown", async () => {
+    const { repository } = leases(), slow = repository(), run = vi.fn();
+    let answer = () => {};
+    const acquire = slow.acquire.bind(slow);
+    slow.acquire = async (input) => { await new Promise<void>((resolve) => { answer = resolve; }); return acquire(input); };
+    const first = start(slow, "old", run), closed = first.close();
+    answer();
+    await closed;
+    expect(run).not.toHaveBeenCalled();
+    const next = vi.fn().mockResolvedValue(undefined), second = start(repository(), "new", next);
+    await vi.advanceTimersByTimeAsync(5 * minute);
+    expect(next).toHaveBeenCalledOnce();
+    await second.close();
+  });
+
   it("looks at finished work only twice more", async () => {
     const { repository } = leases(), done = repository();
     await done.acquire({ taskId: "prices", slot: new Date(), ownerId: "old", leaseDurationMs: 30 * minute });

@@ -33,6 +33,7 @@ export function startAlignedScheduler(options: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  const stopping = new AbortController();
   let rechecks = 0;
   let current: Promise<void> | undefined;
   const phaseOffsetMs = options.phaseOffsetMs ?? 0;
@@ -46,7 +47,7 @@ export function startAlignedScheduler(options: {
         slot,
         ownerId: lease.ownerId,
         leaseDurationMs: lease.durationMs
-      }), options.leaseRetryDelaysMs);
+      }), options.leaseRetryDelaysMs, stopping.signal);
       if (!acquired) {
         options.logger.info("checker.scheduled.skipped", { startedAt });
         const delay = [HELD_RECHECK_MS, lease.durationMs][rechecks++];
@@ -58,6 +59,8 @@ export function startAlignedScheduler(options: {
     const claim = options.lease && { taskId: options.lease.taskId, ownerId: options.lease.ownerId, slot };
     let result: ScheduledTaskResult;
     try {
+      // The lease can arrive while the process shuts down. The next one does the work then.
+      stopping.signal.throwIfAborted();
       const oldestBacklog = await options.run(claim && commitFence(claim));
       result = { outcome: "complete", ...(oldestBacklog && { oldestBacklog }) };
     } catch (error) {
@@ -116,6 +119,7 @@ export function startAlignedScheduler(options: {
 
   function stop() {
     stopped = true;
+    stopping.abort();
     if (timer) cancel(timer);
     if (retryTimer) cancel(retryTimer);
   }
