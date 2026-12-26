@@ -7,6 +7,7 @@ import { Input } from "../../../platform/ui/components/ui/input.js";
 import { Textarea } from "../../../platform/ui/components/ui/textarea.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import { type DayStatus, nutrientTotal, MEALS, type Meal } from "../domain.js";
+import { isMeasured } from "../model/weight.js";
 import type { getBodyshopDay } from "../server-functions.js";
 import { BodyshopPage, checkLabel, ConfirmAction, COLORS, DayBudget, dayLabel, Field, fmt, MEAL_COLORS, isNumberText, numberOrNull, optionalNumberError, percent, Sheet, shiftDay, statusReason, tint, useBodyshopAction } from "./kit.js";
 
@@ -124,10 +125,11 @@ function MealList({ entries, meals, onAdd, onEdit }: { entries: readonly Entry[]
 const STATUS_OPTIONS = [["auto", "Automatic"], ["Complete", "Complete"], ["Partial", "Partial"]] as const;
 
 /** Weight and whether the day's log is complete, with the way into the check-in. */
-function DayPanel({ data, onCheckIn }: { data: Data; onCheckIn: () => void }) {
+export function DayPanel({ data, onCheckIn }: { data: Data; onCheckIn: () => void }) {
   const { run, pending } = useBodyshopAction();
   const [kg, setKg] = useState("");
-  const mean = data.weights.length ? data.weights.reduce((sum, one) => sum + one.kg, 0) / data.weights.length : null;
+  const measured = data.weights.filter(isMeasured);
+  const mean = measured.length ? measured.reduce((sum, one) => sum + one.kg, 0) / measured.length : null;
   const override = data.checkIn?.override ?? null;
   const status = data.summary?.status ?? "Unknown";
   async function submit(event: FormEvent) {
@@ -140,18 +142,18 @@ function DayPanel({ data, onCheckIn }: { data: Data; onCheckIn: () => void }) {
     <div className="grid gap-3">
       <section aria-label="Weight" className="bs-panel p-4" style={tint(COLORS.trend)}>
         <div className="flex items-baseline justify-between gap-2">
-          <h2 className="bs-title text-[1.0625rem]">{data.weights.length > 1 ? "Day average" : "Weight"}</h2>
+          <h2 className="bs-title text-[1.0625rem]">{measured.length > 1 ? "Day average" : "Weight"}</h2>
           {mean !== null ? <p><span className="bs-figure text-[2rem]">{fmt(mean, 1)}</span> <span className="bs-quiet text-sm">kg</span></p> : <p className="bs-quiet text-sm">Not weighed</p>}
         </div>
         <form onSubmit={submit} className="mt-3 flex gap-2">
           <Input inputMode="decimal" placeholder="Weight in kg" aria-label="Weight in kg" value={kg} onChange={(event) => setKg(event.target.value)} className="h-11" />
           <Button type="submit" className="h-11 bg-(--bs-weight) px-5 hover:bg-(--bs-weight)/90" disabled={pending || numberOrNull(kg) === null}>{pending ? "Logging…" : "Log"}</Button>
         </form>
-        {data.weights.length > 1 || (data.weights.length && data.weights[0]!.time) ? (
+        {data.weights.length > 1 || (data.weights.length && (data.weights[0]!.time || !measured.length)) ? (
           <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Weigh-ins of the day">
             {data.weights.map((one) => (
               <li key={one.id}>
-                <ConfirmAction trigger={<button type="button" disabled={pending} className="bs-quiet rounded-full bg-(--bs-panel) px-2.5 py-1 text-xs hover:text-foreground" aria-label={`Remove ${fmt(one.kg, 1)} kg`}>{one.time ? `${one.time}, ` : ""}{fmt(one.kg, 1)} kg ×</button>} title={`Remove ${fmt(one.kg, 1)} kg weigh-in?`} description="This removes the weigh-in from your history." action="Remove weigh-in" onConfirm={() => void run({ type: "remove", kind: "weight", id: one.id }, "Weight removed")} />
+                <ConfirmAction trigger={<button type="button" disabled={pending} className="bs-quiet rounded-full bg-(--bs-panel) px-2.5 py-1 text-xs hover:text-foreground" aria-label={`Remove ${fmt(one.kg, 1)} kg${one.source === "Estimated" ? " estimated" : ""}${one.time ? `, ${one.time}` : ""}`}>{one.time ? `${one.time}, ` : ""}{fmt(one.kg, 1)} kg{one.source === "Estimated" ? " estimated" : ""} ×</button>} title={`Remove ${fmt(one.kg, 1)} kg weigh-in?`} description="This removes the weigh-in from your history." action="Remove weigh-in" onConfirm={() => void run({ type: "remove", kind: "weight", id: one.id }, "Weight removed")} />
               </li>
             ))}
           </ul>
