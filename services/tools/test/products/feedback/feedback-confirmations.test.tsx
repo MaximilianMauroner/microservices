@@ -47,6 +47,7 @@ describe("feedback action confirmations", () => {
     Object.values(api).forEach((mock) => mock.mockReset().mockResolvedValue(undefined));
     api.save.mockResolvedValue(form);
     api.rotate.mockResolvedValue(form);
+    api.updateResponse.mockImplementation(async ({ data }: { data: { submissionId: string } }) => ({ ...response, id: data.submissionId, ...data }));
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -67,6 +68,23 @@ describe("feedback action confirmations", () => {
     expect(container.textContent).toContain("1 deleted. The server is offline.");
     expect(container.querySelector('[aria-label="Select response from Alice"]')).toBeNull();
     expect(container.querySelector('[aria-label="Select response from Bob"]')).not.toBeNull();
+  });
+
+  it("changes only what was pressed, and shows what the other person changed meanwhile", async () => {
+    const wanted = { ...response, followUpState: "wanted" } as const;
+    api.updateResponse.mockResolvedValue({ ...wanted, reviewState: "reviewed", followUpState: "done" });
+    await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[wanted]} />));
+    await click(button("All", container));
+    await click(button("Mark reviewed", container));
+    expect(api.updateResponse).toHaveBeenCalledWith({ data: { submissionId: response.id, reviewState: "reviewed" } });
+    expect(button("Reopen follow-up", container)).toBeDefined();
+    api.updateResponse.mockResolvedValue(undefined);
+    await click(button("Reopen follow-up", container));
+    expect(api.updateResponse).toHaveBeenLastCalledWith({ data: { submissionId: response.id, followUpState: "wanted" } });
+    expect(container.textContent).toContain("This response no longer exists.");
+    await act(async () => root.render(<FeedbackResponsePage submission={wanted} />));
+    await click(button("Follow-up done", container));
+    expect(api.updateResponse).toHaveBeenLastCalledWith({ data: { submissionId: response.id, followUpState: "done" } });
   });
 
   it("counts and deletes only selected responses still visible after a review", async () => {

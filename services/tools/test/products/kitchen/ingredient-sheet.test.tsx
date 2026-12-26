@@ -124,3 +124,23 @@ it("says when the product search fails, offers a retry, and hides matches that b
     }
   }
 ));
+
+it("keeps typed nutrition when the unit is pressed again, and for a new ingredient also when it changes", async () => {
+  const unit = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((one) => one.textContent === name)!;
+  const kcal = () => [...document.querySelectorAll("label")].find((one) => one.textContent?.startsWith("Calories"))!.control as HTMLInputElement;
+  const press = async (name: string) => { await act(async () => { unit(name).click(); }); };
+  await show(<IngredientSheet ingredient="new" newName="Oats" onClose={() => undefined} data={data} />, async () => {
+    await act(async () => { type(kcal(), "350"); });
+    await press("ml");
+    expect(kcal().value).toBe("350");
+  });
+  await show(<IngredientSheet ingredient={tomatoes} onClose={() => undefined} data={data} />, async () => {
+    const own = document.querySelector('[role="radio"][aria-checked="true"]')!.textContent!;
+    await act(async () => { type(kcal(), "18"); });
+    await press(own);
+    expect(kcal().value).toBe("18");
+    // Another unit needs a conversion of what is saved, so that comes back.
+    await press("g");
+    expect(kcal().value).toBe("");
+  });
+});

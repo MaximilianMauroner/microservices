@@ -4,6 +4,9 @@ import type { Settings } from "../settings.js";
 /** One measured weight per day: the mean of that day's readings. */
 export type DailyWeight = Readonly<{ day: string; kg: number }>;
 
+/** Someone stood on a scale. Estimates and readings of zero or less are not measurements. */
+export const isMeasured = (reading: WeightReading) => reading.kg > 0 && reading.source !== "Estimated";
+
 /**
  * The daily-mean weights, sorted by day. Readings with source Estimated and readings of zero or less are
  * not measurements and are left out.
@@ -11,7 +14,7 @@ export type DailyWeight = Readonly<{ day: string; kg: number }>;
 export function dailyMeanWeights(readings: readonly WeightReading[]): DailyWeight[] {
   const byDay = new Map<string, { sum: number; count: number }>();
   for (const reading of readings) {
-    if (!(reading.kg > 0) || reading.source === "Estimated") continue;
+    if (!isMeasured(reading)) continue;
     const day = byDay.get(reading.day) ?? { sum: 0, count: 0 };
     day.sum += reading.kg;
     day.count += 1;

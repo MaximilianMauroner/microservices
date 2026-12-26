@@ -374,6 +374,17 @@ describe("comforts in the room", () => {
     expect(applyAction(resumed, { type: "wait", position: 11 }, 24_000, ids(), "Anna")!.playback.waitingFor).toBe("Anna");
   });
 
+  it("keeps waiting for a viewer when the speed changes meanwhile", () => {
+    const fast = applyAction(playing(applyAction(playingRoom(YT), { type: "pause", position: 5 }, 5000, ids())!), { type: "rate", rate: 2, position: 10 }, 18_000, ids(), "Anna")!;
+    const waiting = applyAction(fast, { type: "wait", position: 12 }, 20_000, ids(), "Ben")!;
+    // Anna lets go of 2× while her own player is a little ahead.
+    const slower = applyAction(waiting, { type: "rate", rate: 1, position: 14 }, 21_000, ids(), "Anna")!;
+    expect(slower.playback).toEqual({ itemId: waiting.playback.itemId, playing: false, position: 12, updatedAt: waiting.playback.updatedAt, waitingFor: "Ben" });
+    const resumed = applyAction(slower, { type: "resume", position: 12 }, 23_000, ids(), "Ben")!;
+    expect(resumed.playback).toEqual({ itemId: waiting.playback.itemId, playing: true, position: 12, updatedAt: 23_000 + RESUME_LEAD_MS });
+    expect(applyAction(waiting, { type: "rate", rate: 1.5, position: 14 }, 21_000, ids(), "Anna")!.playback).toMatchObject({ rate: 1.5, waitingFor: "Ben" });
+  });
+
   it("counts down from three again after a long pause", () => {
     const paused = applyAction(playingRoom(YT), { type: "pause", position: 5 }, 5000, ids())!;
     expect(applyAction(paused, { type: "play", position: 5 }, 10_000, ids())!.playback.updatedAt).toBe(10_000 + RESUME_LEAD_MS);

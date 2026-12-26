@@ -20,6 +20,8 @@ import { createFeedbackForm, deleteFeedbackForm, deleteFeedbackSubmission, dupli
 import { ConfirmAction, StatusBadge, editableTarget, message, responderName, responseSnippet, untitled } from "./ui-parts.js";
 
 const touchButtonHeight = "max-sm:h-11";
+/** Only what was pressed. The page can be out of date about the other one. */
+type ResponseChange = Readonly<{ reviewState: FeedbackReviewState } | { followUpState: FeedbackFollowUpState }>;
 const reviewLabel: Record<FeedbackReviewState, string> = { unread: "Unread", reviewed: "Reviewed", archived: "Archived" };
 
 /** `change` events carry no `shiftKey`, so the input listens for `click` to support Shift range selection. */
@@ -74,12 +76,13 @@ export function FeedbackInbox({ forms: initialForms, ...page }: { forms: readonl
     if (submission.reviewState !== "unread") return;
     setForms(current => current.map(form => form.id === submission.formId ? { ...form, unreadCount: form.unreadCount - 1 } : form));
   }
-  async function update(submission: FeedbackSubmission, reviewState: FeedbackReviewState, followUpState: FeedbackFollowUpState) {
+  async function update(submission: FeedbackSubmission, change: ResponseChange) {
     setBusy(true); setError(undefined);
     try {
-      await updateFeedbackSubmission({ data: { submissionId: submission.id, reviewState, followUpState } });
-      setPage(current => ({ ...current, submissions: current.submissions.map(item => item.id === submission.id ? { ...item, reviewState, followUpState } : item) }));
-      if (reviewState !== "unread") removeUnread(submission);
+      const saved = await updateFeedbackSubmission({ data: { submissionId: submission.id, ...change } });
+      if (!saved) throw new Error("This response no longer exists.");
+      setPage(current => ({ ...current, submissions: current.submissions.map(item => item.id === submission.id ? { ...item, reviewState: saved.reviewState, followUpState: saved.followUpState } : item) }));
+      if (saved.reviewState !== "unread") removeUnread(submission);
     } catch (caught) { setError(message(caught)); }
     finally { setBusy(false); }
   }
@@ -146,9 +149,9 @@ export function FeedbackInbox({ forms: initialForms, ...page }: { forms: readonl
             </div>
             <Answers submission={active} />
             <div className="mt-5 flex flex-wrap gap-2">
-              {active.reviewState === "unread" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update(active, "reviewed", active.followUpState)}><Check />Mark reviewed</Button> : null}
-              {active.followUpState !== "none" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update(active, active.reviewState, active.followUpState === "done" ? "wanted" : "done")}>{active.followUpState === "done" ? "Reopen follow-up" : "Follow-up done"}</Button> : null}
-              <Button variant="ghost" className={touchButtonHeight} disabled={busy} onClick={() => void update(active, active.reviewState === "archived" ? "reviewed" : "archived", active.followUpState)}>{active.reviewState === "archived" ? <><ArchiveRestore />Unarchive</> : <><Archive />Archive</>}</Button>
+              {active.reviewState === "unread" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update(active, { reviewState: "reviewed" })}><Check />Mark reviewed</Button> : null}
+              {active.followUpState !== "none" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update(active, { followUpState: active.followUpState === "done" ? "wanted" : "done" })}>{active.followUpState === "done" ? "Reopen follow-up" : "Follow-up done"}</Button> : null}
+              <Button variant="ghost" className={touchButtonHeight} disabled={busy} onClick={() => void update(active, { reviewState: active.reviewState === "archived" ? "reviewed" : "archived" })}>{active.reviewState === "archived" ? <><ArchiveRestore />Unarchive</> : <><Archive />Archive</>}</Button>
               <Link to="/feedback/responses/$submissionId" params={{ submissionId: active.id }} className={cn("ml-auto inline-flex h-9 items-center rounded-lg px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground", touchButtonHeight)}>Open full page</Link>
             </div>
           </> : <p className="text-sm text-muted-foreground">Select a response to read it.</p>}
@@ -250,9 +253,9 @@ export function FeedbackResponsePage({ submission }: { submission: FeedbackSubmi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmOpen, setConfirmOpen] = useState(false);
-  async function update(reviewState: FeedbackReviewState, followUpState: FeedbackFollowUpState) {
+  async function update(change: ResponseChange) {
     setBusy(true); setError(undefined);
-    try { await updateFeedbackSubmission({ data: { submissionId: submission.id, reviewState, followUpState } }); await router.invalidate(); } catch (caught) { setError(message(caught)); } finally { setBusy(false); }
+    try { await updateFeedbackSubmission({ data: { submissionId: submission.id, ...change } }); await router.invalidate(); } catch (caught) { setError(message(caught)); } finally { setBusy(false); }
   }
   async function remove() {
     setBusy(true);
@@ -266,9 +269,9 @@ export function FeedbackResponsePage({ submission }: { submission: FeedbackSubmi
       <Answers submission={submission} large />
       {error ? <p className="mt-5 text-sm text-destructive" role="alert">{error}</p> : null}
       <div className="mt-6 flex flex-wrap gap-2">
-        {submission.reviewState === "unread" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update("reviewed", submission.followUpState)}><Check />Mark reviewed</Button> : null}
-        {submission.followUpState !== "none" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update(submission.reviewState, submission.followUpState === "done" ? "wanted" : "done")}>{submission.followUpState === "done" ? "Reopen follow-up" : "Follow-up done"}</Button> : null}
-        <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update(submission.reviewState === "archived" ? "reviewed" : "archived", submission.followUpState)}>{submission.reviewState === "archived" ? "Unarchive" : "Archive"}</Button>
+        {submission.reviewState === "unread" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update({ reviewState: "reviewed" })}><Check />Mark reviewed</Button> : null}
+        {submission.followUpState !== "none" ? <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update({ followUpState: submission.followUpState === "done" ? "wanted" : "done" })}>{submission.followUpState === "done" ? "Reopen follow-up" : "Follow-up done"}</Button> : null}
+        <Button variant="outline" className={touchButtonHeight} disabled={busy} onClick={() => void update({ reviewState: submission.reviewState === "archived" ? "reviewed" : "archived" })}>{submission.reviewState === "archived" ? "Unarchive" : "Archive"}</Button>
         <Button variant="destructive-outline" className={cn("sm:ml-auto", touchButtonHeight)} disabled={busy} onClick={() => setConfirmOpen(true)}>Delete permanently</Button>
       </div>
       <ConfirmAction open={confirmOpen} onOpenChange={setConfirmOpen} title="Delete this response?" description="This response will be permanently deleted. This cannot be undone." action="Delete response" onConfirm={() => void remove()} />
