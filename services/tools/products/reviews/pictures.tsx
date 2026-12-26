@@ -1,20 +1,21 @@
-import { ImagePlusIcon, XIcon } from "lucide-react";
-import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { ImagePlusIcon, Maximize2Icon, XIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { Comment, NoteEditor, OldComment, pinNotes, withNote, withoutNote, type Annotated } from "./comments.js";
+import { Comment, focusEditor, NoteEditor, OldComment, pinNotes, withNote, withoutNote, type Annotated } from "./comments.js";
 import { Key } from "./keys.js";
-import { hasContent, type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
+import { type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
 
 export const pictureAddress = (roundId: string, itemId: string, pictureId: string) => `/reviews/images/${roundId}/${itemId}/${pictureId}`;
 export const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
-/** A picture with numbered comments on spots. Tapping it puts a comment there. */
-export function PictureReview({ title, src, id, answer, previous, replies, editable, onChange, onBlur }: Annotated & { src: string; id: string }) {
+/** A picture with numbered comments on spots. Tapping it puts a comment there. With `onView` it opens large on this page. */
+export function PictureReview({ title, src, id, answer, previous, replies, editable, onChange, onBlur, onView, eager = false, large = false, hint = true }: Annotated & { src: string; id: string; eager?: boolean; large?: boolean; onView?: ((id: string) => void) | undefined; hint?: boolean }) {
+  const area = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<PinNote>();
   const notes = pinNotes(answer).filter((note) => note.picture === id), before = pinNotes(previous?.answer).filter((note) => note.picture === id);
   const shown = active && !notes.some((note) => note.id === active.id) ? [...notes, active] : notes;
-  const picture = <img src={src} alt={`Picture for ${title}`} loading="lazy" className="max-h-[32rem] max-w-full rounded-lg bg-muted" />;
+  const picture = <img src={src} alt={`Picture for ${title}`} loading={eager ? "eager" : "lazy"} className={cn("max-w-full rounded-lg bg-muted", large ? "max-h-[var(--shot,70vh)]" : "max-h-[min(32rem,var(--shot,32rem))]")} />;
 
   function place(event: MouseEvent<HTMLButtonElement>) {
     const box = event.currentTarget.getBoundingClientRect(), share = (value: number) => Math.min(1, Math.max(0, Math.round(value * 1000) / 1000));
@@ -24,39 +25,68 @@ export function PictureReview({ title, src, id, answer, previous, replies, edita
   }
   function remove(note: string) { if (active?.id === note) setActive(undefined); onChange(withoutNote(answer, note)); }
 
-  return <div className="grid gap-2">
+  useLayoutEffect(() => {
+    if (!active) return;
+    const editor = area.current?.querySelector<HTMLElement>("[data-note-editor]");
+    focusEditor(editor, active);
+    editor?.scrollIntoView({ block: "nearest" });
+  }, [active?.id]);
+  function close() { setActive(undefined); onBlur(); area.current?.closest<HTMLElement>("[data-question]")?.focus({ preventScroll: true }); }
+
+  return <div ref={area} className="grid gap-2">
     <div className="relative mx-auto w-fit max-w-full">
       {editable ? <button type="button" className="block cursor-crosshair" aria-label={`Comment on the picture for ${title}`} onClick={place}>{picture}</button> : picture}
       {shown.map((note, index) => <button key={note.id} type="button" disabled={!editable} aria-label={`Comment ${index + 1}`} onClick={() => setActive(note)} style={{ left: `${note.x * 100}%`, top: `${note.y * 100}%` }}
         className={cn("absolute flex size-7 -translate-1/2 items-center justify-center rounded-full border-2 border-background bg-primary text-xs font-semibold text-primary-foreground shadow", active?.id === note.id && "ring-2 ring-primary")}>{index + 1}</button>)}
     </div>
-    <p className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">{editable ? <span>Tap the picture to comment on that spot.</span> : null}<a href={src} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">Open full size</a></p>
+    <p className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">{editable && hint ? <span>Tap the picture to comment on that spot.</span> : null}
+      {onView ? <button type="button" className="-my-2 flex items-center gap-1.5 py-2 hover:text-foreground" onClick={() => onView(id)}><Maximize2Icon className="size-3.5" aria-hidden="true" />View large</button>
+        : <a href={src} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">Open full size</a>}</p>
     {shown.map((note, index) => note.id === active?.id
-      ? <NoteEditor key={note.id} note={active} kind="image" about={`Comment ${index + 1}`} onBlur={onBlur} onRemove={() => remove(note.id)} onClose={() => { setActive(undefined); onBlur(); }} onChange={(next, delay) => { setActive(next as PinNote); onChange(withNote(answer, next), delay); }} />
+      ? <NoteEditor key={note.id} note={active} kind="image" about={`Comment ${index + 1}`} onBlur={onBlur} onRemove={() => remove(note.id)} onClose={close} onChange={(next, delay) => { setActive(next as PinNote); onChange(withNote(answer, next), delay); }} />
       : <div key={note.id} className="flex gap-2 text-sm"><span className="pt-3 tabular-nums text-muted-foreground">{index + 1}</span><div className="min-w-0 flex-1"><Comment note={note} reply={replies[note.id]} {...(editable ? { onOpen: () => setActive(note), onRemove: () => remove(note.id) } : {})} /></div></div>)}
     {before.map((note) => <OldComment key={note.id} note={note} round={previous!.round} reply={previous!.replies[note.id]} />)}
   </div>;
 }
 
-type Pictured = Omit<Annotated, "title"> & { roundId: string; item: ReviewItem };
+type Pictured = Omit<Annotated, "title"> & { roundId: string; item: ReviewItem; onView?: (id: string) => void; /** Loads the pictures before they are on the screen, so that they do not move the page then. */ eager?: boolean; /** The version on the screen while Max switches between them on one spot. Without it they are side by side. */ at?: number | undefined; onSwitch?: (at: number | undefined) => void; /** One question fills the page, and numbers show a version. */ steps?: boolean; /** The answer that Enter takes. */ marked?: string | undefined };
+
+/** Goes from side by side to one version at a time on the same spot, and between those. */
+function VersionSwitch({ labels, at, onSwitch, steps, numbered = false, recommended }: { labels: readonly string[]; steps: boolean | undefined; numbered?: boolean; recommended?: number; at: number | undefined; onSwitch: (at: number | undefined) => void }) {
+  const tab = "inline-flex min-h-11 max-w-60 items-center rounded-md px-3 text-sm text-muted-foreground hover:bg-accent aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-foreground sm:min-h-8";
+  return <div role="group" aria-label="Switch between versions" className="flex flex-wrap items-center gap-1">
+    {steps ? null : <button type="button" aria-pressed={at === undefined} onClick={() => onSwitch(undefined)} className={tab}>Side by side</button>}
+    {steps && !numbered ? <Key>←</Key> : null}
+    {labels.map((label, index) => <button key={index} type="button" aria-pressed={at === index} onClick={() => onSwitch(index)} className={tab}>{steps && numbered ? <Key className="mr-1.5">{index + 1}</Key> : null}<span className="truncate">{label}</span>{index === recommended ? <span className="ml-1.5 shrink-0 text-xs font-normal">Agent's pick</span> : null}</button>)}
+    {steps && !numbered ? <Key>→</Key> : null}
+    {steps ? <button type="button" aria-pressed={at === undefined} onClick={() => onSwitch(undefined)} className={tab}>Side by side<Key className="ml-1.5">B</Key></button> : <Key>X</Key>}
+  </div>;
+}
+
+/** All versions keep their place in one cell, so nothing moves or loads between two of them. */
+const stacked = (at: number | undefined, index: number) => at === undefined ? undefined : cn("[grid-area:1/1]", at !== index && "invisible");
 
 /** Versions side by side. Max picks one, or takes each part from another version. */
 export function Comparison({ roundId, item, onPick, ...answering }: Pictured & { onPick: (id: string) => void }) {
-  const { answer, editable, onChange } = answering;
+  const { answer, editable, onChange, at, onSwitch, steps, marked } = answering;
   function mix(part: string, option: string) {
     const { [part]: before, ...rest } = answer.versions ?? {};
     onChange({ ...answer, versions: before === option ? rest : { ...rest, [part]: option } });
   }
   return <div className="grid gap-4">
-    <ul className={cn("grid gap-4 sm:grid-cols-2", item.options.length > 2 && item.options.length !== 4 && "lg:grid-cols-3")}>
+    {item.pictures.some((picture) => picture.id.startsWith("option-")) ? <div className="flex flex-wrap items-center justify-between gap-2">
+      {onSwitch ? <VersionSwitch labels={item.options.map((option) => option.label)} at={at} onSwitch={onSwitch} steps={steps} numbered recommended={steps ? item.options.findIndex((option) => option.id === item.recommended) : -1} /> : null}
+      {answering.onView ? <Button type="button" variant="outline" size="sm" className={cn(steps && "max-sm:hidden")} onClick={() => answering.onView!("")}><Maximize2Icon aria-hidden="true" />Compare large<Key>V</Key></Button> : null}
+    </div> : null}
+    <ul className={cn("grid gap-4", at === undefined && "sm:grid-cols-2", at === undefined && item.options.length > 2 && item.options.length !== 4 && "lg:grid-cols-3")}>
       {item.options.map((option, index) => {
         const picture = item.pictures.find((entry) => entry.id === `option-${option.id}`);
-        return <li key={option.id} className={cn("grid content-start gap-2 rounded-lg border p-3", answer.picks.includes(option.id) && "border-primary")}>
-          <div className="flex items-center justify-between gap-2">
+        return <li key={option.id} className={cn("grid content-start gap-2 rounded-lg border p-3", stacked(at, index), answer.picks.includes(option.id) && "border-primary", steps && at !== undefined && "border-0 p-0", steps && at === undefined && marked === option.id && "border-foreground ring-1 ring-foreground")}>
+          <div className={cn("flex items-center justify-between gap-2", steps && at !== undefined && "hidden")}>
             <h3 className="text-sm font-semibold">{option.label}{option.id === item.recommended ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">Agent's pick</span> : null}</h3>
             {editable ? <Button type="button" size="sm" variant={answer.picks.includes(option.id) ? "default" : "outline"} aria-pressed={answer.picks.includes(option.id)} aria-label={`Pick ${option.label}`} onClick={() => onPick(option.id)}>{answer.picks.includes(option.id) ? "Picked" : "Pick"}<Key>{index + 1}</Key></Button> : null}
           </div>
-          {picture ? <PictureReview {...answering} title={option.label} id={picture.id} src={pictureAddress(roundId, item.id, picture.id)} /> : null}
+          {picture ? <PictureReview {...answering} large={at !== undefined} hint={index === (at ?? 0)} title={option.label} id={picture.id} src={pictureAddress(roundId, item.id, picture.id)} /> : null}
           {option.effect ? <p className="text-sm whitespace-pre-wrap">{option.effect}</p> : null}
         </li>;
       })}
@@ -77,16 +107,21 @@ function PartRow({ part, options, picked, onPick }: { part: ReviewOption; option
 
 /** What to know before a merge, a release or another step that is hard to undo. */
 export function GoAhead({ roundId, item, ...answering }: Pictured) {
-  const brief = item.brief!, shots = item.pictures.filter((picture) => picture.id === "before" || picture.id === "after");
-  return <div className="grid gap-3 text-sm">
-    <section aria-label="What changes"><h3 className="mb-1 font-semibold">What changes</h3><ul className="list-disc space-y-1 pl-5">{brief.changes.map((change, index) => <li key={index}>{change}</li>)}</ul></section>
-    {shots.length ? <div className={cn("grid gap-3", shots.length > 1 && "sm:grid-cols-2")}>{shots.map((shot) => <figure key={shot.id} className="grid content-start gap-1"><figcaption className="text-xs font-medium text-muted-foreground">{shot.label}</figcaption>
-      <PictureReview {...answering} title={shot.label} id={shot.id} src={pictureAddress(roundId, item.id, shot.id)} /></figure>)}</div> : null}
-    <dl className="grid gap-3 sm:grid-cols-2">
-      <div><dt className="font-semibold">What can go wrong</dt><dd className="mt-1 whitespace-pre-wrap">{brief.risk}</dd></div>
-      <div><dt className="font-semibold">How to undo it</dt><dd className="mt-1 whitespace-pre-wrap">{brief.undo}</dd></div>
-    </dl>
-  </div>;
+  const { at, onSwitch, steps } = answering;
+  const brief = item.brief!, shots = item.pictures.filter((picture) => picture.id === "before" || picture.id === "after"), wide = steps && shots.length > 0;
+  const changes = <section aria-label="What changes"><h3 className="mb-1 font-semibold">What changes</h3><ul className="list-disc space-y-1 pl-5">{brief.changes.map((change, index) => <li key={index}>{change}</li>)}</ul></section>;
+  const pictures = <>
+    {shots.length > 1 && onSwitch ? <VersionSwitch labels={shots.map((shot) => shot.label)} at={at} onSwitch={onSwitch} steps={steps} /> : null}
+    {shots.length ? <div className={cn("grid gap-3", shots.length > 1 && at === undefined && "sm:grid-cols-2")}>{shots.map((shot, index) => <figure key={shot.id} className={cn("grid content-start gap-1", stacked(at, index))}><figcaption className={cn("text-xs font-medium text-muted-foreground", steps && at !== undefined && "sr-only")}>{shot.label}</figcaption>
+      <PictureReview {...answering} large={at !== undefined} title={shot.label} id={shot.id} src={pictureAddress(roundId, item.id, shot.id)} /></figure>)}</div> : null}
+  </>;
+  const risks = <dl className={cn("grid gap-3", !wide && "sm:grid-cols-2")}>
+    <div><dt className="font-semibold">What can go wrong</dt><dd className="mt-1 whitespace-pre-wrap">{brief.risk}</dd></div>
+    <div><dt className="font-semibold">How to undo it</dt><dd className="mt-1 whitespace-pre-wrap">{brief.undo}</dd></div>
+  </dl>;
+  // With pictures there is room for the words beside them, so all of it is on the screen with the answers.
+  if (wide) return <div className="grid gap-x-6 gap-y-4 text-sm lg:grid-cols-[minmax(0,1fr)_18rem]"><div className="grid min-w-0 content-start gap-3">{pictures}</div><div className="grid content-start gap-4 lg:pt-11">{changes}{risks}</div></div>;
+  return <div className="grid gap-3 text-sm">{changes}{pictures}{risks}</div>;
 }
 
 /** Screenshots Max adds to an answer. Each one takes comments on a spot, like the agent's pictures. */

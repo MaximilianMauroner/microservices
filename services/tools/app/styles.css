@@ -252,6 +252,9 @@ html[data-theme="light"] {
   html:has([data-bottom-tab-bar]) { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
 }
 
+/* The bar with Send stays at the bottom of a review, so a focused control must scroll clear of it. */
+html:has([data-review-actions]) { scroll-padding-bottom: 6rem; }
+
 html:has([data-suite-accent="lime"]) {
   --primary: #bef264;
   --primary-foreground: #172106;

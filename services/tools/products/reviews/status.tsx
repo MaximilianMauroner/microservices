@@ -1,3 +1,4 @@
+import { CheckIcon } from "lucide-react";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { isStuck, type ReviewItem, type ReviewRound } from "./domain.js";
 import { formatAgo, useNow } from "./time.js";
@@ -30,4 +31,15 @@ export function AnswerBar({ items, answered, current, onGo }: { items: readonly 
       <span className={cn("block h-1.5 rounded-full bg-border group-hover:bg-muted-foreground", answered(item) ? "bg-positive" : item === current && "bg-foreground")} />
     </button>)}
   </div>;
+}
+
+/** The questions of a review and Send as its last step. `at` is the step on the screen. */
+export function StepTrack({ items, answered, at, onGo }: { items: readonly ReviewItem[]; answered: (item: ReviewItem) => boolean; at: number; onGo: (at: number) => void }) {
+  const step = "grid h-11 min-w-11 place-items-center rounded-full border px-3 text-sm tabular-nums text-muted-foreground hover:bg-accent aria-[current=step]:border-foreground aria-[current=step]:bg-foreground aria-[current=step]:font-semibold aria-[current=step]:text-background sm:h-8 sm:min-w-8 sm:px-2.5";
+  return <nav aria-label="Questions" className="flex flex-wrap items-center gap-1.5">
+    <p className={cn("text-sm tabular-nums text-muted-foreground", items.length > 6 ? "sm:hidden" : "hidden")}>{at < items.length ? `${at + 1} of ${items.length}` : "Send"}</p>
+    {items.map((item, index) => <button key={item.id} type="button" title={item.title} aria-current={index === at ? "step" : undefined} aria-label={`${index + 1}. ${item.title}: ${answered(item) ? "answered" : "not answered"}`} onClick={() => onGo(index)}
+      className={cn(step, items.length > 6 && "max-sm:hidden", answered(item) && "border-positive/50 text-positive")}>{answered(item) ? <CheckIcon className="size-4" aria-hidden="true" /> : index + 1}</button>)}
+    <button type="button" aria-current={at === items.length ? "step" : undefined} aria-label="Go to Send" onClick={() => onGo(items.length)} className={cn(step, items.length > 6 && "max-sm:hidden")}>Send</button>
+  </nav>;
 }
