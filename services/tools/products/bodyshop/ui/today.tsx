@@ -153,7 +153,7 @@ export function DayPanel({ data, onCheckIn }: { data: Data; onCheckIn: () => voi
           <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Weigh-ins of the day">
             {data.weights.map((one) => (
               <li key={one.id}>
-                <ConfirmAction trigger={<button type="button" disabled={pending} className="bs-quiet rounded-full bg-(--bs-panel) px-2.5 py-1 text-xs hover:text-foreground" aria-label={`Remove ${fmt(one.kg, 1)} kg`}>{one.time ? `${one.time}, ` : ""}{fmt(one.kg, 1)} kg{one.source === "Estimated" ? " estimated" : ""} ×</button>} title={`Remove ${fmt(one.kg, 1)} kg weigh-in?`} description="This removes the weigh-in from your history." action="Remove weigh-in" onConfirm={() => void run({ type: "remove", kind: "weight", id: one.id }, "Weight removed")} />
+                <ConfirmAction trigger={<button type="button" disabled={pending} className="bs-quiet rounded-full bg-(--bs-panel) px-2.5 py-1 text-xs hover:text-foreground" aria-label={`Remove ${fmt(one.kg, 1)} kg${one.source === "Estimated" ? " estimated" : ""}${one.time ? `, ${one.time}` : ""}`}>{one.time ? `${one.time}, ` : ""}{fmt(one.kg, 1)} kg{one.source === "Estimated" ? " estimated" : ""} ×</button>} title={`Remove ${fmt(one.kg, 1)} kg weigh-in?`} description="This removes the weigh-in from your history." action="Remove weigh-in" onConfirm={() => void run({ type: "remove", kind: "weight", id: one.id }, "Weight removed")} />
               </li>
             ))}
           </ul>
