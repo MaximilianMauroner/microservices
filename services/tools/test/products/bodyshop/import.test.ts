@@ -9,6 +9,16 @@ import { eatingWorkbook, HEADERS, row, workbook } from "./workbook-fixture.js";
 const plan = (bytes: Uint8Array) => planImport(readWorkbook(bytes, IMPORT_SHEETS));
 
 describe("Bodyshop workbook import", () => {
+  it.each(["1", "true"])("rejects date1904=%s before previewing shifted dates", (flag) => {
+    const files = unzipSync(eatingWorkbook());
+    const xml = strFromU8(files["xl/workbook.xml"]!);
+    const withEpoch = (value: string) => zipSync({
+      ...files, "xl/workbook.xml": strToU8(xml.replace("<sheets>", `<workbookPr date1904="${value}"/><sheets>`)),
+    });
+    expect(plan(withEpoch("0")).records.weight[0]?.record.day).toBe("2026-09-22");
+    expect(() => plan(withEpoch(flag))).toThrow(/1904 date system/);
+  });
+
   it("turns every source row into a record, with dates, ranges, comments, and aliases read the way the sheet shows them", () => {
     const result = plan(eatingWorkbook());
     expect(result.errors).toEqual([]);

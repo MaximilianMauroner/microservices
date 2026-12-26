@@ -18,9 +18,12 @@ export function readWorkbook(bytes: Uint8Array, wanted: readonly string[]): Map<
   const budget = { used: 0 };
   const workbook = unzip(bytes, (name) => name === "xl/workbook.xml" || name === "xl/_rels/workbook.xml.rels" || name === "xl/sharedStrings.xml", { used: 0 });
   const sheets: { name: string; relationship: string }[] = [];
+  let date1904 = false;
   parse(text(workbook, "xl/workbook.xml"), (parser) => parser.on("opentag", (tag) => {
+    if (tag.name === "workbookPr") date1904 = ["1", "true"].includes(String(tag.attributes.date1904).trim());
     if (tag.name === "sheet") sheets.push({ name: String(tag.attributes.name ?? ""), relationship: String(tag.attributes["r:id"] ?? "") });
   }));
+  if (date1904) throw new BodyshopError("This workbook uses the 1904 date system. Convert the dates to the 1900 date system before importing.");
   const targets = new Map<string, string>();
   parse(text(workbook, "xl/_rels/workbook.xml.rels"), (parser) => parser.on("opentag", (tag) => {
     if (tag.name === "Relationship") targets.set(String(tag.attributes.Id), resolve("xl", String(tag.attributes.Target ?? "")));
