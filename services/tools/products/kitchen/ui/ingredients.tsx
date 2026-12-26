@@ -137,6 +137,8 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
   const [size, setSize] = useState("");
   /** The name of the product the fields came from. The product list stays away until the name changes again. */
   const [pickedName, setPickedName] = useState<string>();
+  /** The values are a product's, per 100 g or ml. */
+  const [catalogValues, setCatalogValues] = useState(false);
   /** The recipes that get this ingredient on save, in the order they were picked, each with the amount as typed. */
   const [uses, setUses] = useState<ReadonlyMap<string, string>>(new Map());
   const number = (value: string) => value.trim() === "" ? null : Number(value.replace(",", "."));
@@ -157,7 +159,9 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
     setUnit(next);
     setSize("");
     // A saved ingredient converts its saved nutrition. A product's is per 100 g or ml, so it is wrong for one piece. What was typed stays.
-    if (existing || (pickedName !== undefined && isCountedUnit(next) !== isCountedUnit(unit))) setValues(shown(existing?.nutrition));
+    if (!existing && !(catalogValues && isCountedUnit(next) !== isCountedUnit(unit))) return;
+    setValues(shown(existing?.nutrition));
+    setCatalogValues(false);
   }
 
   function pick(product: CatalogProduct) {
@@ -166,6 +170,7 @@ export function IngredientSheet({ ingredient, newName = "", onClose, data }: { i
     setSize("");
     setValues(shown(product.nutrition));
     setPickedName(product.name);
+    setCatalogValues(true);
   }
 
   function changeSize(input: string) {

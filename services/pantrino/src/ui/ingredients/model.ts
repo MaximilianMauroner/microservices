@@ -14,6 +14,8 @@ export type IngredientDraft = {
   typedGroup: string;
   notes: string;
   values: NutrientFields;
+  /** The values were filled in per 100 g or ml, from a product or a photographed table. */
+  scanned?: boolean;
   size: string;
   uses: ReadonlyMap<string, string>;
 };
@@ -99,7 +101,7 @@ export type Scanned = Readonly<{ name?: string; unit: "g" | "ml"; nutrition: Nut
  */
 export function withScan(draft: IngredientDraft, existing: Ingredient | undefined, scanned: Scanned, language: "en" | "de"):
   { draft: IngredientDraft; result: "filled" | "otherUnit" } {
-  if (!existing) return { draft: { ...withUnit(draft, scanned.unit, language), name: scanned.name ?? draft.name, size: "", values: nutritionFields(scanned.nutrition, language) }, result: "filled" };
+  if (!existing) return { draft: { ...withUnit(draft, scanned.unit, language), name: scanned.name ?? draft.name, size: "", values: nutritionFields(scanned.nutrition, language), scanned: true }, result: "filled" };
   if (draft.unit !== scanned.unit) return { draft, result: "otherUnit" };
   const values = { ...draft.values };
   const scannedValues = nutritionFields(scanned.nutrition, language);
@@ -114,12 +116,13 @@ export const USUAL_AMOUNT: Readonly<Record<IngredientUnit, number>> = { g: 100, 
 
 /**
  * The draft after a tap on a unit. A new ingredient keeps the typed nutrition. A saved one goes back to its saved nutrition,
- * which then waits for the conversion. Nutrition of a product is per 100 g or ml, so it is wrong for one piece.
+ * which then waits for the conversion. Nutrition from a scan is per 100 g or ml, so it is wrong for one piece.
  */
 export function chooseUnit(draft: IngredientDraft, existing: Ingredient | undefined, unit: IngredientUnit, language: "en" | "de"): IngredientDraft {
   if (unit === draft.unit) return draft;
-  const keep = !existing && !(draft.product && isCountedUnit(unit) !== isCountedUnit(draft.unit));
-  return { ...withUnit(draft, unit, language), size: "", values: keep ? draft.values : nutritionFields(existing?.nutrition, language) };
+  const keep = !existing && !(draft.scanned && isCountedUnit(unit) !== isCountedUnit(draft.unit));
+  const next = { ...withUnit(draft, unit, language), size: "" };
+  return keep ? next : { ...next, values: nutritionFields(existing?.nutrition, language), scanned: false };
 }
 
 /** The draft in another unit. A recipe amount that is still the usual amount of the old unit takes the usual amount of the new one. */

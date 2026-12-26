@@ -29,9 +29,12 @@ describe("ingredient form", () => {
     expect(chooseUnit(fresh, undefined, "ml", "en")).toMatchObject({ unit: "ml", values: { kcal: "350", protein: "12" } });
     // A saved ingredient converts its saved nutrition, so that comes back first.
     expect(chooseUnit(typed(saved), ingredient, "can", "en")).toMatchObject({ unit: "can", values: saved.values });
-    const product = { ...fresh, product: { code: "1", brand: "", quantity: "" } };
-    expect(chooseUnit(product, undefined, "ml", "en").values.kcal).toBe("350");
-    expect(chooseUnit(product, undefined, "piece", "en").values.kcal).toBe("");
+    const { draft: scanned } = withScan(fresh, undefined, { name: "Milk", unit: "ml", nutrition: { kcal: 64, protein: 3.4, carbs: null, fat: null } }, "en");
+    expect(chooseUnit(scanned, undefined, "g", "en").values.kcal).toBe("64");
+    const piece = chooseUnit(scanned, undefined, "piece", "en");
+    expect(piece.values.kcal).toBe("");
+    // What is typed after that is no longer from the scan.
+    expect(chooseUnit(typed(piece), undefined, "g", "en").values.kcal).toBe("350");
   });
 
   it("saves the new unit, nutrition, stock, recipe amounts, and recipe additions in one queued change", () => {
