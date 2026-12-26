@@ -16,6 +16,7 @@ export type MoneyMarketPosition = Readonly<{
   close?: string;
   currency?: "EUR" | "USD";
   quotePerEuro?: string;
+  fxRateDate?: string;
   priceDate?: string;
   providerKey?: string;
   state: "fresh" | "stale" | "unpriced";
@@ -126,6 +127,9 @@ export class MoneyMarketDataService {
       }
       const value = marketValueMinor(lot.quantity, price.close, price.quotePerEuro);
       const maxAgeDays = assetClass === "crypto" ? 2 : 4;
+      const priceStale = ageDays(price.priceDate, now) > maxAgeDays;
+      // ECB publishes FX on TARGET business days; 6 calendar days covers weekends and 4-day holidays.
+      const fxStale = price.currency !== "EUR" && (!price.fxRateDate || ageDays(price.fxRateDate, now) > 6);
       return {
         canonicalKey,
         name,
@@ -137,9 +141,10 @@ export class MoneyMarketDataService {
         close: price.close,
         currency: price.currency,
         ...(price.quotePerEuro ? { quotePerEuro: price.quotePerEuro } : {}),
+        ...(price.fxRateDate ? { fxRateDate: price.fxRateDate } : {}),
         priceDate: price.priceDate,
         providerKey: price.providerKey,
-        state: ageDays(price.priceDate, now) <= maxAgeDays ? "fresh" : "stale"
+        state: priceStale || fxStale ? "stale" : "fresh"
       };
     }).sort((left, right) => (right.marketValueMinor ?? -1) - (left.marketValueMinor ?? -1) || left.name.localeCompare(right.name));
 

@@ -45,6 +45,7 @@ export type MoneyLatestPrice = Readonly<{
   priceDate: string;
   currency: "EUR" | "USD";
   quotePerEuro?: string;
+  fxRateDate?: string;
 }>;
 
 export interface MoneyMarketDataRepository {
@@ -194,7 +195,7 @@ export function postgresMoneyMarketDataRepository(sql: Sql, fence?: CommitFence)
             and (i.id is not null or nullif(trim(e.symbol), '') is not null)
           order by t.occurred_at, t.source_row, t.source_key`,
         sql<LatestPriceRow[]>`select i.canonical_key, s.provider_key, p.close::text close, p.price_date::text price_date,
-          p.currency, fx.quote_per_euro::text quote_per_euro
+          p.currency, fx.quote_per_euro::text quote_per_euro, fx.rate_date::text fx_rate_date
           from tools.money_market_series s
           join tools.money_instruments i on i.id = s.instrument_id
           join lateral (
@@ -202,7 +203,7 @@ export function postgresMoneyMarketDataRepository(sql: Sql, fence?: CommitFence)
             where series_id = s.id order by price_date desc limit 1
           ) p on true
           left join lateral (
-            select quote_per_euro from tools.money_fx_rates
+            select quote_per_euro, rate_date from tools.money_fx_rates
             where quote_currency = p.currency and rate_date <= p.price_date
             order by rate_date desc limit 1
           ) fx on p.currency <> 'EUR'
@@ -216,7 +217,8 @@ export function postgresMoneyMarketDataRepository(sql: Sql, fence?: CommitFence)
           close: normalizeDecimal(row.close),
           priceDate: row.price_date,
           currency: currency(row.currency),
-          ...(row.quote_per_euro ? { quotePerEuro: normalizeDecimal(row.quote_per_euro) } : {})
+          ...(row.quote_per_euro ? { quotePerEuro: normalizeDecimal(row.quote_per_euro) } : {}),
+          ...(row.fx_rate_date ? { fxRateDate: row.fx_rate_date } : {})
         }))
       };
     },
@@ -255,7 +257,7 @@ export function postgresMoneyMarketDataRepository(sql: Sql, fence?: CommitFence)
 
 type SyncTargetRow = { id: string; canonical_key: string; provider_key: string; quote_currency: string; timezone: string; first_required_date: string; last_price_date: string | null };
 type ValuationEventRow = { account_id: string; canonical_key: string | null; name: string | null; asset_class: string | null; account_provider: string; event_symbol: string | null; event_name: string | null; event_asset_class: string | null; occurred_at: Date; local_date: string; source_row: number; source_key: string; event_kind: MoneyInvestmentEventKind; quantity: string | null; base_amount_minor: string; base_fee_minor: string };
-type LatestPriceRow = { canonical_key: string; provider_key: string; close: string; price_date: string; currency: string; quote_per_euro: string | null };
+type LatestPriceRow = { canonical_key: string; provider_key: string; close: string; price_date: string; currency: string; quote_per_euro: string | null; fx_rate_date: string | null };
 type HistoricalPriceRow = { canonical_key: string; price_date: string; close: string; currency: string };
 type FxRateRow = { rate_date: string; quote_per_euro: string };
 type InflationIndexRow = { index_date: string; value: string };

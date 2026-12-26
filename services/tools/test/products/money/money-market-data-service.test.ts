@@ -127,7 +127,7 @@ describe("money market-data service", () => {
     ];
     repository.readValuationInputs = vi.fn().mockResolvedValue({
       events,
-      prices: [{ canonicalKey: "listing:XNAS:AAPL", providerKey: "AAPL", close: "250", priceDate: "2026-08-07", currency: "USD", quotePerEuro: "1.25" }]
+      prices: [{ canonicalKey: "listing:XNAS:AAPL", providerKey: "AAPL", close: "250", priceDate: "2026-08-07", currency: "USD", quotePerEuro: "1.25", fxRateDate: "2026-08-07" }]
     });
     repository.readHistoryInputs = vi.fn().mockResolvedValue({
       prices: [{ canonicalKey: "listing:XNAS:AAPL", date: "2026-01-01", close: "100", currency: "USD" }],
@@ -256,7 +256,17 @@ describe("money market-data service", () => {
       const text = strings.join("?");
       queries.push(text);
       if (text.includes("from ") && text.includes("money_instruments")) {
-        if (text.includes("money_daily_prices")) return Promise.resolve([]);
+        if (text.includes("money_daily_prices")) {
+          return Promise.resolve([{
+            canonical_key: "listing:XNAS:AAPL",
+            provider_key: "AAPL",
+            close: "120.00",
+            price_date: "2026-06-10",
+            currency: "USD",
+            quote_per_euro: "1.2000",
+            fx_rate_date: "2026-01-15"
+          }]);
+        }
         return Promise.resolve([{
           account_id: "acc-1",
           canonical_key: null,
@@ -296,6 +306,101 @@ describe("money market-data service", () => {
       baseAmountMinor: -10_000,
       baseFeeMinor: 0
     }]);
+    expect(result.prices).toEqual([{
+      canonicalKey: "listing:XNAS:AAPL",
+      providerKey: "AAPL",
+      close: "120",
+      priceDate: "2026-06-10",
+      currency: "USD",
+      quotePerEuro: "1.2",
+      fxRateDate: "2026-01-15"
+    }]);
+  });
+
+  it("marks a non-EUR position stale when its FX rate is old, while keeping weekend rates and EUR fresh", async () => {
+    const repository = fakeRepository();
+    const usdBuy = investmentEvent("2026-01-01", "buy", "1", -10_000);
+    const eurBuy = {
+      ...usdBuy,
+      canonicalKey: "isin:IE00B3XXRP09",
+      name: "Vanguard S&P 500 UCITS ETF USD Distributing",
+      assetClass: "etf"
+    };
+
+    // 1. Fresh priceDate (same day), 5-month-old FX rate -> stale
+    repository.readValuationInputs = vi.fn().mockResolvedValue({
+      events: [usdBuy, eurBuy],
+      prices: [
+        {
+          canonicalKey: "listing:XNAS:AAPL",
+          providerKey: "AAPL",
+          close: "120",
+          priceDate: "2026-06-10",
+          currency: "USD",
+          quotePerEuro: "1",
+          fxRateDate: "2026-01-15"
+        },
+        {
+          canonicalKey: "isin:IE00B3XXRP09",
+          providerKey: "VUSA.DE",
+          close: "110",
+          priceDate: "2026-06-10",
+          currency: "EUR"
+        }
+      ]
+    });
+    const staleService = new MoneyMarketDataService(repository, undefined, undefined, () => new Date("2026-06-10T12:00:00Z"));
+    const staleSnapshot = await staleService.snapshot("owner", { history: "none" });
+    expect(staleSnapshot.positions.find((p) => p.canonicalKey === "listing:XNAS:AAPL")).toMatchObject({
+      canonicalKey: "listing:XNAS:AAPL",
+      state: "stale",
+      fxRateDate: "2026-01-15"
+    });
+    expect(staleSnapshot.positions.find((p) => p.canonicalKey === "isin:IE00B3XXRP09")).toMatchObject({
+      state: "fresh",
+      marketValueMinor: 11_000
+    });
+
+    // 2. Normal weekend: Friday price + Friday FX checked on Sunday -> fresh
+    repository.readValuationInputs = vi.fn().mockResolvedValue({
+      events: [usdBuy],
+      prices: [{
+        canonicalKey: "listing:XNAS:AAPL",
+        providerKey: "AAPL",
+        close: "120",
+        priceDate: "2026-06-12",
+        currency: "USD",
+        quotePerEuro: "1.2",
+        fxRateDate: "2026-06-12"
+      }]
+    });
+    const weekendService = new MoneyMarketDataService(repository, undefined, undefined, () => new Date("2026-06-14T12:00:00Z"));
+    const weekendSnapshot = await weekendService.snapshot("owner", { history: "none" });
+    expect(weekendSnapshot.positions[0]).toMatchObject({
+      state: "fresh",
+      marketValueMinor: 10_000,
+      fxRateDate: "2026-06-12"
+    });
+
+    // 3. Recovery: fresh FX rate -> fresh and €100 value
+    repository.readValuationInputs = vi.fn().mockResolvedValue({
+      events: [usdBuy],
+      prices: [{
+        canonicalKey: "listing:XNAS:AAPL",
+        providerKey: "AAPL",
+        close: "120",
+        priceDate: "2026-06-10",
+        currency: "USD",
+        quotePerEuro: "1.2",
+        fxRateDate: "2026-06-10"
+      }]
+    });
+    const recovered = await staleService.snapshot("owner", { history: "none" });
+    expect(recovered.positions[0]).toMatchObject({
+      state: "fresh",
+      marketValueMinor: 10_000,
+      fxRateDate: "2026-06-10"
+    });
   });
 });
 

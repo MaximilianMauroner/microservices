@@ -261,4 +261,33 @@ describe("Money redesign views", () => {
     expect(overviewHtml).toContain("some positions have no price");
     expect(overviewHtml).toContain("1 position without a price");
   });
+
+  it("shows FX date badge when a USD position is stale due to an older exchange rate", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-06-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "listing:XNAS:AAPL",
+          name: "Apple Inc.",
+          assetClass: "equity",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          marketValueMinor: 12_000,
+          unrealizedGainMinor: 2_000,
+          close: "120",
+          currency: "USD",
+          quotePerEuro: "1",
+          fxRateDate: "2026-01-15",
+          priceDate: "2026-06-10",
+          providerKey: "AAPL",
+          state: "stale"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 12_000, knownUnrealizedGainMinor: 2_000, complete: true }
+      }
+    });
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(investmentsHtml).toContain("FX from 15 Jan");
+    expect(investmentsHtml).not.toContain("Price from 10 Jun");
+  });
 });
