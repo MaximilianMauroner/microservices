@@ -337,8 +337,11 @@ function transition(state: RoomState, action: RoomAction, now: number, newId: ()
       if (!state.nowPlaying || !(RATES as readonly number[]).includes(action.rate)) return null;
       if (action.itemId && action.itemId !== state.nowPlaying.id) return null;
       if ((state.playback.rate ?? 1) === action.rate) return null;
-      const position = cleanPosition(action.position);
-      const playback: Playback = { itemId: state.nowPlaying.id, playing: state.playback.playing, position, updatedAt: Math.max(now, state.playback.playing ? state.playback.updatedAt : now) };
+      // While the room waits, only the speed changes. Everyone still resumes from the same place, and the wait still ends by itself.
+      const waiting = !state.playback.playing && state.playback.waitingFor;
+      const position = waiting ? state.playback.position : cleanPosition(action.position);
+      const playback: Playback = waiting ? { itemId: state.nowPlaying.id, playing: false, position, updatedAt: state.playback.updatedAt, waitingFor: waiting }
+        : { itemId: state.nowPlaying.id, playing: state.playback.playing, position, updatedAt: Math.max(now, state.playback.playing ? state.playback.updatedAt : now) };
       if (action.rate !== 1) playback.rate = action.rate;
       return { state: { ...state, playback }, text: action.rate === 1 ? "went back to normal speed" : `is watching at ${action.rate}×` };
     }
