@@ -403,6 +403,7 @@ describe("native artifact fetch handler", () => {
     /** Replaces the file after the first look at it, as an update at that moment does. */
     let next = stored("NEW VERSION", "b");
     class ReplacedStorage extends MemoryUploadStorage {
+      declare presignTemporaryFile?: () => Promise<string>;
       override async getTemporaryFile(name: string, options?: GetTemporaryFileOptions) {
         const file = await super.getTemporaryFile(name, options);
         if (options?.headOnly) this.files.set(id, next);
@@ -427,6 +428,12 @@ describe("native artifact fetch handler", () => {
     expect(await get({ "If-Range": "Thu, 01 Jan 2026 00:00:00 GMT" })).toMatchObject({ status: 200, body: "NEW VERSION" });
     expect(await get({})).toMatchObject({ status: 200, etag: etag("b"), body: "NEW VERSION" });
     expect(await get({}, false)).toMatchObject({ status: 206, body: "version" });
+    // The first answer did not go to storage directly, so the second one does not either.
+    const direct = vi.fn(async () => "https://storage.example.test/signed");
+    ReplacedStorage.prototype.presignTemporaryFile = direct;
+    expect(await get({ "If-Range": "Thu, 01 Jan 2026 00:00:00 GMT" })).toMatchObject({ status: 200, body: "NEW VERSION" });
+    expect(direct).not.toHaveBeenCalled();
+    ReplacedStorage.prototype.presignTemporaryFile = undefined;
     next = stored("NEW", "b");
     expect(await get({ "If-Range": etag("a") })).toMatchObject({ status: 200, etag: etag("b"), body: "NEW" });
     expect(await get({ "If-Match": etag("a") })).toMatchObject({ status: 412, body: "" });

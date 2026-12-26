@@ -62,7 +62,8 @@ export async function serveTemporaryFile(
     }
     if (isNotModified(request, headers)) return new Response(null, { status: 304, headers });
   }
-  if (request.method === "GET" && !ifRange && !conditional && options.storage.presignTemporaryFile) {
+  // After a replacement the client would ask storage for the same part again, so this one is sent from here.
+  if (request.method === "GET" && !replaced && !ifRange && !conditional && options.storage.presignTemporaryFile) {
     const delivery = fileDelivery(metadata, new URL(request.url).searchParams.get("download") === "1");
     const expiresInSeconds = metadata.expiresAt
       ? Math.min(DIRECT_VIDEO_URL_SECONDS,
