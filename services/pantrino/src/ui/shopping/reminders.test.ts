@@ -119,10 +119,11 @@ function onions(toBuy: number) {
 }
 
 function trackedList() {
+  let nextId = 0;
   const rows: ReturnType<typeof reminder>[] = [];
   function reminder(title: string) {
     return {
-      id: String(rows.length + 1), title, completed: false, lastModifiedDate: "2026-12-10T12:00:00Z",
+      id: String(++nextId), title, completed: false, lastModifiedDate: "2026-12-10T12:00:00Z",
       update: vi.fn(async function (this: { title: string; lastModifiedDate: string }, change: { title: string }) {
         this.title = change.title;
         this.lastModifiedDate = "2026-12-10T12:10:00Z";
