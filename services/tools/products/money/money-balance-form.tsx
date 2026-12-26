@@ -82,6 +82,8 @@ export function BalanceForm({
           // The field would turn a new line into a space, and "12 345" is one valid amount.
           if (!hasSeveralCells(event.clipboardData.getData("text"))) return;
           event.preventDefault();
+          // The amount from before is not what was meant either.
+          event.currentTarget.value = "";
           setAmountInvalid(true);
           setError("That is more than one amount. Copy a single one.");
         }} onChange={(event) => {
