@@ -164,6 +164,32 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect([await read(), await pending(), stored.size]).toEqual([null, [], 0]);
   });
 
+  it("tries again when the bucket fails while the file of a revoked first upload is removed", async () => {
+    let goOn: (() => void) | undefined, revoked: Promise<void> | undefined;
+    during = async () => {
+      beforeDelete = () => new Promise<void>((resolve) => { goOn = resolve; });
+      revoked = mine.deleteUpload(id);
+      await vi.waitFor(() => expect(goOn).toBeDefined());
+      beforeDelete = async () => { down = 1; };
+    };
+    await expect(put("first")).rejects.toThrow("no longer owned");
+    goOn!();
+    await revoked;
+    // The revoke has not finished what the failed upload took over.
+    expect(await pending()).toMatchObject([{ operation_kind: "delete" }]);
+    stored.set(htmlKey(id), Buffer.from("first"));
+    await later();
+    expect([await read(), await pending(), stored.size]).toEqual([null, [], 0]);
+  });
+
+  it("keeps a first upload that the recovery publishes after all", async () => {
+    await put("fine", other);
+    // The upload loses its operation to a recovery, which finds the complete file.
+    during = async () => { stored.set(htmlKey(id), Buffer.from("first")); await later(); await read(other); };
+    await expect(put("first")).rejects.toThrow("no longer owned");
+    expect([await read(), await pending(), stored.size]).toEqual(["first", [], 2]);
+  });
+
   it("goes on with other expired files when one of them is revoked during the cleanup", async () => {
     await put("one", other);
     await put("two");

@@ -352,23 +352,31 @@ async function revoke(sql: Sql, id: string, ownerSubject: string): Promise<Opera
 
 /**
  * A first upload that failed because it was revoked meanwhile can have stored its file after the revoke. Nothing else knows about
- * that file. An upload that is still pending, or a page that exists, keeps it.
+ * that file. This holds the operation of the page while it removes the file, so nobody can publish it at the same time. An upload
+ * that is still pending keeps its operation and its file for the recovery.
  */
 async function removeUnpublished(bodies: UploadBodyStorage, sql: Sql, id: string, ownerSubject: string) {
+  const operationId = crypto.randomUUID(), ownerId = crypto.randomUUID();
   try {
-    const operationId = crypto.randomUUID(), ownerId = crypto.randomUUID();
     const remove = await sql.begin(async (tx) => {
-      const [claimed] = await tx`insert into artifacts.operations (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
-        values (${operationId}, ${id}, ${ownerId}, ${ownerSubject}, now() + ${RETRY_LEASE_MS} * interval '1 millisecond', 'delete')
-        on conflict (artifact_id) do nothing returning operation_id`;
+      const [held] = await tx<{ operation_id: string }[]>`
+        insert into artifacts.operations as pending (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
+        values (${operationId}, ${id}, ${ownerId}, ${ownerSubject}, now() + ${OPERATION_LEASE_MS} * interval '1 millisecond', 'delete')
+        on conflict (artifact_id) do update set owner_id = excluded.owner_id, lease_until = excluded.lease_until
+          where pending.owner_subject = excluded.owner_subject and pending.operation_kind = 'delete'
+        returning operation_id`;
+      if (!held) return undefined;
       const [page] = await tx`select 1 from artifacts.objects where id = ${id}`;
-      const [pending] = await tx`select 1 from artifacts.operations where artifact_id = ${id} and operation_kind <> 'delete'`;
-      if (page && claimed) await tx`delete from artifacts.operations where operation_id = ${operationId}`;
-      return !page && !pending;
+      // The recovery has published it after all. A revoke that was taken over goes on below.
+      if (page && held.operation_id === operationId) {
+        await tx`delete from artifacts.operations where operation_id = ${operationId}`;
+        return undefined;
+      }
+      return { operationId: held.operation_id, ownerId };
     });
     if (!remove) return;
-    await bodies.deleteUpload(id);
-    await sql`delete from artifacts.operations where operation_id = ${operationId} and owner_id = ${ownerId}`;
+    await releaseOnFailure(sql, remove, () => deleteArtifactBodies(bodies, sql, id));
+    await sql`delete from artifacts.operations where operation_id = ${remove.operationId} and owner_id = ${ownerId}`;
   } catch (error) {
     // The upload has its own error to report, and the operation lets a later request try again.
     console.error(JSON.stringify({ event: "publisher.unpublished_cleanup_failed", artifactId: id, errorType: error instanceof Error ? error.name : "UnknownError" }));
