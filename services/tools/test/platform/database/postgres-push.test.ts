@@ -155,6 +155,17 @@ describe("Tools PostgreSQL schema push guard", () => {
       .toThrow("Development schema push requires the Railway dev environment or a local PostgreSQL host.");
   });
 
+  it("allows local IPv4 and IPv6 loopback but rejects remote IPv6 in development", () => {
+    const resolve = (host: string) => resolvePushDatabase({
+      DATABASE_URL: `postgres://${host}/fixture`,
+      TOOLS_ENVIRONMENT: "development",
+      TOOLS_DEVELOPMENT_SCHEMA_PUSH_CONFIRM: "tools-platform-development",
+    }, "development");
+    expect(resolve("127.0.0.1")).toBe("postgres://127.0.0.1/fixture");
+    expect(resolve("[::1]")).toBe("postgres://[::1]/fixture");
+    expect(() => resolve("[2001:db8::1]")).toThrow("local PostgreSQL host");
+  });
+
   it("keeps the development environment and host restrictions", () => {
     const environment = {
       DATABASE_URL: "postgres://local:local@localhost/tools",
