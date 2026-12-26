@@ -129,6 +129,28 @@ describe("Money redesign views", () => {
     }
   });
 
+  it("attributes fractional historical contributions to deposits over ten years", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const dates = Array.from({ length: 6 }, (_, index) => `2026-0${index + 1}-01`);
+    const history = dates.map((date, index) => {
+      const value = 10_000 + index * 40;
+      return { date, costBasisMinor: value, knownMarketValueMinor: value, knownUnrealizedGainMinor: 0, target7PercentMinor: value, inflationBenchmarkMinor: value, complete: true };
+    });
+    const data = pageData({
+      months: dates.map((date) => ({ date, total: 0, values: { cash: 0 }, observedAccounts: ["cash"] })),
+      marketData: { ...pageData().marketData, history },
+    });
+    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+    try {
+      await act(async () => root.render(<MoneyTrackerPage {...data} view="plan" />));
+      await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "10Y")!.click());
+      const summary = host.querySelector('[aria-label="Projection summary"]')!;
+      const values = [...summary.querySelectorAll(".money-stat__value")].map((node) => node.textContent?.replaceAll("\u00a0", " "));
+      expect(values.slice(0, 3)).toEqual(["150 €", "48 €", "0 €"]);
+    } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  });
+
   it("keeps the Plan contribution editable and its slider range large enough", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
