@@ -241,6 +241,7 @@ export function MoneyImportDrop({ lastImport }: { lastImport?: string }) {
 /** Import history with delete and rebuild. */
 export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "imports">) {
   const router = useRouter();
+  const [confirming, setConfirming] = useState<string>();
   const [deleting, setDeleting] = useState<string>();
   const [deleteError, setDeleteError] = useState<string>();
   const [reimporting, setReimporting] = useState(false);
@@ -257,6 +258,8 @@ export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "impo
     } catch (caught) {
       setDeleteError(message(caught));
     } finally {
+      // The reason of a refusal is on the page behind the question.
+      setConfirming(undefined);
       setDeleting(undefined);
     }
   };
@@ -325,7 +328,7 @@ export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "impo
                     <MoneyTableCell data-label="New rows" className="num">{item.insertedCount.toLocaleString("en-GB")}</MoneyTableCell>
                     <MoneyTableCell data-label="Duplicates" className="num hide-sm text-muted-foreground">{item.duplicateCount.toLocaleString("en-GB")}</MoneyTableCell>
                     <MoneyTableCell data-label="Actions" className="num">
-                      <AlertDialog>
+                      <AlertDialog open={confirming === item.id} onOpenChange={(open) => setConfirming(open ? item.id : undefined)}>
                         <AlertDialogTrigger aria-label={`Delete ${item.filename}`} render={<Button type="button" variant="destructive-subtle" size="icon-sm" disabled={deleting !== undefined || reimporting} />}>
                           <Trash2 />
                         </AlertDialogTrigger>
