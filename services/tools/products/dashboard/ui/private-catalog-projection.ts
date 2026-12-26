@@ -21,12 +21,14 @@ export function projectPrivateCatalog(snapshot: PrivateSnapshotDocument): Public
   for (const entry of snapshot.catalog.entries) {
     if (!entryIds.has(entry.id) || !entry.monitor?.enabled) continue;
     const monitor = snapshot.state.monitors[entry.id];
+    // Nobody checks these. Their observation is only a placeholder with 0 ms.
+    const latest = entry.monitor.scope === "tailscale" || monitor?.status === "unavailable" ? undefined : monitor?.latestObservation;
     statuses[entry.id] = {
       monitorId: entry.id,
       status: monitor?.status ?? (entry.monitor.paused ? "paused" : "checking"),
-      checkedAt: monitor?.latestObservation?.checkedAt ?? null,
-      latencyMs: monitor?.latestObservation?.latencyMs ?? null,
-      statusCode: monitor?.latestObservation?.statusCode ?? null,
+      checkedAt: latest?.checkedAt ?? null,
+      latencyMs: latest?.latencyMs ?? null,
+      statusCode: latest?.statusCode ?? null,
       uptimeDays: monitor?.uptimeDays ?? [],
       downtimeRecords: snapshot.state.incidents.filter(({ monitorId }) => monitorId === entry.id).map(({ startedAt, resolvedAt }) => ({ startedAt, resolvedAt }))
     };
