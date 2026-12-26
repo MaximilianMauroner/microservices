@@ -28,6 +28,7 @@ export type MoneyMarketSnapshot = Readonly<{
     date: string;
     costBasisMinor: number;
     knownMarketValueMinor: number;
+    cumulativeRealizedGainMinor?: number;
     knownUnrealizedGainMinor: number;
     inflationBenchmarkMinor?: number;
     target7PercentMinor: number;
@@ -232,13 +233,18 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
   let target7PercentMinor: number | undefined;
   let previousCostBasisMinor: number | undefined;
   let previousDate: string | undefined;
+  let cumulativeRealizedGainMinor = 0;
   let openPositions: ReturnType<typeof fifoInvestmentLots>["openPositions"] = [];
 
   return dates.flatMap((date) => {
     const eventCount = eventIndex;
     while (eventIndex < events.length && events[eventIndex]!.localDate <= date) activeEvents.push(events[eventIndex++]!);
     // Lots change only on days with events; most price days reuse the previous result.
-    if (eventIndex !== eventCount) openPositions = fifoInvestmentLots(activeEvents.map(lotEvent)).openPositions;
+    if (eventIndex !== eventCount) {
+      const lots = fifoInvestmentLots(activeEvents.map(lotEvent));
+      openPositions = lots.openPositions;
+      cumulativeRealizedGainMinor = lots.realized.totals.gainMinor;
+    }
     while (priceIndex < prices.length && prices[priceIndex]!.date <= date) {
       const price = prices[priceIndex++]!;
       latestPrices.set(price.canonicalKey, price);
@@ -282,6 +288,7 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
       date,
       costBasisMinor,
       knownMarketValueMinor,
+      cumulativeRealizedGainMinor,
       knownUnrealizedGainMinor: knownMarketValueMinor - costBasisMinor,
       ...(inflationBenchmarkMinor === undefined ? {} : { inflationBenchmarkMinor }),
       target7PercentMinor,
