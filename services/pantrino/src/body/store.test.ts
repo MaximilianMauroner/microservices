@@ -1,5 +1,5 @@
 import type { BodyshopAppSnapshot } from "@tools-platform/service/bodyshop-contract";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Offline } from "../auth/session";
 import { bodyshopApi, NoAccess } from "../sync/api";
 import { vault } from "../storage/vault";
@@ -11,7 +11,10 @@ vi.mock("../sync/api", () => ({ bodyshopApi: { today: vi.fn(), day: vi.fn(), act
 
 const day = (name: string) => ({ day: "2026-11-07", today: "2026-11-07", foods: [{ name }] }) as unknown as BodyshopAppSnapshot;
 
-beforeEach(() => { bodyStore.reset(); vi.clearAllMocks(); });
+/** Saves are queued behind each other, so they finish a moment after the read. */
+const savesDone = () => new Promise((resolve) => { setTimeout(resolve); });
+
+beforeEach(async () => { bodyStore.reset(); await savesDone(); vi.clearAllMocks(); });
 
 it("retries a lost reply with the same ID and treats a failed refresh as a stale view, not a failed save", async () => {
   vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("before"));
@@ -39,6 +42,7 @@ describe("Bodyshop across a sign-out or an account change", () => {
     answer(day("from the last account"));
     await refresh;
     expect(bodyStore.getState()).toEqual({ snapshot: null, status: "unknown" });
+    await savesDone();
     expect(vault.saveSetting).not.toHaveBeenCalled();
   });
 
@@ -52,6 +56,7 @@ describe("Bodyshop across a sign-out or an account change", () => {
     expect(await saved).toEqual({ ok: false, reason: "cancelled" });
     expect(await act({ type: "food.log", day: "2026-11-07", items: [{ food: "Rice", meal: "Lunch" }] })).toEqual({ ok: false, reason: "cancelled" });
     expect(bodyshopApi.act).toHaveBeenCalledOnce();
+    await savesDone();
     expect(vault.saveSetting).not.toHaveBeenCalled();
     expect(bodyStore.getState().snapshot).toBeNull();
   });
@@ -74,6 +79,7 @@ describe("Bodyshop across a sign-out or an account change", () => {
     answer(day("older"));
     await first;
     expect(bodyStore.getState()).toMatchObject({ status: "ready", snapshot: day("newer") });
+    await savesDone();
     expect(vault.saveSetting).toHaveBeenCalledOnce();
   });
 
@@ -86,6 +92,7 @@ describe("Bodyshop across a sign-out or an account change", () => {
     answer(day("before edit"));
     await read;
     expect(bodyStore.getState().snapshot).toEqual(day("edited"));
+    await savesDone();
     expect(vault.saveSetting).toHaveBeenCalledOnce();
   });
 });
@@ -101,6 +108,7 @@ it("keeps a revoked diary closed across an offline restart until authorization s
   answer({ result: {}, snapshot: day("before revocation") });
   expect(await pending).toEqual({ ok: false, reason: "cancelled" });
   expect(bodyStore.getState()).toEqual({ snapshot: null, status: "no-access" });
+  await savesDone();
   const denied = vi.mocked(vault.saveSetting).mock.lastCall![1];
   bodyStore.reset();
   vi.mocked(vault.setting).mockResolvedValueOnce(denied);
@@ -128,6 +136,7 @@ it("reconciles overlapping saves instead of caching an older snapshot", async ()
   slow.resolve({ result: {}, snapshot: day("older") });
   await first;
   expect(bodyStore.getState().snapshot).toEqual(day("both"));
+  await savesDone();
   expect(vi.mocked(vault.saveSetting).mock.calls.some(([, value]) => value.includes("older"))).toBe(false);
 });
 
@@ -197,6 +206,7 @@ it("writes an unchanged diary to the vault zero times, from a cold start through
   for (let i = 0; i < 5; i += 1) await bodyStore.refresh();
   expect(bodyStore.getState()).toEqual({ snapshot: cached, status: "ready" });
   expect(vi.mocked(bodyshopApi.today).mock.calls.every(([, held]) => held?.tag === 'W/"one"')).toBe(true);
+  await savesDone();
   expect(vault.saveSetting).not.toHaveBeenCalled();
 });
 
@@ -205,6 +215,7 @@ it("drops the tag when one day is merged into the diary, and holds nothing after
   await bodyStore.refresh();
   vi.mocked(bodyshopApi.day).mockResolvedValueOnce({ ...day("other"), day: "2026-11-06" });
   await bodyStore.refresh("2026-11-06", "day");
+  await savesDone();
   expect(JSON.parse(vi.mocked(vault.saveSetting).mock.lastCall![1])).not.toHaveProperty("tag");
   await bodyStore.refresh();
   expect(vi.mocked(bodyshopApi.today).mock.lastCall![1]).toMatchObject({ day: "2026-11-06", tag: undefined });
@@ -222,9 +233,12 @@ it("saves the diary again after a failed save, even when Tools answers that noth
   // A 304 answers with the held snapshot itself.
   vi.mocked(bodyshopApi.today).mockImplementation(async (_day, held) => held!);
   await bodyStore.refresh();
+  await savesDone();
   expect(vault.saveSetting).toHaveBeenCalledTimes(2);
+  await savesDone();
   expect(JSON.parse(vi.mocked(vault.saveSetting).mock.lastCall![1])).toEqual(fresh);
   await bodyStore.refresh();
+  await savesDone();
   expect(vault.saveSetting).toHaveBeenCalledTimes(2);
 });
 
@@ -233,10 +247,46 @@ it("stores a missing Bodyshop access once, and again after access came and went"
   vi.mocked(bodyshopApi.today).mockReset().mockRejectedValue(new NoAccess());
   await bodyStore.load();
   await bodyStore.refresh();
+  await savesDone();
   expect(vault.saveSetting).not.toHaveBeenCalled();
   vi.mocked(bodyshopApi.today).mockResolvedValueOnce(day("granted"));
   await bodyStore.refresh();
   await bodyStore.refresh();
   await bodyStore.refresh();
+  await savesDone();
   expect(vi.mocked(vault.saveSetting).mock.calls.map((call) => call[1])).toEqual([JSON.stringify(day("granted")), "no-access"]);
+});
+
+describe("overlapping diary saves", () => {
+  /** A vault whose writes finish only when told to. */
+  function slowVault() {
+    const held: string[] = [];
+    const finish: (() => void)[] = [];
+    vi.mocked(vault.saveSetting).mockImplementation((_key, value) => new Promise((resolve) => { finish.push(() => { held.push(value); resolve(); }); }));
+    const settle = async () => { while (finish.length) { finish.shift()!(); for (let i = 0; i < 10; i += 1) await Promise.resolve(); } };
+    return { held, settle };
+  }
+  afterEach(() => { vi.mocked(vault.saveSetting).mockReset().mockResolvedValue(undefined); });
+
+  it("keeps a diary closed when access ends while its first save is still running", async () => {
+    vi.mocked(vault.setting).mockResolvedValueOnce("no-access");
+    vi.mocked(bodyshopApi.today).mockReset().mockResolvedValueOnce(day("granted")).mockRejectedValue(new NoAccess());
+    const { held, settle } = slowVault();
+    await bodyStore.load();
+    const denied = bodyStore.refresh();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    await settle();
+    await denied;
+    expect(held.at(-1)).toBe("no-access");
+  });
+
+  it("ends with the newest diary, whatever order it was read in", async () => {
+    vi.mocked(bodyshopApi.today).mockReset().mockResolvedValueOnce(day("one")).mockResolvedValueOnce(day("two")).mockResolvedValueOnce(day("three"));
+    const { held, settle } = slowVault();
+    await bodyStore.refresh();
+    await bodyStore.refresh();
+    await bodyStore.refresh();
+    await settle();
+    expect(held).toEqual([JSON.stringify(day("one")), JSON.stringify(day("three"))]);
+  });
 });
