@@ -1,13 +1,37 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
-import { parseOwnImage, ReviewInputError, type ReviewAnswer } from "./domain.js";
+import { parseOwnImage, ReviewAnswersChanged, ReviewConflict, ReviewInputError, type ActionReply, type DraftWrite, type ReviewAnswer, type RoundAction, type SavedDrafts } from "./domain.js";
+import type { SaveReply } from "./drafts.js";
 
 function reviews() {
   const runtime = getGlobalStartContext()?.runtime;
   if (!runtime) throw new Error("Reviews runtime is unavailable.");
   return runtime.reviews;
 }
+
+/**
+ * The page shows a conflict with both versions, so it gets the saved one as a result. An error would only carry its message.
+ * A refusal is a result too: after an error, the page has to assume that it may have happened.
+ */
+async function reply<Result>(run: () => Promise<Result>): Promise<Result | Readonly<{ conflict: SavedDrafts }> | Readonly<{ refused: string }>> {
+  try { return await run(); }
+  catch (error) {
+    if (error instanceof ReviewAnswersChanged) return { conflict: error.saved };
+    if (error instanceof ReviewInputError || error instanceof ReviewConflict) return { refused: error.message };
+    throw error;
+  }
+}
+
+const act = (run: () => Promise<void>): Promise<ActionReply> => reply(async () => { await run(); return { done: { agoMs: 0 } }; });
+
+/** A page from before revisions cannot say what it has seen, so it changes nothing. It shows this error. */
+function parseAction(value: RoundAction | undefined): RoundAction {
+  if (!value) throw new ReviewConflict("This page is older than the last update. Copy what you wrote, then reload the page.");
+  return { id: String(value.id), base: String(value.base) };
+}
+
+const parseWrite = (value: DraftWrite | undefined): DraftWrite => ({ ...parseAction(value), mine: Array.isArray(value?.mine) ? value.mine.map(String) : [] });
 
 /** Only the admin reads and answers reviews, because they hold private project work. */
 export const getReviewInbox = createServerFn({ method: "GET" })
@@ -33,8 +57,13 @@ export const getReviewRound = createServerFn({ method: "GET" })
 
 export const saveReviewDraft = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; itemId: string; answer: ReviewAnswer }) => ({ roundId: String(input.roundId), itemId: String(input.itemId), answer: input.answer }))
-  .handler(({ data }) => reviews().saveDraft(data.roundId, data.itemId, data.answer));
+  .validator((input: { roundId: string; itemId: string; answer: ReviewAnswer; write: DraftWrite }) => ({ roundId: String(input.roundId), itemId: String(input.itemId), answer: input.answer, write: parseWrite(input.write) }))
+  .handler(({ data }): Promise<SaveReply> => reply(async () => ({ saved: await reviews().saveDraft(data.roundId, data.itemId, data.answer, data.write) })));
+
+export const saveReviewNote = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string; note: string; write: DraftWrite }) => ({ roundId: String(input.roundId), note: input.note, write: parseWrite(input.write) }))
+  .handler(({ data }): Promise<SaveReply> => reply(async () => ({ saved: await reviews().saveNote(data.roundId, data.note, data.write) })));
 
 export const addReviewPicture = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
@@ -47,20 +76,31 @@ export const addReviewPicture = createServerFn({ method: "POST" })
 
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string; answers: Readonly<Record<string, ReviewAnswer>> }) => ({ roundId: String(input.roundId), note: parseNote(input.note), answers: input.answers }))
-  .handler(({ data }) => reviews().send(data.roundId, data.note, data.answers ?? {}));
+  .validator((input: { roundId: string; note: string; answers: Readonly<Record<string, ReviewAnswer>>; action: RoundAction }) => ({ roundId: String(input.roundId), note: input.note, answers: input.answers, action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().send(data.roundId, data.note, data.answers ?? {}, data.action)));
 
 /** `until` is when a snoozed round comes back. */
 export const postponeReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string; later: boolean; until?: string }) => ({ roundId: String(input.roundId), note: parseNote(input.note), later: input.later === true, until: parseUntil(input.until) }))
-  .handler(({ data }) => reviews().postpone(data.roundId, data.later, data.note, data.until));
+  .validator((input: { roundId: string; later: boolean; until?: string; action: RoundAction }) => ({ roundId: String(input.roundId), later: input.later === true, until: input.until, action: parseAction(input.action) }))
+  .handler(({ data }) => act(async () => reviews().postpone(data.roundId, data.later, parseUntil(data.until), data.action)));
 
-/** Takes back a Send or a dismissal for a few seconds after it. */
+/** Takes back the Send, the dismissal or the snooze that is the `base` of `action`. */
 export const undoReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
-  .handler(({ data }) => reviews().undo(data.roundId));
+  .validator((input: { roundId: string; action: RoundAction }) => ({ roundId: String(input.roundId), action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().undo(data.roundId, data.action)));
+
+/** Says whether an action happened that got no reply. */
+export const resolveReviewAction = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string; action: RoundAction }) => ({ roundId: String(input.roundId), action: parseAction(input.action) }))
+  .handler(({ data }): Promise<ActionReply> => reply(async () => {
+    const result = await reviews().resolve(data.roundId, data.action);
+    if ("agoMs" in result) return { done: result };
+    if (!result.last) return { unclear: "The connection was lost, so it is not known whether this happened. Look at the review again." };
+    return { ...result, refused: "The connection was lost before it reached the server. Try again." };
+  }));
 
 /** The page calls this once it shows a report. Loading is not enough, because hovering over a link already loads the round. */
 export const markReviewRead = createServerFn({ method: "POST" })
@@ -71,18 +111,14 @@ export const markReviewRead = createServerFn({ method: "POST" })
 /** Max does not want to answer this round. */
 export const dismissReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string }) => ({ roundId: String(input.roundId), note: parseNote(input.note) }))
-  .handler(({ data }) => reviews().dismiss(data.roundId, data.note));
+  .validator((input: { roundId: string; note: string; action: RoundAction }) => ({ roundId: String(input.roundId), note: input.note, action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().dismiss(data.roundId, data.note, data.action)));
 
 /** Ends a sent round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
-  .handler(({ data }) => reviews().settle(data.roundId));
-
-function parseNote(value: unknown) {
-  return String(value ?? "").trim().slice(0, 4000);
-}
+  .validator((input: { roundId: string; action: RoundAction }) => ({ roundId: String(input.roundId), action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().settle(data.roundId, data.action)));
 
 function parseUntil(value: unknown) {
   if (value === undefined) return undefined;

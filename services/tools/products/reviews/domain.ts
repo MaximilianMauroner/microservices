@@ -112,6 +112,8 @@ export type ReviewRound = ReviewRoundSummary & Readonly<{
   /** Where to say that Max answered. Secret, so only a round read for an agent has it. */
   callback?: string;
   note: string;
+  /** The revision of each draft, and the last action under `ROUND`, for the page that edits them. Agents never see it. */
+  revisions?: Readonly<Record<string, string>>;
   items: readonly ReviewItem[];
 }>;
 
@@ -131,6 +133,28 @@ export const NO_PROJECT = "No project";
 export class ReviewInputError extends Error {}
 /** The round changed state, so the request no longer applies to it. */
 export class ReviewConflict extends Error {}
+/** Newer drafts are saved than the ones the request started from. `saved` holds those. */
+export class ReviewAnswersChanged extends ReviewConflict {
+  constructor(message: string, readonly saved: SavedDrafts) { super(message); }
+}
+
+/** The note about the whole round is a draft like the answers. An item id never starts with a colon. */
+export const NOTE = ":note";
+/** An answer, `null` for none that is saved, or the text of the note. */
+export type Draft = ReviewAnswer | string | null;
+/** `revision` differs after every write, also when a later one saves the same content again. */
+/** `unseen` means that it says the same as the page, but another page had written it. What the page wrote since is then older than that. */
+export type SavedDraft = Readonly<{ draft: Draft; revision: string; unseen?: true }>;
+export type SavedDrafts = Readonly<Record<string, SavedDraft>>;
+/** One save by a page. It replaces the revision `base`, or one of `mine`: the ids of the page's own earlier saves that got no reply. */
+export type DraftWrite = Readonly<{ id: string; base: string; mine: readonly string[] }>;
+
+/** Where a round keeps the id of what Max did last with the whole of it, beside the ids of its drafts. */
+export const ROUND = ":round";
+/** One Send, Snooze, Dismiss, Bring back, Undo or Mark finished. It follows the action `base`, and does nothing when there was another one since. */
+export type RoundAction = Readonly<{ id: string; base: string }>;
+/** `agoMs` is the time since then, by the clock of the database. `refused` and `conflict` mean that nothing happened. The next try follows `last` when there is one. `unclear` means that nobody can say any more. */
+export type ActionReply = Readonly<{ done: Readonly<{ agoMs: number }> }> | Readonly<{ conflict: SavedDrafts }> | Readonly<{ refused: string; last?: string | undefined }> | Readonly<{ unclear: string }>;
 
 export const MAX_ITEMS = 30;
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -285,6 +309,20 @@ export function parseReviewAnswer(item: Pick<ReviewItem, "type" | "options" | "m
   return hasAnswer(answer) ? answer : undefined;
 }
 
+/** Tells whether two drafts are the same once they are saved. The page and the server both ask this. Without an `item` it is the note. */
+export function sameDraft(item: ReviewItem | undefined, one: Draft, other: Draft): boolean {
+  return JSON.stringify(savedForm(item, one)) === JSON.stringify(savedForm(item, other));
+}
+
+function savedForm(item: ReviewItem | undefined, draft: Draft): Draft {
+  if (!item || typeof draft === "string") return String(draft ?? "").trim();
+  if (!draft) return null;
+  // The page can know the round from before a picture was added.
+  try { return parseReviewAnswer({ ...item, pictures: [...item.pictures, ...(draft.pictures ?? []).map((id) => ({ id, own: true }))] }, draft) ?? null; } catch { return draft; }
+}
+
+export const parseNote = (value: unknown): string => optionalText(value, "The note", 4000);
+
 export function hasAnswer(answer: ReviewAnswer | undefined): boolean {
   return Boolean(answer && (answer.picks.length || answer.score !== undefined || answer.comment.trim() || answer.notes?.length || answer.order || answer.pictures?.length || (answer.versions && Object.keys(answer.versions).length)));
 }
@@ -339,8 +377,9 @@ function parseVersions(item: Pick<ReviewItem, "document" | "parts" | "options">,
   const offered = new Map<string, readonly Readonly<{ id: string }>[]>([...documentLines(item.document).map((line) => [line.id, line.versions] as const), ...(item.parts ?? []).map((part) => [part.id, item.options] as const)]);
   return Object.fromEntries(Object.entries(record(value, "The versions")).map(([line, version]) => {
     if (typeof version !== "string" || !offered.get(line)?.some((entry) => entry.id === version)) throw new ReviewInputError("This version is not one of the choices.");
-    return [line, version];
-  }));
+    return [line, version] as const;
+    // PostgreSQL keeps the keys in an order of its own.
+  }).sort(([one], [other]) => one < other ? -1 : 1));
 }
 
 export const documentLines = (document: ReviewDocument | undefined): readonly ReviewLine[] => document?.sections.flatMap((section) => section.lines) ?? [];
@@ -481,16 +520,15 @@ function text(value: unknown, name: string, maximum: number): string {
 
 function optionalText(value: unknown, name: string, maximum: number): string {
   if (value === undefined || value === null) return "";
-  if (typeof value !== "string") throw new ReviewInputError(`${name} must be text.`);
-  const result = value.trim();
-  if (result.length > maximum) throw new ReviewInputError(`${name} is longer than ${maximum} characters.`);
-  return result;
+  return exactText(typeof value === "string" ? value.trim() : value, name, maximum);
 }
 
 /** Keeps the spaces at both ends, because they can be all that a suggested edit changes. */
 function exactText(value: unknown, name: string, maximum: number): string {
   if (typeof value !== "string") throw new ReviewInputError(`${name} must be text.`);
   if (value.length > maximum) throw new ReviewInputError(`${name} is longer than ${maximum} characters.`);
+  // PostgreSQL cannot store a NUL character or half of an emoji.
+  if (/[\0\p{Surrogate}]/u.test(value)) throw new ReviewInputError(`${name} contains a character that cannot be saved. Remove it, or type the text again.`);
   return value;
 }
 

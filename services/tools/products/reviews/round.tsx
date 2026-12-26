@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { AlarmClockIcon, CheckIcon, ExternalLinkIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ReactNode } from "react";
 import { PageHeader } from "../../platform/ui/components/page-header.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../platform/ui/components/ui/alert-dialog.js";
 import { Segmented } from "../../platform/ui/components/segmented.js";
@@ -11,38 +11,47 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
+import { act, failedOr, lastAction, Unclear } from "./act.js";
+import { ChangedElsewhere, NotSent } from "./conflict.js";
 import { DocumentReview } from "./document.js";
+import { draftsOf, EMPTY, type DraftServer } from "./drafts.js";
 import { OrderReview } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
-import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound } from "./domain.js";
+import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, NOTE, sendProblems, type ActionReply, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound, type RoundAction } from "./domain.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
 import { SnoozeDialog } from "./snooze.js";
 import { formatAgo, formatWhen, useNow } from "./time.js";
 import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
 import { AnswerBar, RoundOutcome } from "./status.js";
-import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, sendReview, settleReview, undoReview } from "./server-functions.js";
+import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, saveReviewNote, sendReview, settleReview, undoReview } from "./server-functions.js";
 
-const EMPTY: ReviewAnswer = { picks: [], comment: "" };
 const COMMENT_SAVE_DELAY_MS = 600;
 /** While the agent has the answers, its report shows up without a reload. */
 const REFRESH_MS = 10_000;
 
+/** How long the pages offer Undo. The server allows a little more. */
+export const NOTICE_MS = 8000;
+
 /** Shorter rounds are quicker to answer as a list. */
 const ONE_BY_ONE_FROM = 4;
 
-type Answers = Readonly<Record<string, ReviewAnswer>>;
-
-/** What Max did with an open round. `note` is what he wrote about it, because an undone snooze saves it again. */
-export type Handled = Readonly<{ kind: "sent" | "snoozed" | "dismissed"; note: string; until?: Date }>;
+/** What Max did with an open round. Undo takes back the action `id`, which happened `agoMs` before the page knew. */
+export type Handled = Readonly<{ id: string; agoMs: number }> & Done;
+type Done = Readonly<{ kind: "sent" | "dismissed" } | { kind: "snoozed"; until: Date }>;
 
 /** The router would first show the inbox as it was before, with this round still in its old place. */
 const forgetInbox = (router: ReturnType<typeof useRouter>) => router.clearCache({ filter: (match) => match.routeId === "/reviews/" });
 
-export const describe = (handled: Handled) => handled.kind === "sent" ? "Answers sent" : handled.kind === "dismissed" ? "Dismissed" : `Snoozed until ${formatWhen(handled.until!)}`;
+export const describe = (handled: Handled) => handled.kind === "snoozed" ? `Snoozed until ${formatWhen(handled.until)}` : handled.kind === "sent" ? "Answers sent" : "Dismissed";
 
-export async function takeBack(roundId: string, handled: Handled) {
-  if (handled.kind === "snoozed") await postponeReview({ data: { roundId, note: handled.note, later: false } });
-  else await undoReview({ data: { roundId } });
+/** Undo can be tried again on the action `last`, because the request never arrived. */
+export class NotUndone extends Error { constructor(message: string, readonly last: string | undefined) { super(message); } }
+
+/** Throws `NotUndone` only when it is sure that nothing was taken back. */
+export async function takeBack(roundId: string, handled: Handled, onUnknown: () => void = () => undefined) {
+  const { reply } = await act(roundId, handled.id, (action) => undoReview({ data: { roundId, action } }), onUnknown);
+  if ("unclear" in reply) throw new Unclear(reply.unclear);
+  if ("refused" in reply) throw new NotUndone(reply.refused, reply.last);
 }
 
 /** One round on its own page, for a link to it, a snoozed round and results. What waits is answered in the inbox. */
@@ -50,6 +59,8 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   const router = useRouter();
   const [help, setHelp] = useState(false);
   const wide = isWide(round);
+  const shown = useRef(true);
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
 
   useRefresh(() => { if (round.state === "sent" || round.state === "delivered") void router.invalidate(); }, REFRESH_MS);
   useEffect(() => { if (round.unread) markReviewRead({ data: { roundId: round.id } }).catch(() => undefined); }, [round.id, round.unread]);
@@ -61,20 +72,34 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   });
 
   function finished(handled: Handled) {
+    offerUndo(handled, performance.now() - handled.agoMs);
+    forgetInbox(router);
+    // The answer can come after Max has left for another page.
+    if (shown.current) void router.navigate({ to: "/reviews" });
+  }
+
+  /** For as long as the inbox would, counted from `since`. */
+  function offerUndo(handled: Handled, since: number) {
+    const left = NOTICE_MS - (performance.now() - since);
+    if (left <= 0) { toast.add({ title: describe(handled), type: "success" }); return; }
+    const show = async () => { await router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } }); await router.invalidate(); };
     const undo = () => {
       toast.close(toastId);
-      takeBack(round.id, handled).then(() => router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } })).then(() => router.invalidate())
-        .catch((error: unknown) => toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }));
+      const unknown: string[] = [];
+      takeBack(round.id, handled, () => { unknown.push(toast.add({ title: "It is not known yet whether this was undone", description: "Checking until the server answers.", timeout: 0 })); }).finally(() => unknown.forEach((id) => toast.close(id)))
+        .then(() => show().catch(() => { toast.add({ title: "Undone. The review is back once you are online again.", type: "info" }); }), (error: unknown) => {
+          if (error instanceof Unclear) show().catch(() => undefined);
+          toast.add({ title: failedOr("This was not undone", error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
+          if (error instanceof NotUndone && error.last && performance.now() - since < NOTICE_MS) offerUndo({ ...handled, id: error.last }, since);
+        });
     };
-    const toastId = toast.add({ title: describe(handled), type: "success", timeout: 8000, actionProps: { children: "Undo", onClick: undo } });
-    forgetInbox(router);
-    void router.navigate({ to: "/reviews" });
+    const toastId = toast.add({ title: describe(handled), type: "success", timeout: left, actionProps: { children: "Undo", onClick: undo } });
   }
 
   return <main id="main" className="tools-page">
     <div className={cn("mx-auto", wide ? "max-w-5xl" : "max-w-3xl")}>
       <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<RoundFacts round={round} />} />
-      <RoundView round={round} history={history} current onDone={finished} />
+      <RoundView round={round} history={history} current onDone={finished} reload={() => router.invalidate()} />
     </div>
     <ShortcutsDialog open={help} onOpenChange={setHelp} />
   </main>;
@@ -98,29 +123,26 @@ export function RoundFacts({ round }: { round: ReviewRound }) {
  * The questions of one round and what to do with it. Answers save as drafts while Max works, and the agent sees nothing until they are sent.
  * Only the `current` round listens to the keyboard, because the inbox shows many.
  */
-export function RoundView({ round, history, current, onDone }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void }) {
+export function RoundView({ round, history, current, onDone, reload }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void; /** Gets the round again, because it was changed elsewhere. */ reload: () => Promise<void> }) {
   const router = useRouter();
   const editable = round.state === "open";
-  const [answers, setAnswers] = useState<Answers>(() => Object.fromEntries(round.items.flatMap((item) => item.answer ? [[item.id, item.answer]] : [])));
-  const [note, setNote] = useState(round.note);
+  const { drafts, here, failed, conflicts, uploads, frozen, unknown } = useDrafts(round);
+  const answers = Object.fromEntries(round.items.map((item) => [item.id, drafts.answer(item.id)])), note = String(here.get(NOTE) ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({});
-  const [confirming, setConfirming] = useState<"send" | "settle">();
-  const [busy, setBusy] = useState(false);
-  const drafts = useDrafts(round.id);
-  /** The item of each upload that still runs. Several can, and Send waits for all of them. */
-  const [uploads, setUploads] = useState<readonly string[]>([]);
-  const uploading = uploads.length > 0;
+  const [confirming, setConfirming] = useState(false);
+  /** The Send that Max is asked about finishing. The page can load a later one while the question is open. */
+  const [finishing, setFinishing] = useState<string>();
+  const [settling, setSettling] = useState(false);
+  const busy = frozen || settling, uploading = uploads.length > 0, conflicted = Object.keys(conflicts);
+  /** Counts up when an item takes the saved version. Its open editors hold the replaced one, so they start again. */
+  const [replaced, setReplaced] = useState<Readonly<Record<string, number>>>({});
   const [single, setSingle] = useState(false);
   const [at, setAt] = useState(0);
   const [snoozing, setSnoozing] = useState(false);
   /** The question that the number keys answer, when Max went to one, clicked it or is in it. Otherwise it is the first without an answer. */
   const [chosen, setChosen] = useState<string>();
   const shown = single ? round.items.slice(at, at + 1) : round.items;
-  /** An upload takes a while, so it adds to the answer as it is afterwards. */
-  const latest = useRef(answers);
-  useEffect(() => { latest.current = answers; }, [answers]);
-
   const unanswered = round.items.filter((item) => !isAnswered(answers[item.id]));
   const left = unanswered.length, answered = round.items.length - left;
 
@@ -141,9 +163,19 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
   function change(item: ReviewItem, answer: ReviewAnswer, delay = 0) {
     const targets = selected.has(item.id) ? round.items.filter((other) => selected.has(other.id) && canShareAnswer(item, other)) : [item];
     const updates = targets.map((target) => [target.id, target.id === item.id ? answer : withChange(answers[target.id] ?? EMPTY, answers[item.id] ?? EMPTY, answer)] as const);
-    setAnswers((current) => ({ ...current, ...Object.fromEntries(updates) }));
     setProblems((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !targets.some((target) => target.id === id))));
     for (const [id, update] of updates) drafts.save(id, update, delay);
+  }
+
+  function choose(key: string, version: "here" | "saved") {
+    if (version === "saved") setReplaced((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }));
+    drafts.choose(key, version);
+  }
+
+  /** Shows the first question with two versions. */
+  function goToConflict([first = ""]: readonly string[]) {
+    setSingle(false);
+    requestAnimationFrame(() => document.getElementById(conflictId(round, first))?.scrollIntoView({ block: "start", behavior: scrollBehavior() }));
   }
 
   /** A number key answers like a click, and then shows the next question. */
@@ -190,54 +222,68 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
     if (single && item.type === "rate" && ["keep", "drop"].includes(answer.picks[0] ?? "") && answer.picks[0] !== answers[item.id]?.picks[0]) setAt((current) => Math.min(current + 1, round.items.length));
   }
 
-  async function addPictures(item: ReviewItem, files: readonly File[]) {
-    setUploads((current) => [...current, item.id]);
-    try {
-      for (const file of files) {
-        const form = new FormData();
-        form.set("roundId", round.id); form.set("itemId", item.id); form.set("file", file);
-        const { id } = await addReviewPicture({ data: form });
-        const answer = latest.current[item.id] ?? EMPTY, next = { ...answer, pictures: [...answer.pictures ?? [], id] };
-        latest.current = { ...latest.current, [item.id]: next };
-        setAnswers((current) => ({ ...current, [item.id]: next }));
-        drafts.save(item.id, next, 0);
-      }
-    } catch (error) { toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }); }
-    finally { setUploads((current) => current.toSpliced(current.indexOf(item.id), 1)); }
+  function addPictures(item: ReviewItem, files: readonly File[]) {
+    drafts.upload(item.id, files).catch((error: unknown) => toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }));
   }
 
   function requestSend() {
+    if (conflicted.length) { goToConflict(conflicted); toast.add({ title: "Choose which version counts first", type: "info" }); return; }
     if (!answered && !note.trim()) { toast.add({ title: "Answer at least one question first", type: "info" }); return; }
     const found = sendProblems(round.items.map((item) => ({ id: item.id, ...(answers[item.id] ? { answer: { ...answers[item.id]!, comment: answers[item.id]!.comment.trim() } } : {}) })));
     setProblems(found);
     const first = round.items.find((item) => found[item.id]);
     if (first) { setSingle(false); requestAnimationFrame(() => document.getElementById(`${elementId(round, first)}-comment`)?.focus()); return; }
-    if (left) setConfirming("send"); else void send();
+    if (left) setConfirming(true); else void send();
   }
 
-  async function run(action: () => Promise<unknown>, failure: string, handled?: Handled) {
-    setBusy(true);
+  /** Saves everything as Max sees it now and then does `run`. The review takes no change until it is known whether that happened, and all of it stays when it did not. */
+  async function finish(run: (action: RoundAction) => Promise<ActionReply>, failure: string, done: Done | (() => Promise<void>)) {
+    if (!drafts.freeze()) { toast.add({ title: uploading ? "Wait until the screenshot is added" : "This review is still being saved", type: "info" }); return; }
     try {
-      await action();
-      if (handled) onDone(handled); else await router.invalidate();
+      await drafts.flush();
+      const { id, reply } = await act(round.id, lastAction(round), run, drafts.unknown);
+      if ("done" in reply) { if (typeof done === "function") await done().catch(() => undefined); else onDone({ ...done, id, agoMs: reply.done.agoMs }); return; }
+      if ("conflict" in reply) {
+        drafts.conflict(reply.conflict);
+        goToConflict(Object.keys(reply.conflict));
+        throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
+      }
+      // The next try follows what the page then shows.
+      reload().catch(() => undefined);
+      throw "unclear" in reply ? new Unclear(reply.unclear) : new Error(reply.refused);
     }
-    catch (error) { toast.add({ title: failure, description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
-    finally { setBusy(false); }
+    catch (error) { toast.add({ title: failedOr(failure, error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
+    finally { drafts.thaw(); }
   }
 
-  const send = () => run(async () => { await drafts.flush(); await sendReview({ data: { roundId: round.id, note, answers } }); }, "The answers were not sent", { kind: "sent", note });
-  const snooze = (until: Date) => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: true, until: until.toISOString() } }); }, "The review was not snoozed", { kind: "snoozed", note, until });
-  const bringBack = () => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, note, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); }, "The review was not moved");
-  const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id, note } }); }, "The review was not dismissed", { kind: "dismissed", note });
-  const settle = () => run(() => settleReview({ data: { roundId: round.id } }), "The review did not change");
+  const roundId = round.id;
+  const send = () => { const shown = drafts.snapshot(); return finish((action) => sendReview({ data: { roundId, ...shown, action } }), "The answers were not sent", { kind: "sent" }); };
+  const snooze = (until: Date) => finish((action) => postponeReview({ data: { roundId, later: true, until: until.toISOString(), action } }), "The review was not snoozed", { kind: "snoozed", until });
+  const bringBack = () => finish((action) => postponeReview({ data: { roundId, later: false, action } }), "The review was not moved", async () => { forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${roundId}` }); });
+  const dismiss = () => { const { note: shown } = drafts.snapshot(); return finish((action) => dismissReview({ data: { roundId, note: shown, action } }), "The review was not dismissed", { kind: "dismissed" }); };
+  async function settle(base: string) {
+    setSettling(true);
+    try {
+      const { reply } = await act(roundId, base, (action) => settleReview({ data: { roundId, action } }), () => undefined);
+      // The page refreshes by itself later when this fails.
+      await router.invalidate().catch(() => undefined);
+      if ("unclear" in reply) throw new Unclear(reply.unclear);
+      if ("refused" in reply) throw new Error(reply.refused);
+    }
+    catch (error) { toast.add({ title: failedOr("The review did not change", error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
+    finally { setSettling(false); }
+  }
 
+  const unsent = editable ? [] : drafts.unsent();
   return <div>
       <section aria-label="About this review" className="mb-5 grid gap-3">
         {editable ? null : <RoundOutcome round={round} />}
         {round.context ? <p className="max-w-3xl whitespace-pre-wrap">{round.context}</p> : null}
         {round.link ? <OutsideLink href={round.link} /> : null}
       </section>
+      {unsent.length ? <NotSent items={round.items} drafts={new Map(unsent.map((key) => [key, here.get(key) ?? null]))} onDiscard={() => drafts.discard()} /> : null}
 
+      <fieldset disabled={frozen} inert={frozen} className="min-w-0">
       {editable && round.items.length >= ONE_BY_ONE_FROM ? <div className="mb-3 flex flex-wrap items-center gap-3">
         <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); /* The checkboxes are hidden there, and an answer must not go to an item that is not on the screen. */ setSelected(new Set()); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
         {single ? <div className="ml-auto flex items-center gap-1 text-sm text-muted-foreground">
@@ -248,18 +294,21 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
 
       <ol className="grid gap-9">
         {shown.map((item) => <li key={item.id} onPointerDownCapture={() => setChosen(item.id)} onFocusCapture={() => setChosen(item.id)}>
-          <ItemCard roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={answers[item.id] ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
+          {editable && conflicts[item.id] ? <ChangedElsewhere id={conflictId(round, item.id)} roundId={round.id} item={item} saved={conflicts[item.id]!.draft} here={answers[item.id] ?? EMPTY} onChoose={(version) => choose(item.id, version)} /> : null}
+          <ItemCard key={replaced[item.id] ?? 0} roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={editable ? answers[item.id] ?? EMPTY : item.answer ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
             selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}
-            uploading={uploads.includes(item.id)} onAddPictures={(files) => void addPictures(item, files)}
+            uploading={uploads.includes(item.id)} onAddPictures={(files) => addPictures(item, files)}
             onChange={(answer, delay) => { change(item, answer, delay); advance(item, answer); }} onBlur={drafts.saveNow} />
         </li>)}
       </ol>
 
-      {editable && (round.items.length > 1 || note) ? <div className="mt-8 grid gap-1.5">
+      {editable && (round.items.length > 1 || note || conflicts[NOTE]) ? <div className="mt-8 grid gap-1.5">
+        {conflicts[NOTE] ? <ChangedElsewhere id={conflictId(round, NOTE)} roundId={round.id} saved={conflicts[NOTE].draft} here={note} onChoose={(version) => choose(NOTE, version)} /> : null}
         <label htmlFor={`note-${round.id}`} className="text-sm font-medium">Anything about the whole review <span className="font-normal text-muted-foreground">(optional)</span></label>
-        <Textarea id={`note-${round.id}`} value={note} onChange={(event) => setNote(event.target.value)} maxLength={4000} rows={2} />
+        <Textarea id={`note-${round.id}`} value={note} onChange={(event) => drafts.save(NOTE, event.target.value, COMMENT_SAVE_DELAY_MS)} onBlur={drafts.saveNow} maxLength={4000} rows={2} />
       </div> : !editable && round.note ? <p className="mt-6 whitespace-pre-wrap">{round.note}</p> : null}
+      </fieldset>
 
       {editable ? <dl className="mt-6 grid gap-x-4 text-sm sm:grid-cols-[auto_1fr] sm:gap-y-1">
         <dt className="text-muted-foreground">After you send</dt><dd className="max-sm:mb-2">{round.next}</dd>
@@ -277,13 +326,15 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
           <p className="text-sm tabular-nums text-muted-foreground" role="status">{round.items.length > 1 ? left ? `${left} left` : "Ready" : null}</p>
           <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || uploading || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
         </div>
-        {drafts.failed ? <p className="w-full text-xs text-destructive">Your last change is not saved yet. Sending tries again.</p>
+        {conflicted.length ? <p className="w-full text-xs text-destructive">You also changed this review in another tab or on another device. Choose which version counts, then send.</p>
+          : unknown ? <p className="w-full text-xs text-destructive" role="alert">The connection was lost. It is not known yet whether this arrived. Checking until the server answers.</p>
+          : failed ? <p className="w-full text-xs text-destructive">{failed}</p>
           : selected.size > 1 ? <p className="w-full text-xs text-muted-foreground">{selected.size} selected. An answer on one goes to all of them.</p> : null}
       </div> : null}
-      {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setConfirming("settle")}>Mark finished</Button> : null}
+      {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setFinishing(lastAction(round))}>Mark finished</Button> : null}
 
     <SnoozeDialog open={snoozing} onOpenChange={setSnoozing} onSnooze={(until) => void snooze(until)} />
-    <AlertDialog open={confirming === "send"} onOpenChange={(open) => { if (!open) setConfirming(undefined); }}>
+    <AlertDialog open={confirming} onOpenChange={setConfirming}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Send with {left} unanswered?</AlertDialogTitle>
@@ -291,11 +342,11 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep answering</AlertDialogCancel>
-          <AlertDialogAction onClick={() => { setConfirming(undefined); void send(); }}>Send anyway</AlertDialogAction>
+          <AlertDialogAction onClick={() => { setConfirming(false); void send(); }}>Send anyway</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <AlertDialog open={confirming === "settle"} onOpenChange={(open) => { if (!open) setConfirming(undefined); }}>
+    <AlertDialog open={finishing !== undefined} onOpenChange={(open) => { if (!open) setFinishing(undefined); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Mark this review finished?</AlertDialogTitle>
@@ -303,7 +354,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={() => { setConfirming(undefined); void settle(); }}>Mark finished</AlertDialogAction>
+          <AlertDialogAction onClick={() => { setFinishing(undefined); void settle(finishing ?? ""); }}>Mark finished</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -312,6 +363,8 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
 
 /** Item ids repeat between rounds, and the inbox shows many rounds on one page. */
 const elementId = (round: Pick<ReviewRound, "id">, item: Pick<ReviewItem, "id">) => `item-${round.id}-${item.id}`;
+
+const conflictId = (round: Pick<ReviewRound, "id">, key: string) => `conflict-${round.id}-${key}`;
 
 /** These picks only help with a reason. */
 const NEEDS_WORDS = ["change", "cannot"];
@@ -416,45 +469,25 @@ function canShareAnswer(one: ReviewItem, other: ReviewItem) {
   return ["approve", "choice", "rate", "text", "task"].includes(one.type) && one.type === other.type && one.multiple === other.multiple && one.options.map((option) => option.id).join() === other.options.map((option) => option.id).join();
 }
 
-/** Saves drafts one at a time and in order, so a slow save never overwrites a newer answer. */
-function useDrafts(roundId: string) {
-  const waiting = useRef(new Map<string, ReviewAnswer>());
-  const running = useRef<Promise<void>>(undefined);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [failed, setFailed] = useState(false);
-
-  async function drain() {
-    while (waiting.current.size) {
-      const [itemId, answer] = waiting.current.entries().next().value!;
-      waiting.current.delete(itemId);
-      try { await saveReviewDraft({ data: { roundId, itemId, answer } }); }
-      catch (error) {
-        if (!waiting.current.has(itemId)) waiting.current.set(itemId, answer);
-        throw error;
-      }
-    }
+const draftServer: DraftServer = {
+  save: (roundId, key, draft, write) => key === NOTE
+    ? saveReviewNote({ data: { roundId, note: draft as string, write } })
+    : saveReviewDraft({ data: { roundId, itemId: key, answer: draft as ReviewAnswer, write } }),
+  async addPicture(roundId, itemId, file) {
+    const form = new FormData();
+    form.set("roundId", roundId); form.set("itemId", itemId); form.set("file", file);
+    return (await addReviewPicture({ data: form })).id;
   }
+};
 
-  function flush(): Promise<void> {
-    clearTimeout(timer.current);
-    running.current ??= drain().then(() => setFailed(false), (error: unknown) => { setFailed(true); throw error; }).finally(() => { running.current = undefined; });
-    return running.current;
-  }
-
-  const saveNow = () => { if (waiting.current.size) flush().catch(() => undefined); };
-
-  function save(itemId: string, answer: ReviewAnswer, delay: number) {
-    waiting.current.set(itemId, answer);
-    clearTimeout(timer.current);
-    if (delay) timer.current = setTimeout(saveNow, delay); else saveNow();
-  }
-
+function useDrafts(round: ReviewRound) {
+  const [drafts] = useState(() => draftsOf(round, draftServer));
+  const state = useSyncExternalStore(drafts.subscribe, drafts.state, drafts.state);
+  const { title } = round;
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (waiting.current.size) { saveNow(); event.preventDefault(); } };
-    window.addEventListener("beforeunload", warn);
-    // Leaving for another Tools page keeps this script running, so the last comment still saves.
-    return () => { window.removeEventListener("beforeunload", warn); saveNow(); };
-  }, [roundId]);
-
-  return { save, saveNow, flush, failed };
+    drafts.saveNow();
+    // Leaving for another Tools page keeps this script running, so the last comment still saves. When it does not, it waits in this tab.
+    return () => { drafts.flush().catch((error: unknown) => toast.add({ title: drafts.uncertain() ? `Not known yet whether this was saved: ${title}` : `Not saved yet: ${title}`, description: `${safeErrorMessage(error, "Check your connection.")} What you wrote is kept in this tab. Open the review to see it.`, type: "error" })); };
+  }, [drafts, title]);
+  return { drafts, ...state };
 }
