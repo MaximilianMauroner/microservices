@@ -4,11 +4,11 @@ import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
   askText, hasAnswer, MAX_OWN_IMAGES, parseReviewAnswer, ReviewConflict, ReviewInputError, sendProblems,
-  HOLD_MS, UNDO_MS, type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
+  HOLD_MS, UNDO_MS, type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDismissal, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
   type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState
 } from "./domain.js";
 
-type SummaryRow = { id: string; key: string; round: number; project: string | null; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; later: boolean; snoozed_until: Date | null; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
+type SummaryRow = { id: string; key: string; round: number; project: string | null; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; dismissal: ReviewDismissal | null; later: boolean; snoozed_until: Date | null; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
 type InboxRow = SummaryRow & { items: { type: ReviewItemType; options: number; multiple: boolean; answer: ReviewAnswer | null; outcome: string }[] };
 type RoundRow = SummaryRow & { thread: string; context: string; next_step: string; if_unanswered: string; link: string | null; note: string };
 type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: string; body: string; link: string | null; pictures: ReviewPicture[]; document: ReviewDocument | null; parts: ReviewOption[] | null; brief: ReviewBrief | null; options: ReviewOption[]; multiple: boolean; recommended: string | null; changed: string; answer: ReviewAnswer | null; outcome: string; replies: ReviewReplies };
@@ -22,24 +22,25 @@ const UNDO_LOCK = "reviews:undo";
 
 export type ReviewRepository = ReturnType<typeof reviewRepository>;
 /** `project: null` finds the rounds without a project. */
-export type ReviewFilter = Readonly<{ state?: ReviewState; project?: string | null; key?: string }>;
+export type ReviewFilter = Readonly<{ state?: ReviewState; project?: string | null; key?: string; dismissal?: ReviewDismissal }>;
 
 export function createPostgresReviewRepository(databaseUrl: string, options: { readOnly?: boolean }) {
   return reviewRepository(connectPostgres(databaseUrl, { max: 2, idle_timeout: 120, connection: options.readOnly ? { default_transaction_read_only: true } : undefined }));
 }
 
 export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
-  /** Max can still take these answers back. The database decides, with one time for the whole statement. */
-  const held = sql`(r.state = 'sent' and r.sent_at > statement_timestamp() - make_interval(secs => ${holdMs / 1000}))`;
+  /** Max can still take these answers, or this dismissal, back. The database decides, with one time for the whole statement. */
+  const held = sql`((r.state = 'sent' or r.dismissal = 'pending') and coalesce(r.closed_at, r.sent_at) > statement_timestamp() - make_interval(secs => ${holdMs / 1000}))`;
   /** What an agent may know of the state: a round it cannot have yet is still open. */
   const agentState = sql`(case when ${held} then 'open' else r.state end)`;
   // A snooze ends by itself, so nothing has to run when its time comes.
   const putOff = sql`(r.later and (r.snoozed_until is null or r.snoozed_until > now()))`;
   const counts = sql`(select count(*)::int from tools.review_items i where i.round_id = r.id) as item_count,
     (select count(*)::int from tools.review_items i where i.round_id = r.id and i.answer is not null) as answered_count`;
-  const sharedColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, ${putOff} as later, r.snoozed_until, r.unread, r.note, r.created_at, r.closed_at, ${counts}`;
-  const roundColumns = sql`${sharedColumns}, r.state, r.sent_at`;
-  const agentColumns = sql`${sharedColumns}, ${agentState} as state, case when ${held} then null else r.sent_at end as sent_at`;
+  const sharedColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, ${putOff} as later, r.snoozed_until, r.unread, r.note, r.created_at, ${counts}`;
+  const roundColumns = sql`${sharedColumns}, r.state, r.dismissal, r.sent_at, r.closed_at`;
+  const agentColumns = sql`${sharedColumns}, ${agentState} as state, case when ${held} then null else r.dismissal end as dismissal,
+    case when ${held} then null else r.sent_at end as sent_at, case when ${held} then null else r.closed_at end as closed_at`;
   const itemColumns = sql`round_id, id, type, title, body, link, document, parts, brief, options, multiple, recommended, changed, answer, outcome, replies,
     coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'own', p.own) order by p.own, p.position) from tools.review_images p where p.round_id = review_items.round_id and p.item_id = review_items.id), '[]'::jsonb) as pictures`;
 
@@ -65,7 +66,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     if (!UUID.test(id)) return;
     await tx`select 1 from tools.review_rounds where id = ${id} for update`;
     const [row] = await tx`select 1 from tools.review_rounds r where r.id = ${id} and ${held}`;
-    if (row) throw new ReviewConflict("Max has just sent this round and can still take it back. Try again in a few seconds.");
+    if (row) throw new ReviewConflict("Max has just sent or dismissed this round and can still take it back. Try again in a few seconds.");
   }
 
   return {
@@ -114,6 +115,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     async find(filter: ReviewFilter): Promise<ReviewRound[]> {
       return readForAgent((tx) => tx<RoundRow[]>`select ${agentColumns} from tools.review_rounds r
         where ${filter.state ? sql`${agentState} = ${filter.state}` : sql`true`} and ${filter.project === undefined ? sql`true` : sql`r.project is not distinct from ${filter.project}`} and ${filter.key ? sql`r.key = ${filter.key}` : sql`true`}
+        and ${filter.dismissal ? sql`r.dismissal = ${filter.dismissal} and not ${held}` : sql`true`}
         order by r.created_at desc limit 50`);
     },
 
@@ -204,16 +206,18 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       await sql.begin(async (tx) => {
         await tx`select pg_advisory_xact_lock(hashtextextended(${UNDO_LOCK}, 0))`;
         await requireState(tx, roundId, ["sent", "cancelled"], "The agent already has this round.");
-        const [undone] = await tx`update tools.review_rounds r set state = 'open', sent_at = null, closed_at = null where r.id = ${roundId}
+        const [undone] = await tx`update tools.review_rounds r set state = 'open', dismissal = null, sent_at = null, closed_at = null where r.id = ${roundId}
           and coalesce(r.closed_at, r.sent_at) > clock_timestamp() - make_interval(secs => ${UNDO_MS / 1000}) and not exists (select 1 from tools.review_rounds n where n.key = r.key and n.round > r.round) returning r.id`;
         if (!undone) throw new ReviewConflict("It is too late to undo this.");
       });
     },
 
-    /** Records that the answers reached the thread. Repeating it changes nothing, so a retry is safe. */
+    /** Records that the answers, or the dismissal, reached the thread. Repeating it changes nothing, so a retry is safe. */
     async markDelivered(roundId: string): Promise<void> {
       await sql.begin(async (tx) => {
         await refuseHeld(tx, roundId);
+        const [dismissed] = UUID.test(roundId) ? await tx`update tools.review_rounds set dismissal = 'delivered' where id = ${roundId} and dismissal is not null returning id` : [];
+        if (dismissed) return;
         if (await requireState(tx, roundId, ["sent", "delivered", "done"], "This round has not been sent.") !== "sent") return;
         await tx`update tools.review_rounds set state = 'delivered' where id = ${roundId}`;
       });
@@ -249,11 +253,11 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       });
     },
 
-    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The note stays for an undo. */
+    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The agent gets the note, but no draft. */
     async dismiss(roundId: string, note: string): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent or closed.");
-        await tx`update tools.review_rounds set state = 'cancelled', note = ${note}, closed_at = clock_timestamp() where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'cancelled', dismissal = 'pending', note = ${note}, closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
 
@@ -290,7 +294,7 @@ async function requireState(tx: TransactionSql, id: string, allowed: readonly Re
 
 function summary(row: SummaryRow): ReviewRoundSummary {
   return {
-    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, category: row.category, blocking: row.blocking, state: row.state, later: row.later, ...(row.later && row.snoozed_until ? { snoozedUntil: row.snoozed_until.toISOString() } : {}), unread: row.unread, itemCount: row.item_count, answeredCount: row.answered_count,
+    id: row.id, key: row.key, round: row.round, project: row.project, title: row.title, category: row.category, blocking: row.blocking, state: row.state, ...(row.dismissal ? { dismissal: row.dismissal } : {}), later: row.later, ...(row.later && row.snoozed_until ? { snoozedUntil: row.snoozed_until.toISOString() } : {}), unread: row.unread, itemCount: row.item_count, answeredCount: row.answered_count,
     createdAt: row.created_at.toISOString(), ...(row.sent_at ? { sentAt: row.sent_at.toISOString() } : {}), ...(row.closed_at ? { closedAt: row.closed_at.toISOString() } : {})
   };
 }
