@@ -232,9 +232,10 @@ function StockRow({ item, run, pending, onOpen }: { item: StockItem; run: Return
       type: "stock.set", ingredientId: item.ingredientId, amount, expected: { amount: item.amount, unit: item.unit }
     }, {
       title: text.updated(item.ingredient),
-      undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount, expected: { amount, unit: item.unit } }
+      undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount, expected: { amount: Math.round(amount * 1000) / 1000, unit: item.unit } }
     })) {
-      setValue(fieldNumber(item.amount, language));
+      // Shows the stock again on the next render. It can be newer than the amount this change started from.
+      setLast(Number.NaN);
     }
   };
   const onChange = (next: string) => {
@@ -261,7 +262,10 @@ function StockRow({ item, run, pending, onOpen }: { item: StockItem; run: Return
         <span className="w-12 text-sm text-muted-foreground">{unitName(item.unit, language, item.amount)}</span>
       </label>
       <Button size="icon-sm" variant="ghost" className="size-11 md:size-8" aria-label={text.usedUpAria(item.ingredient)} disabled={pending}
-        onClick={() => run({ type: "stock.set", ingredientId: item.ingredientId, amount: 0 }, { title: text.usedUpToast(item.ingredient), undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount } })}>
+        onClick={() => run({ type: "stock.set", ingredientId: item.ingredientId, amount: 0, expected: { amount: item.amount, unit: item.unit } }, {
+          title: text.usedUpToast(item.ingredient),
+          undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount, expected: { amount: 0, unit: item.unit } }
+        })}>
         <Trash2Icon />
       </Button>
       {problem ? <p id={errorId} className="basis-full text-right text-xs text-destructive">{text[problem]}</p> : null}
