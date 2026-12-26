@@ -7,14 +7,19 @@ const STARTING_UP = "57P03";
 export const MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS = 120;
 
 type Target = { host: string; port: number; user: string; database: string };
+type RuntimeOptions = Omit<postgres.Options<{}>, "idle_timeout"> & { idle_timeout?: number };
 type SocketOptions = { host: string[]; port: number[]; user: string; database: string; connect_timeout: number };
 
 /** Railway sleeps Postgres between traffic. While it wakes, connections are
  * refused, time out, or get 57P03, and postgres.js fails the waiting query.
  * Each new connection therefore waits up to connect_timeout for a probe to get
  * past startup, then connects the way postgres.js would. The factory never
- * rejects, so a failed connection still reaches postgres.js's close handling. */
-export function connectPostgres(url: string, options: postgres.Options<{}> = {}) {
+ * rejects, so a failed connection still reaches postgres.js's close handling.
+ *
+ * `infer` types a Date, boolean, Buffer or bigint from its JavaScript value. Without
+ * it, postgres.js 4 leaves the type to the server, which rejects a Date in
+ * expressions such as `date_trunc('day', ${date})`. */
+export function connectPostgres(url: string, options: RuntimeOptions = {}) {
   const idleTimeout = options.idle_timeout ?? MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS;
   if (!(idleTimeout > 0 && idleTimeout <= MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS)) {
     throw new RangeError(`Postgres idle_timeout must be between 1 and ${MAX_SERVERLESS_IDLE_TIMEOUT_SECONDS} seconds.`);
@@ -24,7 +29,7 @@ export function connectPostgres(url: string, options: postgres.Options<{}> = {})
     await waitUntilReady(target, connect_timeout * 1000).catch(() => undefined);
     return Object.assign(net.connect({ host: target.host, port: target.port }), { host: target.host, port: target.port });
   };
-  return postgres(url, { ...options, idle_timeout: idleTimeout, socket } as postgres.Options<{}>);
+  return postgres(url, { infer: true, ...options, idle_timeout: idleTimeout, socket } as postgres.Options<{}>);
 }
 
 export async function waitUntilReady(target: Target, windowMs: number) {
