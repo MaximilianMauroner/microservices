@@ -739,6 +739,18 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect(await reviews.find({ dismissal: "pending" })).toEqual([]);
   });
 
+  it("protects dismissal undo from a same-key retry during the hold", async () => {
+    const held = reviewRepository(sql!, 60_000);
+    const input = parseReviewRound(round());
+    const { id } = await held.ask(input);
+    await held.saveNote(id, "draft note");
+    await held.dismiss(id, "draft note");
+    await expect(held.ask(input)).rejects.toThrow(ReviewConflict);
+    await held.undo(id);
+    expect(await held.get(id)).toMatchObject({ state: "open", note: "draft note" });
+    expect(await held.countOpen()).toBe(1);
+  });
+
   it("takes back a dismissal, unless the agent has asked again", async () => {
     const { id } = await reviews.ask(parseReviewRound(round()));
     await reviews.saveNote(id, "not now");
