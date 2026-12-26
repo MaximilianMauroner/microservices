@@ -59,6 +59,14 @@ describe.skipIf(!sql)("a corrected cooked weight in PostgreSQL", () => {
     expect(await kitchen.leftovers()).toEqual(before);
   });
 
+  it("refuses a weight below what is logged also when nothing is left", async () => {
+    const { kitchen, id, servings } = await batch();
+    await kitchen.takePortion(id, 750, "g", 2);
+    await expect(kitchen.correctBatch(id, { revision: 2, cookedGrams: 800, perServing })).rejects.toThrow("already logged");
+    await kitchen.correctBatch(id, { revision: 2, cookedGrams: 1200, perServing });
+    expect(await servings()).toBeUndefined();
+  });
+
   it("keeps a removed batch removed, and the servings of a batch from before grams were kept", async () => {
     const removed = await batch();
     await removed.kitchen.removeLeftover(removed.id);

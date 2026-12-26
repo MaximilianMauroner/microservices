@@ -482,6 +482,15 @@ describe("a corrected cooked weight", () => {
     expect(left(log(1, "portion"), weigh(800))?.servings).toBe(3);
   });
 
+  it("accepts the exact weight of what was logged, however it was rounded", () => {
+    const three = [log(100), log(100), log(100)];
+    const small = project(planned(), queue([{ type: "plan.update", id: planId, servings: 4, day: "2026-11-05", meal: "dinner" }, { type: "plan.cook", id: planId, cookedGrams: 600 }]));
+    const rest = (...actions: Parameters<typeof queue>[0]) => home(project(small, queue(actions))).leftovers[0];
+    expect(rest(...three, weigh(400))?.servings).toBeCloseTo(1);
+    expect(rest(...three, weigh(300))).toBeUndefined();
+    expect(rest(...three, weigh(700), weigh(400, 2), weigh(300, 3))).toBeUndefined();
+  });
+
   it("refuses a weight below what is already logged", () => {
     expect(left(log(250), weigh(200))).toMatchObject({ servings: 3, batch: { cookedGrams: 1000, revision: 1 } });
   });

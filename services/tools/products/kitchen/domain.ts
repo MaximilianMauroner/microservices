@@ -147,7 +147,8 @@ export function takenPortion({ servings, batch }: BatchState, amount: number, un
   const taken = portionServings(batch, amount, unit);
   const remaining = remainingServings(servings, taken);
   if (unit !== "g") return { servings: remaining, batch };
-  const weighed = { grams: (batch.weighed?.grams ?? 0) + amount, servings: (batch.weighed?.servings ?? 0) + taken };
+  // What was really taken off, so that rounding never adds up to a portion too many.
+  const weighed = { grams: (batch.weighed?.grams ?? 0) + amount, servings: (batch.weighed?.servings ?? 0) + servings - remaining };
   return { servings: remaining, batch: { ...batch, weighed } };
 }
 
@@ -163,12 +164,13 @@ export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): 
 /** A corrected batch and what is left of it. 250 g are more servings of a batch that weighs 800 g than of one that weighs 1,000 g. */
 export function correctedLeftover({ servings, batch: before }: BatchState, correction: BatchCorrection): BatchState {
   const batch = correctedBatch(before, correction);
+  if (!before.weighed || !batch.cookedGrams) return { servings, batch };
+  const { grams } = before.weighed, counted = servings + before.weighed.servings;
+  const remaining = Math.round((counted - grams / batch.cookedGrams * batch.totalServings) * 1e9) / 1e9;
+  if (grams > batch.cookedGrams || (servings > 0 && remaining < 0)) throw new KitchenError("More of this batch is already logged than this weight allows. Check the cooked weight.");
   // A finished or removed batch stays that way.
-  if (!before.weighed || !batch.cookedGrams || servings <= 0) return { servings, batch };
-  const weighed = { grams: before.weighed.grams, servings: before.weighed.grams / batch.cookedGrams * batch.totalServings };
-  const remaining = Math.round((servings + before.weighed.servings - weighed.servings) * 1e9) / 1e9;
-  if (remaining < 0) throw new KitchenError("More of this batch is already logged than this weight allows. Check the cooked weight.");
-  return { servings: remaining, batch: { ...batch, weighed } };
+  if (servings <= 0) return { servings, batch };
+  return { servings: remaining, batch: { ...batch, weighed: { grams, servings: counted - remaining } } };
 }
 
 /**
