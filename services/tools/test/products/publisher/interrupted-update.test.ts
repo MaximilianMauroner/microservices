@@ -190,6 +190,19 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect([await read(), await pending(), stored.size]).toEqual(["first", [], 2]);
   });
 
+  it("hides a page whose half-done revoke it takes over", async () => {
+    await put("fine", other);
+    during = async () => {
+      stored.set(htmlKey(id), Buffer.from("first")); await later(); await read(other);
+      // What the server version before this one leaves when it stops right after preparing a delete.
+      await sql!`insert into artifacts.operations (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
+        values (gen_random_uuid(), ${id}, gen_random_uuid(), 'owner', now() + interval '6 hours', 'delete')`;
+    };
+    await expect(put("first")).rejects.toThrow("no longer owned");
+    expect([await pending(), [...stored.keys()]]).toEqual([[], [htmlKey(other)]]);
+    expect(await sql!`select id from artifacts.objects where revoked_at is null`).toEqual([{ id: other }]);
+  });
+
   it("goes on with other expired files when one of them is revoked during the cleanup", async () => {
     await put("one", other);
     await put("two");

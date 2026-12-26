@@ -372,6 +372,8 @@ async function removeUnpublished(bodies: UploadBodyStorage, sql: Sql, id: string
         await tx`delete from artifacts.operations where operation_id = ${operationId}`;
         return undefined;
       }
+      // The server version before this one can have stopped between preparing a delete and hiding the page.
+      if (page) await tx`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${id}`;
       return { operationId: held.operation_id, ownerId };
     });
     if (!remove) return;
