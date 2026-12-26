@@ -1,7 +1,6 @@
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { CommentText } from "./comments.js";
-import { answerLabel, documentLines, hasAnswer, type ReviewItem } from "./domain.js";
-import type { Draft } from "./drafts.js";
+import { answerLabel, documentLines, hasAnswer, NOTE, type Draft, type ReviewItem } from "./domain.js";
 
 /** Both versions of a draft that was changed in two places. Nothing is replaced until Max picks one. Without an `item` it is the note. */
 export function ChangedElsewhere({ id, item, saved, here, onChoose }: { id: string; item?: ReviewItem; saved: Draft; here: Draft; onChoose: (version: "here" | "saved") => void }) {
@@ -14,6 +13,16 @@ export function ChangedElsewhere({ id, item, saved, here, onChoose }: { id: stri
       <div className="grid content-between gap-2"><div className="grid gap-1"><h4 className="text-xs text-muted-foreground">On this page, not saved</h4><Version item={item} draft={here} /></div>
         <Button type="button" variant="outline" className="w-fit max-sm:h-11" onClick={() => onChoose("here")}>Use this page's</Button></div>
     </div>
+  </section>;
+}
+
+/** What Max wrote here after the review was sent in another tab or on another device. No agent gets it, so he can copy it. */
+export function NotSent({ items, drafts, onDiscard }: { items: readonly ReviewItem[]; drafts: ReadonlyMap<string, Draft>; onDiscard: () => void }) {
+  return <section role="alert" aria-label="Not sent" className="mb-6 grid gap-3 rounded-lg border border-warning p-3 text-sm">
+    <p className="font-medium">This review was sent in another tab or on another device. What you wrote here was not part of it.</p>
+    {[...drafts].map(([key, draft]) => { const item = items.find((other) => other.id === key);
+      return <div key={key} className="grid gap-1"><h4 className="text-xs text-muted-foreground">{key === NOTE ? "Anything about the whole review" : item?.title}</h4><Version item={item} draft={draft} /></div>; })}
+    <Button type="button" variant="outline" className="w-fit max-sm:h-11" onClick={onDiscard}>Delete what was not sent</Button>
   </section>;
 }
 

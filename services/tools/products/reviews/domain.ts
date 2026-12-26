@@ -107,6 +107,8 @@ export type ReviewRound = ReviewRoundSummary & Readonly<{
   ifUnanswered: string;
   link?: string;
   note: string;
+  /** The revision of each draft, for the page that edits them. Agents never see it. */
+  revisions?: Readonly<Record<string, string>>;
   items: readonly ReviewItem[];
 }>;
 
@@ -126,11 +128,20 @@ export const NO_PROJECT = "No project";
 export class ReviewInputError extends Error {}
 /** The round changed state, so the request no longer applies to it. */
 export class ReviewConflict extends Error {}
-/** Newer answers are saved than the ones the request started from. `saved` holds those, with `null` for no answer. */
+/** Newer drafts are saved than the ones the request started from. `saved` holds those. */
 export class ReviewAnswersChanged extends ReviewConflict {
-  constructor(message: string, readonly saved: SavedAnswers) { super(message); }
+  constructor(message: string, readonly saved: SavedDrafts) { super(message); }
 }
-export type SavedAnswers = Readonly<{ answers: Readonly<Record<string, ReviewAnswer | null>>; note?: string }>;
+
+/** The note about the whole round is a draft like the answers. An item id never starts with a colon. */
+export const NOTE = ":note";
+/** An answer, `null` for none that is saved, or the text of the note. */
+export type Draft = ReviewAnswer | string | null;
+/** `revision` differs after every write, also when a later one saves the same content again. */
+export type SavedDraft = Readonly<{ draft: Draft; revision: string }>;
+export type SavedDrafts = Readonly<Record<string, SavedDraft>>;
+/** One save by a page: `id` is new for each change and stays the same when it is repeated, and `base` is the revision it replaces. */
+export type DraftWrite = Readonly<{ id: string; base: string }>;
 
 export const MAX_ITEMS = 30;
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;

@@ -7,7 +7,7 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
+import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, UNDO_MS, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
 import { folderOf, FOLDERS, isFresh, RoundList, Section, type Folder } from "./inbox.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
 import { describe, isWide, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
@@ -125,8 +125,9 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
     reload().catch(() => undefined);
   }
 
+  /** U takes back the last one for as long as the server would. A later U would hit a review that Max has long moved on from. */
   async function undo(id = undoable.current.at(-1)) {
-    const entry = id === undefined ? undefined : left.get(id);
+    const last = id === undefined ? undefined : left.get(id), entry = last && performance.now() - last.at < UNDO_MS ? last : undefined;
     if (id === undefined || !entry) { toast.add({ title: "Nothing to undo", type: "info" }); return; }
     undoable.current = undoable.current.filter((other) => other !== id);
     setNotice(undefined);

@@ -52,7 +52,7 @@ export function handleReview(request: Request, id: string, api: ReviewApi) {
 
 /** Answers in an open round are drafts, so agents see neither them nor how many there are. */
 export function agentView(round: ReviewRound, publicOrigin: string) {
-  const { answeredCount, items, note, unread: _unread, ...rest } = round;
+  const { answeredCount, items, note, unread: _unread, revisions: _revisions, ...rest } = round;
   const url = `${publicOrigin}/reviews/${round.id}`;
   if (round.state === "open" || round.state === "cancelled") return { ...rest, url, items: items.map(({ answer: _draft, ...item }) => ({ ...item, pictures: item.pictures.filter((picture) => !picture.own) })) };
   return { ...rest, url, answeredCount, note, items };

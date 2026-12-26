@@ -1,7 +1,8 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
-import { parseOwnImage, ReviewAnswersChanged, ReviewInputError, type ReviewAnswer, type SavedAnswers } from "./domain.js";
+import { parseOwnImage, ReviewAnswersChanged, ReviewConflict, ReviewInputError, type DraftWrite, type ReviewAnswer, type SavedDraft, type SavedDrafts } from "./domain.js";
+import type { SaveReply } from "./drafts.js";
 
 function reviews() {
   const runtime = getGlobalStartContext()?.runtime;
@@ -9,19 +10,21 @@ function reviews() {
   return runtime.reviews;
 }
 
-type Saved<T> = Readonly<{ saved: T; conflict?: undefined }> | Readonly<{ saved?: undefined; conflict: SavedAnswers }>;
-
-/** The page shows a conflict with both versions, so it gets the saved one as a result. An error would only carry its message. */
-async function orConflict<T>(save: () => Promise<T>): Promise<Saved<T>> {
+/**
+ * The page shows a conflict with both versions, so it gets the saved one as a result. An error would only carry its message.
+ * A refusal is a result too: after an error, the page has to assume that the draft may have been saved.
+ */
+async function reply(save: () => Promise<SavedDraft>): Promise<SaveReply> {
   try { return { saved: await save() }; }
-  catch (error) { if (error instanceof ReviewAnswersChanged) return { conflict: error.saved }; throw error; }
+  catch (error) {
+    if (error instanceof ReviewAnswersChanged) return { conflict: error.saved };
+    if (error instanceof ReviewInputError || error instanceof ReviewConflict) return { refused: error.message };
+    throw error;
+  }
 }
 
-/** More than a page ever names. It drops the oldest itself. */
-const MAX_BASES = 20;
-function parseBases<T>(value: readonly T[] | undefined): readonly T[] | undefined {
-  if (value !== undefined && (!Array.isArray(value) || value.length > MAX_BASES)) throw new ReviewInputError("The answer is not valid.");
-  return value;
+function parseWrite(value: DraftWrite | undefined): DraftWrite | undefined {
+  return value && { id: String(value.id), base: String(value.base) };
 }
 
 /** Only the admin reads and answers reviews, because they hold private project work. */
@@ -46,22 +49,19 @@ export const getReviewRound = createServerFn({ method: "GET" })
     return { round, history: await reviews().history(round) };
   });
 
-/**
- * `bases` are the answers that the page may be replacing. A page from before they existed sends none and cannot show a conflict.
- * It may only fill in a missing answer, and gets an error when another one is saved.
- */
+/** A page from before drafts had revisions sends no `write`. It may only fill in what nobody has written yet, and gets an error otherwise, because it cannot show a conflict. */
 export const saveReviewDraft = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; itemId: string; answer: ReviewAnswer; bases?: readonly (ReviewAnswer | null)[] }) => ({ roundId: String(input.roundId), itemId: String(input.itemId), answer: input.answer, bases: parseBases(input.bases) }))
-  .handler(async ({ data }): Promise<Saved<ReviewAnswer | null>> => {
-    const save = () => reviews().saveDraft(data.roundId, data.itemId, data.answer, data.bases ?? [null]);
-    return data.bases ? orConflict(save) : { saved: await save() };
+  .validator((input: { roundId: string; itemId: string; answer: ReviewAnswer; write?: DraftWrite }) => ({ roundId: String(input.roundId), itemId: String(input.itemId), answer: input.answer, write: parseWrite(input.write) }))
+  .handler(async ({ data }): Promise<SaveReply> => {
+    const save = () => reviews().saveDraft(data.roundId, data.itemId, data.answer, data.write ?? "old page");
+    return data.write ? reply(save) : { saved: await save() };
   });
 
 export const saveReviewNote = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string; bases: readonly string[] }) => ({ roundId: String(input.roundId), note: parseNote(input.note), bases: (parseBases(input.bases) ?? []).map(parseNote) }))
-  .handler(({ data }) => orConflict(() => reviews().saveNote(data.roundId, data.note, data.bases)));
+  .validator((input: { roundId: string; note: string; write: DraftWrite }) => ({ roundId: String(input.roundId), note: parseNote(input.note), write: parseWrite(input.write) }))
+  .handler(({ data }) => reply(() => reviews().saveNote(data.roundId, data.note, data.write ?? "old page")));
 
 export const addReviewPicture = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
@@ -76,22 +76,22 @@ export const addReviewPicture = createServerFn({ method: "POST" })
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string; note: string; answers: Readonly<Record<string, ReviewAnswer>>; noteIsDraft?: boolean }) => ({ roundId: String(input.roundId), note: parseNote(input.note), answers: input.answers, noteIsDraft: input.noteIsDraft === true }))
-  .handler(async ({ data }): Promise<Saved<void>> => {
-    const send = () => reviews().send(data.roundId, data.note, data.answers ?? {}, data.noteIsDraft);
-    return data.noteIsDraft ? orConflict(send) : { saved: await send() };
+  .handler(async ({ data }): Promise<Readonly<{ conflict?: SavedDrafts }>> => {
+    try { await reviews().send(data.roundId, data.note, data.answers ?? {}, data.noteIsDraft); return {}; }
+    catch (error) { if (data.noteIsDraft && error instanceof ReviewAnswersChanged) return { conflict: error.saved }; throw error; }
   });
 
-/** `until` is when a snoozed round comes back. Only a page from before notes were drafts sends a `note`. */
+/** `until` is when a snoozed round comes back, and `id` names this snooze for its Undo. Only a page from before notes were drafts sends a `note`. */
 export const postponeReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note?: string; later: boolean; until?: string }) => ({ roundId: String(input.roundId), note: input.note === undefined ? undefined : parseNote(input.note), later: input.later === true, until: parseUntil(input.until) }))
-  .handler(({ data }) => reviews().postpone(data.roundId, data.later, data.note, data.until));
+  .validator((input: { roundId: string; note?: string; later: boolean; until?: string; id?: string }) => ({ roundId: String(input.roundId), note: input.note === undefined ? undefined : parseNote(input.note), later: input.later === true, until: parseUntil(input.until), id: input.id === undefined ? undefined : String(input.id) }))
+  .handler(({ data }) => reviews().postpone(data.roundId, data.later, data.note, data.until, data.id));
 
-/** Takes back the snooze that ends at `until`, and no later one. */
+/** Takes back the snooze with this `id`, and no later one. */
 export const undoSnooze = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; until: string }) => ({ roundId: String(input.roundId), until: new Date(String(input.until)) }))
-  .handler(({ data }) => reviews().undoSnooze(data.roundId, data.until));
+  .validator((input: { roundId: string; id: string }) => ({ roundId: String(input.roundId), id: String(input.id) }))
+  .handler(({ data }) => reviews().undoSnooze(data.roundId, data.id));
 
 /** Takes back a Send or a dismissal for a few seconds after it. */
 export const undoReview = createServerFn({ method: "POST" })

@@ -47,16 +47,22 @@ delivers answers.
   an agent never acts on answers that were taken back. The database decides both,
   with its own clock.
 - The note about the whole round is a draft like the answers.
-- A page that saves a draft names the saved answers it may replace (`bases`).
-  When another tab or device has saved a different one, the server keeps that
-  one, and the page shows both versions until the admin picks one. Send names
-  the answers and the note on the screen and is refused in the same way. An
-  answer is compared by its content, so there is no revision column.
-- A page from before `bases` existed can fill in a missing answer or note, but
-  gets an error when it would replace one.
-- What could not be saved stays in the tab and is there again when the round is
-  opened (`drafts.ts`).
-- Undo of a snooze takes back only that snooze, not a later one.
+- Every save has an id, and the last one of each draft is kept in
+  `review_rounds.revisions`, also for a draft that was cleared. A page names the
+  revision that it replaces. When another tab or device has saved since, the
+  server keeps that version, also when it says the same as an older one, and the
+  page shows both until the admin picks one.
+- When the reply to a save is lost, the page repeats that save with the same id
+  before it saves anything newer. So it never counts as a new one.
+- Send, Snooze and Dismiss freeze the review. Send names the answers and the
+  note on the screen, and exactly those are sent or none.
+- A page from before revisions can fill in an answer or a note that nobody has
+  written yet, but gets an error when it would replace or bring back one.
+- What could not be saved, and an upload that still runs, stay in the tab and
+  are there again when the round is opened (`drafts.ts`). When the round was
+  sent elsewhere meanwhile, its page shows what was not sent.
+- Undo of a snooze takes back only that snooze, not a later one, and `U` works
+  for as long as for Send.
 - Dismiss works only on an open round, and Mark finished only on a sent one. A
   round that was sent in another tab stays sent.
 - Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,

@@ -1,35 +1,41 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReviewAnswer, ReviewItem, ReviewRound } from "../../../products/reviews/domain.js";
 
 const server = vi.hoisted(() => ({
-  addReviewPicture: vi.fn(), dismissReview: vi.fn(), markReviewRead: vi.fn(), postponeReview: vi.fn(), saveReviewDraft: vi.fn(), saveReviewNote: vi.fn(), sendReview: vi.fn(), settleReview: vi.fn(), undoReview: vi.fn(), undoSnooze: vi.fn()
+  addReviewPicture: vi.fn(), getReviewInbox: vi.fn(), dismissReview: vi.fn(), markReviewRead: vi.fn(), postponeReview: vi.fn(), saveReviewDraft: vi.fn(), saveReviewNote: vi.fn(), sendReview: vi.fn(), settleReview: vi.fn(), undoReview: vi.fn(), undoSnooze: vi.fn()
 }));
 vi.mock("../../../products/reviews/server-functions.js", () => server);
-vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: async () => undefined, clearCache: () => undefined, navigate: async () => undefined }), Link: ({ children }: { children: unknown }) => children }));
+vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: async () => undefined, clearCache: () => undefined, navigate: async () => undefined }), Link: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
 
 const { RoundView } = await import("../../../products/reviews/round.js");
+const { ReviewFeed } = await import("../../../products/reviews/feed.js");
 const { Toaster } = await import("../../../platform/ui/components/ui/toast.js");
 
 const options = [{ id: "approve", label: "Approve" }, { id: "change", label: "Change" }, { id: "reject", label: "Reject" }];
 const item = (id: string, answer?: ReviewAnswer): ReviewItem => ({ id, type: "approve", title: `Merge ${id}?`, body: "", pictures: [], options, multiple: false, changed: "", outcome: "", replies: {}, ...(answer ? { answer } : {}) });
 const round = (items: ReviewItem[], changes: Partial<ReviewRound> = {}): ReviewRound => ({
   id: crypto.randomUUID(), key: "my-app:merge", round: 1, project: "my-app", title: "Merges", category: "go", blocking: false, state: "open", later: false, unread: false, itemCount: items.length, answeredCount: 0, createdAt: "2026-12-01T10:00:00Z",
-  thread: "t", context: "", next: "Merges them.", ifUnanswered: "Nothing is merged.", note: "", items, ...changes
+  thread: "t", context: "", next: "Merges them.", ifUnanswered: "Nothing is merged.", note: "", revisions: { ":note": "loaded" }, items, ...changes
 });
 const approved = { picks: ["approve"], comment: "" }, rejected = { picks: ["reject"], comment: "" };
+
+/** Replies as the server functions give them. */
+const savedReply = ({ data }: { data: { answer?: unknown; note?: string; write: { id: string } } }) => ({ saved: { draft: data.answer ?? data.note, revision: data.write.id } });
+const conflictReply = (answers: Record<string, unknown>) => ({ conflict: Object.fromEntries(Object.entries(answers).map(([id, draft]) => [id, { draft, revision: "elsewhere" }])) });
 
 let host: HTMLElement, root: Root | undefined;
 const done = vi.fn();
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   HTMLElement.prototype.scrollIntoView = () => undefined;
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   window.matchMedia ??= (() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
-  server.saveReviewDraft.mockImplementation(async ({ data }) => ({ saved: data.answer }));
-  server.saveReviewNote.mockImplementation(async ({ data }) => ({ saved: data.note }));
-  server.sendReview.mockResolvedValue({ saved: undefined });
+  server.saveReviewDraft.mockImplementation(async (call) => savedReply(call));
+  server.saveReviewNote.mockImplementation(async (call) => savedReply(call));
+  server.sendReview.mockResolvedValue({});
   host = document.body.appendChild(document.createElement("div"));
 });
 afterEach(async () => { await close(); host.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
@@ -74,7 +80,7 @@ it("saves the note about the whole review while Max writes, and when he leaves",
   await write("Anything about the whole review", "Not on Friday.");
   await close();
   await settle();
-  expect(server.saveReviewNote).toHaveBeenCalledWith({ data: { roundId: expect.any(String), note: "Not on Friday.", bases: [""] } });
+  expect(server.saveReviewNote).toHaveBeenCalledWith({ data: { roundId: expect.any(String), note: "Not on Friday.", write: { id: expect.any(String), base: "loaded" } } });
 });
 
 it("sends only after every screenshot has arrived", async () => {
@@ -99,7 +105,7 @@ it("sends only after every screenshot has arrived", async () => {
 
 it("shows both versions when another tab saved a newer answer, and sends nothing until Max chooses", async () => {
   await show(round([item("a", approved), item("b")]));
-  server.saveReviewDraft.mockResolvedValueOnce({ conflict: { answers: { a: rejected } } });
+  server.saveReviewDraft.mockResolvedValueOnce(conflictReply({ a: rejected }));
   await write("Comment for Merge a?", "after lunch");
   await act(async () => { field("Comment for Merge a?").blur(); });
   await settle();
@@ -111,13 +117,13 @@ it("shows both versions when another tab saved a newer answer, and sends nothing
   expect(server.sendReview).not.toHaveBeenCalled();
   await click("Use this page's");
   await settle();
-  expect(server.saveReviewDraft).toHaveBeenLastCalledWith({ data: { roundId: expect.any(String), itemId: "a", answer: { picks: ["approve"], comment: "after lunch" }, bases: [rejected] } });
+  expect(server.saveReviewDraft).toHaveBeenLastCalledWith({ data: { roundId: expect.any(String), itemId: "a", answer: { picks: ["approve"], comment: "after lunch" }, write: { id: expect.any(String), base: "elsewhere" } } });
   expect(document.querySelector("[role=alert][aria-label='Two versions of this answer']")).toBeNull();
 });
 
 it("shows the newer answer that a Send runs into, and takes it over", async () => {
   await show(round([item("a", approved)]));
-  server.sendReview.mockResolvedValueOnce({ conflict: { answers: { a: rejected } } });
+  server.sendReview.mockResolvedValueOnce(conflictReply({ a: rejected }));
   await click("Send");
   await settle();
   expect(done).not.toHaveBeenCalled();
@@ -131,7 +137,7 @@ it("shows the newer answer that a Send runs into, and takes it over", async () =
 it("still has what Max wrote when a save fails, he leaves, and comes back", async () => {
   const value = round([item("a", approved), item("b")]);
   await show(value);
-  server.saveReviewDraft.mockResolvedValueOnce({ conflict: { answers: { a: rejected } } });
+  server.saveReviewDraft.mockResolvedValueOnce(conflictReply({ a: rejected }));
   await write("Comment for Merge a?", "after lunch");
   await close();
   await settle();
@@ -140,4 +146,114 @@ it("still has what Max wrote when a save fails, he leaves, and comes back", asyn
   expect(document.querySelector("[role=alert][aria-label='Two versions of this answer']")!.textContent).toContain("Reject");
   await click("Use the saved one");
   expect(field("Comment for Merge a?").value).toBe("");
+});
+
+/** A request that the test answers itself. */
+function held<T>() { let answer!: (value: T) => void; const reply = new Promise<T>((resolve) => { answer = resolve; }); return { reply, answer }; }
+const pickFile = (index: number) => act(async () => {
+  const input = document.querySelectorAll<HTMLInputElement>("input[type=file]")[index]!;
+  Object.defineProperty(input, "files", { value: [new File(["x"], "x.png", { type: "image/png" })], configurable: true });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
+
+it("sends what Max saw when he pressed Send, and takes no change until that is over", async () => {
+  await show(round([item("a", approved), item("b", approved)]));
+  const save = held<unknown>();
+  server.saveReviewDraft.mockImplementationOnce(async (call) => { await save.reply; return savedReply(call); });
+  await write("Comment for Merge a?", "after lunch");
+  await click("Send");
+  // The comment is still on its way. Whatever Max does now is not part of what he confirmed.
+  await click("Reject", answers("Merge b?"));
+  await act(async () => { document.querySelector(`[aria-labelledby$="b-title"]`)!.dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { files: [new File(["x"], "x.png", { type: "image/png" })] } })); });
+  await pickFile(1);
+  expect(server.addReviewPicture).not.toHaveBeenCalled();
+  expect(field("Comment for Merge a?").matches(":disabled")).toBe(true);
+  expect(field("Anything about the whole review").matches(":disabled")).toBe(true);
+  await act(async () => { save.answer(undefined); });
+  await settle();
+  expect(server.sendReview.mock.calls.map(([{ data }]) => [data.answers, data.note])).toEqual([[{ a: { picks: ["approve"], comment: "after lunch" }, b: approved }, ""]]);
+});
+
+it("can be changed again when a Send fails, with everything kept", async () => {
+  await show(round([item("a", approved)]));
+  await write("Comment for Merge a?", "after lunch");
+  server.sendReview.mockRejectedValueOnce(new Error("offline"));
+  await click("Send");
+  await settle();
+  expect(field("Comment for Merge a?").matches(":disabled")).toBe(false);
+  expect(field("Comment for Merge a?").value).toBe("after lunch");
+  await click("Reject", answers("Merge a?"));
+  await click("Send");
+  await settle();
+  expect(server.sendReview.mock.calls.at(-1)![0].data.answers).toEqual({ a: { picks: ["reject"], comment: "after lunch" } });
+});
+
+it("closes an open comment when Max takes the saved version, so its old words cannot come back", async () => {
+  const text = { sections: [{ id: "s", title: "", lines: [{ id: "l", versions: [{ id: "a", text: "Two ducks argue." }], aside: "" }] }] };
+  const note = (comment: string) => ({ id: "n1", line: "l", version: "a", start: 4, end: 9, quote: "ducks", comment });
+  const script = (comment: string): ReviewItem => ({ ...item("a", { picks: [], comment: "", notes: [note(comment)] }), type: "document", document: text });
+  await show(round([script("Old words")]));
+  await act(async () => { document.querySelector<HTMLElement>("mark")!.click(); });
+  const elsewhere = { picks: [], comment: "", notes: [note("New words")] };
+  server.saveReviewDraft.mockResolvedValueOnce(conflictReply({ a: elsewhere }));
+  await write("Comment", "Old words, longer");
+  await act(async () => { field("Comment").blur(); });
+  await settle();
+  await click("Use the saved one");
+  // An editor that is still open holds the replaced comment, and a label would save it again.
+  const editor = document.querySelector("[data-note-editor]");
+  if (editor) await click("Unclear", editor);
+  await settle();
+  await click("Send");
+  await settle();
+  expect(server.sendReview.mock.calls.at(-1)![0].data.answers.a.notes[0].comment).toBe("New words");
+});
+
+it("still waits for a screenshot when Max leaves and comes back while it uploads", async () => {
+  const upload = held<{ id: string }>(), value = round([item("a", approved)]);
+  server.addReviewPicture.mockReturnValueOnce(upload.reply);
+  await show(value);
+  await pickFile(0);
+  await close();
+  await show(value);
+  expect(isDisabled("Send")).toBe(true);
+  await act(async () => { upload.answer({ id: "picture" }); });
+  await settle();
+  await click("Send");
+  await settle();
+  expect(server.sendReview.mock.calls[0]![0].data.answers).toEqual({ a: { ...approved, pictures: ["picture"] } });
+});
+
+it("still shows what Max wrote here when the review was sent in another tab", async () => {
+  const value = round([item("a", approved), item("b")]);
+  await show(value);
+  server.saveReviewDraft.mockRejectedValue(new Error("offline"));
+  await write("Comment for Merge a?", "only after the release notes");
+  await close();
+  await settle();
+  await show({ ...value, state: "sent" });
+  expect(document.body.textContent).toContain("only after the release notes");
+});
+
+it("takes back a snooze with U only for as long as the page offers it", async () => {
+  const value = round([item("a", approved)]), inbox = { ...value, ask: "Yes or no", answered: [true], result: "" };
+  const clock = vi.spyOn(performance, "now"), start = performance.now(), at = (ms: number) => { clock.mockReturnValue(start + ms); };
+  const key = async (name: string) => { await act(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); }); await settle(); };
+  vi.stubGlobal("scrollTo", () => undefined);
+  at(0);
+  root = createRoot(host);
+  await act(async () => root!.render(<Toaster timeout={0}><ReviewFeed folder="inbox" reload={async () => undefined} feed={{ rounds: [inbox], waiting: [{ round: value, history: {} }], startedAt: 0 }} /></Toaster>));
+  const snooze = async () => { await key("s"); await act(async () => { [...document.querySelectorAll("button")].find((element) => element.textContent!.includes("Next week"))!.click(); }); await settle(); };
+  await snooze();
+  const { id } = server.postponeReview.mock.calls[0]![0].data;
+  at(9_000);
+  await key("u");
+  expect(server.undoSnooze.mock.calls).toEqual([[{ data: { roundId: value.id, id } }]]);
+  await snooze();
+  expect(server.postponeReview.mock.calls[1]![0].data.id).not.toBe(id);
+  at(9_000 + 11_000);
+  await key("u");
+  expect(server.undoSnooze).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).toContain("Nothing to undo");
+  clock.mockRestore();
 });

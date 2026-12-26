@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyRoute } from "#security";
@@ -479,41 +480,62 @@ describe.skipIf(!sql)("the life of a round", () => {
   });
 
   describe("open in two tabs", () => {
-    const approval = { picks: ["approve"], comment: "" }, rejection = { picks: ["reject"], comment: "" }, both = { picks: ["approve"], comment: "after lunch" };
+    const approval = { picks: ["approve"], comment: "" }, rejection = { picks: ["reject"], comment: "" }, both = { picks: ["approve"], comment: "after lunch" }, cleared = { picks: [], comment: "" };
     const answer = async (id: string) => (await reviews.get(id))!.items[0]!.answer;
     const open = async () => (await reviews.ask(parseReviewRound(round({ items: [approve, { ...approve, id: "deploy" }] })))).id;
-    const save = (roundId: string, answer: unknown, ...bases: unknown[]) => pages.saveReviewDraft({ data: { roundId, itemId: "merge", answer, bases } as never });
+    const base = async (id: string, key = "merge") => (await reviews.get(id))!.revisions![key]!;
+    const save = async (roundId: string, answer: unknown, base: string, id = randomUUID()) => (await pages.saveReviewDraft({ data: { roundId, itemId: "merge", answer, write: { id, base } } as never })) as { saved?: { draft: unknown; revision: string }; conflict?: Record<string, { draft: unknown; revision: string }>; refused?: string };
+    const saveNote = async (roundId: string, note: string, base: string) => (await pages.saveReviewNote({ data: { roundId, note, write: { id: randomUUID(), base } } })) as Awaited<ReturnType<typeof save>>;
     beforeEach(() => { server.reviews = reviews; });
 
     it("never replaces a newer answer with one from a tab that has not seen it", async () => {
-      const id = await open();
-      await save(id, approval, null);
-      await save(id, rejection, approval);
+      const id = await open(), first = (await save(id, approval, await base(id))).saved!;
+      const second = (await save(id, rejection, first.revision)).saved!;
       // The other tab still shows the approval, and only its comment changed.
-      const refused = await save(id, both, approval);
+      const refused = await save(id, both, first.revision);
       expect(await answer(id)).toEqual(rejection);
-      expect(refused).toEqual({ conflict: { answers: { merge: rejection } } });
-      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: { merge: both }, noteIsDraft: true } })).toEqual({ conflict: { answers: { merge: rejection } } });
+      expect(refused).toEqual({ conflict: { merge: { draft: rejection, revision: second.revision } } });
+      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: { merge: both }, noteIsDraft: true } })).toEqual(refused);
       expect(await reviews.get(id)).toMatchObject({ state: "open" });
       // Max saw the rejection and chose the other one.
-      expect(await save(id, both, rejection)).toEqual({ saved: both });
+      expect((await save(id, both, second.revision)).saved!.draft).toEqual(both);
+    });
+
+    it("gives the same answer a new revision each time it is saved again", async () => {
+      const id = await open(), before = (await save(id, rejection, await base(id))).saved!;
+      const between = (await save(id, approval, before.revision)).saved!;
+      const after = (await save(id, rejection, between.revision)).saved!;
+      expect(after.revision).not.toBe(before.revision);
+      expect((await save(id, both, before.revision)).conflict).toEqual({ merge: after });
     });
 
     it("lets only one of two saves at the same moment through", async () => {
-      const id = await open();
-      const results = await Promise.all([save(id, approval, null), save(id, rejection, null)]);
+      const id = await open(), start = await base(id);
+      const results = await Promise.all([save(id, approval, start), save(id, rejection, start)]);
       expect(results.filter((result) => result.conflict)).toHaveLength(1);
-      expect(results.find((result) => !result.conflict)).toEqual({ saved: await answer(id) });
+      expect(results.find((result) => result.saved)!.saved!.draft).toEqual(await answer(id));
     });
 
-    it("sees no conflict in a repeated save, or in the next one after a lost reply", async () => {
+    it("knows a repeated save again, and never lets it count as a newer one", async () => {
+      const id = await open(), start = await base(id), write = randomUUID();
+      const { saved } = await save(id, approval, start, write);
+      expect(await save(id, { ...approval, comment: "  " }, start, write)).toEqual({ saved });
+      expect((await save(id, cleared, saved!.revision)).saved!.draft).toBeNull();
+      const empty = await base(id);
+      expect(await save(id, cleared, saved!.revision)).toEqual({ saved: { draft: null, revision: empty } });
+      expect((await save(id, approval, start, write)).conflict).toEqual({ merge: { draft: null, revision: empty } });
+      expect((await save(id, { picks: ["nothing like this"], comment: "" }, empty)).refused).toContain("not one of the options");
+    });
+
+    it("works with rounds from before revisions, and with a server that writes without them during a deploy", async () => {
       const id = await open();
-      await save(id, approval, null);
-      expect(await save(id, approval, null)).toEqual({ saved: approval });
-      expect(await save(id, both, null, approval)).toEqual({ saved: both });
-      // What the page typed counts in the form in which it was saved.
-      expect(await save(id, rejection, null, { ...both, comment: " after lunch " })).toEqual({ saved: rejection });
-      expect(await save(id, { picks: [], comment: "" }, rejection)).toEqual({ saved: null });
+      await sql!`update tools.review_items set answer = ${sql!.json(approval)} where id = 'merge'`;
+      await sql!`update tools.review_rounds set note = 'Old note.', revisions = null`;
+      const seen = (await reviews.get(id))!;
+      await sql!`update tools.review_items set answer = ${sql!.json(rejection)} where id = 'merge'`;
+      expect((await save(id, both, seen.revisions!.merge!)).conflict).toMatchObject({ merge: { draft: rejection } });
+      expect((await save(id, both, await base(id))).saved!.draft).toEqual(both);
+      expect((await saveNote(id, "New note.", seen.revisions![":note"]!)).saved!.draft).toBe("New note.");
     });
 
     it("lets a page from before the update fill in an answer, but never replace one", async () => {
@@ -522,37 +544,58 @@ describe.skipIf(!sql)("the life of a round", () => {
       await old(approval);
       await expect(old(rejection)).rejects.toThrow("reload the page");
       expect(await answer(id)).toEqual(approval);
-      await pages.saveReviewNote({ data: { roundId: id, note: "Not on Friday.", bases: [""] } });
+      await saveNote(id, "Not on Friday.", await base(id, ":note"));
       await expect(pages.sendReview({ data: { roundId: id, note: "", answers: { merge: approval } } })).rejects.toThrow("another tab");
       await expect(pages.postponeReview({ data: { roundId: id, note: "", later: false } })).rejects.toThrow("reload the page");
       await expect(pages.dismissReview({ data: { roundId: id, note: "" } })).rejects.toThrow("reload the page");
       expect(await reviews.get(id)).toMatchObject({ state: "open", note: "Not on Friday." });
+      // Its Undo of a snooze cannot say which one it means, so it ends none that a newer page made.
+      await pages.postponeReview({ data: { roundId: id, later: true, until: new Date(Date.now() + 60_000).toISOString(), id: randomUUID() } });
+      await expect(pages.postponeReview({ data: { roundId: id, note: "Not on Friday.", later: false } })).rejects.toThrow("reload the page");
+      expect(await reviews.get(id)).toMatchObject({ later: true });
+      await pages.postponeReview({ data: { roundId: id, later: false } });
       await pages.sendReview({ data: { roundId: id, note: "Not on Friday.", answers: { merge: approval } } });
       expect(await reviews.get(id)).toMatchObject({ state: "sent" });
     });
 
     it("keeps a newer note, and the round of a note alone", async () => {
-      const id = await open(), save = (note: string, ...bases: string[]) => pages.saveReviewNote({ data: { roundId: id, note, bases } });
-      await save("Not on Friday.", "");
-      expect(await save("Fine.", "")).toEqual({ conflict: { answers: {}, note: "Not on Friday." } });
-      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: {}, noteIsDraft: true } })).toEqual({ conflict: { answers: {}, note: "Not on Friday." } });
+      const id = await open(), start = await base(id, ":note");
+      const { saved } = await saveNote(id, "Not on Friday.", start);
+      expect(await saveNote(id, "Fine.", start)).toEqual({ conflict: { ":note": saved } });
+      expect(await pages.sendReview({ data: { roundId: id, note: "", answers: {}, noteIsDraft: true } })).toEqual({ conflict: { ":note": saved } });
       expect((await call("", round())).status).toBe(409);
       await pages.postponeReview({ data: { roundId: id, later: true, until: new Date(Date.now() + 60_000).toISOString() } });
       expect(await reviews.get(id)).toMatchObject({ later: true, note: "Not on Friday." });
     });
 
     it("takes back only the snooze that the Undo belongs to", async () => {
-      const id = await open(), first = new Date(Date.now() + 3_600_000), second = new Date(Date.now() + 7_200_000);
-      await pages.postponeReview({ data: { roundId: id, note: "", later: true, until: first.toISOString() } });
-      await reviews.postpone(id, true, "ask Sam first", second);
-      const handled = { kind: "snoozed", note: "", until: first } as const;
-      await takeBack(id, handled).catch(() => undefined);
-      expect(await reviews.get(id)).toMatchObject({ later: true, snoozedUntil: second.toISOString(), note: "ask Sam first" });
-      await expect(takeBack(id, handled)).rejects.toThrow("snoozed again");
-      await takeBack(id, { ...handled, until: second });
+      const id = await open(), until = new Date(Date.now() + 3_600_000), first = randomUUID(), second = randomUUID();
+      const snooze = (snoozeId: string) => pages.postponeReview({ data: { roundId: id, later: true, until: until.toISOString(), id: snoozeId } });
+      await snooze(first);
+      await reviews.saveNote(id, "ask Sam first");
+      await snooze(second);
+      await expect(takeBack(id, { kind: "snoozed", until, id: first })).rejects.toThrow("snoozed again");
+      expect(await reviews.get(id)).toMatchObject({ later: true, snoozedUntil: until.toISOString(), note: "ask Sam first" });
+      await takeBack(id, { kind: "snoozed", until, id: second });
       expect(await reviews.get(id)).toMatchObject({ later: false, note: "ask Sam first" });
       // A repeated Undo after a lost reply changes nothing.
-      await takeBack(id, { ...handled, until: second });
+      await takeBack(id, { kind: "snoozed", until, id: second });
+    });
+
+    it("tells the agent the answers in the same form as before, and nothing of revisions", async () => {
+      const id = await open();
+      const known = Object.keys((await call(`/${id}`)).body);
+      await save(id, both, await base(id));
+      await saveNote(id, "Not on Friday.", await base(id, ":note"));
+      const seen = async () => { const [listed, single] = [(await call("?key=my-app:captions")).body.rounds[0], (await call(`/${id}`)).body]; expect(listed).toEqual(single); return single; };
+      expect(Object.keys(await seen())).toEqual(known);
+      expect(JSON.stringify(await seen())).not.toMatch(/revision|after lunch|Friday/);
+      await pages.sendReview({ data: { roundId: id, note: "Not on Friday.", answers: { merge: both }, noteIsDraft: true } });
+      const sent = await seen();
+      expect(Object.keys(sent).filter((key) => !known.includes(key)).sort()).toEqual(["answeredCount", "note", "sentAt"]);
+      expect(sent).toMatchObject({ state: "sent", note: "Not on Friday.", answeredCount: 1 });
+      expect(sent.items.map((item: { answer?: unknown }) => item.answer)).toEqual([both, undefined]);
+      expect(JSON.stringify(sent)).not.toContain("revision");
     });
 
     it("sends a suggested edit that only adds a space", async () => {

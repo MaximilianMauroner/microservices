@@ -11,12 +11,12 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { ChangedElsewhere } from "./conflict.js";
+import { ChangedElsewhere, NotSent } from "./conflict.js";
 import { DocumentReview } from "./document.js";
-import { draftsOf, EMPTY, NOTE, type SaveDraft } from "./drafts.js";
+import { draftsOf, EMPTY, type DraftServer } from "./drafts.js";
 import { OrderReview } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
-import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound } from "./domain.js";
+import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, NOTE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound } from "./domain.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
 import { SnoozeDialog } from "./snooze.js";
 import { formatAgo, formatWhen, useNow } from "./time.js";
@@ -31,10 +31,8 @@ const REFRESH_MS = 10_000;
 /** Shorter rounds are quicker to answer as a list. */
 const ONE_BY_ONE_FROM = 4;
 
-type Answers = Readonly<Record<string, ReviewAnswer>>;
-
 /** What Max did with an open round. */
-export type Handled = Readonly<{ kind: "sent" | "dismissed" } | { kind: "snoozed"; until: Date }>;
+export type Handled = Readonly<{ kind: "sent" | "dismissed" } | { kind: "snoozed"; until: Date; /** Tells this snooze from a later one. */ id: string }>;
 
 /** The router would first show the inbox as it was before, with this round still in its old place. */
 const forgetInbox = (router: ReturnType<typeof useRouter>) => router.clearCache({ filter: (match) => match.routeId === "/reviews/" });
@@ -42,7 +40,7 @@ const forgetInbox = (router: ReturnType<typeof useRouter>) => router.clearCache(
 export const describe = (handled: Handled) => handled.kind === "snoozed" ? `Snoozed until ${formatWhen(handled.until)}` : handled.kind === "sent" ? "Answers sent" : "Dismissed";
 
 export async function takeBack(roundId: string, handled: Handled) {
-  if (handled.kind === "snoozed") await undoSnooze({ data: { roundId, until: handled.until.toISOString() } });
+  if (handled.kind === "snoozed") await undoSnooze({ data: { roundId, id: handled.id } });
   else await undoReview({ data: { roundId } });
 }
 
@@ -102,26 +100,21 @@ export function RoundFacts({ round }: { round: ReviewRound }) {
 export function RoundView({ round, history, current, onDone }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void }) {
   const router = useRouter();
   const editable = round.state === "open";
-  const { drafts, failed, conflicts } = useDrafts(round);
-  const [answers, setAnswers] = useState<Answers>(() => Object.fromEntries(round.items.flatMap((item) => { const answer = drafts.unsaved.get(item.id) ?? item.answer; return answer && typeof answer !== "string" ? [[item.id, answer]] : []; })));
-  const [note, setNote] = useState(() => String(drafts.unsaved.get(NOTE) ?? round.note));
+  const { drafts, here, failed, conflicts, uploads, frozen } = useDrafts(round);
+  const answers = Object.fromEntries(round.items.map((item) => [item.id, drafts.answer(item.id)])), note = String(here.get(NOTE) ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({});
   const [confirming, setConfirming] = useState<"send" | "settle">();
-  const [busy, setBusy] = useState(false);
-  /** One entry for each upload that still runs, with its item. */
-  const [uploads, setUploads] = useState<readonly string[]>([]);
-  const uploading = uploads.length > 0;
+  const [settling, setSettling] = useState(false);
+  const busy = frozen || settling, uploading = uploads.length > 0, conflicted = Object.keys(conflicts);
+  /** Counts up when an item takes the saved version. Its open editors hold the replaced one, so they start again. */
+  const [replaced, setReplaced] = useState<Readonly<Record<string, number>>>({});
   const [single, setSingle] = useState(false);
   const [at, setAt] = useState(0);
   const [snoozing, setSnoozing] = useState(false);
   /** The question that the number keys answer, when Max went to one, clicked it or is in it. Otherwise it is the first without an answer. */
   const [chosen, setChosen] = useState<string>();
   const shown = single ? round.items.slice(at, at + 1) : round.items;
-  /** An upload and a save take a while, so they go on with the answers as they are afterwards. */
-  const latest = useRef(answers), latestNote = useRef(note);
-  useEffect(() => { latest.current = answers; latestNote.current = note; }, [answers, note]);
-
   const unanswered = round.items.filter((item) => !isAnswered(answers[item.id]));
   const left = unanswered.length, answered = round.items.length - left;
 
@@ -142,20 +135,17 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
   function change(item: ReviewItem, answer: ReviewAnswer, delay = 0) {
     const targets = selected.has(item.id) ? round.items.filter((other) => selected.has(other.id) && canShareAnswer(item, other)) : [item];
     const updates = targets.map((target) => [target.id, target.id === item.id ? answer : withChange(answers[target.id] ?? EMPTY, answers[item.id] ?? EMPTY, answer)] as const);
-    setAnswers((current) => ({ ...current, ...Object.fromEntries(updates) }));
     setProblems((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !targets.some((target) => target.id === id))));
     for (const [id, update] of updates) drafts.save(id, update, delay);
   }
 
   function choose(key: string, version: "here" | "saved") {
-    const saved = conflicts.get(key) ?? null;
-    if (version === "saved") { if (key === NOTE) setNote(String(saved ?? "")); else setAnswers((current) => ({ ...current, [key]: saved && typeof saved !== "string" ? saved : EMPTY })); }
+    if (version === "saved") setReplaced((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }));
     drafts.choose(key, version);
   }
 
   /** Shows the first question with two versions. */
-  function goToConflict(keys: Iterable<string>) {
-    const [first = ""] = keys;
+  function goToConflict([first = ""]: readonly string[]) {
     setSingle(false);
     requestAnimationFrame(() => document.getElementById(conflictId(round, first))?.scrollIntoView({ block: "start", behavior: scrollBehavior() }));
   }
@@ -204,24 +194,12 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
     if (single && item.type === "rate" && ["keep", "drop"].includes(answer.picks[0] ?? "") && answer.picks[0] !== answers[item.id]?.picks[0]) setAt((current) => Math.min(current + 1, round.items.length));
   }
 
-  async function addPictures(item: ReviewItem, files: readonly File[]) {
-    setUploads((current) => [...current, item.id]);
-    try {
-      for (const file of files) {
-        const form = new FormData();
-        form.set("roundId", round.id); form.set("itemId", item.id); form.set("file", file);
-        const { id } = await addReviewPicture({ data: form });
-        const answer = latest.current[item.id] ?? EMPTY, next = { ...answer, pictures: [...answer.pictures ?? [], id] };
-        latest.current = { ...latest.current, [item.id]: next };
-        setAnswers((current) => ({ ...current, [item.id]: next }));
-        drafts.save(item.id, next, 0);
-      }
-    } catch (error) { toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }); }
-    finally { setUploads((current) => { const at = current.indexOf(item.id); return current.filter((_, index) => index !== at); }); }
+  function addPictures(item: ReviewItem, files: readonly File[]) {
+    drafts.upload(item.id, files).catch((error: unknown) => toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }));
   }
 
   function requestSend() {
-    if (conflicts.size) { goToConflict(conflicts.keys()); toast.add({ title: "Choose which version counts first", type: "info" }); return; }
+    if (conflicted.length) { goToConflict(conflicted); toast.add({ title: "Choose which version counts first", type: "info" }); return; }
     if (!answered && !note.trim()) { toast.add({ title: "Answer at least one question first", type: "info" }); return; }
     const found = sendProblems(round.items.map((item) => ({ id: item.id, ...(answers[item.id] ? { answer: { ...answers[item.id]!, comment: answers[item.id]!.comment.trim() } } : {}) })));
     setProblems(found);
@@ -230,36 +208,52 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
     if (left) setConfirming("send"); else void send();
   }
 
-  async function run(action: () => Promise<unknown>, failure: string, handled?: Handled) {
-    setBusy(true);
+  /** Saves everything as Max sees it now and then does `action`. The review takes no change meanwhile, and all of it stays when this fails. */
+  async function finish(action: () => Promise<Handled | undefined>, failure: string) {
+    if (!drafts.freeze()) { toast.add({ title: uploading ? "Wait until the screenshot is added" : "This review is still being saved", type: "info" }); return; }
     try {
-      await action();
-      if (handled) onDone(handled); else await router.invalidate();
+      await drafts.flush();
+      const handled = await action();
+      if (handled) onDone(handled);
     }
     catch (error) { toast.add({ title: failure, description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
-    finally { setBusy(false); }
+    finally { drafts.thaw(); }
   }
 
-  const send = () => run(async () => {
-    await drafts.flush();
-    const { conflict } = await sendReview({ data: { roundId: round.id, note: latestNote.current, answers: latest.current, noteIsDraft: true } });
-    if (!conflict) return;
-    drafts.conflict(conflict, { ...latest.current, [NOTE]: latestNote.current });
-    goToConflict(drafts.state().conflicts.keys());
-    throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
-  }, "The answers were not sent", { kind: "sent" });
-  const snooze = (until: Date) => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, later: true, until: until.toISOString() } }); }, "The review was not snoozed", { kind: "snoozed", until });
-  const bringBack = () => run(async () => { await drafts.flush(); await postponeReview({ data: { roundId: round.id, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); }, "The review was not moved");
-  const dismiss = () => run(async () => { await drafts.flush(); await dismissReview({ data: { roundId: round.id } }); }, "The review was not dismissed", { kind: "dismissed" });
-  const settle = () => run(() => settleReview({ data: { roundId: round.id } }), "The review did not change");
+  const send = () => {
+    const shown = drafts.snapshot();
+    return finish(async () => {
+      const { conflict } = await sendReview({ data: { roundId: round.id, ...shown, noteIsDraft: true } });
+      if (!conflict) return { kind: "sent" };
+      drafts.conflict(conflict);
+      goToConflict(Object.keys(conflict));
+      throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
+    }, "The answers were not sent");
+  };
+  const snooze = (until: Date) => finish(async () => {
+    const id = crypto.randomUUID();
+    await postponeReview({ data: { roundId: round.id, later: true, until: until.toISOString(), id } });
+    return { kind: "snoozed", until, id };
+  }, "The review was not snoozed");
+  const bringBack = () => finish(async () => { await postponeReview({ data: { roundId: round.id, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); return undefined; }, "The review was not moved");
+  const dismiss = () => finish(async () => { await dismissReview({ data: { roundId: round.id } }); return { kind: "dismissed" }; }, "The review was not dismissed");
+  async function settle() {
+    setSettling(true);
+    try { await settleReview({ data: { roundId: round.id } }); await router.invalidate(); }
+    catch (error) { toast.add({ title: "The review did not change", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
+    finally { setSettling(false); }
+  }
 
+  const unsent = editable ? [] : drafts.unsent();
   return <div>
       <section aria-label="About this review" className="mb-5 grid gap-3">
         {editable ? null : <RoundOutcome round={round} />}
         {round.context ? <p className="max-w-3xl whitespace-pre-wrap">{round.context}</p> : null}
         {round.link ? <OutsideLink href={round.link} /> : null}
       </section>
+      {unsent.length ? <NotSent items={round.items} drafts={new Map(unsent.map((key) => [key, here.get(key) ?? null]))} onDiscard={() => drafts.discard()} /> : null}
 
+      <fieldset disabled={frozen} inert={frozen} className="min-w-0">
       {editable && round.items.length >= ONE_BY_ONE_FROM ? <div className="mb-3 flex flex-wrap items-center gap-3">
         <Segmented label="How to answer" options={[["list", "All at once"], ["single", "One at a time"]]} value={single ? "single" : "list"} onValue={(value) => { setSingle(value === "single"); /* The checkboxes are hidden there, and an answer must not go to an item that is not on the screen. */ setSelected(new Set()); setAt(Math.max(0, round.items.findIndex((item) => !isAnswered(answers[item.id])))); }} />
         {single ? <div className="ml-auto flex items-center gap-1 text-sm text-muted-foreground">
@@ -270,20 +264,21 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
 
       <ol className="grid gap-9">
         {shown.map((item) => <li key={item.id} onPointerDownCapture={() => setChosen(item.id)} onFocusCapture={() => setChosen(item.id)}>
-          {editable && conflicts.has(item.id) ? <ChangedElsewhere id={conflictId(round, item.id)} item={item} saved={conflicts.get(item.id) ?? null} here={answers[item.id] ?? EMPTY} onChoose={(version) => choose(item.id, version)} /> : null}
-          <ItemCard roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={answers[item.id] ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
+          {editable && conflicts[item.id] ? <ChangedElsewhere id={conflictId(round, item.id)} item={item} saved={conflicts[item.id]!.draft} here={answers[item.id] ?? EMPTY} onChoose={(version) => choose(item.id, version)} /> : null}
+          <ItemCard key={replaced[item.id] ?? 0} roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={editable ? answers[item.id] ?? EMPTY : item.answer ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
             selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}
-            uploading={uploads.includes(item.id)} onAddPictures={(files) => void addPictures(item, files)}
+            uploading={uploads.includes(item.id)} onAddPictures={(files) => addPictures(item, files)}
             onChange={(answer, delay) => { change(item, answer, delay); advance(item, answer); }} onBlur={drafts.saveNow} />
         </li>)}
       </ol>
 
-      {editable && (round.items.length > 1 || note || conflicts.has(NOTE)) ? <div className="mt-8 grid gap-1.5">
-        {conflicts.has(NOTE) ? <ChangedElsewhere id={conflictId(round, NOTE)} saved={conflicts.get(NOTE) ?? null} here={note} onChoose={(version) => choose(NOTE, version)} /> : null}
+      {editable && (round.items.length > 1 || note || conflicts[NOTE]) ? <div className="mt-8 grid gap-1.5">
+        {conflicts[NOTE] ? <ChangedElsewhere id={conflictId(round, NOTE)} saved={conflicts[NOTE].draft} here={note} onChoose={(version) => choose(NOTE, version)} /> : null}
         <label htmlFor={`note-${round.id}`} className="text-sm font-medium">Anything about the whole review <span className="font-normal text-muted-foreground">(optional)</span></label>
-        <Textarea id={`note-${round.id}`} value={note} onChange={(event) => { setNote(event.target.value); drafts.save(NOTE, event.target.value, COMMENT_SAVE_DELAY_MS); }} onBlur={drafts.saveNow} maxLength={4000} rows={2} />
+        <Textarea id={`note-${round.id}`} value={note} onChange={(event) => drafts.save(NOTE, event.target.value, COMMENT_SAVE_DELAY_MS)} onBlur={drafts.saveNow} maxLength={4000} rows={2} />
       </div> : !editable && round.note ? <p className="mt-6 whitespace-pre-wrap">{round.note}</p> : null}
+      </fieldset>
 
       {editable ? <dl className="mt-6 grid gap-x-4 text-sm sm:grid-cols-[auto_1fr] sm:gap-y-1">
         <dt className="text-muted-foreground">After you send</dt><dd className="max-sm:mb-2">{round.next}</dd>
@@ -301,7 +296,7 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
           <p className="text-sm tabular-nums text-muted-foreground" role="status">{round.items.length > 1 ? left ? `${left} left` : "Ready" : null}</p>
           <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || uploading || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
         </div>
-        {conflicts.size ? <p className="w-full text-xs text-destructive">You also changed this review in another tab or on another device. Choose which version counts, then send.</p>
+        {conflicted.length ? <p className="w-full text-xs text-destructive">You also changed this review in another tab or on another device. Choose which version counts, then send.</p>
           : failed ? <p className="w-full text-xs text-destructive">Your last change is not saved yet. Sending tries again.</p>
           : selected.size > 1 ? <p className="w-full text-xs text-muted-foreground">{selected.size} selected. An answer on one goes to all of them.</p> : null}
       </div> : null}
@@ -443,18 +438,25 @@ function canShareAnswer(one: ReviewItem, other: ReviewItem) {
   return ["approve", "choice", "rate", "text", "task"].includes(one.type) && one.type === other.type && one.multiple === other.multiple && one.options.map((option) => option.id).join() === other.options.map((option) => option.id).join();
 }
 
-const saveDraft: SaveDraft = (roundId, key, draft, bases) => key === NOTE
-  ? saveReviewNote({ data: { roundId, note: draft as string, bases: bases as readonly string[] } })
-  : saveReviewDraft({ data: { roundId, itemId: key, answer: draft as ReviewAnswer, bases: bases as readonly (ReviewAnswer | null)[] } });
+const draftServer: DraftServer = {
+  save: (roundId, key, draft, write) => key === NOTE
+    ? saveReviewNote({ data: { roundId, note: draft as string, write } })
+    : saveReviewDraft({ data: { roundId, itemId: key, answer: draft as ReviewAnswer, write } }),
+  async addPicture(roundId, itemId, file) {
+    const form = new FormData();
+    form.set("roundId", roundId); form.set("itemId", itemId); form.set("file", file);
+    return (await addReviewPicture({ data: form })).id;
+  }
+};
 
 function useDrafts(round: ReviewRound) {
-  const [drafts] = useState(() => draftsOf(round, saveDraft));
+  const [drafts] = useState(() => draftsOf(round, draftServer));
   const state = useSyncExternalStore(drafts.subscribe, drafts.state, drafts.state);
   const { title } = round;
   useEffect(() => {
     drafts.saveNow();
     // Leaving for another Tools page keeps this script running, so the last comment still saves. When it does not, it waits in this tab.
-    return () => { drafts.flush().catch((error: unknown) => toast.add({ title: `Not saved yet: ${title}`, description: `${safeErrorMessage(error, "Check your connection.")} What you wrote waits in this tab while the review is open.`, type: "error" })); };
+    return () => { drafts.flush().catch((error: unknown) => toast.add({ title: `Not saved yet: ${title}`, description: `${safeErrorMessage(error, "Check your connection.")} What you wrote is kept in this tab. Open the review to see it.`, type: "error" })); };
   }, [drafts, title]);
   return { drafts, ...state };
 }
