@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { KitchenSync } from "@tools-platform/service/kitchen-contract";
+import { correctedLeftover, takenPortion, type KitchenSync } from "@tools-platform/service/kitchen-contract";
 import type { OutboxItem, QueuedAction } from "./model";
 import { restoreMeal } from "../ui/week/model";
 import { fromRecipe, scaled } from "../body/model";
-import { project } from "./project";
+import { canWeigh, project } from "./project";
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const homeId = id(1);
@@ -460,4 +460,52 @@ it("scales all servings before rounding recipe nutrition", () => {
     recipe({ servings: 10, lines: [{ ingredientId: riceId, amount: 100, note: "" }] })])));
   const food = fromRecipe(kitchen.recipes[0]!, new Map([[riceId, kitchen.ingredients[0]!]]));
   expect(scaled(food, 10)).toMatchObject({ kcal: 101, protein: 4, fiber: 4 });
+});
+
+describe("a corrected cooked weight", () => {
+  const perServing = { kcal: 100, protein: null, carbs: null, fat: null, fiber: null };
+  const log = (amount: number, unit: "g" | "portion" = "g", revision = 1) => ({ type: "batch.log" as const, revision, id: planId, amount, unit, day: "2026-11-05", meal: "Lunch" as const, time: null });
+  const weigh = (cookedGrams: number | null, revision = 1) => ({ type: "batch.correct" as const, id: planId, revision, cookedGrams, perServing });
+  const cooked = () => project(planned(), queue([{ type: "plan.update", id: planId, servings: 4, day: "2026-11-05", meal: "dinner" }, { type: "plan.cook", id: planId, cookedGrams: 1000 }]));
+  const left = (...actions: Parameters<typeof queue>[0]) => home(project(cooked(), queue(actions))).leftovers[0];
+
+  it("leaves only the food that is really there", () => {
+    expect(left(log(250), weigh(800))?.servings).toBeCloseTo(2.75);
+    // 550 g remain of 800 g, not 600 g.
+    expect(left(log(250), weigh(800), log(551, "g", 2))?.servings).toBeCloseTo(2.75);
+    expect(left(log(250), weigh(800), log(550, "g", 2))).toBeUndefined();
+  });
+
+  it("counts back a wrong correction, keeps whole portions, and survives a removed weight", () => {
+    expect(left(log(250), log(1, "portion"), weigh(800), weigh(1000, 2))?.servings).toBeCloseTo(2);
+    expect(left(log(250), weigh(null), weigh(800, 2))?.servings).toBeCloseTo(2.75);
+    expect(left(log(1, "portion"), weigh(800))?.servings).toBe(3);
+  });
+
+  it("accepts the exact weight of what was logged, however it was rounded", () => {
+    const three = [log(100), log(100), log(100)];
+    const small = project(planned(), queue([{ type: "plan.update", id: planId, servings: 4, day: "2026-11-05", meal: "dinner" }, { type: "plan.cook", id: planId, cookedGrams: 600 }]));
+    const rest = (...actions: Parameters<typeof queue>[0]) => home(project(small, queue(actions))).leftovers[0];
+    expect(rest(...three, weigh(400))?.servings).toBeCloseTo(1);
+    expect(rest(...three, weigh(300))).toBeUndefined();
+    expect(rest(log(100.4), log(200.3), weigh(300.7))).toBeUndefined();
+    expect(rest(...three, weigh(700), weigh(400, 2), weigh(300, 3))).toBeUndefined();
+  });
+
+  it("knows how much of the meal was left over", () => {
+    // Four servings at 1,000 g, of which two were left over: 500 g.
+    const half = { servings: 2, batch: { ...home(cooked()).leftovers[0]!.batch!, logged: undefined } };
+    const empty = takenPortion(half, 500, "g");
+    expect(empty.servings).toBe(0);
+    expect(() => correctedLeftover(empty, { revision: 1, cookedGrams: 800, perServing })).toThrow("already logged");
+    expect(correctedLeftover(empty, { revision: 1, cookedGrams: 1200, perServing }).servings).toBe(0);
+  });
+
+  it("refuses a weight below what is already logged", () => {
+    expect(left(log(250), weigh(200))).toMatchObject({ servings: 3, batch: { cookedGrams: 1000, revision: 1 } });
+    // The page says so before it closes, with the same rule.
+    const item = left(log(250))!;
+    expect([200, 249, 250, 800, null].map((grams) => canWeigh(item, grams))).toEqual([false, false, true, true, true]);
+    expect(canWeigh({ servings: 2 }, 100)).toBe(true);
+  });
 });
