@@ -54,6 +54,8 @@ type PendingOperation = {
 
 const EXPIRY_LEASE_MS = 5 * 60 * 1000;
 const OPERATION_LEASE_MS = 6 * 60 * 60 * 1000;
+/** After an attempt that failed, nobody works on the operation any more. */
+const RETRY_LEASE_MS = 60 * 1000;
 
 /** Keeps file bodies in S3 while making Postgres authoritative for metadata. */
 export function createPostgresUploadStorage(
@@ -88,12 +90,12 @@ export function createMetadataBackedUploadStorage(
   }
 
   async function deleteArtifact(id: string, ownerSubject: string, options?: StorageOperationOptions) {
-    await reconcileArtifactOperations(bodies, sql, options);
-    const operation = await prepare(sql, id, "delete", null, ownerSubject);
-    await sql`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${id}`;
+    const operation = await revoke(sql, id, ownerSubject);
+    if (!operation) return;
     // Keep the durable intent on failure: a later read/list/cleanup retries the idempotent delete.
-    await deleteArtifactBodies(bodies, sql, id, options);
-    await finalizeDelete(sql, operation, id);
+    await releaseOnFailure(sql, operation, () => deleteArtifactBodies(bodies, sql, id, options));
+    // It is revoked already. Another revoke that took this over meanwhile finishes the rest.
+    await sql`delete from artifacts.operations where operation_id = ${operation.operationId} and owner_id = ${operation.ownerId}`;
   }
 
   return {
@@ -125,7 +127,7 @@ export function createMetadataBackedUploadStorage(
               await bodies.putHtml(id, filePath, metadata, { ...options, ifMatch: undefined, objectKey });
               if (!(await matchesStoredBody(bodies, intended, options))) throw new Error("Stored HTML does not match the staged upload");
             },
-            reconcile: (operation) => reconcileOperation(bodies, sql, { operation_id: operation.operationId, owner_id: operation.ownerId, owner_subject: ownerSubject, artifact_id: id, operation_kind: "put_html", payload: intended }, options),
+            reconcile: (operation) => releaseOnFailure(sql, operation, () => reconcileOperation(bodies, sql, { operation_id: operation.operationId, owner_id: operation.ownerId, owner_subject: ownerSubject, artifact_id: id, operation_kind: "put_html", payload: intended }, options)),
             finalize: async (operation) => {
               if (await finalizePut(sql, operation, intended) === "replace_conflict") throw new HtmlUpdateConflictError();
             }
@@ -146,7 +148,7 @@ export function createMetadataBackedUploadStorage(
           await runDurableMutation({
             prepare: () => prepare(sql, id, "put_file", intended, ownerSubject),
             mutate: () => bodies.putTemporaryFile(id, filePath, metadata, options),
-            reconcile: (operation) => reconcileOperation(bodies, sql, { operation_id: operation.operationId, owner_id: operation.ownerId, owner_subject: ownerSubject, artifact_id: id, operation_kind: "put_file", payload: intended }, options),
+            reconcile: (operation) => releaseOnFailure(sql, operation, () => reconcileOperation(bodies, sql, { operation_id: operation.operationId, owner_id: operation.ownerId, owner_subject: ownerSubject, artifact_id: id, operation_kind: "put_file", payload: intended }, options)),
             finalize: async (operation) => {
               finalizationOperation = operation;
               finalized = await finalizePut(sql, operation, intended) === "committed";
@@ -317,10 +319,54 @@ async function prepare(sql: Sql | TransactionSql, artifactId: string, kind: Pend
   return { operationId, ownerId };
 }
 
+/**
+ * Hides an artifact right away. An interrupted upload to it can still hold the only operation that an artifact can have, so this
+ * turns that one into the delete. Its writer no longer owns it then and cannot publish any more.
+ */
+async function revoke(sql: Sql, id: string, ownerSubject: string): Promise<OperationOwner | undefined> {
+  const ownerId = crypto.randomUUID();
+  return sql.begin(async (tx) => {
+    const [row] = await tx<{ operation_id: string; payload: UpsertArtifact | string | null }[]>`
+      insert into artifacts.operations as pending (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
+      values (${crypto.randomUUID()}, ${id}, ${ownerId}, ${ownerSubject}, now() + ${OPERATION_LEASE_MS} * interval '1 millisecond', 'delete')
+      on conflict (artifact_id) do update set owner_id = excluded.owner_id, lease_until = excluded.lease_until, operation_kind = 'delete'
+        where pending.owner_subject = excluded.owner_subject
+      returning operation_id, payload`;
+    if (!row) return undefined;
+    if (row.payload) {
+      if (typeof row.payload === "object") await abandonReplacement(tx, row.operation_id, { ...row.payload, ownerSubject });
+      await tx`update artifacts.operations set payload = null where operation_id = ${row.operation_id}`;
+    }
+    await tx`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${id}`;
+    return { operationId: row.operation_id, ownerId };
+  });
+}
+
+/** Leaves the unpublished body of a replacement to the cleanup of failed uploads. */
+async function abandonReplacement(tx: TransactionSql, operationId: string, value: UpsertArtifact) {
+  if (!value.expectedObjectKey || !value.stagingId) return;
+  await tx`insert into artifacts.upload_sessions
+    (session_id, owner_subject, artifact_id, target_id, expected_object_key, audience, description, state, sha256, expires_at)
+    values (${operationId}::uuid, ${value.ownerSubject}, ${value.stagingId}, ${value.id}, ${value.expectedObjectKey},
+      'native', ${tx.json(sessionDescription(value))}, 'failed', ${value.sha256}, now())`;
+}
+
+function sessionDescription(value: UpsertArtifact) {
+  return { kind: value.kind, filename: value.filename, contentType: value.contentType,
+    totalBytes: value.bytes, partBytes: DIRECT_PART_BYTES, ...(value.project ? { project: value.project } : {}) };
+}
+
+/** Lets the next request try again soon when an attempt fails, instead of after the whole lease. */
+async function releaseOnFailure(sql: Sql, operation: OperationOwner, attempt: () => Promise<void>) {
+  try { await attempt(); } catch (error) {
+    await sql`update artifacts.operations set lease_until = now() + ${RETRY_LEASE_MS} * interval '1 millisecond'
+      where operation_id = ${operation.operationId} and owner_id = ${operation.ownerId}`.catch(() => undefined);
+    throw error;
+  }
+}
+
 async function finalizePut(sql: Sql, operation: OperationOwner, value: UpsertArtifact): Promise<"committed" | "inactive_link" | "replace_conflict"> {
   const { expectedObjectKey, stagingId } = value;
-  const description = { kind: value.kind, filename: value.filename, contentType: value.contentType,
-    totalBytes: value.bytes, partBytes: DIRECT_PART_BYTES, ...(value.project ? { project: value.project } : {}) };
   try { return await sql.begin(async (tx) => {
     await requireOwnership(tx, operation);
     const finalized = value.uploadLinkId
@@ -335,7 +381,7 @@ async function finalizePut(sql: Sql, operation: OperationOwner, value: UpsertArt
         await tx`insert into artifacts.upload_sessions
           (session_id, owner_subject, artifact_id, target_id, expected_object_key, audience, description, state, sha256, receipt, expires_at)
           values (${operation.operationId}::uuid, ${value.ownerSubject}, ${stagingId}, ${value.id}, ${expectedObjectKey},
-            'native', ${tx.json(description)}, 'completed', ${value.sha256}, ${tx.json(receipt)}, now())`;
+            'native', ${tx.json(sessionDescription(value))}, 'completed', ${value.sha256}, ${tx.json(receipt)}, now())`;
       } else await upsert(tx, value);
       await tx`delete from artifacts.operations where operation_id = ${operation.operationId} and owner_id = ${operation.ownerId}`;
     } else {
@@ -348,10 +394,7 @@ async function finalizePut(sql: Sql, operation: OperationOwner, value: UpsertArt
       && error instanceof DirectUploadError && ["replace_conflict", "upload_not_found"].includes(error.code)) {
       await sql.begin(async (tx) => {
         await requireOwnership(tx, operation);
-        await tx`insert into artifacts.upload_sessions
-          (session_id, owner_subject, artifact_id, target_id, expected_object_key, audience, description, state, sha256, expires_at)
-          values (${operation.operationId}::uuid, ${value.ownerSubject}, ${stagingId}, ${value.id}, ${expectedObjectKey},
-            'native', ${tx.json(description)}, 'failed', ${value.sha256}, now())`;
+        await abandonReplacement(tx, operation.operationId, value);
         await tx`delete from artifacts.operations where operation_id = ${operation.operationId} and owner_id = ${operation.ownerId}`;
       });
       return "replace_conflict";
@@ -384,7 +427,14 @@ export async function reconcileArtifactOperations(bodies: UploadBodyStorage, sql
       update artifacts.operations set owner_id = ${ownerId}, lease_until = now() + ${OPERATION_LEASE_MS} * interval '1 millisecond'
       where operation_id = ${operation_id} and lease_until <= now()
       returning operation_id, artifact_id, owner_id, owner_subject, operation_kind, payload`;
-    if (operation) await reconcileOperation(bodies, sql, operation, options);
+    if (!operation) continue;
+    try { await releaseOnFailure(sql, owner(operation), () => reconcileOperation(bodies, sql, operation, options)); }
+    catch (error) {
+      options?.signal?.throwIfAborted();
+      // This request can be about something else, and a later one tries again.
+      console.error(JSON.stringify({ event: "publisher.artifact_recovery_failed", operationId: operation_id,
+        artifactId: operation.artifact_id, errorType: error instanceof Error ? error.name : "UnknownError" }));
+    }
   }
 }
 
