@@ -63,10 +63,12 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
     failures += 1;
     retryAt = Date.now() + Math.min(30_000, 500 * 2 ** Math.min(failures - 1, 6));
   };
-  const accept = (update: SyncUpdate) => {
+  const accept = (update: SyncUpdate, from: "save" | "poll") => {
     if (stopped) return;
     const acknowledgedLocalSteps = receiveUpdate(view, update);
-    if (update.version >= metadataVersion) {
+    // Presence and checkpoints can change without a new version. At the same version a late save answer may be older
+    // than the last poll, and the next poll would not correct it, because the server compares with that poll.
+    if (update.version > metadataVersion || (from === "poll" && update.version === metadataVersion)) {
       metadataVersion = update.version;
       callbacks.update(update);
     }
@@ -90,7 +92,7 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
     saveAbort = new AbortController();
     try {
       accept(await transport.submit({ version: pending.version, clientId: String(pending.clientID),
-        steps: pending.steps.slice(0, 1000).map((step) => step.toJSON()) }, saveAbort.signal));
+        steps: pending.steps.slice(0, 1000).map((step) => step.toJSON()) }, saveAbort.signal), "save");
     } catch (error) {
       fail(error);
     } finally {
@@ -106,7 +108,7 @@ export function createSyncController(view: EditorView, transport: SyncTransport,
       const update = await transport.pull(getVersion(view.state), pollAbort.signal, connected);
       if (generation !== pollGeneration) return;
       connected = true;
-      accept(update);
+      accept(update, "poll");
       scheduleSave();
     } catch (error) {
       if (generation !== pollGeneration) return;

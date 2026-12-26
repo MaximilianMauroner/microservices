@@ -114,6 +114,14 @@ describe("a text to review", () => {
     expect(answer([], { end: "b" })).toEqual({ picks: [], comment: "", versions: { end: "b" } });
   });
 
+  it("keeps a suggested edit that only adds a space", () => {
+    const notes = [{ ...note, rewrite: " ducks" }], saved = parseReviewAnswer(item(), { picks: [], comment: "", notes })!;
+    expect(saved.notes).toEqual([{ ...note, quote: "ducks", rewrite: " ducks" }]);
+    // Opening the round again and sending it checks the saved answer once more.
+    expect(parseReviewAnswer(item(), saved)).toEqual(saved);
+    expect(() => parseReviewAnswer(item(), { picks: [], comment: "", notes: [{ ...note, rewrite: " ".repeat(4001) }] })).toThrow("longer than 4000");
+  });
+
   it("reads as Max would have it: picked versions, rewrites and cuts", () => {
     const [hook, end] = item().document!.sections[0]!.lines as [never, never];
     const answer = parseReviewAnswer(item(), { picks: [], comment: "", versions: { end: "b" }, notes: [{ ...note, rewrite: "geese" }, { ...note, id: "n2", start: 9, end: 15, tag: "cut" }] });

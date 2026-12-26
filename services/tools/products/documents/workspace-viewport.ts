@@ -42,22 +42,37 @@ export function useWorkspaceViewport(isPreviewBehind: () => boolean) {
   const scrollProgressRef = useRef(0);
   const pendingScrollPaneRef = useRef<WorkspacePane | null>(null);
   const scrollSyncFrameRef = useRef<number | null>(null);
-  const ignoredScrollPaneRef = useRef<WorkspacePane | null>(null);
+  const ignoredScrollRef = useRef<{ pane: WorkspacePane; scrollTop: number } | null>(null);
   const ignoredScrollFrameRef = useRef<number | null>(null);
   const previewPlacedEarlyRef = useRef(false);
 
   /** Scrolls a pane without letting its scroll event move the other pane. */
   const scrollQuietly = useCallback((pane: WorkspacePane, element: HTMLElement, scrollTop: number) => {
-    ignoredScrollPaneRef.current = pane;
+    if (Math.abs(element.scrollTop - scrollTop) < 1) {
+      return;
+    }
     element.scrollTop = scrollTop;
+    // The browser may round or limit the position. A reader's own scroll in the same frame lands elsewhere and still counts.
+    ignoredScrollRef.current = { pane, scrollTop: element.scrollTop };
     if (ignoredScrollFrameRef.current !== null) {
       window.cancelAnimationFrame(ignoredScrollFrameRef.current);
     }
     ignoredScrollFrameRef.current = window.requestAnimationFrame(() => {
-      ignoredScrollPaneRef.current = null;
+      ignoredScrollRef.current = null;
       ignoredScrollFrameRef.current = null;
     });
   }, []);
+
+  /** Puts a pane back at the shared progress. A preview that is still behind stays marked, so it is placed again. */
+  const restorePane = useCallback((element: HTMLElement) => {
+    const scrollTop = getScrollTop(scrollProgressRef.current, element.scrollHeight, element.clientHeight);
+    if (element === previewScrollRef.current) {
+      previewPlacedEarlyRef.current = isPreviewBehind();
+      scrollQuietly("preview", element, scrollTop);
+    } else {
+      element.scrollTop = scrollTop;
+    }
+  }, [isPreviewBehind, scrollQuietly]);
 
   const placeCaughtUpPreview = useCallback(() => {
     const preview = previewScrollRef.current;
@@ -94,17 +109,10 @@ export function useWorkspaceViewport(isPreviewBehind: () => boolean) {
       if (!element || element.clientHeight === 0) {
         return;
       }
-      if (element === previewScrollRef.current) {
-        previewPlacedEarlyRef.current = isPreviewBehind();
-      }
-      element.scrollTop = getScrollTop(
-        scrollProgressRef.current,
-        element.scrollHeight,
-        element.clientHeight,
-      );
+      restorePane(element);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isPreviewBehind, isPreviewOnly, mobilePane]);
+  }, [restorePane, isPreviewOnly, mobilePane]);
 
   useEffect(() => {
     let frame: number | null = null;
@@ -136,11 +144,7 @@ export function useWorkspaceViewport(isPreviewBehind: () => boolean) {
           previewScrollRef.current,
         ]) {
           if (element && element.clientHeight > 0) {
-            element.scrollTop = getScrollTop(
-              scrollProgressRef.current,
-              element.scrollHeight,
-              element.clientHeight,
-            );
+            restorePane(element);
           }
         }
       });
@@ -176,7 +180,7 @@ export function useWorkspaceViewport(isPreviewBehind: () => boolean) {
         window.cancelAnimationFrame(frame);
       }
     };
-  }, []);
+  }, [restorePane]);
 
   useEffect(
     () => () => {
@@ -191,7 +195,9 @@ export function useWorkspaceViewport(isPreviewBehind: () => boolean) {
   );
 
   const handlePaneScroll = (pane: WorkspacePane) => {
-    if (ignoredScrollPaneRef.current === pane) {
+    const ignored = ignoredScrollRef.current;
+    const element = pane === "source" ? sourceScrollRef.current : previewScrollRef.current;
+    if (ignored?.pane === pane && element && Math.abs(element.scrollTop - ignored.scrollTop) < 1) {
       return;
     }
 

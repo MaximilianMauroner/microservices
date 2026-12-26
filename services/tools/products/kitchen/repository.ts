@@ -4,7 +4,7 @@ import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { type Sql, type TransactionSql } from "postgres";
 import type { PlatformPrincipal } from "#security";
 import {
-  addDays, cookedBatch, correctedBatch, manualBatch, portionServings, remainingServings, today,
+  addDays, cookedBatch, correctedLeftover, eatenPortion, manualBatch, takenPortion, today,
   type BatchCorrection, type BatchFacts,
   type ExtraItem,
   type Ingredient,
@@ -368,6 +368,31 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     return ingredientFromRow(row);
   }
 
+  /** A malformed ID would otherwise be a raw database error, which stops the rest of an app's queued changes. */
+  function requireIngredientIds(lines: readonly RecipeLineInput[]) {
+    if (!lines.every((line) => isUuid(line.ingredientId))) throw new KitchenError("This ingredient does not exist.", "not_found");
+  }
+
+  /** Checks every line's ingredient with one query, however many lines there are. */
+  async function requireIngredients(db: Db, lines: readonly RecipeLineInput[]) {
+    if (!lines.length) return;
+    requireIngredientIds(lines);
+    const missing = await db`select 1 from unnest(${lines.map((line) => line.ingredientId)}::uuid[]) as line(id)
+      where not exists (select 1 from tools.kitchen_ingredients i where i.kitchen_id = ${k} and i.id = line.id) limit 1`;
+    if (missing.length) throw new KitchenError("This ingredient does not exist.", "not_found");
+  }
+
+  /** The lines of one recipe or planned meal as rows, in order, so that one insert writes them all. */
+  function lineRows(db: Db, parent: string, lines: readonly RecipeLineInput[]) {
+    return db`select ${k}::uuid, ${parent}::uuid, ingredient_id, position - 1, amount, note
+      from unnest(${lines.map((line) => line.ingredientId)}::uuid[], ${lines.map((line) => line.amount)}::float8[], ${lines.map((line) => line.note)}::text[])
+        with ordinality as line(ingredient_id, amount, note, position) order by position`;
+  }
+
+  async function insertPlanLines(db: Db, entryId: string, lines: readonly RecipeLineInput[]) {
+    if (lines.length) await db`insert into tools.kitchen_plan_lines (kitchen_id, entry_id, ingredient_id, position, amount, note) ${lineRows(db, entryId, lines)}`;
+  }
+
   async function recipes(db: Db, id?: string): Promise<Recipe[]> {
     const rows = await db<RecipeRow[]>`select id, name, servings, minutes, instructions, updated_at from tools.kitchen_recipes
       where kitchen_id = ${k} ${id ? db`and id = ${id}` : db``} order by lower(name), id`;
@@ -532,7 +557,7 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       return begin(async (tx) => {
         const [clash] = await tx<{ id: string; name: string }[]>`select id, name from tools.kitchen_recipes where kitchen_id = ${k} and lower(name) = lower(${input.name})`;
         if (clash && clash.id !== id) throw new KitchenError(`${clash.name} already exists in this kitchen.`, "conflict");
-        for (const line of input.lines) await ingredient(tx, line.ingredientId);
+        await requireIngredients(tx, input.lines);
         const recipeId = id ?? newId ?? randomUUID();
         if (id) {
           await recipe(tx, id);
@@ -543,9 +568,8 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
           await tx`insert into tools.kitchen_recipes (id, kitchen_id, name, servings, minutes, instructions, updated_at)
             values (${recipeId}, ${k}, ${input.name}, ${input.servings}, ${input.minutes}, ${input.instructions}, now())`;
         }
-        for (const [position, line] of input.lines.entries()) {
-          await tx`insert into tools.kitchen_recipe_lines (kitchen_id, recipe_id, ingredient_id, position, amount, note)
-            values (${k}, ${recipeId}, ${line.ingredientId}, ${position}, ${line.amount}, ${line.note})`;
+        if (input.lines.length) {
+          await tx`insert into tools.kitchen_recipe_lines (kitchen_id, recipe_id, ingredient_id, position, amount, note) ${lineRows(tx, recipeId, input.lines)}`;
         }
         return recipe(tx, recipeId);
       });
@@ -571,13 +595,10 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       const lines = input.restore?.lines === undefined ? undefined : parseLines(input.restore.lines);
       return begin(async (tx) => {
         await recipe(tx, input.recipeId);
-        for (const line of lines ?? []) await ingredient(tx, line.ingredientId);
+        await requireIngredients(tx, lines ?? []);
         await tx`insert into tools.kitchen_plan_entries (id, kitchen_id, day, meal, recipe_id, servings, custom_servings, cooked_at, created_at)
           values (${id}, ${k}, ${parseDay(input.day)}, ${parseMeal(input.meal)}, ${input.recipeId}, ${servings}, ${lines === undefined ? null : parseServings(input.restore?.basisServings ?? servings)}, ${input.restore?.cookedAt ?? null}::text::timestamptz, now())`;
-        for (const [position, line] of (lines ?? []).entries()) {
-          await tx`insert into tools.kitchen_plan_lines (kitchen_id, entry_id, ingredient_id, position, amount, note)
-            values (${k}, ${id}, ${line.ingredientId}, ${position}, ${line.amount}, ${line.note})`;
-        }
+        await insertPlanLines(tx, id, lines ?? []);
         return entry(tx, id);
       });
     },
@@ -596,12 +617,10 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       return begin(async (tx) => {
         const planned = await entry(tx, id);
         if (planned.cooked) throw new KitchenError("This meal is already cooked, so its ingredients cannot change.");
+        requireIngredientIds(lines);
         await tx`update tools.kitchen_plan_entries set custom_servings = servings where kitchen_id = ${k} and id = ${id}`;
         await tx`delete from tools.kitchen_plan_lines where entry_id = ${id}`;
-        for (const [position, line] of lines.entries()) {
-          await tx`insert into tools.kitchen_plan_lines (kitchen_id, entry_id, ingredient_id, position, amount, note)
-            values (${k}, ${id}, ${line.ingredientId}, ${position}, ${line.amount}, ${line.note})`;
-        }
+        await insertPlanLines(tx, id, lines);
         return entry(tx, id);
       });
     },
@@ -701,17 +720,17 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
     async correctBatch(id, correction) {
       return begin(async (tx) => {
         const item = await lockBatch(tx, id);
-        const batch = correctedBatch(item.batch, correction);
-        await tx`update tools.kitchen_leftovers set batch = ${tx.json(batch)} where kitchen_id = ${k} and id = ${id}`;
-        return { ...item, batch };
+        const { servings, batch } = correctedLeftover(item, correction);
+        await tx`update tools.kitchen_leftovers set servings = ${servings}, batch = ${tx.json(batch)} where kitchen_id = ${k} and id = ${id}`;
+        return { ...item, servings, batch };
       });
     },
     async takePortion(id, amount, unit, revision) {
       return begin(async (tx) => {
         const item = await lockBatch(tx, id);
         if (item.batch.revision !== revision) throw new KitchenError("This batch changed. Open it again.", "conflict");
-        const servings = remainingServings(item.servings, portionServings(item.batch, amount, unit));
-        await tx`update tools.kitchen_leftovers set servings = ${servings}, undo = null, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+        const { servings, batch } = takenPortion(item, amount, unit);
+        await tx`update tools.kitchen_leftovers set servings = ${servings}, undo = null, batch = ${tx.json(batch)} where kitchen_id = ${k} and id = ${id}`;
         return item;
       });
     },
@@ -720,9 +739,9 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       await begin(async (tx) => {
         const item = await lockBatch(tx, id);
         if (!item.servings) throw new KitchenError("This leftover does not exist.", "not_found");
-        const remaining = item.servings - eaten;
-        await tx`update tools.kitchen_leftovers set servings = ${remaining <= 0.001 ? 0 : remaining},
-          undo = ${undoId ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)}
+        const { servings: remaining, batch } = eatenPortion(item, eaten);
+        await tx`update tools.kitchen_leftovers set servings = ${remaining},
+          undo = ${undoId ? tx.json({ id: undoId, servings: item.servings, logged: item.batch.logged ?? null }) : null}, batch = ${tx.json(batch)}
           where kitchen_id = ${k} and id = ${id}`;
       });
     },
@@ -730,11 +749,12 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       await begin(async (tx) => {
         const item = await lockBatch(tx, id);
         if (!item.servings) return;
-        await tx`update tools.kitchen_leftovers set servings = 0, undo = ${undoId ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+        await tx`update tools.kitchen_leftovers set servings = 0, undo = ${undoId ? tx.json({ id: undoId, servings: item.servings, logged: item.batch.logged ?? null }) : null}, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
       });
     },
     async restoreLeftover(id, undoId, revision) {
-      const [restored] = isUuid(id) ? await sql`update tools.kitchen_leftovers set servings = (undo->>'servings')::float8, undo = null
+      const [restored] = isUuid(id) ? await sql`update tools.kitchen_leftovers set servings = (undo->>'servings')::float8, undo = null,
+        batch = case when jsonb_typeof(undo->'logged') = 'object' then jsonb_set(batch, '{logged}', undo->'logged') else batch - 'logged' end
         where kitchen_id = ${k} and id = ${id} and undo->>'id' = ${undoId}
           and (batch->>'revision')::int = ${revision} returning id` : [];
       if (!restored) throw new KitchenError("This batch changed. The removal cannot be undone.", "conflict");

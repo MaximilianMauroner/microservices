@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { classifyRoute } from "#security";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { isRobot, isScheduled, normalizeSlug, normalizeTargetUrl, recentVisitDays, visitDay, parseShortLinkInput, ShortLinkInputError, shortLinkUrl } from "../../../products/links/domain.js";
+import { isRobot, isScheduled, normalizeSlug, normalizeTargetUrl, recentVisitDays, visitDay, parseShortLinkInput, parseShortLinkUpdate, ShortLinkInputError, shortLinkUrl } from "../../../products/links/domain.js";
 import { handleShortLink } from "../../../products/links/redirect-handler.js";
 import { shortLinkRepository } from "../../../products/links/repository.js";
 
@@ -46,6 +46,13 @@ describe("publish time", () => {
     for (const bad of ["2026-12-26T09:00", "2026-13-26T08:00:00Z", "tomorrow", 1]) {
       expect(() => parseShortLinkInput({ ...input, publishAt: bad }), String(bad)).toThrow(ShortLinkInputError);
     }
+  });
+
+  it("keeps an unsent time apart from a removed one in an edit", () => {
+    expect(parseShortLinkUpdate(input)).toEqual({ ...input, note: "" });
+    expect(parseShortLinkUpdate({ ...input, enabled: false }).enabled).toBe(false);
+    for (const removed of [null, ""]) expect(parseShortLinkUpdate({ ...input, publishAt: removed }).publishAt).toBeNull();
+    expect(parseShortLinkUpdate({ ...input, publishAt: "2026-12-26T08:00:00Z" }).publishAt).toBe("2026-12-26T08:00:00.000Z");
   });
 
   it("is scheduled only while the link is on and the time is ahead", () => {
@@ -165,6 +172,41 @@ describe.skipIf(!sql)("short link repository", () => {
   });
 });
 
+describe.skipIf(!sql)("an outdated links page", () => {
+  it("cannot delete, switch or edit a different link that reuses the address", async () => {
+    const links = shortLinkRepository(sql!);
+    const input = { slug: "party", targetUrl: "https://example.com/first", note: "", enabled: true };
+    await links.create(input);
+    // A row made in the database has microseconds, which the page never sees.
+    await sql!`update tools.short_links set created_at = '2026-12-01T10:00:00.123456Z' where slug = 'party'`;
+    const shown = (await links.list())[0]!.createdAt;
+    await links.update("party", { ...input, slug: "old-party" }, shown);
+    await links.create({ ...input, targetUrl: "https://example.com/second" });
+
+    expect(await links.delete("party", shown)).toBe(false);
+    await expect(links.setEnabled("party", false, shown)).rejects.toThrow("no longer exists");
+    await expect(links.update("party", { ...input, note: "stale" }, shown)).rejects.toThrow("no longer exists");
+    expect(await links.resolve("party", false)).toBe("https://example.com/second");
+    expect(await links.resolve("old-party", false)).toBe("https://example.com/first");
+    expect(await links.setEnabled("old-party", false, shown)).toMatchObject({ enabled: false });
+    expect(await links.delete("old-party", shown)).toBe(true);
+  });
+});
+
+describe.skipIf(!sql)("the links list", () => {
+  it("shows every link, so the oldest of many can still be paused", async () => {
+    const links = shortLinkRepository(sql!);
+    await sql!`insert into tools.short_links (slug, target_url, note, enabled, clicks, created_at, updated_at)
+      select 'link-' || i, 'https://example.com/' || i, '', true, 0, '2026-12-01'::timestamptz + i * interval '1 second', now() from generate_series(1, 1001) i`;
+    const all = await links.list();
+    expect(all).toHaveLength(1001);
+    const oldest = all.at(-1)!;
+    expect(oldest.slug).toBe("link-1");
+    await links.setEnabled(oldest.slug, false, oldest.createdAt);
+    expect(await links.resolve("link-1", true)).toBeUndefined();
+  });
+});
+
 describe.skipIf(!sql)("scheduled links", () => {
   it("open at their publish time, not before, and only while on", async () => {
     const links = shortLinkRepository(sql!);
@@ -180,8 +222,16 @@ describe.skipIf(!sql)("scheduled links", () => {
 
     await links.update("soon", { ...input, enabled: false });
     expect(await links.resolve("soon", true, due)).toBeUndefined();
-    const { publishAt: _, ...unscheduled } = input;
-    expect(await links.update("soon", unscheduled)).not.toHaveProperty("publishAt");
+    const { publishAt: _, ...untouched } = input;
+    expect(await links.update("soon", { ...untouched, note: "edited" })).toMatchObject({ note: "edited", publishAt: input.publishAt });
+    expect(await links.setEnabled("soon", false)).toMatchObject({ enabled: false, note: "edited", publishAt: input.publishAt });
+    expect(await links.setEnabled("soon", true)).toMatchObject({ enabled: true, publishAt: input.publishAt });
+    await links.setEnabled("soon", false);
+    const { enabled: __, ...noteOnly } = untouched;
+    expect(await links.update("soon", { ...noteOnly, note: "still paused" })).toMatchObject({ enabled: false, note: "still paused" });
+    await links.setEnabled("soon", true);
+    await expect(links.setEnabled("gone", true)).rejects.toThrow("no longer exists");
+    expect(await links.update("soon", { ...untouched, publishAt: null })).not.toHaveProperty("publishAt");
     expect(await links.resolve("soon", true, before)).toBe(input.targetUrl);
   });
 });
