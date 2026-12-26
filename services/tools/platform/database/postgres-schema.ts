@@ -810,6 +810,8 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   unread: boolean("unread").notNull().default(false),
   /** Max dismissed the round, and whether its thread knows. Null for a round the agent cancelled itself. */
   dismissal: text("dismissal"),
+  /** A secret address that starts the asking thread. Only the agent API returns it, and it goes once the thread knows. */
+  callback: text("callback"),
   note: text("note").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   sentAt: timestamp("sent_at", { withTimezone: true }),

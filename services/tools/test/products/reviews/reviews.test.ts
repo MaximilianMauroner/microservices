@@ -485,6 +485,21 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect((await call("?dismissal=other")).status).toBe(400);
   });
 
+  it("keeps the callback from the pages, and forgets it once the thread knows", async () => {
+    const callback = "https://relay.example/hooks/secret", ask = async (key: string) => (await call("", round({ key, callback }))).body.id as string;
+    const stored = async () => (await sql!<{ callback: string | null }[]>`select callback from tools.review_rounds`).map((row) => row.callback);
+    expect((await call("", round({ callback: "http://relay.example/hooks/secret" }))).status).toBe(400);
+    const dismissed = await ask("my-app:a"), sent = await ask("my-app:b"), cancelled = await ask("my-app:c");
+    expect((await call("?state=open")).body.rounds.map((item: { callback: string }) => item.callback)).toEqual([callback, callback, callback]);
+    expect(JSON.stringify([await reviews.get(sent), await reviews.waiting(), await reviews.inbox()])).not.toContain("secret");
+    await reviews.dismiss(dismissed, "");
+    await reviews.send(sent, "fine");
+    expect((await call(`/${sent}`)).body.callback).toBe(callback);
+    for (const id of [dismissed, sent]) await call(`/${id}`, { action: "delivered" });
+    await call(`/${cancelled}`, { action: "cancel" });
+    expect(await stored()).toEqual([null, null, null]);
+  });
+
   it("says nothing about a dismissal that Max can still take back, or about the agent's own cancellation", async () => {
     const held = reviewRepository(sql!, 60_000), { id } = await held.ask(parseReviewRound(round()));
     await held.dismiss(id, "not now");

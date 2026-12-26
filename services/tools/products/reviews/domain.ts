@@ -109,6 +109,8 @@ export type ReviewRound = ReviewRoundSummary & Readonly<{
   next: string;
   ifUnanswered: string;
   link?: string;
+  /** Where to say that Max answered. Secret, so only a round read for an agent has it. */
+  callback?: string;
   note: string;
   items: readonly ReviewItem[];
 }>;
@@ -120,7 +122,7 @@ export type ReviewImage = Readonly<{ contentType: string; bytes: Uint8Array }>;
 export type ReviewItemInput = Omit<ReviewItem, "pictures" | "answer" | "outcome" | "replies"> & Readonly<{ pictures: readonly Readonly<{ id: string; label: string; image: ReviewImage }>[] }>;
 export type ReviewRoundInput = Readonly<{
   key: string; project: string | null; thread: string; title: string; category: ReviewCategory; context: string; next: string; ifUnanswered: string;
-  link?: string; blocking: boolean; items: readonly ReviewItemInput[];
+  link?: string; callback?: string; blocking: boolean; items: readonly ReviewItemInput[];
 }>;
 
 /** What T3 Code calls work outside a repository. */
@@ -162,6 +164,8 @@ export function parseReviewRound(value: unknown): ReviewRoundInput {
   const items = input.items.map(parseItem);
   if (new Set(items.map((item) => item.id)).size !== items.length) throw new ReviewInputError("Each item needs its own id.");
   const link = webAddress(input.link, "link");
+  const callback = webAddress(input.callback, "callback");
+  if (callback && !callback.startsWith("https://")) throw new ReviewInputError("callback must be an https address.");
   const kinds = new Set(items.map((item) => CATEGORY_OF_TYPE[item.type]));
   const category = input.category ?? (kinds.size === 1 ? [...kinds][0] : "decide");
   if (typeof category !== "string" || !Object.hasOwn(REVIEW_CATEGORIES, category)) throw new ReviewInputError(`category must be one of ${Object.keys(REVIEW_CATEGORIES).join(", ")}.`);
@@ -169,7 +173,7 @@ export function parseReviewRound(value: unknown): ReviewRoundInput {
     key, project, thread: threadId(input.thread), title: text(input.title, "title", 200), category: category as ReviewCategory, context: optionalText(input.context, "context", 4000),
     next: text(input.next, "next (what you will do with the answers)", 1000),
     ifUnanswered: text(input.ifUnanswered, "ifUnanswered (what happens without an answer)", 1000),
-    ...(link ? { link } : {}), blocking: input.blocking === true, items
+    ...(link ? { link } : {}), ...(callback ? { callback } : {}), blocking: input.blocking === true, items
   };
 }
 
