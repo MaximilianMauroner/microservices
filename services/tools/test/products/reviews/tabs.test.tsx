@@ -275,6 +275,34 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     expect(await payload(id)).toMatchObject({ state: "sent", items: [{ answer: rejected }] });
   });
 
+  it("keeps the saved rejection that Max chose, also when another tab's approval arrives after that", async () => {
+    const id = await ask([approval("a")]);
+    await open(id);
+    const base = (await saved(id)).revisions!.a!;
+    await reviews.saveDraft(id, "a", rejected, { id: crypto.randomUUID(), base, mine: [] });
+    const shown = (await saved(id)).revisions!.a!;
+    await write("Comment for Merge a?", "first look at CI");
+    expect(versions("answer")).not.toBeNull();
+    await click("Use the saved one");
+    // It was sent when the rejection was the newest answer.
+    await expect(reviews.saveDraft(id, "a", approved, { id: crypto.randomUUID(), base: shown, mine: [] })).rejects.toThrow("another tab");
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+  });
+
+  it("saves a correction by itself when the save before it lost its reply", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", rejected);
+    await open(id);
+    const arrive = delay("saveDraft");
+    lose.add("saveDraft");
+    await act(async () => { button("Approve", answersFor("a")).click(); });
+    await act(async () => { button("Reject", answersFor("a")).click(); });
+    arrive();
+    await settle();
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+    expect(document.body.textContent).not.toContain("not saved yet");
+  });
+
   it("marks only the Send finished that the question was about", async () => {
     const id = await ask([approval("a")]);
     await reviews.saveDraft(id, "a", approved);
@@ -330,7 +358,8 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     lose.add("undo");
     await click("Undo");
     expect((await saved(id)).state).toBe("open");
-    expect(button("Send")).toBeDefined();
+    // The list loads again after that.
+    await vi.waitFor(async () => { await settle(); expect(button("Send")).toBeDefined(); }, 4_000);
   });
 
   it("saves the other items and its own correction when one save always fails", async () => {

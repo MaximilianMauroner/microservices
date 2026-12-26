@@ -173,6 +173,8 @@ export class ReviewDrafts {
         // Not a reply of this version of the server.
         else throw new Error("This was not saved.");
       } catch (reason) {
+        // Max changed it again meanwhile. That one is still to be tried, and it takes back the lost one.
+        if (this.#changed.has(key)) continue;
         error ??= reason;
         this.#changed.add(key);
         this.#failed.set(key, this.#mine.has(key) ? "Your last change is not saved yet. Sending tries again." : `Not saved: ${(reason as Error).message}`);
@@ -195,12 +197,12 @@ export class ReviewDrafts {
     this.#keep();
   }
 
-  /** Max chose a version. Keeping this page's one replaces the saved one that he saw, and no newer one. */
+  /** Max chose a version. It replaces the saved one that this page showed, and no newer one. The saved one is saved again too, so that no earlier save can still replace it. */
   choose(key: string, version: "here" | "saved") {
     const { [key]: saved, ...conflicts } = this.#state.conflicts;
     if (!saved || this.#state.frozen) return;
     this.#revisions.set(key, saved.revision);
-    if (version === "saved") this.#changed.delete(key);
+    this.#changed.add(key);
     this.#set({ conflicts, ...(version === "saved" ? { here: new Map(this.#state.here).set(key, saved.draft) } : {}) });
     this.#keep();
     this.saveNow();

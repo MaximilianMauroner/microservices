@@ -132,7 +132,7 @@ it("shows the newer answer that a Send runs into, and takes it over", async () =
   await click("Send");
   await settle();
   expect(server.sendReview.mock.calls.at(-1)![0].data.answers).toEqual({ a: rejected });
-  expect(done).toHaveBeenCalledWith({ kind: "sent", id: server.sendReview.mock.calls.at(-1)![0].data.action.id, agoMs: 0 });
+  expect(done).toHaveBeenCalledWith({ kind: "sent", id: server.sendReview.mock.calls.at(-1)![0].data.action.id, agoMs: expect.any(Number) });
 });
 
 it("still has what Max wrote when a save fails, he leaves, and comes back", async () => {

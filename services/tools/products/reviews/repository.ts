@@ -44,9 +44,9 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
   const itemColumns = sql`round_id, id, type, title, body, link, document, parts, brief, options, multiple, recommended, changed, answer, outcome, replies,
     coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'own', p.own) order by p.own, p.position) from tools.review_images p where p.round_id = review_items.round_id and p.item_id = review_items.id), '[]'::jsonb) as pictures`;
 
-  async function withItems(rows: readonly RoundRow[]): Promise<ReviewRound[]> {
+  async function withItems(rows: readonly RoundRow[], tx: Sql | TransactionSql = sql): Promise<ReviewRound[]> {
     if (!rows.length) return [];
-    const items = await sql<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id in ${sql(rows.map((row) => row.id))} order by position`;
+    const items = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id in ${tx(rows.map((row) => row.id))} order by position`;
     return rows.map((row) => {
       const own = items.filter((item) => item.round_id === row.id);
       return {
@@ -56,9 +56,13 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     });
   }
 
+  /** Reads rounds for a page. The answers and their revisions come from the same moment, or the next save would look like a conflict. */
+  const readForPage = (read: (tx: TransactionSql) => PromiseLike<RoundRow[]>): Promise<ReviewRound[]> =>
+    sql.begin("isolation level repeatable read read only", async (tx) => withItems(await read(tx), tx)) as Promise<ReviewRound[]>;
+
   async function get(id: string): Promise<ReviewRound | undefined> {
     if (!UUID.test(id)) return undefined;
-    return (await withItems(await sql<RoundRow[]>`select ${pageColumns} from tools.review_rounds r where r.id = ${id}`))[0];
+    return (await readForPage((tx) => tx<RoundRow[]>`select ${pageColumns} from tools.review_rounds r where r.id = ${id}`))[0];
   }
 
   /** Reads rounds for an agent. Waits for an Undo that is not committed yet, because the round would still look sent. */
@@ -136,7 +140,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
 
     /** The rounds that wait for Max, complete, in inbox order. */
     async waiting(): Promise<ReviewRound[]> {
-      return withItems(await sql<RoundRow[]>`select ${pageColumns} from tools.review_rounds r where r.state = 'open' and not ${putOff} order by r.blocking desc, r.created_at`);
+      return readForPage((tx) => tx<RoundRow[]>`select ${pageColumns} from tools.review_rounds r where r.state = 'open' and not ${putOff} order by r.blocking desc, r.created_at`);
     },
 
     async countOpen(): Promise<number> {

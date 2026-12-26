@@ -9,10 +9,15 @@ const ASK_AGAIN_MS = 2000;
  */
 export async function act(roundId: string, base: string, run: (action: RoundAction) => Promise<ActionReply>, onUnknown: () => void): Promise<Readonly<{ id: string; reply: ActionReply }>> {
   const action = { id: crypto.randomUUID(), base };
-  const known = (reply: ActionReply) => { if (!reply) throw new Error("Not a reply of this version of the server."); return { id: action.id, reply }; };
-  try { return known(await run(action)); } catch { onUnknown(); }
+  /** The reply can take long, and that counts as time since the action. */
+  const known = async (request: Promise<ActionReply>) => {
+    const asked = performance.now(), reply = await request;
+    if (!reply) throw new Error("Not a reply of this version of the server.");
+    return { id: action.id, reply: "done" in reply ? { done: { agoMs: reply.done.agoMs + performance.now() - asked } } : reply };
+  };
+  try { return await known(run(action)); } catch { onUnknown(); }
   for (;;) {
-    try { return known(await resolveReviewAction({ data: { roundId, action } })); }
+    try { return await known(resolveReviewAction({ data: { roundId, action } })); }
     catch { await new Promise((next) => setTimeout(next, ASK_AGAIN_MS)); }
   }
 }
