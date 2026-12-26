@@ -1,6 +1,6 @@
 import { createCalendar, EntityTypes, getCalendars, getSourcesSync, ReminderStatus, requestRemindersPermissions } from "expo-calendar";
 
-export type RemindersResult = Readonly<{ kind: "denied" } | { kind: "added"; added: number }>;
+export type RemindersResult = Readonly<{ kind: "cancelled" } | { kind: "denied" } | { kind: "added"; added: number }>;
 
 /** The items that are not already open in the list, without repeats, in their order. */
 export function newReminders(items: readonly string[], open: readonly string[]): string[] {
@@ -8,20 +8,40 @@ export function newReminders(items: readonly string[], open: readonly string[]):
   return items.filter((item) => !seen.has(item) && seen.add(item));
 }
 
-/**
- * Adds each item as its own reminder to the Apple Reminders list called `listTitle`, and makes that list on first use.
- * Items that are still open in the list are skipped, so sending the same shopping list twice adds nothing. iOS only.
- */
-export async function addToReminders(listTitle: string, items: readonly string[]): Promise<RemindersResult> {
+type Destination = {
+  kitchenId: string;
+  storage: Pick<import("../../storage/vault").Vault, "setting" | "saveSetting">;
+  choose: (options: { id: string; title: string; source: string; create?: boolean }[]) => Promise<string | null>;
+};
+
+// Only one iOS picker can be presented at a time. Include selection and the
+// read of incomplete reminders so a second export sees the first one's writes.
+let pending = Promise.resolve();
+export function addToReminders(listTitle: string, items: readonly string[], destination: Destination): Promise<RemindersResult> {
+  const next = pending.then(() => send(listTitle, items, destination));
+  pending = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+async function send(listTitle: string, items: readonly string[], { kitchenId, storage, choose }: Destination): Promise<RemindersResult> {
   if ((await requestRemindersPermissions()).status !== "granted") return { kind: "denied" };
-  const lists = await getCalendars(EntityTypes.REMINDER);
-  const list = lists.find((candidate) => candidate.title === listTitle && candidate.allowsModifications)
-    ?? await createCalendar({
-      title: listTitle,
-      entityType: EntityTypes.REMINDER,
-      sourceId: (lists.find((candidate) => candidate.allowsModifications) ?? lists[0])?.source.id ?? getSourcesSync()[0]?.id,
-      color: "#1F7A4D",
-    });
+  const key = `reminders:${kitchenId}`;
+  const saved = await storage.setting(key);
+  const lists = (await getCalendars(EntityTypes.REMINDER)).filter(list => list.allowsModifications);
+  let list = lists.find(candidate => candidate.id === saved);
+  if (!list) {
+    const sources = new Map((lists.length ? lists.map(list => list.source) : getSourcesSync()).map(source => [source.id, source.name]));
+    const options = lists.map(({ id, title, source }) => ({ id, title, source: source.name }));
+    const create = [...sources].flatMap(([id, source]) => id ? [{ id: `new:${id}`, title: listTitle, source, create: true }] : []);
+    const selected = await choose([...options, ...create]);
+    if (!selected) return { kind: "cancelled" };
+    list = lists.find(candidate => candidate.id === selected);
+    if (!list) {
+      if (!create.some(option => option.id === selected)) throw new Error("Unknown Reminders destination.");
+      list = await createCalendar({ title: listTitle, entityType: EntityTypes.REMINDER, sourceId: selected.slice(4), color: "#1F7A4D" });
+    }
+    await storage.saveSetting(key, list.id);
+  }
   const open = await list.listReminders(null, null, ReminderStatus.INCOMPLETE);
   const added = newReminders(items, open.map((reminder) => reminder.title ?? ""));
   for (const title of added) await list.createReminder({ title });
