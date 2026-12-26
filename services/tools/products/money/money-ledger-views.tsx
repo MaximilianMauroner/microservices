@@ -495,6 +495,7 @@ export function MoneyInvestmentsView({
     [cutoffDate, history, investments.trades, period],
   );
   const priced = marketData.positions.filter((position) => position.marketValueMinor !== undefined);
+  const unpricedCount = marketData.positions.filter((position) => position.state === "unpriced").length;
   const needsPrice = marketData.positions.filter((position) => position.state !== "fresh").length;
   const priceDate = priced.flatMap((position) => (position.priceDate ? [position.priceDate] : [])).sort().at(-1);
   const total = priced.reduce((sum, position) => sum + (position.marketValueMinor ?? 0), 0);
@@ -555,6 +556,14 @@ export function MoneyInvestmentsView({
         <Alert variant="destructive">
           <AlertTitle>Prices not refreshed</AlertTitle>
           <AlertDescription>{refreshError}. Cached prices stay in use.</AlertDescription>
+        </Alert>
+      ) : null}
+      {!marketData.totals.complete ? (
+        <Alert>
+          <AlertTitle>Portfolio total is incomplete</AlertTitle>
+          <AlertDescription>
+            {countLabel(unpricedCount, "position has", "positions have")} no price, so market value leaves {unpricedCount === 1 ? "it" : "them"} out.
+          </AlertDescription>
         </Alert>
       ) : null}
       <StatStrip label="Portfolio summary">
@@ -672,7 +681,7 @@ export function MoneyInvestmentsView({
                     <MoneyTableCell data-label="Instrument">
                       <span className="font-medium">{position.name}</span>
                       {position.state !== "fresh" ? <Badge variant="outline" className="ml-2 text-warning">{position.state === "unpriced" ? "No price" : `Price from ${position.priceDate ? formatDay(position.priceDate) : "earlier"}`}</Badge> : null}
-                      <span className="sub">{assetClassLabel(position.assetClass)} · {position.providerKey ?? position.canonicalKey} · cost {formatMinor(position.costBasisMinor)}</span>
+                      <span className="sub">{assetClassLabel(position.assetClass)} · {position.providerKey ?? positionSymbolLabel(position.canonicalKey)} · cost {formatMinor(position.costBasisMinor)}</span>
                     </MoneyTableCell>
                     <MoneyTableCell data-label="Quantity" className="num hide-sm">{Number(position.quantity).toLocaleString("de-DE", { maximumFractionDigits: 4 })}</MoneyTableCell>
                     <MoneyTableCell data-label="Price" className="num hide-sm">{position.close && position.currency ? decimalMoney(position.close, position.currency) : "—"}</MoneyTableCell>
@@ -719,7 +728,13 @@ export function MoneyInvestmentsView({
 }
 
 function assetClassLabel(assetClass: string) {
-  return assetClass === "etf" ? "ETFs" : assetClass === "equity" ? "Stocks" : assetClass === "crypto" ? "Crypto" : assetClass;
+  return assetClass === "etf" ? "ETFs" : assetClass === "equity" ? "Stocks" : assetClass === "crypto" ? "Crypto" : assetClass === "unknown" ? "Other" : assetClass;
+}
+
+function positionSymbolLabel(canonicalKey: string) {
+  if (!canonicalKey.startsWith("unmapped:")) return canonicalKey;
+  const symbol = canonicalKey.split(":").slice(2).join(":");
+  return symbol || canonicalKey;
 }
 
 type PortfolioChartPoint = Readonly<{

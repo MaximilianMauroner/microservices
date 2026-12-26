@@ -196,7 +196,8 @@ function Overview(props: MoneyTrackerPageData) {
   const trends = useMemo(() => moneyTrackerTrendStats(months, allMonths), [allMonths, months]);
   const flow = props.spending.months.filter((month) => month.observed);
   const lastMonth = flow.at(-1);
-  const stalePrices = props.marketData.positions.filter((item) => item.state !== "fresh").length;
+  const missingPrices = props.marketData.positions.filter((item) => item.state === "unpriced").length;
+  const stalePrices = props.marketData.positions.filter((item) => item.state === "stale").length;
   const latestMonth = props.months.at(-1);
   const activeCashAccounts = cashAccounts.filter((account) => !props.deprecatedAccountIds.includes(account));
   const coverage = cashCoverage(latestMonth, activeCashAccounts);
@@ -205,6 +206,7 @@ function Overview(props: MoneyTrackerPageData) {
   const review = [
     [props.reviewCounts.uncategorized, "uncategorized row", "uncategorized rows"],
     [props.reviewCounts.transfers, "transfer to classify", "transfers to classify"],
+    [missingPrices, "position without a price", "positions without a price"],
     [stalePrices, "old price", "old prices"],
     [oldBalances, "old balance", "old balances"],
   ] as const;

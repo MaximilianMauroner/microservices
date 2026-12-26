@@ -7,6 +7,7 @@ import * as Router from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
 import type { MoneyTrackerPageData } from "../../../platform/protected-data.js";
 import { MoneyTrackerPage } from "../../../products/money/money-tracker-page.js";
+import { MoneyInvestmentsView } from "../../../products/money/money-ledger-views.js";
 import { MoneySpendingView } from "../../../products/money/money-spending-view.js";
 import { MoneyReviewView } from "../../../products/money/money-review-view.js";
 import { formatMonth } from "../../../products/money/money-ui.js";
@@ -232,5 +233,32 @@ describe("Money redesign views", () => {
   it("writes short months with an apostrophe year, so Dec 2026 does not read as 26 December", () => {
     expect(formatMonth("2026-12", true)).toBe("Dec ’26");
     expect(formatMonth("2026-12")).toBe("Dec 2026");
+  });
+
+  it("shows unpriced holdings with a No price badge and an incomplete-total banner", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-08-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "unmapped:revolut:AMZN",
+          name: "AMZN",
+          assetClass: "unknown",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          state: "unpriced"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 0, knownUnrealizedGainMinor: 0, complete: false }
+      }
+    });
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(investmentsHtml).toContain("AMZN");
+    expect(investmentsHtml).toContain("No price");
+    expect(investmentsHtml).toContain("Portfolio total is incomplete");
+    expect(investmentsHtml).toContain("1 position has no price, so market value leaves it out.");
+
+    const overviewHtml = renderToStaticMarkup(<MoneyTrackerPage {...data} view="overview" />);
+    expect(overviewHtml).toContain("some positions have no price");
+    expect(overviewHtml).toContain("1 position without a price");
   });
 });

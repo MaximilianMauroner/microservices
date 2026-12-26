@@ -8,7 +8,7 @@ import type { MoneyMarketDataRepository, MoneyMarketValuationEvent } from "./mon
 export type MoneyMarketPosition = Readonly<{
   canonicalKey: string;
   name: string;
-  assetClass: "equity" | "etf" | "crypto";
+  assetClass: "equity" | "etf" | "crypto" | "unknown";
   quantity: string;
   costBasisMinor: number;
   marketValueMinor?: number;
@@ -90,6 +90,15 @@ export class MoneyMarketDataService {
     const analytics = fifoInvestmentLots(inputs.events.map(lotEvent));
     const prices = new Map(inputs.prices.map((price) => [price.canonicalKey, price]));
     const definitions = new Map(MONEY_MARKET_INSTRUMENTS.map((definition) => [definition.canonicalKey, definition]));
+    const eventMeta = new Map<string, { name: string; assetClass: MoneyMarketPosition["assetClass"] }>();
+    for (const event of inputs.events) {
+      if (!eventMeta.has(event.canonicalKey)) {
+        eventMeta.set(event.canonicalKey, {
+          name: event.name,
+          assetClass: normalizePositionAssetClass(event.assetClass)
+        });
+      }
+    }
     const aggregated = new Map<string, { quantity: string; costBasisMinor: number }>();
     for (const position of analytics.openPositions) {
       const current = aggregated.get(position.symbol);
@@ -101,24 +110,26 @@ export class MoneyMarketDataService {
 
     const positions = [...aggregated.entries()].map(([canonicalKey, lot]): MoneyMarketPosition => {
       const definition = definitions.get(canonicalKey);
-      if (!definition) throw new Error(`No market-data definition exists for ${canonicalKey}.`);
-      const price = prices.get(canonicalKey);
+      const fallback = eventMeta.get(canonicalKey);
+      const name = definition?.name ?? fallback?.name ?? canonicalKey;
+      const assetClass = definition?.assetClass ?? fallback?.assetClass ?? "unknown";
+      const price = definition ? prices.get(canonicalKey) : undefined;
       if (!price || (price.currency === "USD" && !price.quotePerEuro)) {
         return {
           canonicalKey,
-          name: definition.name,
-          assetClass: definition.assetClass,
+          name,
+          assetClass,
           quantity: lot.quantity,
           costBasisMinor: lot.costBasisMinor,
           state: "unpriced"
         };
       }
       const value = marketValueMinor(lot.quantity, price.close, price.quotePerEuro);
-      const maxAgeDays = definition.assetClass === "crypto" ? 2 : 4;
+      const maxAgeDays = assetClass === "crypto" ? 2 : 4;
       return {
         canonicalKey,
-        name: definition.name,
-        assetClass: definition.assetClass,
+        name,
+        assetClass,
         quantity: lot.quantity,
         costBasisMinor: lot.costBasisMinor,
         marketValueMinor: value,
@@ -324,6 +335,10 @@ function decimalString(value: bigint) {
 
 function maxDate(left: string, right: string) {
   return left > right ? left : right;
+}
+
+function normalizePositionAssetClass(value: string): MoneyMarketPosition["assetClass"] {
+  return value === "equity" || value === "etf" || value === "crypto" ? value : "unknown";
 }
 
 function ageDays(date: string, now: Date) {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MoneyMarketDataService } from "../../../products/money/money-market-data-service.js";
 import { MoneyMarketProviderError } from "../../../products/money/money-market-data-provider.js";
-import type { MoneyMarketDataRepository } from "../../../products/money/money-market-data-repository.js";
+import { postgresMoneyMarketDataRepository, type MoneyMarketDataRepository } from "../../../products/money/money-market-data-repository.js";
 import { projectMoneyTrajectory } from "../../../products/money/money-plan-domain.js";
 import { moneyFinancialHistory } from "../../../products/money/money-tracker-domain.js";
 
@@ -179,6 +179,123 @@ describe("money market-data service", () => {
     await expect(service.sync()).resolves.toEqual({ series: 2, succeeded: 1, failed: 1, pricesSaved: 1, ratesSaved: 1, inflationIndicesSaved: 1 });
     expect(yahoo.dailySeries).toHaveBeenNthCalledWith(2, { providerKey: "MSFT", currency: "USD" }, "2026-08-01", "2026-08-10");
     expect(repository.saveSeriesFailure).toHaveBeenCalledWith(expect.objectContaining({ seriesId: "b", errorCode: "rate_limited" }));
+  });
+
+  it("keeps unmapped holdings as unpriced positions and leaves priced portfolio totals unchanged", async () => {
+    const repository = fakeRepository();
+    const unmappedAmzn = {
+      accountKey: "broker",
+      canonicalKey: "unmapped:revolut:AMZN",
+      name: "AMZN",
+      assetClass: "unknown",
+      occurredAt: "2026-01-01T12:00:00Z",
+      localDate: "2026-01-01",
+      sourceOrder: "0001",
+      eventKind: "buy" as const,
+      quantity: "1",
+      baseAmountMinor: -10_000,
+      baseFeeMinor: 0
+    };
+    const pricedAapl = investmentEvent("2026-01-02", "buy", "1", -10_000);
+    const aaplPrice = {
+      canonicalKey: "listing:XNAS:AAPL",
+      providerKey: "AAPL",
+      close: "130",
+      priceDate: "2026-08-08",
+      currency: "EUR" as const
+    };
+    const service = new MoneyMarketDataService(repository, undefined, undefined, () => new Date("2026-08-10T12:00:00Z"));
+
+    repository.readValuationInputs = vi.fn().mockResolvedValue({ events: [unmappedAmzn], prices: [] });
+    const alone = await service.snapshot("owner", { history: "none" });
+    expect(alone.positions).toEqual([{
+      canonicalKey: "unmapped:revolut:AMZN",
+      name: "AMZN",
+      assetClass: "unknown",
+      quantity: "1",
+      costBasisMinor: 10_000,
+      state: "unpriced"
+    }]);
+    expect(alone.totals).toEqual({
+      costBasisMinor: 10_000,
+      knownMarketValueMinor: 0,
+      knownUnrealizedGainMinor: 0,
+      complete: false
+    });
+
+    repository.readValuationInputs = vi.fn().mockResolvedValue({ events: [pricedAapl], prices: [aaplPrice] });
+    const pricedOnly = await service.snapshot("owner", { history: "none" });
+    expect(pricedOnly.totals).toEqual({
+      costBasisMinor: 10_000,
+      knownMarketValueMinor: 13_000,
+      knownUnrealizedGainMinor: 3_000,
+      complete: true
+    });
+
+    repository.readValuationInputs = vi.fn().mockResolvedValue({ events: [unmappedAmzn, pricedAapl], prices: [aaplPrice] });
+    const mixed = await service.snapshot("owner", { history: "none" });
+    expect(mixed.positions).toHaveLength(2);
+    expect(mixed.positions.find((p) => p.canonicalKey === "unmapped:revolut:AMZN")).toMatchObject({
+      name: "AMZN",
+      quantity: "1",
+      costBasisMinor: 10_000,
+      state: "unpriced"
+    });
+    expect(mixed.totals).toEqual({
+      costBasisMinor: 20_000,
+      knownMarketValueMinor: 13_000,
+      knownUnrealizedGainMinor: 3_000,
+      complete: false
+    });
+  });
+
+  it("left-joins money_instruments in readValuationInputs and synthesizes unmapped event keys", async () => {
+    const queries: string[] = [];
+    const sqlMock = ((strings: TemplateStringsArray | string, ...values: unknown[]) => {
+      if (typeof strings === "string") return { __fragment: strings };
+      const text = strings.join("?");
+      queries.push(text);
+      if (text.includes("from ") && text.includes("money_instruments")) {
+        if (text.includes("money_daily_prices")) return Promise.resolve([]);
+        return Promise.resolve([{
+          account_id: "acc-1",
+          canonical_key: null,
+          name: null,
+          asset_class: null,
+          account_provider: "revolut",
+          event_symbol: " amzn ",
+          event_name: null,
+          event_asset_class: "stock",
+          occurred_at: new Date("2026-01-01T12:00:00Z"),
+          local_date: "2026-01-01",
+          source_row: 1,
+          source_key: "r1",
+          event_kind: "buy",
+          quantity: "1.000000000000",
+          base_amount_minor: "-10000",
+          base_fee_minor: "0"
+        }]);
+      }
+      return { __fragment: text, values };
+    }) as unknown as Parameters<typeof postgresMoneyMarketDataRepository>[0];
+
+    const repo = postgresMoneyMarketDataRepository(sqlMock);
+    const result = await repo.readValuationInputs("owner");
+    const eventQuery = queries.find((query) => query.includes("money_instruments") && !query.includes("money_daily_prices")) ?? "";
+    expect(eventQuery.toLowerCase()).toContain("left join tools.money_instruments");
+    expect(result.events).toEqual([{
+      accountKey: "acc-1",
+      canonicalKey: "unmapped:revolut:AMZN",
+      name: "AMZN",
+      assetClass: "equity",
+      occurredAt: "2026-01-01T12:00:00.000Z",
+      localDate: "2026-01-01",
+      sourceOrder: "0000000001\0r1",
+      eventKind: "buy",
+      quantity: "1",
+      baseAmountMinor: -10_000,
+      baseFeeMinor: 0
+    }]);
   });
 });
 
