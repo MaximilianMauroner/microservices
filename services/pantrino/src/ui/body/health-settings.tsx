@@ -13,6 +13,7 @@ const provider = Platform.OS === "ios" ? "Apple Health" : "Health Connect";
 const TEXT = {
   en: {
     weight: "Weight",
+    historyGap: "Health Connect history was incomplete. Check Bodyshop for older weights you deleted.",
     steps: "Steps",
     sleep: "Sleep",
     nutrition: "Nutrition",
@@ -48,6 +49,7 @@ const TEXT = {
   },
   de: {
     weight: "Gewicht",
+    historyGap: "Der Verlauf von Health Connect war unvollständig. Prüfe in Bodyshop, ob ältere gelöschte Gewichtswerte noch vorhanden sind.",
     steps: "Schritte",
     sleep: "Schlaf",
     nutrition: "Ernährung",
@@ -124,6 +126,7 @@ export function HealthSettings() {
             </T>
           </View>
         </View>
+        {preferences.weight?.historyGap ? <T style={[styles.detail, { color: colors.warning }]}>{text.historyGap}</T> : null}
         {preferences.lastSync ? <T muted style={styles.detail}>{text.last(new Date(preferences.lastSync).toLocaleString(LOCALES[language]))}</T> : null}
         {available && text[status] ? <T accessibilityLiveRegion="polite" style={styles.detail}>{text[status]}</T> : null}
         {available && enabled ? <Button tone="outline" label={text.sync} disabled={status === "syncing"} onPress={() => void healthSync.sync()} /> : null}

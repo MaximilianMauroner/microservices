@@ -7,7 +7,13 @@ import { vault } from "../storage/vault";
 import { bodyshopApi } from "../sync/api";
 
 type WeightPage = Awaited<ReturnType<typeof healthAdapter.weightChanges>>;
-type Weight = { since: string; token?: string; bootstrap?: WeightPage };
+type Weight = {
+  since: string; token?: string; bootstrap?: WeightPage;
+  // Account and device local. HealthKit does not expire its anchor this way.
+  imported?: [id: string, measuredAt: string][];
+  recovering?: boolean;
+  historyGap?: boolean;
+};
 type Operation = { record: NutritionRecord } | { delete: string };
 type Nutrition = {
   baseline: string;
@@ -67,27 +73,61 @@ async function importWeights(run: Run, state: Weight) {
   current(run, "weight");
   let page = state.bootstrap ?? await healthAdapter.weightChanges(state.token, state.since);
   current(run, "weight");
+  const imported = new Map(state.imported);
+  function remember(changes: readonly WeightChange[]) {
+    for (const change of changes) {
+      if (change.type === "upsert") {
+        if (change.weight.provider === "health-connect") imported.set(change.weight.externalId, change.weight.measuredAt);
+      } else if (change.provider !== "healthkit") imported.delete(change.externalId);
+    }
+  }
+
   let scannedHistory = !state.token || Boolean(state.bootstrap) || page.expired;
+  let historyGap = state.historyGap;
   if (scannedHistory) {
+    const recovering = page.expired || state.recovering;
     if (page.expired) page = await healthAdapter.weightChanges(undefined, state.since);
     if (page.expired || !page.token) throw new Error("A new weight changes token is unavailable.");
     if (!state.bootstrap) {
-      // Save the unprocessed page before importing history. If the app stops
-      // during the scan, the next run still sees deletions that happened during it.
-      await save(run, { ...run.preferences, weight: { since: state.since, bootstrap: page } });
+      // Keep the previous inventory until the complete scan and any deletes succeed.
+      await save(run, { ...run.preferences, weight: { ...state, token: undefined, bootstrap: page, recovering } });
     }
+    const end = Date.now();
+    const start = Math.max(Date.parse(state.since), end - 29 * 86_400_000);
+    const since = recovering ? new Date(start).toISOString() : state.since;
+    const seen = new Set<string>();
     let cursor: string | undefined;
     do {
       current(run, "weight");
-      const batch = await healthAdapter.weights(state.since, cursor);
+      const batch = await healthAdapter.weights(since, cursor);
       await sendWeights(run, batch.changes);
+      remember(batch.changes);
+      for (const change of batch.changes) if (change.type === "upsert") seen.add(change.weight.externalId);
       cursor = batch.next;
     } while (cursor);
+    if (recovering) {
+      // A new grant only guarantees 30 days of history. Leave a margin at
+      // the boundary and never infer deletion from a partial or revoked read.
+      if (!(await healthAdapter.permissions()).includes("weight")) throw new Error("Weight access was revoked.");
+      const removed: WeightChange[] = [];
+      if (!state.imported || start > Date.parse(state.since)) historyGap = true;
+      for (const [externalId, measuredAt] of state.imported ?? []) {
+        if (seen.has(externalId)) continue;
+        const time = Date.parse(measuredAt);
+        if (time > start && time <= end) removed.push({ type: "delete", provider: "health-connect", externalId });
+        else historyGap = true;
+      }
+      await sendWeights(run, removed);
+      remember(removed);
+    }
   }
   for (;;) {
     if (page.expired || !page.token) throw new Error("Weight changes token expired.");
     await sendWeights(run, page.changes);
-    await save(run, { ...run.preferences, weight: { since: state.since, token: page.token } });
+    remember(page.changes);
+    const weight: Weight = { since: state.since, token: page.token, historyGap };
+    if (imported.size || state.imported) weight.imported = [...imported];
+    await save(run, { ...run.preferences, weight });
     if (!page.more && !scannedHistory) return;
     scannedHistory = false;
     current(run, "weight");

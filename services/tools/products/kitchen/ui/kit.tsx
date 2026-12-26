@@ -17,7 +17,7 @@ import { safeErrorMessage } from "../../../platform/ui/lib/error-message.js";
 import { cn } from "../../../platform/ui/lib/utils.js";
 import type { KitchenAction } from "../actions.js";
 import { groupLabel } from "../display.js";
-import { byGroup, type Kitchen, type KitchenError, UNSORTED_SECTION } from "../domain.js";
+import { byGroup, type Kitchen, type KitchenError, STOCK_CHANGED, UNSORTED_SECTION } from "../domain.js";
 import { runKitchenAction } from "../server-functions.js";
 import { KITCHEN_LANGUAGES, type KitchenLanguage, LANGUAGE_NAMES, useLanguage, useSetLanguage, useText } from "./language.js";
 import { kitchenToast } from "./action-toast.js";
@@ -83,6 +83,7 @@ const en = {
     invalid: "Check what you entered, then try again.",
     conflict: "This clashes with something already in the kitchen. Check it, then try again."
   } satisfies Record<KitchenErrorCode, string>,
+  stockChanged: "Someone changed the stock in the meantime, so nothing was saved. Check the amount, then change it again if needed.",
   retry: "Try again",
   close: "Close",
   saving: "Saving…",
@@ -112,6 +113,7 @@ const TEXT: Record<KitchenLanguage, KitText> = {
       invalid: "Prüfe deine Eingabe und versuche es dann erneut.",
       conflict: "Das passt nicht zu dem, was schon in der Küche ist. Prüfe es und versuche es dann erneut."
     },
+    stockChanged: "Der Vorrat wurde inzwischen geändert, deshalb wurde nichts gespeichert. Prüfe die Menge und ändere sie bei Bedarf erneut.",
     retry: "Erneut versuchen",
     close: "Schließen",
     saving: "Wird gespeichert…",
@@ -332,17 +334,17 @@ export function useKitchenAction(kitchenId: string) {
   const text = TEXT[language];
   const [pending, setPending] = useState(false);
   const retryToast = useRef<string | undefined>(undefined);
-  async function refresh() {
+  async function refresh(problem = text.refreshFailed) {
     try {
       await router.invalidate({ filter: (match) => !UNCHANGED_BY_ACTIONS.has(match.routeId) });
       preloadTabs(router, kitchenId);
     } catch (error) {
-      kitchenToast({ title: text.refreshFailed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void refresh() } });
+      kitchenToast({ title: problem, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void refresh(problem) } });
     }
   }
   async function run(action: KitchenAction, done?: { title: string; undo?: KitchenAction }): Promise<{ id?: string } | undefined> {
     // A retry reuses this action, including its original receipt ID.
-    if ((action.type === "stock.add" || action.type === "stock.subtract") && !action.operationId) {
+    if ((action.type === "stock.add" || action.type === "stock.subtract" || action.type === "stock.set") && !action.operationId) {
       action = { ...action, operationId: crypto.randomUUID() };
     }
     if (retryToast.current) {
@@ -354,7 +356,7 @@ export function useKitchenAction(kitchenId: string) {
       const result = await runKitchenAction({ data: { kitchenId, action } });
       await refresh();
       if (done) {
-        const undo = done.undo;
+        const undo = done.undo?.type === "stock.set" && action.type === "stock.set" ? { ...done.undo, undoOf: action.operationId } : done.undo;
         kitchenToast({
           title: done.title,
           type: "success",
@@ -363,6 +365,12 @@ export function useKitchenAction(kitchenId: string) {
       }
       return result;
     } catch (error) {
+      if (stockChanged(error)) {
+        // The same change can never fit again, so the page shows the current amount instead of offering a retry.
+        await refresh(text.failed);
+        retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error, language), type: "error" });
+        return undefined;
+      }
       retryToast.current = kitchenToast({ title: text.failed, description: messageOf(error, language), type: "error", actionProps: { children: text.retry, onClick: () => void run(action, done) } });
       return undefined;
     } finally {
@@ -374,6 +382,8 @@ export function useKitchenAction(kitchenId: string) {
 
 /** The language the server writes its own error sentences in. */
 const SERVER_LANGUAGE: KitchenLanguage = "en";
+
+const stockChanged = (error: unknown) => error instanceof Error && error.message === STOCK_CHANGED;
 
 /** The code of a kitchen error. Other errors, such as database errors, can carry a `code` that is not one of these. */
 function kitchenErrorCode(error: unknown): KitchenErrorCode | undefined {
@@ -388,6 +398,7 @@ function kitchenErrorCode(error: unknown): KitchenErrorCode | undefined {
  */
 export function messageOf(error: unknown, language: KitchenLanguage): string {
   const text = TEXT[language];
+  if (stockChanged(error)) return text.stockChanged;
   const code = kitchenErrorCode(error);
   const fallback = code ? text.errors[code] : text.errorFallback;
   return language === SERVER_LANGUAGE ? safeErrorMessage(error, fallback) : fallback;
