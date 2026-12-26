@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { KitchenSync } from "@tools-platform/service/kitchen-contract";
+import { correctedLeftover, takenPortion, type KitchenSync } from "@tools-platform/service/kitchen-contract";
 import type { OutboxItem, QueuedAction } from "./model";
 import { restoreMeal } from "../ui/week/model";
 import { fromRecipe, scaled } from "../body/model";
@@ -490,6 +490,15 @@ describe("a corrected cooked weight", () => {
     expect(rest(...three, weigh(300))).toBeUndefined();
     expect(rest(log(100.4), log(200.3), weigh(300.7))).toBeUndefined();
     expect(rest(...three, weigh(700), weigh(400, 2), weigh(300, 3))).toBeUndefined();
+  });
+
+  it("knows how much of the meal was left over", () => {
+    // Four servings at 1,000 g, of which two were left over: 500 g.
+    const half = { servings: 2, batch: { ...cooked().leftovers[0]!.batch!, logged: undefined } };
+    const empty = takenPortion(half, 500, "g");
+    expect(empty.servings).toBe(0);
+    expect(() => correctedLeftover(empty, { revision: 1, cookedGrams: 800, perServing })).toThrow("already logged");
+    expect(correctedLeftover(empty, { revision: 1, cookedGrams: 1200, perServing }).servings).toBe(0);
   });
 
   it("refuses a weight below what is already logged", () => {
