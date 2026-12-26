@@ -33,7 +33,7 @@ export function AddStockSheet({
   const [selection, setSelection] = useState<Selection>();
   const [query, setQuery] = useState("");
   const [amount, setAmount] = useState("");
-  const [creating, setCreating] = useState<{ name: string; amount: number }>();
+  const [creating, setCreating] = useState<{ name: string; amount: number; unit: IngredientUnit }>();
   const submitted = useRef(false);
   const stockQueued = useRef(false);
   const selected =
@@ -65,7 +65,7 @@ export function AddStockSheet({
     const ingredient = kitchen.ingredients.find((one) => one.name.toLowerCase() === creating.name.toLowerCase());
     if (!ingredient) return;
     stockQueued.current = true;
-    change({ type: "stock.add", ingredientId: ingredient.id, amount: creating.amount });
+    change({ type: "stock.add", ingredientId: ingredient.id, amount: creating.amount, unit: creating.unit });
     onClose();
   }, [creating, kitchen.ingredients, change, onClose]);
   function add() {
@@ -73,7 +73,7 @@ export function AddStockSheet({
     submitted.current = true;
     if (selection?.type === "new") {
       const name = requiredName(selection.name, "ingredient");
-      setCreating({ name, amount: value });
+      setCreating({ name, amount: value, unit: selection.unit });
       change({
         type: "ingredient.save",
         name,
@@ -86,7 +86,7 @@ export function AddStockSheet({
         notes: "",
       });
     } else if (selection?.type === "existing") {
-      change({ type: "stock.add", ingredientId: selection.id, amount: value });
+      change({ type: "stock.add", ingredientId: selection.id, amount: value, unit: selected.unit });
       onClose();
     }
   }
