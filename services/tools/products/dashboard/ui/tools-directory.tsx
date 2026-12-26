@@ -13,6 +13,7 @@ import { Button } from "../../../platform/ui/components/ui/button.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { useRefresh } from "../../../platform/ui/lib/use-refresh.js";
+import { dashboardMonitorStatus } from "../monitor-status.js";
 import { products, type ProductDefinition, type ProductId } from "../products.js";
 
 const REFRESH_INTERVAL_MS = 60_000;
@@ -31,8 +32,10 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
   const statuses = statusMap(snapshot);
   const infrastructure = catalogProducts(snapshot);
   const monitorIds = new Set([...products, ...infrastructure].flatMap((product) => product.monitorId ? [product.monitorId] : []));
-  const operational = [...monitorIds].filter((id) => statuses[id]?.status === "up").length;
-  const healthTone = operational === monitorIds.size ? "bg-positive" : operational === 0 ? "bg-negative" : "bg-warning";
+  const checks = [...monitorIds].map((id) => statuses[id]?.status)
+    .filter((status) => status !== undefined && status !== "paused" && status !== "unavailable");
+  const operational = checks.filter((status) => status === "up").length;
+  const healthTone = !checks.length ? "bg-muted-foreground" : operational === checks.length ? "bg-positive" : operational === 0 ? "bg-negative" : "bg-warning";
   const now = new Date(snapshot.generatedAt).getTime();
   const needs = needsItems(attention, now);
 
@@ -42,7 +45,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
       <PageHeader
         title="Dashboard"
         facts={`${dayFormatter.format(new Date(snapshot.generatedAt))} · ${needs.length ? `${countLabel(needs.length, "thing")} need${needs.length === 1 ? "s" : ""} you` : unavailable.length ? "some tools could not be checked" : "nothing needs you"}`}
-        actions={<span className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm text-muted-foreground"><span className={`size-2 rounded-full ${healthTone}`} aria-hidden="true" />{attention.servicesDown?.length ? `${countLabel(attention.servicesDown.length, "service")} down` : checksSummary(operational, monitorIds.size)}</span>}
+        actions={<span className="inline-flex h-8 items-center gap-2 rounded-full border bg-card px-3 text-sm text-muted-foreground"><span className={`size-2 rounded-full ${healthTone}`} aria-hidden="true" />{attention.servicesDown?.length ? `${countLabel(attention.servicesDown.length, "service")} down` : checksSummary(operational, checks.length)}</span>}
       />
       <div className="grid grid-cols-1 gap-3">
         <section className="rounded-xl bg-card ring-1 ring-[color:var(--surface-border)]" aria-labelledby="needs-title">
@@ -64,7 +67,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
             <Link className="block px-1 py-3 transition-colors hover:bg-accent" to={product.to} preload="intent">
               <span className="flex min-w-0 items-center gap-2.5">
                 <img className="size-8 shrink-0 rounded-lg" src={product.icon} alt="" width={32} height={32} />
-                <span className="min-w-0 flex-1"><strong className="block truncate text-sm font-semibold">{product.label}</strong><span className="block truncate text-xs text-muted-foreground [&>span+span]:before:content-['_·_']">{metadata ? toolFacts(metadata.id, { attention, facts, statuses, operational, total: monitorIds.size, now, monitorId: metadata.monitorId }) : product.description ?? "Open tool"}</span></span>
+                <span className="min-w-0 flex-1"><strong className="block truncate text-sm font-semibold">{product.label}</strong><span className="block truncate text-xs text-muted-foreground [&>span+span]:before:content-['_·_']">{metadata ? toolFacts(metadata.id, { attention, facts, statuses, operational, total: checks.length, now, monitorId: metadata.monitorId }) : product.description ?? "Open tool"}</span></span>
                 <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
               </span>
             </Link>
@@ -81,7 +84,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
             return <a key={product.id} className="block min-w-0 border-b border-border/60 px-1 py-3 transition-colors hover:bg-accent" href={product.to} target="_blank" rel="noreferrer">
               <span className="flex min-w-0 items-center gap-2.5">
                 <img className="size-8 shrink-0 rounded-lg" src={product.icon} alt="" width={32} height={32} />
-                <span className="min-w-0 flex-1"><strong className="block truncate text-sm font-semibold">{product.label}</strong><span className="block truncate text-xs text-muted-foreground [&>span+span]:before:content-['_·_']">{metadata ? toolFacts(metadata.id, { attention, facts, statuses, operational, total: monitorIds.size, now, monitorId: metadata.monitorId }) : "External tool"}</span></span>
+                <span className="min-w-0 flex-1"><strong className="block truncate text-sm font-semibold">{product.label}</strong><span className="block truncate text-xs text-muted-foreground [&>span+span]:before:content-['_·_']">{metadata ? toolFacts(metadata.id, { attention, facts, statuses, operational, total: checks.length, now, monitorId: metadata.monitorId }) : "External tool"}</span></span>
                 <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden="true" />
               </span>
             </a>;
@@ -90,7 +93,7 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
 
         {infrastructure.length > 0 ? (
           <details className="rounded-xl bg-card ring-1 ring-[color:var(--surface-border)]" aria-labelledby="infrastructure-title">
-            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{checksPassing(operational, monitorIds.size)}</span></summary>
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{checksPassing(operational, checks.length)}</span></summary>
             <ul className="grid grid-cols-1 gap-x-6 px-4 pb-2 pt-1 md:grid-cols-2" role="list">
               {infrastructure.map((product) => {
                 const status = product.monitorId ? statuses[product.monitorId] : undefined;
@@ -137,7 +140,7 @@ function toolFacts(id: ProductId, input: { attention: AttentionSummary; facts: D
     case "feedback":
       return <>{facts.activeForms === undefined ? null : <span>{strong(facts.activeForms)} open {facts.activeForms === 1 ? "form" : "forms"}</span>}{attention.feedbackUnread === undefined ? null : <span>{strong(attention.feedbackUnread)} unread</span>}</>;
     case "status":
-      return <span>{strong(`${input.operational} of ${input.total}`)} operational</span>;
+      return input.total ? <span>{strong(`${input.operational} of ${input.total}`)} operational</span> : <span>No checks measured</span>;
     case "markdown-share":
       return facts.documents === undefined ? <span>Share rendered Markdown</span> : <><span>{strong(String(facts.documents))} {facts.documents === 1 ? "document" : "documents"}</span>{facts.nextDocumentExpiry ? <span>next expiry {strong(timeLeft(facts.nextDocumentExpiry - input.now))}</span> : null}</>;
     case "network-console": {
@@ -171,9 +174,10 @@ function statusMap(snapshot: PrivateSnapshotDocument): Record<string, DirectoryS
   return Object.fromEntries(snapshot.catalog.entries.flatMap((entry) => {
     if (!entry.monitor?.enabled) return [];
     const monitor = snapshot.state.monitors[entry.id];
+    const status = dashboardMonitorStatus(entry.monitor, monitor);
     return [[entry.id, {
-      status: monitor?.status ?? (entry.monitor.paused ? "paused" : "checking"),
-      latencyMs: monitor?.latestObservation?.latencyMs ?? null
+      status,
+      latencyMs: status === "paused" || status === "unavailable" ? null : monitor?.latestObservation?.latencyMs ?? null
     } satisfies DirectoryStatus]];
   }));
 }
@@ -181,6 +185,7 @@ function statusMap(snapshot: PrivateSnapshotDocument): Record<string, DirectoryS
 function infrastructureStatus(status: DirectoryStatus | undefined) {
   if (status?.status === "up") return "Operational";
   if (status?.status === "down") return "Unavailable";
+  if (status?.status === "unavailable") return "Not measured";
   if (status?.status === "paused") return "Paused";
   if (status?.status === "checking") return "Checking";
   return "Not monitored";
@@ -193,6 +198,7 @@ export function checksSummary(operational: number, total: number) {
 }
 
 function checksPassing(operational: number, total: number) {
+  if (!total) return "No checks measured";
   return `${operational.toLocaleString("en-GB")} of ${countLabel(total, "check")} passing`;
 }
 
