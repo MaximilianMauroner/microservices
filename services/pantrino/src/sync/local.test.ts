@@ -1,3 +1,4 @@
+import { buildWeek } from "../ui/week/model";
 import { describe, expect, it } from "vitest";
 import type { KitchenSync } from "./model";
 import { createLocalEngine, freshLocalKitchen } from "./local";
@@ -23,7 +24,7 @@ describe("local kitchen", () => {
     const stored = (await vault.snapshot())!.kitchens[0]!;
     expect(stored.kitchen).toMatchObject({ members: [], groups: [], mcpEnabled: false });
     expect([stored.ingredients, stored.recipes, stored.plan, stored.stock, stored.leftovers, stored.extras]).toEqual([[], [], [], [], [], []]);
-    expect(freshLocalKitchen(() => "kitchen", "2026-11-07")).toMatchObject({ today: "2026-11-07", planFrom: "2026-11-07" });
+    expect(freshLocalKitchen(() => "kitchen", "2026-11-07")).toMatchObject({ today: "2026-11-07", planFrom: "2026-11-02" });
   });
 
   it("compacts repeated edits and restores ingredients, stock, recipes, plans, and shopping after restart", async () => {
@@ -114,4 +115,26 @@ it("only undoes an applied stock change once", async () => {
     await engine.change(kitchenId, undo);
     expect(home().stock[0]?.amount).toBe(100);
   }
+});
+
+it("keeps a meal moved back to Monday in an existing first week", async () => {
+  const { engine, vault, newId } = setup();
+  const day = "2026-12-23";
+  const original = freshLocalKitchen(newId, day);
+  await vault.saveSnapshot({ ...original, planFrom: day });
+  await engine.load();
+  const kitchenId = original.kitchens[0]!.kitchen.id;
+  await engine.change(kitchenId, ingredient);
+  const rice = engine.getState().view!.kitchens[0]!.ingredients[0]!;
+  await engine.change(kitchenId, { type: "recipe.save", name: "Rice", servings: 1, minutes: null, instructions: "", lines: [{ ingredientId: rice.id, amount: 100, note: "" }] });
+  const recipeId = engine.getState().view!.kitchens[0]!.recipes[0]!.id;
+  await engine.change(kitchenId, { type: "plan.add", day, meal: "lunch", recipeId, servings: 1 });
+  const id = engine.getState().view!.kitchens[0]!.plan[0]!.id;
+  await engine.change(kitchenId, { type: "plan.update", id, day: "2026-12-21", meal: "lunch", servings: 1 });
+  await engine.stop();
+  const restarted = createLocalEngine({ vault, newId });
+  await restarted.load();
+  const { kitchens, planFrom } = restarted.getState().view!;
+  expect(kitchens[0]!.plan).toMatchObject([{ id, day: "2026-12-21" }]);
+  expect(buildWeek(kitchens[0]!, "2026-12-28", planFrom).canGoBack).toBe(true);
 });
