@@ -1,17 +1,20 @@
 import { BATCH_NUTRIENTS, manualBatch, type BatchNutrient, type BatchNutrition, type Leftover } from "@tools-platform/service/kitchen-contract";
 import { bodyshopApi } from "../../sync/api";
+import { canWeigh } from "../../sync/project";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { type OpenKitchen, useBodyshop, useKitchen } from "../../state";
 import { TEXT as BODY_TEXT } from "../body/text";
 import { Button, Field, Press, Sheet, T } from "../kit";
 import { useLanguage, useText } from "../language";
+import { useColors } from "../theme";
 import { BATCH_TEXT } from "./batch-text";
 
 const number = (input: string) => input.trim() ? Number(input.replace(",", ".")) : null;
 
 export function CorrectBatch({ item, change, onClose }: { item: Leftover; change: OpenKitchen["change"]; onClose: () => void }) {
   const text = useText(BATCH_TEXT);
+  const colors = useColors();
   const labels = useText(BODY_TEXT).nutrients;
   const diary = useBodyshop().snapshot;
   const [original] = useState(() => item.batch ?? manualBatch(item.servings));
@@ -33,12 +36,14 @@ export function CorrectBatch({ item, change, onClose }: { item: Leftover; change
   const perServing = Object.fromEntries(BATCH_NUTRIENTS.map((key) => [key, number(values[key])])) as BatchNutrition;
   const valid = (cookedGrams === null || (Number.isFinite(cookedGrams) && cookedGrams > 0))
     && Object.values(perServing).every((value) => value === null || (Number.isFinite(value) && value >= 0));
-  return <Sheet open onClose={onClose} title={text.correct} description={item.name} footer={<Button label={text.save} disabled={!valid || (updateMine && !counts)} onPress={() => {
+  const tooLight = valid && !canWeigh(item, cookedGrams);
+  return <Sheet open onClose={onClose} title={text.correct} description={item.name} footer={<Button label={text.save} disabled={!valid || tooLight || (updateMine && !counts)} onPress={() => {
     change({ type: updateMine && diary ? "batch.correctDiary" : "batch.correct", id: item.id, revision: original.revision, cookedGrams, perServing });
     onClose();
   }} />}>
     <T weight="medium">{text.weight}</T>
     <Field accessibilityLabel={text.weight} value={weight} onChangeText={setWeight} inputMode="decimal" />
+    {tooLight ? <T accessibilityRole="alert" style={{ color: colors.destructive }}>{text.tooLight}</T> : null}
     <T weight="medium">{text.perPortion}</T>
     {BATCH_NUTRIENTS.map((key) => <View key={key} style={{ gap: 4 }}>
       <T>{labels[key]}</T>

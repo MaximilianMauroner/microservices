@@ -3,7 +3,7 @@ import { correctedLeftover, takenPortion, type KitchenSync } from "@tools-platfo
 import type { OutboxItem, QueuedAction } from "./model";
 import { restoreMeal } from "../ui/week/model";
 import { fromRecipe, scaled } from "../body/model";
-import { project } from "./project";
+import { canWeigh, project } from "./project";
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const homeId = id(1);
@@ -503,5 +503,9 @@ describe("a corrected cooked weight", () => {
 
   it("refuses a weight below what is already logged", () => {
     expect(left(log(250), weigh(200))).toMatchObject({ servings: 3, batch: { cookedGrams: 1000, revision: 1 } });
+    // The page says so before it closes, with the same rule.
+    const item = left(log(250))!;
+    expect([200, 249, 250, 800, null].map((grams) => canWeigh(item, grams))).toEqual([false, false, true, true, true]);
+    expect(canWeigh({ servings: 2 }, 100)).toBe(true);
   });
 });

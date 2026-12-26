@@ -102,6 +102,13 @@ function correct(kitchen: KitchenSnapshot, action: Extract<QueuedAction, { type:
   return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === item.id ? { ...one, ...corrected } : one).filter((one) => one.servings > 0) };
 }
 
+/** Whether a batch can weigh this much, so that the page can say so before it closes. Projecting and the server refuse the same weights. */
+export function canWeigh(item: Pick<KitchenSnapshot["leftovers"][number], "servings" | "batch">, cookedGrams: number | null): boolean {
+  const batch = item.batch ?? manualBatch(item.servings);
+  try { correctedLeftover({ servings: item.servings, batch }, { revision: batch.revision, cookedGrams, perServing: batch.perServing }); return true; }
+  catch (error) { if (error instanceof KitchenError) return false; throw error; }
+}
+
 /** Exported for replay.test.ts, which replays them against a plain rebuild after every change. */
 export const reducers = {
   "ingredient.save": (kitchen, action) => {
