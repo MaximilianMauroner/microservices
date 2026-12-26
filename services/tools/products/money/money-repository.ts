@@ -31,6 +31,7 @@ import {
   type MoneyTransferPairRule,
   type MoneyTransferRule
 } from "./money-transfer-inference.js";
+import { survivingBalances, type SurvivingBalanceRow } from "./money-surviving-balances.js";
 import type { MoneyCashFlowDay, MoneyCashItemDay, MoneyCashSnapshotPoint, MoneySpendingRow } from "./money-checkin-domain.js";
 import { categoryRuleMatcher, isRuleCategorized, normalizeCategoryRuleText, type MoneyCategoryRuleDefinition, type MoneyCategoryRuleField, type MoneyCategoryRuleOperator, type MoneyCategoryRuleSubject } from "./money-category-rules.js";
 
@@ -373,22 +374,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
 
         const deletedEvents = await tx<{ id: string }[]>`delete from tools.money_investment_events
           where owner_subject = ${own.subject} and transaction_id in (${onlyHere}) returning id`;
-        // A second statement with the same observation shares the transaction, but
-        // the snapshot upsert keeps the first import ID. Transfer only exact matches.
-        await tx`with surviving as (
-          select distinct on (s.account_id, s.snapshot_date) s.account_id, s.snapshot_date, i.id
-          from ${own.snapshots} s
-          join ${own.transactions} t on t.account_id = s.account_id and t.local_date = s.snapshot_date
-            and coalesce(t.completed_at, t.occurred_at) = s.observed_at
-            and t.balance_after_minor = s.value_minor and t.currency = s.currency
-          join tools.money_import_transactions m on m.transaction_id = t.id
-          join ${own.imports} i on i.id = m.import_id and i.id <> ${importId}
-          where s.origin = 'import' and s.import_id = ${importId}
-          order by s.account_id, s.snapshot_date, i.committed_at desc, i.id
-        )
-        update tools.money_balance_snapshots s set import_id = surviving.id from surviving
-        where s.owner_subject = ${own.subject} and s.import_id = ${importId} and s.origin = 'import'
-          and s.account_id = surviving.account_id and s.snapshot_date = surviving.snapshot_date`;
+        await rebuildBalancesWithout(tx, own, importId);
         const deletedSnapshots = await tx<{ account_id: string }[]>`delete from tools.money_balance_snapshots
           where owner_subject = ${own.subject} and import_id = ${importId} returning account_id`;
         const deletedTransactions = await tx<{ id: string }[]>`delete from tools.money_transactions
@@ -989,6 +975,50 @@ function latestCashBalances(rows: readonly SnapshotRow[]) {
     }
   }
   return balances;
+}
+
+/**
+ * Gives each day balance of the statement to the statements that stay. A day that they do not cover keeps its row, and the
+ * deletion then removes it. Throws when they cover a day but do not prove its closing balance, so nothing is lost or guessed.
+ */
+async function rebuildBalancesWithout(tx: TransactionSql, own: MoneyOwner, importId: string) {
+  const read = async (earlierDays: boolean) => (await tx<{
+    account_id: string; date: string; observed_at: Date; source_row: number; opening_minor: string; balance_minor: string; currency: string;
+    import_id: string; format: MoneyImportFormat; own_row_numbers: boolean;
+  }[]>`with affected as (
+      select account_id, snapshot_date from ${own.snapshots} s where s.origin = 'import' and s.import_id = ${importId}
+    )
+    select t.account_id::text account_id, t.local_date::text as date, coalesce(t.completed_at, t.occurred_at) observed_at, t.source_row,
+      (t.balance_after_minor - t.amount_minor + t.fee_minor + t.tax_minor)::text opening_minor, t.balance_after_minor::text balance_minor, t.currency,
+      i.id::text import_id, i.format, i.duplicate_row_count = 0 own_row_numbers
+    from ${own.transactions} t
+    join tools.money_import_transactions m on m.transaction_id = t.id
+    join ${own.imports} i on i.id = m.import_id and i.id <> ${importId}
+    where t.status = 'completed' and t.balance_after_minor is not null
+      and ${earlierDays
+        ? tx`t.local_date <= (select max(a.snapshot_date) from affected a where a.account_id = t.account_id)`
+        : tx`exists (select 1 from affected a where a.account_id = t.account_id and a.snapshot_date = t.local_date)`}
+    order by i.committed_at, i.id, t.local_date, t.source_row, t.id`).map((row): SurvivingBalanceRow => ({
+      importId: row.import_id, format: row.format, ownRowNumbers: row.own_row_numbers, accountId: row.account_id, date: row.date,
+      observedAt: row.observed_at, sourceRow: row.source_row, openingMinor: integer(row.opening_minor), balanceMinor: integer(row.balance_minor), currency: row.currency
+    }));
+  const day = (item: { accountId: string; date: string }) => `${item.accountId}:${item.date}`;
+  const rows = await read(false);
+  const affected = new Set(rows.map(day));
+  let days = survivingBalances(rows);
+  if (days.some((item) => !item.balance)) days = survivingBalances(await read(true)).filter((item) => affected.has(day(item)));
+  const undecided = days.find((item) => !item.balance);
+  if (undecided) {
+    const [account] = await tx<{ display_name: string }[]>`select display_name from ${own.accounts} owned_accounts where id = ${undecided.accountId}`;
+    throw new MoneyImportValidationError("balance_undecided", `Nothing was deleted. The other statements do not show which balance of ${account?.display_name ?? "the account"} was the last on ${undecided.date}. `
+      + "Delete the other statements that cover this day first, then this one. Then import the others again.");
+  }
+  const values = days.flatMap(({ accountId, date, balance }) => balance ? [{ owner_subject: own.subject, account_id: accountId, snapshot_date: date,
+    observed_at: balance.observedAt, value_minor: balance.valueMinor, currency: balance.currency, origin: "import", import_id: balance.importId }] : []);
+  for (const batch of chunks(values, RELATED_INSERT_CHUNK_SIZE)) {
+    if (batch.length) await tx`insert into tools.money_balance_snapshots ${tx(batch)} on conflict (account_id, snapshot_date, origin) do update set
+      observed_at = excluded.observed_at, value_minor = excluded.value_minor, currency = excluded.currency, import_id = excluded.import_id`;
+  }
 }
 
 async function restoreChangedDeprecatedAccounts(tx: TransactionSql, own: MoneyOwner) {
