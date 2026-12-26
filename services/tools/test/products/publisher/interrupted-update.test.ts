@@ -112,6 +112,21 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect((await pending())[0]!.seconds).toBeLessThanOrEqual(60);
   });
 
+  it("cannot be revoked by someone else who asked just before it was published", async () => {
+    await put("first");
+    // The page is not there yet when the other person asks, and appears while their revoke waits.
+    await sql!`update artifacts.objects set id = 'hidden' where id = ${id}`;
+    let revoked: Promise<void> | undefined;
+    await sql!.begin(async (tx) => {
+      await tx`lock table artifacts.operations in access exclusive mode`;
+      revoked = storage.owner("someone else").deleteUpload(id);
+      await vi.waitFor(async () => expect((await sql!`select 1 from pg_locks where relation = 'artifacts.operations'::regclass and not granted`).length).toBe(1), 5000);
+      await tx`update artifacts.objects set id = ${id} where id = 'hidden'`;
+    });
+    await revoked;
+    expect([await read(), await pending(), stored.size]).toEqual(["first", [], 1]);
+  });
+
   it("cannot be revoked by someone else", async () => {
     // The first upload was interrupted, so there is no page yet that says whose it is.
     await interrupt("first");

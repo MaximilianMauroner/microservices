@@ -326,6 +326,11 @@ async function prepare(sql: Sql | TransactionSql, artifactId: string, kind: Pend
 async function revoke(sql: Sql, id: string, ownerSubject: string): Promise<OperationOwner | undefined> {
   const ownerId = crypto.randomUUID();
   return sql.begin(async (tx) => {
+    // The caller has checked the owner already, but a first upload can have published the page since. An upload that commits after this waits for the operation below.
+    const mayRevoke = async () => {
+      const [page] = await tx<{ owner_subject: string }[]>`select owner_subject from artifacts.objects where id = ${id}`;
+      return !page || page.owner_subject === ownerSubject;
+    };
     const [row] = await tx<{ operation_id: string; payload: UpsertArtifact | string | null }[]>`
       insert into artifacts.operations as pending (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
       values (${crypto.randomUUID()}, ${id}, ${ownerId}, ${ownerSubject}, now() + ${OPERATION_LEASE_MS} * interval '1 millisecond', 'delete')
@@ -333,6 +338,11 @@ async function revoke(sql: Sql, id: string, ownerSubject: string): Promise<Opera
         where pending.owner_subject = excluded.owner_subject
       returning operation_id, payload`;
     if (!row) return undefined;
+    if (!(await mayRevoke())) {
+      // Only an operation of this call can be here: the owner's upload has removed its own.
+      await tx`delete from artifacts.operations where operation_id = ${row.operation_id} and owner_id = ${ownerId}`;
+      return undefined;
+    }
     if (row.payload) {
       if (typeof row.payload === "object") await abandonReplacement(tx, row.operation_id, { ...row.payload, ownerSubject });
       await tx`update artifacts.operations set payload = null where operation_id = ${row.operation_id}`;
