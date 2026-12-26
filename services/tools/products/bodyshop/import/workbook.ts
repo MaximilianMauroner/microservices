@@ -16,7 +16,7 @@ const MAX_EXTRACTED_BYTES = 160 * 1024 * 1024;
  */
 export function readWorkbook(bytes: Uint8Array, wanted: readonly string[]): Map<string, Sheet> {
   const budget = { used: 0 };
-  const workbook = unzip(bytes, (name) => name === "xl/workbook.xml" || name === "xl/_rels/workbook.xml.rels" || name === "xl/sharedStrings.xml", { used: 0 });
+  const workbook = unzip(bytes, (name) => name === "xl/workbook.xml" || name === "xl/_rels/workbook.xml.rels" || name === "xl/sharedStrings.xml", budget);
   const sheets: { name: string; relationship: string }[] = [];
   let date1904 = false;
   parse(text(workbook, "xl/workbook.xml"), (parser) => parser.on("opentag", (tag) => {

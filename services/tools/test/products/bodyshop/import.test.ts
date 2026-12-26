@@ -1,10 +1,12 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DaySummary } from "../../../products/bodyshop/domain.js";
 import { IMPORT_SHEETS, planImport, reconcile } from "../../../products/bodyshop/import/plan.js";
 import { type Cell, readWorkbook, type Sheet } from "../../../products/bodyshop/import/workbook.js";
 import { entryNutrients } from "../../../products/bodyshop/model/day.js";
 import { eatingWorkbook, HEADERS, row, workbook } from "./workbook-fixture.js";
+
+vi.mock("fflate", { spy: true });
 
 const plan = (bytes: Uint8Array) => planImport(readWorkbook(bytes, IMPORT_SHEETS));
 
@@ -71,6 +73,18 @@ describe("Bodyshop workbook import", () => {
     files[relations] = strToU8(strFromU8(files[relations]!).replace("../comments1.xml", target));
     const moved = zipSync({ ...files, "xl/comments/comment1.xml": part! });
     expect(readWorkbook(moved, IMPORT_SHEETS).get("Food Log")!.comments).toEqual(new Map([["AA2", "Label says 0 g fiber."]]));
+  });
+
+  it("counts workbook metadata and worksheets against one extraction limit", async () => {
+    const bytes = workbook({ Weight: [HEADERS.Weight] });
+    // Report large sizes to the real filter without allocating large XML files.
+    const { unzipSync: unzip } = await vi.importActual<typeof import("fflate")>("fflate");
+    await vi.mocked(unzipSync).withImplementation((data, options) => unzip(data, {
+      filter: (file) => options!.filter!({ ...file, originalSize: 60 * 1024 * 1024 }),
+    }), () => {
+      expect(() => readWorkbook(bytes, [])).not.toThrow();
+      expect(() => readWorkbook(bytes, ["Weight"])).toThrow(expect.objectContaining({ code: "too_large" }));
+    });
   });
 
   it("refuses a file that is not a workbook", () => {
