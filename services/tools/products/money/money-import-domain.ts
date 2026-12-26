@@ -66,6 +66,7 @@ export type MoneyInvestmentEventKind = "buy" | "sell" | "dividend" | "fee" | "ta
 
 export type MoneyLedgerTransaction = Readonly<{
   sourceKey: string;
+  savingsOccurrence?: number;
   sourceRow: number;
   provider: MoneyProvider;
   accountRole: MoneyAccountRole;
@@ -271,7 +272,16 @@ function parseCash(dataRows: string[][], digest: string): ParsedMoneyImport {
 }
 
 function parseSavings(dataRows: string[][], digest: string): ParsedMoneyImport {
-  const transactions = dataRows.map((row, index) => savingsRow(row, index + 2));
+  const occurrences = new Map<string, number>();
+  const transactions = dataRows.map((row, index) => {
+    const transaction = savingsRow(row, index + 2);
+    const identity = revolutSavingsSourceKeys(transaction).sort()[0] ?? transaction.sourceKey;
+    const occurrence = (occurrences.get(identity) ?? 0) + 1;
+    occurrences.set(identity, occurrence);
+    return occurrence === 1 ? transaction : {
+      ...transaction, savingsOccurrence: occurrence, sourceKey: savingsKey(transaction.sourceKey, occurrence)
+    };
+  });
   const accounts = accountPreviews(transactions);
   return result(REVOLUT_SAVINGS_FORMAT, digest, transactions, [], buildBalanceSnapshots(transactions, true), accounts,
     accounts.some((account) => account.reconciliationMismatchCount) ? ["One or more running balances do not reconcile. Review the account summary before importing."] : []);
@@ -320,6 +330,10 @@ function canonicalSavingsDescription(match: RegExpExecArray, localDate: string) 
   return `${prefix} '${match[3]}'${date ? ` for ${date}` : ""}`;
 }
 
+function savingsKey(key: string, occurrence = 1) {
+  return occurrence === 1 ? key : fingerprint([key, String(occurrence)]);
+}
+
 export function revolutSavingsSourceKeys(transaction: MoneyLedgerTransaction): string[] {
   const match = SAVINGS_DESCRIPTION.exec(transaction.description);
   if (transaction.provider !== "revolut" || !match || transaction.balanceAfterMinor === undefined) return [];
@@ -329,7 +343,8 @@ export function revolutSavingsSourceKeys(transaction: MoneyLedgerTransaction): s
   const keys = [...new Set([transaction.description, canonical, alternate].map((description) => fingerprint([
     REVOLUT_SAVINGS_FORMAT, sourceAccountRef, transaction.localDate, description, String(transaction.amountMinor), String(transaction.balanceAfterMinor)
   ])))];
-  return keys.includes(transaction.sourceKey) ? keys : [];
+  const candidates = keys.map((key) => savingsKey(key, transaction.savingsOccurrence));
+  return candidates.includes(transaction.sourceKey) ? candidates : [];
 }
 
 function savingsDate(value: string | undefined, sourceRow: number) {
