@@ -13,6 +13,7 @@ import { Button } from "../../../platform/ui/components/ui/button.js";
 import { favicons } from "../../../platform/ui/favicons.js";
 import { countLabel } from "../../../platform/ui/lib/count-label.js";
 import { useRefresh } from "../../../platform/ui/lib/use-refresh.js";
+import { dashboardMonitorStatus } from "../monitor-status.js";
 import { products, type ProductDefinition, type ProductId } from "../products.js";
 
 const REFRESH_INTERVAL_MS = 60_000;
@@ -173,9 +174,10 @@ function statusMap(snapshot: PrivateSnapshotDocument): Record<string, DirectoryS
   return Object.fromEntries(snapshot.catalog.entries.flatMap((entry) => {
     if (!entry.monitor?.enabled) return [];
     const monitor = snapshot.state.monitors[entry.id];
+    const status = dashboardMonitorStatus(entry.monitor, monitor);
     return [[entry.id, {
-      status: monitor?.status ?? (entry.monitor.paused ? "paused" : "checking"),
-      latencyMs: monitor?.latestObservation?.latencyMs ?? null
+      status,
+      latencyMs: status === "paused" || status === "unavailable" ? null : monitor?.latestObservation?.latencyMs ?? null
     } satisfies DirectoryStatus]];
   }));
 }
