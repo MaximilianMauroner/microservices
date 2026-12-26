@@ -10,6 +10,7 @@ import { reviewRepository, type ReviewRepository } from "../../../products/revie
 
 /** The page of one tab on the real server functions and database. The other tab writes to the repository directly. */
 const server = vi.hoisted(() => ({ reviews: undefined as unknown }));
+const router = vi.hoisted(() => ({ invalidate: vi.fn(async () => undefined), clearCache: () => undefined, navigate: async () => undefined }));
 vi.mock("@tanstack/react-start", async (original) => {
   const createServerFn = () => {
     let check = (input: unknown) => input;
@@ -18,7 +19,7 @@ vi.mock("@tanstack/react-start", async (original) => {
   };
   return { ...await original<object>(), createServerFn, getGlobalStartContext: () => ({ runtime: { reviews: server.reviews } }) };
 });
-vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: async () => undefined, clearCache: () => undefined, navigate: async () => undefined }), Link: ({ children }: { children: unknown }) => children, notFound: () => new Error("not found") }));
+vi.mock("@tanstack/react-router", () => ({ useRouter: () => router, Link: ({ children }: { children: unknown }) => children, notFound: () => new Error("not found") }));
 const { ReviewRoundPage, RoundView, takeBack } = await import("../../../products/reviews/round.js");
 const { ReviewFeed } = await import("../../../products/reviews/feed.js");
 const { Toaster } = await import("../../../platform/ui/components/ui/toast.js");
@@ -65,6 +66,7 @@ beforeEach(async () => {
   window.matchMedia ??= (() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
   host = document.body.appendChild(document.createElement("div"));
 });
+beforeEach(() => { router.invalidate.mockImplementation(async () => undefined); });
 afterEach(async () => { lose.clear(); delayed.clear(); offline = false; await close(); host?.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 afterAll(async () => { await sql?.end(); });
 
@@ -344,6 +346,35 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     // The other tab's approval, sent before that, arrives now.
     await expect(reviews.saveDraft(id, "a", approved, { id: crypto.randomUUID(), base: seen, mine: [] })).rejects.toThrow("another tab");
     expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+  });
+
+  it("does not say that a change is not saved when only the reply was lost", async () => {
+    const id = await ask([approval("a")]);
+    await open(id);
+    lose.add("saveDraft");
+    await click("Approve", answersFor("a"));
+    expect((await saved(id)).items[0]!.answer).toEqual(approved);
+    expect(document.body.textContent).toContain("not known whether your last change was saved");
+    expect(document.body.textContent).not.toMatch(/not saved/i);
+    lose.add("saveDraft");
+    await act(async () => { root!.render(<Toaster timeout={0}><p>Another page</p></Toaster>); });
+    await settle();
+    expect(document.body.textContent).toContain("Not known yet whether this was saved: Merges");
+    expect(document.body.textContent).not.toMatch(/not saved/i);
+  });
+
+  it("says that an Undo worked when only the page after it does not load", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    const round = await saved(id);
+    root = createRoot(host);
+    await act(async () => root!.render(<Toaster timeout={0}><ReviewRoundPage round={round} history={{}} /></Toaster>));
+    await click("Send");
+    router.invalidate.mockRejectedValueOnce(new Error("offline"));
+    await click("Undo");
+    expect((await saved(id)).state).toBe("open");
+    expect(document.body.textContent).toContain("Undone");
+    expect(document.body.textContent).not.toContain("not undone");
   });
 
   it("saves a correction by itself when the save before it lost its reply", async () => {

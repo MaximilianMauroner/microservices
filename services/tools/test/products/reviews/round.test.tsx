@@ -122,6 +122,21 @@ it("shows both versions when another tab saved a newer answer, and sends nothing
   expect(document.querySelector("[role=alert][aria-label='Two versions of this answer']")).toBeNull();
 });
 
+it("shows the screenshots and the marked spots of both versions, so that Max sees what he would replace", async () => {
+  const pin = (x: number) => ({ picks: [], comment: "", notes: [{ id: "pin", comment: "Too big.", picture: "main", x, y: .5 }] });
+  const main = { id: "main", label: "", own: false };
+  await show(round([{ ...item("a", { ...pin(.2), pictures: ["mine"] }), pictures: [main] }]));
+  server.saveReviewDraft.mockResolvedValueOnce(conflictReply({ a: { ...pin(.8), pictures: ["theirs"] } }));
+  await write("Comment for Merge a?", "after lunch");
+  await act(async () => { field("Comment for Merge a?").blur(); });
+  await settle();
+  const [there, here] = ["Saved there", "On this page, not saved"].map((title) => [...document.querySelectorAll("h4")].find((heading) => heading.textContent === title)!.parentElement!);
+  const pictures = (version: Element) => [...version.querySelectorAll("img")].map((image) => image.getAttribute("src")!.split("/").at(-1));
+  const spots = (version: Element) => [...version.querySelectorAll<HTMLElement>("[data-spot]")].map((spot) => spot.style.left);
+  expect([pictures(there!), spots(there!)]).toEqual([["theirs", "main"], ["80%"]]);
+  expect([pictures(here!), spots(here!)]).toEqual([["mine", "main"], ["20%"]]);
+});
+
 it("shows the newer answer that a Send runs into, and takes it over", async () => {
   await show(round([item("a", approved)]));
   server.sendReview.mockResolvedValueOnce(conflictReply({ a: rejected }));

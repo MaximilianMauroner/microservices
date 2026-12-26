@@ -82,11 +82,13 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   function offerUndo(handled: Handled, since: number) {
     const left = NOTICE_MS - (performance.now() - since);
     if (left <= 0) { toast.add({ title: describe(handled), type: "success" }); return; }
+    const show = async () => { await router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } }); await router.invalidate(); };
     const undo = () => {
       toast.close(toastId);
       const unknown: string[] = [];
-      takeBack(round.id, handled, () => { unknown.push(toast.add({ title: "It is not known yet whether this was undone", description: "Checking until the server answers.", timeout: 0 })); }).finally(() => unknown.forEach((id) => toast.close(id))).then(() => router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } })).then(() => router.invalidate())
-        .catch((error: unknown) => {
+      takeBack(round.id, handled, () => { unknown.push(toast.add({ title: "It is not known yet whether this was undone", description: "Checking until the server answers.", timeout: 0 })); }).finally(() => unknown.forEach((id) => toast.close(id)))
+        .then(() => show().catch(() => { toast.add({ title: "Undone. The review is back once you are online again.", type: "info" }); }), (error: unknown) => {
+          if (error instanceof Unclear) show().catch(() => undefined);
           toast.add({ title: failedOr("This was not undone", error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
           if (error instanceof NotUndone && error.last && performance.now() - since < NOTICE_MS) offerUndo({ ...handled, id: error.last }, since);
         });
@@ -240,7 +242,7 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
     try {
       await drafts.flush();
       const { id, reply } = await act(round.id, lastAction(round), run, drafts.unknown);
-      if ("done" in reply) { if (typeof done === "function") await done(); else onDone({ ...done, id, agoMs: reply.done.agoMs }); return; }
+      if ("done" in reply) { if (typeof done === "function") await done().catch(() => undefined); else onDone({ ...done, id, agoMs: reply.done.agoMs }); return; }
       if ("conflict" in reply) {
         drafts.conflict(reply.conflict);
         goToConflict(Object.keys(reply.conflict));
@@ -263,7 +265,8 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
     setSettling(true);
     try {
       const { reply } = await act(roundId, base, (action) => settleReview({ data: { roundId, action } }), () => undefined);
-      await router.invalidate();
+      // The page refreshes by itself later when this fails.
+      await router.invalidate().catch(() => undefined);
       if ("unclear" in reply) throw new Unclear(reply.unclear);
       if ("refused" in reply) throw new Error(reply.refused);
     }
@@ -291,7 +294,7 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
 
       <ol className="grid gap-9">
         {shown.map((item) => <li key={item.id} onPointerDownCapture={() => setChosen(item.id)} onFocusCapture={() => setChosen(item.id)}>
-          {editable && conflicts[item.id] ? <ChangedElsewhere id={conflictId(round, item.id)} item={item} saved={conflicts[item.id]!.draft} here={answers[item.id] ?? EMPTY} onChoose={(version) => choose(item.id, version)} /> : null}
+          {editable && conflicts[item.id] ? <ChangedElsewhere id={conflictId(round, item.id)} roundId={round.id} item={item} saved={conflicts[item.id]!.draft} here={answers[item.id] ?? EMPTY} onChoose={(version) => choose(item.id, version)} /> : null}
           <ItemCard key={replaced[item.id] ?? 0} roundId={round.id} item={item} number={round.items.length > 1 ? round.items.indexOf(item) + 1 : undefined} active={current && item === active} answer={editable ? answers[item.id] ?? EMPTY : item.answer ?? EMPTY} previous={history[item.id]} editable={editable} problem={problems[item.id]}
             selected={selected.has(item.id)} selectable={editable && !single && round.items.some((other) => other.id !== item.id && canShareAnswer(item, other))}
             onSelect={(on) => setSelected((current) => { const next = new Set(current); if (on) next.add(item.id); else next.delete(item.id); return next; })}
@@ -301,7 +304,7 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
       </ol>
 
       {editable && (round.items.length > 1 || note || conflicts[NOTE]) ? <div className="mt-8 grid gap-1.5">
-        {conflicts[NOTE] ? <ChangedElsewhere id={conflictId(round, NOTE)} saved={conflicts[NOTE].draft} here={note} onChoose={(version) => choose(NOTE, version)} /> : null}
+        {conflicts[NOTE] ? <ChangedElsewhere id={conflictId(round, NOTE)} roundId={round.id} saved={conflicts[NOTE].draft} here={note} onChoose={(version) => choose(NOTE, version)} /> : null}
         <label htmlFor={`note-${round.id}`} className="text-sm font-medium">Anything about the whole review <span className="font-normal text-muted-foreground">(optional)</span></label>
         <Textarea id={`note-${round.id}`} value={note} onChange={(event) => drafts.save(NOTE, event.target.value, COMMENT_SAVE_DELAY_MS)} onBlur={drafts.saveNow} maxLength={4000} rows={2} />
       </div> : !editable && round.note ? <p className="mt-6 whitespace-pre-wrap">{round.note}</p> : null}
@@ -484,7 +487,7 @@ function useDrafts(round: ReviewRound) {
   useEffect(() => {
     drafts.saveNow();
     // Leaving for another Tools page keeps this script running, so the last comment still saves. When it does not, it waits in this tab.
-    return () => { drafts.flush().catch((error: unknown) => toast.add({ title: `Not saved yet: ${title}`, description: `${safeErrorMessage(error, "Check your connection.")} What you wrote is kept in this tab. Open the review to see it.`, type: "error" })); };
+    return () => { drafts.flush().catch((error: unknown) => toast.add({ title: drafts.uncertain() ? `Not known yet whether this was saved: ${title}` : `Not saved yet: ${title}`, description: `${safeErrorMessage(error, "Check your connection.")} What you wrote is kept in this tab. Open the review to see it.`, type: "error" })); };
   }, [drafts, title]);
   return { drafts, ...state };
 }

@@ -102,6 +102,8 @@ export class ReviewDrafts {
   /** What the server does not have yet, as far as this page knows. */
   unsent(): readonly string[] { return [...new Set([...this.#mine.keys(), ...this.#changed])]; }
   answer(itemId: string): ReviewAnswer { const draft = this.#state.here.get(itemId); return draft && typeof draft !== "string" ? draft : EMPTY; }
+  /** A save got no reply, so what is unsent here can already be saved. */
+  uncertain(): boolean { return this.#mine.size > 0; }
   /** Everything as the page shows it. */
   snapshot(): Readonly<{ answers: Readonly<Record<string, ReviewAnswer>>; note: string }> {
     return { answers: Object.fromEntries([...this.#state.here.keys()].flatMap((key) => key !== NOTE && hasAnswer(this.answer(key)) ? [[key, this.answer(key)]] : [])), note: String(this.#state.here.get(NOTE) ?? "") };
@@ -191,7 +193,7 @@ export class ReviewDrafts {
         if (this.#changed.has(key)) continue;
         error ??= reason;
         this.#changed.add(key);
-        this.#failed.set(key, this.#mine.has(key) ? "Your last change is not saved yet. Sending tries again." : `Not saved: ${(reason as Error).message}`);
+        this.#failed.set(key, this.#mine.has(key) ? "The connection was lost, so it is not known whether your last change was saved. Sending tries again." : `Not saved: ${(reason as Error).message}`);
       }
     }
     if (this.#failed.size) throw error;
