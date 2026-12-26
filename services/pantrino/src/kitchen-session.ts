@@ -56,8 +56,13 @@ export function createKitchenSession({ accountEngine, localEngine, accountVault,
   }
 
   async function loadAccount(account: string) {
-    if (await accountVault.setting("account") !== account) {
-      await wipeAccount();
+    const owner = await accountVault.setting("account");
+    if (owner !== account) {
+      // A crash after installing different credentials must never authorize a wipe.
+      if (owner !== null || !await accountVault.isEmpty()) {
+        publish({ session: "signed-out" });
+        return;
+      }
       await accountVault.saveSetting("account", account);
     }
     await accountEngine.load();
@@ -104,13 +109,15 @@ export function createKitchenSession({ accountEngine, localEngine, accountVault,
       await rememberAccountMode("signed-out");
       publish({ session: "signed-out" });
     }),
-    signIn: () => transition(async () => {
+    signIn: (confirmReplacement?: () => Promise<boolean>) => transition(async () => {
       const next = await auth.signIn();
       if (!next) return;
+      const owner = await accountVault.setting("account");
+      const replace = owner !== next.account && (owner !== null || !await accountVault.isEmpty());
+      if (replace && !await confirmReplacement?.()) return;
       await stop();
-      if (await accountVault.setting("account") !== next.account) await wipeAccount();
-      await accountVault.saveSetting("account", next.account);
       await next.install();
+      if (replace) await wipeAccount();
       await loadAccount(next.account);
     }, false),
     signOut: () => transition(async () => {

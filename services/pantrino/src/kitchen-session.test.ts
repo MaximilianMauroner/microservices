@@ -11,6 +11,7 @@ function memoryVault() {
   let seq = 0;
   return {
     settings,
+    isEmpty: async () => !settings.size && !outbox.length,
     snapshot: async () => settings.has("snapshot") ? JSON.parse(settings.get("snapshot")!) as KitchenSync : null,
     saveSnapshot: async (next: KitchenSync) => { settings.set("snapshot", JSON.stringify(next)); },
     outbox: async () => [...outbox],
@@ -177,4 +178,64 @@ describe("kitchen session modes", () => {
     await expect(session.signIn()).rejects.toThrow("network unavailable");
     expect(session.getState()).toMatchObject({ session: "signed-out", error: false });
   });
+});
+
+async function expiredAccount() {
+  const app = fixture();
+  await app.accountVault.saveSetting("account", "account-a");
+  await app.accountVault.saveSetting("training-v1:account-a", "draft");
+  await app.accountVault.enqueue({ clientActionId: "old", kitchenId: "home", queuedAt: "2026-11-07T12:00:00Z", action: { type: "extra.add", name: "Tea" } });
+  const install = vi.fn(async () => undefined);
+  app.signIn.mockResolvedValue({ account: "account-b", install });
+  const { session } = app.mount();
+  await session.start();
+  return { ...app, install, session };
+}
+
+it("lets the expired owner return after cancelling account replacement", async () => {
+  const app = await expiredAccount();
+  await app.session.signIn(async () => false);
+  expect(app.install).not.toHaveBeenCalled();
+  expect(app.session.getState().session).toBe("signed-out");
+  expect(await app.accountVault.outbox()).toHaveLength(1);
+  app.signIn.mockResolvedValue({ account: "account-a", install: vi.fn() });
+  await app.session.signIn();
+  expect(await app.session.setting("training-v1:account-a")).toBe("draft");
+});
+
+it("keeps the previous owner's records when installing credentials fails", async () => {
+  const app = await expiredAccount();
+  app.install.mockRejectedValue(new Error("locked"));
+  await expect(app.session.signIn(async () => true)).rejects.toThrow("locked");
+  expect(await app.accountVault.setting("account")).toBe("account-a");
+  expect(await app.accountVault.outbox()).toHaveLength(1);
+  expect(await app.accountVault.setting("training-v1:account-a")).toBe("draft");
+});
+
+it("requires confirmation even after restarting with mismatched stored credentials", async () => {
+  const app = await expiredAccount();
+  app.storedAccount.mockResolvedValue("account-b");
+  await app.session.start();
+  expect(app.session.getState().session).toBe("signed-out");
+  expect(app.accountVault.wipe).not.toHaveBeenCalled();
+  const confirm = vi.fn(async () => true);
+  await app.session.signIn(confirm);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(app.install).toHaveBeenCalledBefore(app.accountVault.wipe);
+  expect(await app.session.setting("training-v1:account-a")).toBeNull();
+  expect(await app.session.setting("account")).toBe("account-b");
+  expect(app.push).not.toHaveBeenCalled();
+});
+
+it("does not claim an unmarked vault that still contains unsent work", async () => {
+  const app = await expiredAccount();
+  app.accountVault.settings.delete("account");
+  app.storedAccount.mockResolvedValue("account-b");
+  await app.session.start();
+  await app.session.signIn();
+  expect(app.session.getState().session).toBe("signed-out");
+  expect(app.install).not.toHaveBeenCalled();
+  expect(app.accountVault.wipe).not.toHaveBeenCalled();
+  expect(await app.accountVault.outbox()).toHaveLength(1);
+  expect(app.push).not.toHaveBeenCalled();
 });
