@@ -228,7 +228,12 @@ function StockRow({ item, run, pending, onOpen }: { item: StockItem; run: Return
     if ("problem" in parsed) return setProblem(parsed.problem);
     setProblem(undefined);
     const { amount } = parsed;
-    if (amount !== item.amount && !await run({ type: "stock.set", ingredientId: item.ingredientId, amount }, { title: text.updated(item.ingredient), undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount } })) {
+    if (amount !== item.amount && !await run({
+      type: "stock.set", ingredientId: item.ingredientId, amount, expected: { amount: item.amount, unit: item.unit }
+    }, {
+      title: text.updated(item.ingredient),
+      undo: { type: "stock.set", ingredientId: item.ingredientId, amount: item.amount, expected: { amount, unit: item.unit } }
+    })) {
       setValue(fieldNumber(item.amount, language));
     }
   };
