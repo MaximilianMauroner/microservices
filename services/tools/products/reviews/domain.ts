@@ -525,6 +525,13 @@ function exactText(value: unknown, name: string, maximum: number): string {
   return value;
 }
 
+/** Keeps the spaces at both ends, because they can be all that a suggested edit changes. */
+function exactText(value: unknown, name: string, maximum: number): string {
+  if (typeof value !== "string") throw new ReviewInputError(`${name} must be text.`);
+  if (value.length > maximum) throw new ReviewInputError(`${name} is longer than ${maximum} characters.`);
+  return value;
+}
+
 function webAddress(value: unknown, name: string): string | undefined {
   const raw = optionalText(value, name, 2048);
   if (!raw) return undefined;

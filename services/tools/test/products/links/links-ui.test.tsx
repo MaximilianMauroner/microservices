@@ -5,10 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ShortLinksManager } from "../../../products/links/ui.js";
 import type { ShortLinkWithVisits } from "../../../products/links/domain.js";
 
-const mocks = vi.hoisted(() => ({ rowRenders: 0, router: { invalidate: vi.fn() }, create: vi.fn(), update: vi.fn(), remove: vi.fn() }));
+const mocks = vi.hoisted(() => ({ rowRenders: 0, router: { invalidate: vi.fn() }, create: vi.fn(), update: vi.fn(), setEnabled: vi.fn(), toast: vi.fn(), remove: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => mocks.router }));
-vi.mock("../../../products/links/server-functions.js", () => ({ createShortLink: mocks.create, updateShortLink: mocks.update, deleteShortLink: mocks.remove }));
-vi.mock("../../../platform/ui/components/ui/toast.js", () => ({ toast: { add: vi.fn() } }));
+vi.mock("../../../products/links/server-functions.js", () => ({ createShortLink: mocks.create, updateShortLink: mocks.update, setShortLinkEnabled: mocks.setEnabled, deleteShortLink: mocks.remove }));
+vi.mock("../../../platform/ui/components/ui/toast.js", () => ({ toast: { add: mocks.toast } }));
 // Every row draws exactly one chart, so counting charts counts row renders.
 vi.mock("../../../products/links/visit-chart.js", () => ({ VisitChart: () => { mocks.rowRenders++; return null; } }));
 
@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.resetAllMocks(); });
 
 it("does not re-render the rows while the dialog opens, is typed in, or closes", async () => {
   const links = makeLinks(10);
@@ -95,7 +95,7 @@ it("keeps the draft when the connection drops, then saves it on retry", async ()
   expect(document.querySelector("[role=alert]")?.textContent).toBeTruthy();
   expect(values()).toEqual(["link-0", "https://example.com/0", "typed offline"]);
   await submit();
-  expect(mocks.update).toHaveBeenLastCalledWith({ data: { currentSlug: "link-0", slug: "link-0", targetUrl: "https://example.com/0", note: "typed offline", enabled: true } });
+  expect(mocks.update).toHaveBeenLastCalledWith({ data: { currentSlug: "link-0", createdAt: "2026-12-01T00:00:00.000Z", slug: "link-0", targetUrl: "https://example.com/0", note: "typed offline" } });
   expect(mocks.router.invalidate).toHaveBeenCalledOnce();
   expect(document.querySelector("form")).toBeNull();
 });
@@ -113,4 +113,71 @@ it("saves the publish time typed in the dialog and shows it when editing again",
   expect(document.body.textContent).toContain("Scheduled");
   await click("Edit /s/link-0");
   expect(field("publish-at").value).toBe("2999-01-02T03:04");
+});
+
+it("sends only the switch, so an outdated page cannot clear a schedule set elsewhere", async () => {
+  await show(makeLinks(1));
+  await act(async () => document.querySelector<HTMLElement>('[aria-label="Pause /s/link-0"]')!.click());
+  expect(mocks.setEnabled).toHaveBeenCalledExactlyOnceWith({ data: { slug: "link-0", createdAt: "2026-12-01T00:00:00.000Z", enabled: false } });
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("sends the publish time only when it was changed, and null when it was removed", async () => {
+  mocks.update.mockResolvedValue({ slug: "link-0" });
+  await show([{ ...makeLinks(1)[0]!, publishAt: "2999-01-02T03:04:56.789Z" }]);
+  await click("Edit /s/link-0");
+  await type("note", "only the note");
+  await submit();
+  expect(mocks.update.mock.lastCall![0].data).toMatchObject({ note: "only the note", publishAt: undefined, enabled: undefined });
+  await click("Edit /s/link-0");
+  await type("publish-at", "");
+  await submit();
+  expect(mocks.update.mock.lastCall![0].data.publishAt).toBeNull();
+});
+
+it("drops the Scheduled badge when the publish time comes", async () => {
+  vi.useFakeTimers({ now: new Date("2026-12-26T07:59:00Z") });
+  await show([{ ...makeLinks(1)[0]!, publishAt: "2026-12-26T08:00:00.000Z" }, { ...makeLinks(2)[1]!, publishAt: "2027-06-01T08:00:00.000Z" }]);
+  expect(document.body.textContent!.match(/Scheduled/g)).toHaveLength(2);
+  await act(async () => vi.advanceTimersByTimeAsync(60_010));
+  expect(document.body.textContent!.match(/Scheduled/g)).toHaveLength(1);
+});
+
+it("keeps a slow save's result out of another link's dialog", async () => {
+  for (const outcome of ["saved", "failed"] as const) {
+    let settle!: () => void;
+    mocks.update.mockImplementationOnce(() => new Promise((resolve, reject) => { settle = () => outcome === "saved" ? resolve({ slug: "link-0" }) : reject(new TypeError("Failed to fetch")); }));
+    await show(makeLinks(2));
+    await click("Edit /s/link-0");
+    await submit();
+    await click("Cancel");
+    await click("Edit /s/link-1");
+    await type("note", "still typing");
+    await act(async () => settle());
+    expect(values()).toEqual(["link-1", "https://example.com/1", "still typing"]);
+    expect(document.querySelector("[role=alert]")).toBeNull();
+    expect(mocks.toast.mock.lastCall![0].type).toBe(outcome === "saved" ? "success" : "error");
+    await click("Cancel");
+  }
+});
+
+it("refuses a publish time that the clock change skips", async () => {
+  await show(makeLinks(1));
+  await click("Edit /s/link-0");
+  await type("publish-at", "2027-03-28T02:30");
+  // In a skipped hour the browser moves the moment, so its offset no longer leads back to the typed time.
+  const offset = new Date("2027-03-28T02:30").getTimezoneOffset();
+  const moved = vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(offset - 60);
+  await submit();
+  moved.mockRestore();
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("does not exist");
+  expect(field("publish-at").value).toBe("2027-03-28T02:30");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("says which link it deletes, so a reused address is not mistaken for it", async () => {
+  await show(makeLinks(1));
+  await click("Delete /s/link-0");
+  await click("Delete link");
+  expect(mocks.remove).toHaveBeenCalledExactlyOnceWith({ data: { slug: "link-0", createdAt: "2026-12-01T00:00:00.000Z" } });
 });

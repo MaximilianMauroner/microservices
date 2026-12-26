@@ -18,7 +18,7 @@ type Nutrition = {
 type Preferences = { weight?: Weight; nutrition?: Nutrition; steps?: true; sleep?: true; extendedHistory?: true; backfill?: Partial<Record<"steps" | "sleep", { day: string; extended: boolean }>>; lastSync?: string };
 type Status = "idle" | "syncing" | "failed" | "permission-required" | "server-update-required";
 type View = { availability: Availability; status: Status; preferences: Preferences; permissions: HealthFeature[] };
-type Run = { key: string; preferences: Preferences; afterImport: () => void; abort: AbortController; suspended: Set<HealthFeature> };
+type Run = { key: string; preferences: Preferences; afterImport: () => void; abort: AbortController; suspended: Set<HealthFeature>; imported?: boolean };
 
 let session: Run | undefined;
 let epoch = 0;
@@ -59,6 +59,7 @@ async function sendWeights(run: Run, weights: readonly WeightChange[]) {
   for (let i = 0; i < weights.length; i += 100) {
     current(run, "weight");
     await bodyshopApi.importWeight(weights.slice(i, i + 100), run.abort.signal);
+    run.imported = true;
   }
 }
 
@@ -177,13 +178,11 @@ export const healthSync = {
       publish({ status: "syncing" });
       let failed = false;
       let succeeded = false;
-      let imported = false;
+      run.imported = false;
       if (weight && permissions.includes("weight") && !run.suspended.has("weight")) {
         try {
           await importWeights(run, weight);
           succeeded = true;
-          current(run);
-          imported = true;
         } catch { failed = !run.suspended.has("weight"); }
       }
       if (nutrition && permissions.includes("nutrition") && !run.suspended.has("nutrition")) {
@@ -202,18 +201,18 @@ export const healthSync = {
           for (let offset = 0; offset < Math.max(rows.length, 1); offset += 7) {
             current(run, feature);
             await bodyshopApi.importHealthCheckIns(rows.slice(offset, offset + 7), run.abort.signal);
+            run.imported = true;
           }
           current(run, feature);
           if (length > 7) await save(run, {
             ...run.preferences, backfill: { ...run.preferences.backfill, [feature]: { day, extended } },
           });
-          imported = true;
           succeeded = true;
         } catch { failed ||= !run.suspended.has(feature); }
       }
       current(run);
-      // One diary read shows everything this run imported.
-      if (imported) run.afterImport();
+      // One diary read shows everything Tools accepted in this run, also when a later part of the import failed.
+      if (run.imported) run.afterImport();
       if (succeeded && !failed) await save(run, { ...run.preferences, lastSync: new Date().toISOString() });
       const missing = HEALTH_FEATURES.some((feature) => run.preferences[feature] && !permissions.includes(feature));
       if (failed) await refreshPermissions(run).catch(() => null);
