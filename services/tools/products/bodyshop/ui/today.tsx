@@ -385,20 +385,25 @@ function TemplateSheet({ template, foods, day, onClose }: { template: Template; 
 function CheckInSheet({ open, data, onClose }: { open: boolean; data: Data; onClose: () => void }) {
   const { run, pending } = useBodyshopAction();
   const current = data.checkIn;
-  const [form, setForm] = useState({
+  const [initial] = useState({
     training: current?.training ?? "", trainingNotes: current?.trainingNotes ?? "", steps: current?.steps === null || current?.steps === undefined ? "" : String(current.steps),
     hunger: current?.hunger ?? null, fatigue: current?.fatigue ?? null, recovery: current?.recovery ?? null,
     sleep: current?.sleep === null || current?.sleep === undefined ? "" : String(current.sleep), notes: current?.notes ?? ""
   });
+  const [form, setForm] = useState(initial);
   const stepsInvalid = !isNumberText(form.steps);
   const sleepInvalid = !isNumberText(form.sleep);
   async function save() {
     if (stepsInvalid || sleepInvalid) return;
-    const steps = numberOrNull(form.steps);
-    const result = await run({
-      type: "day.update", day: data.day, training: form.training, trainingNotes: form.trainingNotes, steps: steps === null ? null : Math.round(steps),
-      hunger: form.hunger, fatigue: form.fatigue, recovery: form.recovery, sleep: numberOrNull(form.sleep), notes: form.notes
-    }, "Check-in saved");
+    const normalize = (values: typeof form) => {
+      const steps = numberOrNull(values.steps);
+      return { ...values, steps: steps === null ? null : Math.round(steps), sleep: numberOrNull(values.sleep) };
+    };
+    const before = normalize(initial);
+    const after = normalize(form);
+    const changes = Object.fromEntries(Object.entries(after).filter(([key, value]) => before[key as keyof typeof before] !== value));
+    if (!Object.keys(changes).length) return onClose();
+    const result = await run({ type: "day.update", day: data.day, ...changes }, "Check-in saved");
     if (result) onClose();
   }
   const scale = (label: string, key: "hunger" | "fatigue" | "recovery") => (
