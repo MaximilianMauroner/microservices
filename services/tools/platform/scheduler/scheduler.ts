@@ -6,6 +6,9 @@ export interface SchedulerLogger {
   error(event: string, fields?: Readonly<Record<string, string | number>>): void;
 }
 
+/** A task that another process holds is looked at again. A normal stop frees it within minutes, a crash when its lease ends. */
+const HELD_RECHECK_MS = 5 * 60_000;
+
 export function startAlignedScheduler(options: {
   intervalMs: number;
   phaseOffsetMs?: number;
@@ -30,6 +33,7 @@ export function startAlignedScheduler(options: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  let rechecks = 0;
   let current: Promise<void> | undefined;
   const phaseOffsetMs = options.phaseOffsetMs ?? 0;
 
@@ -45,6 +49,8 @@ export function startAlignedScheduler(options: {
       }), options.leaseRetryDelaysMs);
       if (!acquired) {
         options.logger.info("checker.scheduled.skipped", { startedAt });
+        const delay = [HELD_RECHECK_MS, lease.durationMs][rechecks++];
+        if (delay !== undefined) retryAfter(delay);
         return;
       }
     }
@@ -58,15 +64,13 @@ export function startAlignedScheduler(options: {
       result = {
         outcome: "failed",
         errorType: error instanceof Error ? error.name : "UnknownError",
-        ...(isTransient(error) && { retryable: true })
+        // A shutdown only interrupts the work, so the next process goes on with it.
+        ...((isTransient(error) || (stopped && isAborted(error))) && { retryable: true })
       };
     }
     if (claim && options.lease) {
       const retryAt = await options.lease.repository.complete({ ...claim, result });
-      if (retryAt && !options.once && !stopped) {
-        retryTimer = schedule(run, Math.max(0, retryAt.getTime() - now() + 1));
-        retryTimer.unref?.();
-      }
+      if (retryAt) retryAfter(Math.max(0, retryAt.getTime() - now() + 1));
     }
     if (result.outcome === "failed") {
       options.logger.error("checker.scheduled.failed", { startedAt, errorType: result.errorType });
@@ -74,6 +78,13 @@ export function startAlignedScheduler(options: {
       options.logger.info("checker.scheduled.complete", { startedAt, due: slot.getTime() });
     }
   };
+
+  function retryAfter(delay: number) {
+    if (options.once || stopped) return;
+    if (retryTimer) cancel(retryTimer);
+    retryTimer = schedule(run, delay);
+    retryTimer.unref?.();
+  }
 
   const run = () => {
     if (stopped || current) return;
@@ -93,6 +104,7 @@ export function startAlignedScheduler(options: {
     const elapsedInSlot = ((now() - phaseOffsetMs) % options.intervalMs + options.intervalMs) % options.intervalMs;
     const delay = options.intervalMs - elapsedInSlot;
     timer = schedule(() => {
+      rechecks = 0;
       run();
       scheduleNext();
     }, delay);
@@ -119,6 +131,10 @@ export function startAlignedScheduler(options: {
       await options.lease?.repository.close();
     }
   };
+}
+
+function isAborted(error: unknown): boolean {
+  return error instanceof AggregateError ? error.errors.some(isAborted) : error instanceof Error && error.name === "AbortError";
 }
 
 function isTransient(error: unknown): boolean {
