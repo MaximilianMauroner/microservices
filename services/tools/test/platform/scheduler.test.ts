@@ -118,7 +118,7 @@ describe("aligned scheduler", () => {
     await scheduler.close();
   });
 
-  it("waits for a waking database before claiming the slot", async () => {
+  it.each([false, true])("waits for a waking database before claiming the slot (single run: %s)", async (once) => {
     const repository = {
       acquire: vi.fn()
         .mockRejectedValueOnce(new AggregateError([], "connect ECONNREFUSED"))
@@ -129,6 +129,7 @@ describe("aligned scheduler", () => {
     const run = vi.fn().mockResolvedValue(undefined);
     const logger = { info: vi.fn(), error: vi.fn() };
     const scheduler = startAlignedScheduler({
+      once,
       intervalMs: 300_000,
       lease: { repository, taskId: "checker", ownerId: "instance-4", durationMs: 270_000 },
       leaseRetryDelaysMs: [0],
@@ -137,6 +138,8 @@ describe("aligned scheduler", () => {
       now: () => 0
     });
 
+    // `jobs:run` closes a single run right after its start.
+    if (!once) await scheduler.wait();
     await scheduler.close();
 
     expect(repository.acquire).toHaveBeenCalledTimes(2);
@@ -150,14 +153,16 @@ describe("aligned scheduler", () => {
       complete: vi.fn().mockResolvedValue(undefined),
       close: vi.fn().mockResolvedValue(undefined)
     };
+    const run = vi.fn().mockRejectedValue(new TypeError("broken"));
     const scheduler = startAlignedScheduler({
       intervalMs: 300_000,
       lease: { repository, taskId: "checker", ownerId: "instance-3", durationMs: 270_000 },
-      run: vi.fn().mockRejectedValue(new TypeError("broken")),
+      run,
       logger: { info: vi.fn(), error: vi.fn() },
       now: () => 0
     });
 
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
     await scheduler.close();
 
     expect(repository.complete).toHaveBeenCalledWith(expect.objectContaining({

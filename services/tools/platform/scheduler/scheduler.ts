@@ -119,7 +119,8 @@ export function startAlignedScheduler(options: {
 
   function stop() {
     stopped = true;
-    stopping.abort();
+    // A single run is closed right after its start, and close() then waits for the work.
+    if (!options.once) stopping.abort();
     if (timer) cancel(timer);
     if (retryTimer) cancel(retryTimer);
   }
