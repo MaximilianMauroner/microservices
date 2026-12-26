@@ -27,6 +27,7 @@ function list(id: string) {
   };
 }
 
+const extras = (...titles: string[]) => titles.map(title => ({ id: `extra:${title}`, title }));
 const saved = new Map<string, string>();
 const choose = vi.fn<() => Promise<string | null>>();
 const destination = {
@@ -42,16 +43,16 @@ it("remembers a chosen list by kitchen and prompts again if it disappears", asyn
   const shared = list("shared");
   const personal = list("personal");
   calendars.mockResolvedValue([shared, personal]);
-  await addToReminders("Shopping list", ["Milk"], destination);
+  await addToReminders("Shopping list", extras("Milk"), destination);
   expect(shared.createReminder).not.toHaveBeenCalled();
   calendars.mockResolvedValue([personal, shared]);
-  await addToReminders("Shopping list", ["Rice"], destination);
+  await addToReminders("Shopping list", extras("Rice"), destination);
   expect(personal.createReminder).toHaveBeenCalledTimes(2);
   expect(choose).toHaveBeenCalledOnce();
   choose.mockResolvedValue(null);
-  await addToReminders("Shopping list", ["Tea"], { ...destination, kitchenId: "other" });
+  await addToReminders("Shopping list", extras("Tea"), { ...destination, kitchenId: "other" });
   calendars.mockResolvedValue([shared]);
-  await addToReminders("Shopping list", ["Coffee"], destination);
+  await addToReminders("Shopping list", extras("Coffee"), destination);
   expect(choose).toHaveBeenCalledTimes(3);
   expect(shared.createReminder).not.toHaveBeenCalled();
 });
@@ -63,9 +64,9 @@ it("rereads open titles after an overlapping export completes", async () => {
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
   personal.createReminder.mockImplementation(async item => { await wait; await write(item); });
-  const first = addToReminders("Shopping list", ["Milk"], destination);
+  const first = addToReminders("Shopping list", extras("Milk"), destination);
   await vi.waitFor(() => expect(personal.createReminder).toHaveBeenCalledOnce());
-  const second = addToReminders("Shopping list", ["Milk"], destination);
+  const second = addToReminders("Shopping list", extras("Milk"), destination);
   await new Promise(resolve => setTimeout(resolve, 0));
   release();
   await Promise.all([first, second]);
@@ -77,8 +78,8 @@ it("releases the queue after an interrupted export and skips completed writes", 
   calendars.mockResolvedValue([personal]);
   const write = personal.createReminder.getMockImplementation()!;
   personal.createReminder.mockImplementationOnce(write).mockRejectedValueOnce(new Error("interrupted"));
-  await expect(addToReminders("Shopping list", ["Milk", "Tea"], destination)).rejects.toThrow("interrupted");
-  expect(await addToReminders("Shopping list", ["Milk", "Tea"], destination)).toEqual({ kind: "added", added: 1 });
+  await expect(addToReminders("Shopping list", extras("Milk", "Tea"), destination)).rejects.toThrow("interrupted");
+  expect(await addToReminders("Shopping list", extras("Milk", "Tea"), destination)).toEqual({ kind: "added", added: 1, updated: 0 });
   expect(await personal.listReminders()).toEqual([{ title: "Milk" }, { title: "Tea" }]);
 });
 
@@ -93,7 +94,7 @@ it("offers only eligible sources when no Reminders list is writable", async () =
     { id: "four", type: "caldav", name: "Cloud" }]);
   choose.mockResolvedValue("new:four");
   createCalendar.mockResolvedValue(list("shopping"));
-  await addToReminders("Shopping list", ["Tea"], destination);
+  await addToReminders("Shopping list", extras("Tea"), destination);
   expect(choose).toHaveBeenCalledWith([
     { id: "new:three", source: "On device", title: "Shopping list", create: true },
     { id: "new:four", source: "Cloud", title: "Shopping list", create: true },
@@ -105,7 +106,7 @@ it("reports that no destination is available without opening an empty picker", a
   calendars.mockResolvedValue([]);
   sources.mockReturnValue(calendarOnly);
   choose.mockResolvedValue(null);
-  expect(await addToReminders("Shopping list", ["Tea"], destination)).toEqual({ kind: "unavailable" });
+  expect(await addToReminders("Shopping list", extras("Tea"), destination)).toEqual({ kind: "unavailable" });
   expect(choose).not.toHaveBeenCalled();
 });
 
@@ -141,7 +142,11 @@ function trackedList() {
 
 it("updates the same open shopping reminder when the quantity changes", async () => {
   const { rows } = trackedList();
-  for (const amount of [500, 500, 750, 750, 900]) await addToReminders("Shopping list", onions(amount), destination);
+  await addToReminders("Shopping list", onions(500), destination);
+  await addToReminders("Shopping list", onions(500), destination);
+  expect(await addToReminders("Shopping list", onions(750), destination)).toEqual({ kind: "added", added: 0, updated: 1 });
+  await addToReminders("Shopping list", onions(750), destination);
+  await addToReminders("Shopping list", onions(900), destination);
   expect(rows.map(row => row.title)).toEqual(["900 g Onions"]);
   expect(rows[0]!.update).toHaveBeenCalledTimes(2);
 });

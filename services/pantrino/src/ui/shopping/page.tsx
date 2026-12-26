@@ -64,7 +64,7 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
       if (result.kind === "unavailable") return setNotice({ message: text.noDestination });
       setNotice(result.kind === "denied"
         ? { message: text.remindersDenied, action: { label: text.settings, run: () => void Linking.openSettings() } }
-        : { message: text.addedToReminders(result.added) });
+        : { message: text.addedToReminders(result.added, result.updated) });
     } catch {
       setNotice({ message: text.remindersFailed });
     }
