@@ -393,6 +393,35 @@ describe("native artifact fetch handler", () => {
     expect(storage.presignTemporaryFile).toHaveBeenCalledTimes(1);
   });
 
+  it("never continues a download with a part of the file that replaced it", async () => {
+    const id = "a".repeat(32), url = `https://tools.example.test/files/${id}/notes.pdf`;
+    const etag = (letter: string) => `"sha256-${letter.repeat(64)}"`;
+    const stored = (body: string, letter: string) => ({
+      body: Buffer.from(body), metadata: { originalName: "notes.pdf", contentType: "application/pdf", bytes: body.length, sha256: letter.repeat(64) }
+    });
+    /** Replaces the file after the first look at it, as an update at that moment does. */
+    class ReplacedStorage extends MemoryUploadStorage {
+      override async getTemporaryFile(name: string, options?: GetTemporaryFileOptions) {
+        const file = await super.getTemporaryFile(name, options);
+        if (options?.headOnly) this.files.set(id, stored("NEW VERSION", "b"));
+        if (!file || !options?.range) return file;
+        const body = this.files.get(name)!.body, start = Number(/\d+/.exec(options.range)![0]);
+        return { ...file, body: Readable.from([body.subarray(start)]), bytes: body.length - start, contentRange: `bytes ${start}-${body.length - 1}/${body.length}` };
+      }
+    }
+    const get = async (headers: Record<string, string>, replace = true) => {
+      const storage = replace ? new ReplacedStorage() : new class extends ReplacedStorage {
+        override async getTemporaryFile(name: string, options?: GetTemporaryFileOptions) { const file = await super.getTemporaryFile(name, options); if (options?.headOnly) this.files.set(id, stored("old version", "a")); return file; }
+      }();
+      storage.files.set(id, stored("old version", "a"));
+      const response = await createFetchApp({ storage, uploadToken: "upload-token", adminSubject: "admin-subject" })(new Request(url, { headers: { Range: "bytes=4-", ...headers } }));
+      return { status: response.status, etag: response.headers.get("etag"), range: response.headers.get("content-range"), length: response.headers.get("content-length"), body: await response.text() };
+    };
+    expect(await get({ "If-Range": etag("a") }, false)).toEqual({ status: 206, etag: etag("a"), range: "bytes 4-10/11", length: "7", body: "version" });
+    expect(await get({ "If-Range": etag("a") })).toEqual({ status: 200, etag: etag("b"), range: null, length: "11", body: "NEW VERSION" });
+    expect(await get({ "If-Match": etag("a") })).toMatchObject({ status: 412, body: "" });
+  });
+
   it.each(["files", "f"])("retains HEAD and 304 representation headers through /%s without opening a stored body", async (prefix) => {
     const storage = new MemoryUploadStorage();
     const read = vi.spyOn(storage, "getTemporaryFile");

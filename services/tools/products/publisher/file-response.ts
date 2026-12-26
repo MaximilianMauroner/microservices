@@ -90,10 +90,15 @@ export async function serveTemporaryFile(
   }
 
   try {
-    const file = request.method === "HEAD" ? metadata : await options.storage.getTemporaryFile(id, {
+    let file = request.method === "HEAD" ? metadata : await options.storage.getTemporaryFile(id, {
       range,
       signal: request.signal
     });
+    // The file can be replaced after the check above. A part of the new one must not continue a download of the old one.
+    if (range && ifRange && file && !ifRangeAllowsPartialResponse(ifRange, file.sha256, file.lastModified)) {
+      file.body.destroy();
+      file = await options.storage.getTemporaryFile(id, { signal: request.signal });
+    }
     if (!file || isExpired(file.expiresAt, getNow())) {
       file?.body.destroy();
       return new Response(null, { status: 404 });
@@ -114,6 +119,11 @@ export async function serveTemporaryFile(
     // XML can embed XHTML script. This response comes from the Tools origin, so it must not run.
     if (delivery?.kind === "inline" && delivery.contentType.endsWith("xml")) headers.set("Content-Security-Policy", "sandbox");
     applyRepresentationHeaders(headers, file.bytes, file.sha256, file.lastModified);
+    if (preconditionFailed(request, headers)) {
+      file.body.destroy();
+      headers.set("Content-Length", "0");
+      return new Response(null, { status: 412, headers });
+    }
     if (file.contentRange) {
       headers.set("Content-Range", file.contentRange);
     }
