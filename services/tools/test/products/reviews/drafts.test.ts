@@ -116,6 +116,22 @@ it("keeps only what was not sent when the review went out in another tab", async
   expect(draftsOf(load("sent", "sent"), server).unsent()).toEqual([]);
 });
 
+it("says that a new change was refused, also when an earlier save got no reply", async () => {
+  const { replies, server, load } = fakeServer(), drafts = draftsOf(load("refused"), server);
+  const fail = async () => { await drafts.flush().catch(() => undefined); return [drafts.state().failed, drafts.uncertain()]; };
+  replies.push("lost");
+  drafts.save("a", said("yes"), 60_000);
+  expect(await fail()).toEqual([expect.stringContaining("not known"), true]);
+  // The same words again: the first save can have arrived, so nobody knows.
+  replies.push("refused");
+  expect(await fail()).toEqual([expect.stringMatching(/not known.*not one of the options/), true]);
+  replies.push("refused");
+  drafts.save("a", said("no"), 60_000);
+  expect(await fail()).toEqual(["Not saved: This answer is not one of the options.", false]);
+  await drafts.flush();
+  expect([drafts.state().failed, drafts.unsent()]).toEqual(["", []]);
+});
+
 it("brings back nothing that Max deleted while a screenshot still uploads", async () => {
   const { now, other, replies, server, load } = fakeServer();
   other("a", said("no"));

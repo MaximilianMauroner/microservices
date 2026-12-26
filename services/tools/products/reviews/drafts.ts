@@ -60,10 +60,10 @@ export class ReviewDrafts {
   #discards = 0;
   /** Still has to be saved. */
   readonly #changed = new Set<string>();
-  /** The ids of the saves without a reply. One of them can have arrived, and then the next save replaces that. */
-  readonly #mine = new Map<string, readonly string[]>();
+  /** The saves without a reply. One of them can have arrived, and then the next save replaces that. */
+  readonly #mine = new Map<string, readonly Readonly<{ id: string; draft: Draft }>[]>();
   /** What was not saved in this attempt. It waits, so that the others still save. */
-  readonly #failed = new Map<string, string>();
+  readonly #failed = new Map<string, Readonly<{ message: string; unknown: boolean }>>();
   /** Written on this page, so what it knows is newer than a round that was loaded meanwhile. */
   readonly #written = new Set<string>();
   readonly #listeners = new Set<() => void>();
@@ -102,8 +102,8 @@ export class ReviewDrafts {
   /** What the server does not have yet, as far as this page knows. */
   unsent(): readonly string[] { return [...new Set([...this.#mine.keys(), ...this.#changed])]; }
   answer(itemId: string): ReviewAnswer { const draft = this.#state.here.get(itemId); return draft && typeof draft !== "string" ? draft : EMPTY; }
-  /** A save got no reply, so what is unsent here can already be saved. */
-  uncertain(): boolean { return this.#mine.size > 0; }
+  /** Nothing of the last attempt was refused, but something got no reply. So all of it can already be saved. */
+  uncertain(): boolean { return this.#failed.size > 0 && [...this.#failed.values()].every(({ unknown }) => unknown); }
   /** Everything as the page shows it. */
   snapshot(): Readonly<{ answers: Readonly<Record<string, ReviewAnswer>>; note: string }> {
     return { answers: Object.fromEntries([...this.#state.here.keys()].flatMap((key) => key !== NOTE && hasAnswer(this.answer(key)) ? [[key, this.answer(key)]] : [])), note: String(this.#state.here.get(NOTE) ?? "") };
@@ -155,7 +155,7 @@ export class ReviewDrafts {
   flush(): Promise<void> {
     clearTimeout(this.#timer);
     if (!this.#open) return Promise.resolve();
-    this.#running ??= this.#drain().finally(() => { this.#running = undefined; this.#set({ failed: this.#failed.values().next().value ?? "" }); this.#keep(); });
+    this.#running ??= this.#drain().finally(() => { this.#running = undefined; this.#set({ failed: this.#failed.values().next().value?.message ?? "" }); this.#keep(); });
     return this.#running.then(() => {
       if (Object.keys(this.#state.conflicts).length) throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
       // Something can have changed right after the last save.
@@ -168,11 +168,12 @@ export class ReviewDrafts {
     this.#failed.clear();
     let error: unknown;
     for (let key = this.#next(); key !== undefined; key = this.#next()) {
-      const mine = this.#mine.get(key) ?? [], id = crypto.randomUUID(), discards = this.#discards;
+      const mine = this.#mine.get(key) ?? [], id = crypto.randomUUID(), discards = this.#discards, draft = this.#state.here.get(key) ?? EMPTY;
+      let refused = "";
       this.#changed.delete(key);
-      this.#mine.set(key, [...mine, id]);
+      this.#mine.set(key, [...mine, { id, draft }]);
       try {
-        const reply = await this.#server.save(this.#roundId, key, this.#state.here.get(key) ?? EMPTY, { id, base: this.#revisions.get(key) ?? "", mine });
+        const reply = await this.#server.save(this.#roundId, key, draft, { id, base: this.#revisions.get(key) ?? "", mine: mine.map((lost) => lost.id) });
         if (discards !== this.#discards) continue;
         if ("saved" in reply) {
           this.#mine.delete(key);
@@ -183,7 +184,8 @@ export class ReviewDrafts {
         else if ("conflict" in reply) this.conflict(reply.conflict);
         else if ("refused" in reply) {
           if (mine.length) this.#mine.set(key, mine); else this.#mine.delete(key);
-          throw new Error(reply.refused);
+          refused = reply.refused;
+          throw new Error(refused);
         }
         // Not a reply of this version of the server.
         else throw new Error("This was not saved.");
@@ -193,7 +195,9 @@ export class ReviewDrafts {
         if (this.#changed.has(key)) continue;
         error ??= reason;
         this.#changed.add(key);
-        this.#failed.set(key, this.#mine.has(key) ? "The connection was lost, so it is not known whether your last change was saved. Sending tries again." : `Not saved: ${(reason as Error).message}`);
+        // A refused save of new words is not saved. One that repeats a lost save can have arrived the first time.
+        const unknown = !refused || mine.some((lost) => sameDraft(this.#items.get(key), lost.draft, draft));
+        this.#failed.set(key, { unknown, message: unknown ? `The connection was lost, so it is not known whether your last change was saved. ${refused || "Sending tries again."}` : `Not saved: ${refused}` });
       }
     }
     if (this.#failed.size) throw error;
