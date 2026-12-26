@@ -138,7 +138,8 @@ export const NOTE = ":note";
 /** An answer, `null` for none that is saved, or the text of the note. */
 export type Draft = ReviewAnswer | string | null;
 /** `revision` differs after every write, also when a later one saves the same content again. */
-export type SavedDraft = Readonly<{ draft: Draft; revision: string }>;
+/** `unseen` means that it says the same as the page, but another page had written it. What the page wrote since is then older than that. */
+export type SavedDraft = Readonly<{ draft: Draft; revision: string; unseen?: true }>;
 export type SavedDrafts = Readonly<Record<string, SavedDraft>>;
 /** One save by a page. It replaces the revision `base`, or one of `mine`: the ids of the page's own earlier saves that got no reply. */
 export type DraftWrite = Readonly<{ id: string; base: string; mine: readonly string[] }>;

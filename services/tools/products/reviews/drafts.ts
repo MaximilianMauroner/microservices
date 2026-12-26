@@ -164,7 +164,12 @@ export class ReviewDrafts {
       this.#mine.set(key, [...mine, id]);
       try {
         const reply = await this.#server.save(this.#roundId, key, this.#state.here.get(key) ?? EMPTY, { id, base: this.#revisions.get(key) ?? "", mine });
-        if ("saved" in reply) { this.#mine.delete(key); this.#revisions.set(key, reply.saved.revision); }
+        if ("saved" in reply) {
+          this.#mine.delete(key);
+          this.#revisions.set(key, reply.saved.revision);
+          // Max changed it here meanwhile, without having seen that another page wrote this. So he chooses.
+          if (reply.saved.unseen && this.#changed.has(key)) this.conflict({ [key]: { draft: reply.saved.draft, revision: reply.saved.revision } });
+        }
         else if ("conflict" in reply) this.conflict(reply.conflict);
         else if ("refused" in reply) {
           if (mine.length) this.#mine.set(key, mine); else this.#mine.delete(key);
@@ -185,16 +190,19 @@ export class ReviewDrafts {
 
   #next() { return [...this.#changed].find((key) => !Object.hasOwn(this.#state.conflicts, key) && !this.#failed.has(key)); }
 
-  /** Keeps both versions. When the other one says what Max sees here, there is nothing to choose. */
+  /** Keeps both versions. When the other one says what Max sees here, there is nothing to choose. It is saved again, so that no earlier save can still replace it. */
   conflict(saved: SavedDrafts) {
     const others = Object.entries(saved).filter(([key, { draft, revision }]) => {
-      this.#forget(key);
-      if (!sameDraft(this.#items.get(key), this.#state.here.get(key) ?? null, draft)) { this.#changed.add(key); this.#written.add(key); return true; }
+      this.#mine.delete(key);
+      this.#changed.add(key);
+      this.#written.add(key);
+      if (!sameDraft(this.#items.get(key), this.#state.here.get(key) ?? null, draft)) return true;
       this.#revisions.set(key, revision);
       return false;
     });
     this.#set({ conflicts: { ...this.#state.conflicts, ...Object.fromEntries(others) } });
     this.#keep();
+    this.saveNow();
   }
 
   /** Max chose a version. It replaces the saved one that this page showed, and no newer one. The saved one is saved again too, so that no earlier save can still replace it. */

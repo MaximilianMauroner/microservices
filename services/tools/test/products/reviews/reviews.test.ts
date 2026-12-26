@@ -485,7 +485,7 @@ describe.skipIf(!sql)("the life of a round", () => {
     const answer = async (id: string) => (await reviews.get(id))!.items[0]!.answer;
     const open = async () => (await reviews.ask(parseReviewRound(round({ items: [approve, { ...approve, id: "deploy" }] })))).id;
     const base = async (id: string, key = "merge") => (await reviews.get(id))!.revisions![key]!;
-    const save = async (roundId: string, answer: unknown, base: string, id = randomUUID(), mine: string[] = []) => (await pages.saveReviewDraft({ data: { roundId, itemId: "merge", answer, write: { id, base, mine } } as never })) as { saved?: { draft: unknown; revision: string }; conflict?: Record<string, { draft: unknown; revision: string }>; refused?: string };
+    const save = async (roundId: string, answer: unknown, base: string, id = randomUUID(), mine: string[] = []) => (await pages.saveReviewDraft({ data: { roundId, itemId: "merge", answer, write: { id, base, mine } } as never })) as { saved?: { draft: unknown; revision: string; unseen?: true }; conflict?: Record<string, { draft: unknown; revision: string }>; refused?: string };
     const action = async (id: string) => ({ id: randomUUID(), base: await base(id, ":round") });
     const saveNote = async (roundId: string, note: string, base: string, mine: string[] = []) => (await pages.saveReviewNote({ data: { roundId, note, write: { id: randomUUID(), base, mine } } })) as Awaited<ReturnType<typeof save>>;
     beforeEach(() => { server.reviews = reviews; });
@@ -545,13 +545,13 @@ describe.skipIf(!sql)("the life of a round", () => {
 
     it("protects the same answer from a tab that had not seen the saved one", async () => {
       const id = await open(), start = await base(id), { revision: seen } = (await save(id, rejection, start)).saved!;
-      const own = randomUUID(), again = (await save(id, rejection, start, own)).saved!;
-      expect(again.draft).toEqual(rejection);
+      const own = randomUUID(), { unseen, ...again } = (await save(id, rejection, start, own)).saved!;
+      expect([again.draft, unseen]).toEqual([rejection, true]);
       // The approval was sent when only the first rejection was there.
       expect((await save(id, approval, seen)).conflict).toEqual({ merge: again });
       // It is not this tab's own save, so another tab's newer answer is not taken for one.
       expect((await save(id, approval, start, randomUUID(), [own])).conflict).toEqual({ merge: again });
-      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!, same = (await saveNote(id, "Not on Friday.", "an older one")).saved!;
+      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!, { unseen: _, ...same } = (await saveNote(id, "Not on Friday.", "an older one")).saved!;
       expect((await saveNote(id, "Fine.", note.revision)).conflict).toEqual({ ":note": same });
     });
 

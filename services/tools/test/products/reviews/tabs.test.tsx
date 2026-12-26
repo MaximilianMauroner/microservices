@@ -289,6 +289,35 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     expect((await saved(id)).items[0]!.answer).toEqual(rejected);
   });
 
+  it("asks before an approval replaces a rejection from another tab that came in between", async () => {
+    const id = await ask([approval("a")]);
+    await open(id);
+    const arrive = delay("saveDraft");
+    await act(async () => { button("Reject", answersFor("a")).click(); });
+    await act(async () => { button("Approve", answersFor("a")).click(); });
+    await reviews.saveDraft(id, "a", rejected, { id: crypto.randomUUID(), base: (await saved(id)).revisions!.a!, mine: [] });
+    arrive();
+    await settle();
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+    expect(versions("answer")).not.toBeNull();
+  });
+
+  it("saves a rejection that agrees with the one a conflict brings", async () => {
+    const id = await ask([approval("a")]);
+    await open(id);
+    const arrive = delay("saveDraft");
+    await act(async () => { button("Approve", answersFor("a")).click(); });
+    await reviews.saveDraft(id, "a", rejected, { id: crypto.randomUUID(), base: (await saved(id)).revisions!.a!, mine: [] });
+    const seen = (await saved(id)).revisions!.a!;
+    await act(async () => { button("Reject", answersFor("a")).click(); });
+    arrive();
+    await settle();
+    expect(versions("answer")).toBeNull();
+    // The other tab's approval, sent before that, arrives now.
+    await expect(reviews.saveDraft(id, "a", approved, { id: crypto.randomUUID(), base: seen, mine: [] })).rejects.toThrow("another tab");
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+  });
+
   it("saves a correction by itself when the save before it lost its reply", async () => {
     const id = await ask([approval("a")]);
     await reviews.saveDraft(id, "a", rejected);
