@@ -808,6 +808,8 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
   /** The agent reported back and Max has not opened the result yet. */
   unread: boolean("unread").notNull().default(false),
+  /** Max dismissed the round, and whether its thread knows. Null for a round the agent cancelled itself. */
+  dismissal: text("dismissal"),
   note: text("note").notNull().default(""),
   /** The id of the last write to each draft, by item id, and to the note and the snooze. Null, or a missing entry, on rounds from before this column. */
   revisions: jsonb("revisions"),
@@ -818,6 +820,7 @@ export const reviewRounds = toolsSchema.table("review_rounds", {
   uniqueIndex("review_rounds_key_round_idx").on(table.key, table.round),
   index("review_rounds_state_idx").on(table.state, table.createdAt),
   check("review_rounds_state_check", sql`${table.state} in ('open', 'sent', 'delivered', 'done', 'cancelled')`),
+  check("review_rounds_dismissal_check", sql`${table.dismissal} in ('pending', 'delivered')`),
   check("review_rounds_category_check", sql`${table.category} in ('go', 'decide', 'read', 'look', 'do')`),
 ]);
 

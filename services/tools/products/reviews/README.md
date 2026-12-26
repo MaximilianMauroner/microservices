@@ -43,7 +43,7 @@ delivers answers.
   the drafts. Rounds put off before there were times stay away until the admin
   brings them back.
 - The admin can undo Send and Dismiss for 10 seconds. The agent API shows a sent
-  round as `open` for the first 15 seconds and refuses actions on it with 409, so
+  or dismissed round as `open` for the first 15 seconds and refuses actions on it with 409, so
   an agent never acts on answers that were taken back. The database decides both,
   with its own clock.
 - The note about the whole round is a draft like the answers.
@@ -81,6 +81,10 @@ delivers answers.
   item. After Send, the top of the round says what the agent did. The page
   refreshes while the agent has the answers.
 - The open inbox refreshes every 10 seconds, the counts elsewhere every minute.
+- A dismissal goes to the thread like an answer, with the note about the whole
+  review but without drafts. `dismissal` is `pending` until the agent API gets
+  `delivered` for the round. `GET /api/reviews?dismissal=pending` finds these. A
+  round that the agent cancelled has no `dismissal`.
 - No answer, a dismissed round, and a comment without a pick are not approval.
 - A round goes from `open` to `sent`, `delivered` and `done`, or ends as
   `cancelled`. The inbox marks a round that stays `sent` or `delivered` for

@@ -73,6 +73,7 @@ export type ReviewItem = Readonly<{
   replies: ReviewReplies;
 }>;
 
+export type ReviewDismissal = "pending" | "delivered";
 export type ReviewRoundSummary = Readonly<{
   id: string;
   key: string;
@@ -83,6 +84,8 @@ export type ReviewRoundSummary = Readonly<{
   category: ReviewCategory;
   blocking: boolean;
   state: ReviewState;
+  /** Set when Max dismissed the round: whether its thread has been told. */
+  dismissal?: ReviewDismissal;
   /** Put off by Max. Only means something while the round is open. */
   later: boolean;
   /** When it comes back by itself. Missing when Max put it off without a time. */
