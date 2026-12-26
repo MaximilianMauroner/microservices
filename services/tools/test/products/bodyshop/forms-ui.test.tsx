@@ -6,7 +6,7 @@ import type { SavedFood } from "../../../products/bodyshop/domain.js";
 import { SETTING_DEFAULTS, SETTING_LABELS } from "../../../products/bodyshop/settings.js";
 
 const run = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: vi.fn() }) }));
+vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: vi.fn() }), Link: () => null }));
 vi.mock("../../../products/bodyshop/server-functions.js", () => ({ runBodyshopAction: run }));
 vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => false }));
 vi.mock("../../../platform/ui/components/ui/toast.js", () => ({ toast: { add: vi.fn() } }));
@@ -121,5 +121,33 @@ describe("workbook upload", () => {
     await expect(sendWorkbook("/x", form())).rejects.toThrow("Your session ended. Sign in again, then choose the file again.");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("not json", { status: 200 })));
     await expect(sendWorkbook("/x", form())).rejects.toThrow("The server's answer could not be read. Choose the file again.");
+  });
+});
+
+it.each([false, true])("accepts corrected HealthKit sleep unless edited manually (manual=%s)", async (manual) => {
+  const { TodayPage } = await import("../../../products/bodyshop/ui/today.js");
+  const { fillHealthCheckIns, updateDay } = await import("../../../products/bodyshop/service.js");
+  const day = "2026-09-22";
+  let saved: Awaited<ReturnType<typeof updateDay>> | undefined;
+  const scope = {
+    exclusive: (work: (value: unknown) => Promise<void>) => work(scope),
+    list: async () => saved ? [saved] : [],
+    save: async ([change]: { record: Awaited<ReturnType<typeof updateDay>> }[]) => { saved = change!.record; }
+  } as unknown as Parameters<typeof updateDay>[0];
+  const sync = (sleep: number) => fillHealthCheckIns(scope, [{ day, sleep, sleepProvider: "healthkit" }]);
+  await sync(7);
+  const data = { day, today: day, checkIn: saved, entries: [], foods: [], templates: [], weights: [],
+    targets: { kcal: 2000, protein: 100, carbs: 200, fat: 80, fiber: 25 } } as unknown as Parameters<typeof TodayPage>[0]["data"];
+  await show(<TodayPage data={data} />, async () => {
+    run.mockResolvedValue({});
+    await act(async () => button("Check in: training, sleep, hunger").click());
+    await type(input("Training"), "Run");
+    if (manual) await type(input("Sleep (h)"), "6");
+    await act(async () => button("Save check-in").click());
+    const { type: _, ...patch } = run.mock.calls[0]![0].data;
+    await updateDay(scope, patch);
+    await sync(8);
+    expect(saved).toMatchObject({ training: "Run", sleep: manual ? 6 : 8, sleepProvider: manual ? null : "healthkit" });
+    expect(patch).toEqual({ day, training: "Run", ...(manual ? { sleep: 6 } : {}) });
   });
 });
