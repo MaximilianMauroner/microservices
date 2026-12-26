@@ -183,27 +183,50 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect([await visible(), await pending(), stored.size]).toEqual([[], [], 0]);
   });
 
-  it("lists no file that is deleted while the metadata import of a deployment looks at it", async () => {
-    // A bucket with three pages. The first goes before the import looks at it, the second between its look and its insert.
-    const [gone, going, kept] = ["g", "h", "k"].map((letter) => letter.repeat(32)) as [string, string, string], looks = new Map<string, number>();
-    const bucket = createServer((request, response) => {
-      const url = new URL(request.url!, "http://bucket"), key = url.pathname.replace("/bucket/", "");
+  it("lists no file that is deleted or still uploaded while a deployment imports the metadata", async () => {
+    const [gone, going, busy, kept] = ["g", "h", "b", "k"].map((letter) => letter.repeat(32)) as [string, string, string, string], looks: string[] = [];
+    let revoked: Promise<unknown> | undefined;
+    await interrupt("first", busy);
+    const bucket = createServer((request, response) => void (async () => {
+      const url = new URL(request.url!, "http://bucket"), page = url.pathname.replace("/bucket/pages/", "").replace(".html", "");
       if (url.searchParams.has("list-type")) {
-        const pages = url.searchParams.get("prefix") === "pages/" ? [gone, going, kept] : [];
-        return response.setHeader("content-type", "application/xml").end(`<ListBucketResult><IsTruncated>false</IsTruncated>${pages.map((page) => `<Contents><Key>pages/${page}.html</Key><Size>5</Size></Contents>`).join("")}</ListBucketResult>`);
+        const pages = url.searchParams.get("prefix") === "pages/" ? [gone, going, busy, kept] : [];
+        return response.setHeader("content-type", "application/xml").end(`<ListBucketResult><IsTruncated>false</IsTruncated>${pages.map((key) => `<Contents><Key>pages/${key}.html</Key><Size>5</Size></Contents>`).join("")}</ListBucketResult>`);
       }
-      const look = (looks.get(key) ?? 0) + 1; looks.set(key, look);
-      if (key.includes(gone) || (key.includes(going) && look > 1)) response.statusCode = 404; else response.setHeader("content-length", "5");
+      looks.push(page);
+      if (page === going && !revoked) {
+        revoked = storage.owner("admin").deleteUpload(going);
+        await vi.waitFor(async () => expect((await sql!`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`).length).toBeGreaterThan(0));
+      }
+      if (page === gone) response.statusCode = 404; else response.setHeader("content-length", "5");
       response.end();
-    });
+    })().catch((error: Error) => response.destroy(error)));
     await new Promise<void>((resolve) => bucket.listen(0, "127.0.0.1", resolve));
     try {
       const env = { DATABASE_URL: databaseUrl, AUTH_ALLOWED_GOOGLE_SUBJECT: "admin", ARTIFACT_S3_BUCKET: "bucket", ARTIFACT_S3_REGION: "local", ARTIFACT_S3_FORCE_PATH_STYLE: "true",
         ARTIFACT_S3_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`, ARTIFACT_S3_ACCESS_KEY_ID: "test", ARTIFACT_S3_SECRET_ACCESS_KEY: "test" } as unknown as NodeJS.ProcessEnv;
       await backfillArtifactMetadata(env);
+      await revoked;
       await backfillArtifactMetadata(env);
       expect(await sql!`select id from artifacts.objects where revoked_at is null`).toEqual([{ id: kept }]);
-      expect(looks.get(`pages/${kept}.html`)).toBe(3);
+      expect(looks).toEqual([gone, going, kept, gone]);
+      // Only the interrupted upload is still pending, for its own recovery.
+      expect(await sql!`select artifact_id, operation_kind from artifacts.operations`).toEqual([{ artifact_id: busy, operation_kind: "put_html" }]);
+    } finally { bucket.closeAllConnections(); await new Promise((resolve) => bucket.close(resolve)); }
+  });
+
+  it("leaves nothing behind when the metadata import of a deployment stops in the middle", async () => {
+    const page = "s".repeat(32);
+    const bucket = createServer((request, response) => {
+      if (!request.url!.includes("list-type")) { response.statusCode = 403; return response.end(); }
+      return response.setHeader("content-type", "application/xml").end(`<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>pages/${page}.html</Key><Size>5</Size></Contents></ListBucketResult>`);
+    });
+    await new Promise<void>((resolve) => bucket.listen(0, "127.0.0.1", resolve));
+    try {
+      const env = { DATABASE_URL: databaseUrl, AUTH_ALLOWED_GOOGLE_SUBJECT: "admin", ARTIFACT_S3_BUCKET: "bucket", ARTIFACT_S3_REGION: "local", ARTIFACT_S3_FORCE_PATH_STYLE: "true",
+        ARTIFACT_S3_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`, ARTIFACT_S3_ACCESS_KEY_ID: "test", ARTIFACT_S3_SECRET_ACCESS_KEY: "test" } as unknown as NodeJS.ProcessEnv;
+      await expect(backfillArtifactMetadata(env)).rejects.toThrow();
+      expect([await sql!`select id from artifacts.objects`, await pending()]).toEqual([[], []]);
     } finally { bucket.closeAllConnections(); await new Promise((resolve) => bucket.close(resolve)); }
   });
 

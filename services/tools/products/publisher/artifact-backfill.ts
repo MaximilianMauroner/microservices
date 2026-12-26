@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { HeadObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import postgres from "postgres";
 
@@ -21,23 +22,33 @@ export async function backfillArtifactMetadata(env: NodeJS.ProcessEnv = process.
           if (!object.Key) continue;
           const id = artifactId(object.Key, prefix);
           if (!id) continue;
-          const head = await headObject(client, bucket, object.Key);
-          if (!head) continue;
-          const metadata = head.Metadata ?? {};
-          const kind = prefix === "pages/" ? "html" : "file";
-          const filename = decode(metadata["original-name-base64"]) ?? (kind === "html" ? `${id}.html` : `${id}.bin`);
-          const contentType = head.ContentType ?? (kind === "html" ? "text/html; charset=utf-8" : "application/octet-stream");
-          const updatedAt = object.LastModified ?? head.LastModified ?? new Date();
-          const expiresAt = kind === "file" ? parseDate(metadata["expires-at"]) ?? head.Expires : undefined;
-          const imported = await sql`
-            insert into artifacts.objects
-              (id, owner_subject, kind, filename, content_type, bytes, object_key, project, created_at, updated_at, expires_at)
-            values (${id}, ${adminSubject}, ${kind}, ${filename}, ${contentType}, ${head.ContentLength ?? object.Size ?? 0}, ${object.Key},
-              ${decode(metadata["project-base64"]) ?? null}, ${updatedAt}, ${updatedAt}, ${expiresAt ?? null})
-            on conflict (id) do nothing returning id
-          `;
-          // The server still runs, so a delete can have removed the file meanwhile. One that goes on after this check hides the row itself.
-          if (imported.length && !(await headObject(client, bucket, object.Key))) await sql`update artifacts.objects set revoked_at = now() where id = ${id}`;
+          const key = object.Key, [known] = await sql`select 1 from artifacts.objects where id = ${id}`;
+          if (known) continue;
+          // The server still runs. An upload or a delete of this artifact holds its operation and finishes the metadata itself. While
+          // this holds it, both wait, so the file cannot go between the look at it and the commit.
+          await sql.begin(async (tx) => {
+            const operationId = randomUUID();
+            const [claimed] = await tx`insert into artifacts.operations (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
+              values (${operationId}, ${id}, ${randomUUID()}, ${adminSubject}, now(), 'delete') on conflict (artifact_id) do nothing returning 1`;
+            if (!claimed) return;
+            const head = await headObject(client, bucket, key);
+            if (head) {
+              const metadata = head.Metadata ?? {};
+              const kind = prefix === "pages/" ? "html" : "file";
+              const filename = decode(metadata["original-name-base64"]) ?? (kind === "html" ? `${id}.html` : `${id}.bin`);
+              const contentType = head.ContentType ?? (kind === "html" ? "text/html; charset=utf-8" : "application/octet-stream");
+              const updatedAt = object.LastModified ?? head.LastModified ?? new Date();
+              const expiresAt = kind === "file" ? parseDate(metadata["expires-at"]) ?? head.Expires : undefined;
+              await tx`
+                insert into artifacts.objects
+                  (id, owner_subject, kind, filename, content_type, bytes, object_key, project, created_at, updated_at, expires_at)
+                values (${id}, ${adminSubject}, ${kind}, ${filename}, ${contentType}, ${head.ContentLength ?? object.Size ?? 0}, ${key},
+                  ${decode(metadata["project-base64"]) ?? null}, ${updatedAt}, ${updatedAt}, ${expiresAt ?? null})
+                on conflict (id) do nothing
+              `;
+            }
+            await tx`delete from artifacts.operations where operation_id = ${operationId}`;
+          });
         }
         continuationToken = listed.NextContinuationToken;
       } while (continuationToken);
