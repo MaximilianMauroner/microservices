@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { shoppingItems } from "./share-text";
 import { addToReminders, newReminders } from "./reminders";
 
 const calendars = vi.hoisted(() => vi.fn());
@@ -106,4 +107,56 @@ it("reports that no destination is available without opening an empty picker", a
   choose.mockResolvedValue(null);
   expect(await addToReminders("Shopping list", ["Tea"], destination)).toEqual({ kind: "unavailable" });
   expect(choose).not.toHaveBeenCalled();
+});
+
+function onions(toBuy: number) {
+  return shoppingItems({
+    groups: [], language: "en",
+    list: { once: [], weekly: [], toBuy: [{ ingredientId: "onions", ingredient: "Onions", unit: "g", section: "",
+      needed: toBuy, inStock: 0, toBuy, recipes: [] }] },
+  });
+}
+
+function trackedList() {
+  const rows: ReturnType<typeof reminder>[] = [];
+  function reminder(title: string) {
+    return {
+      id: String(rows.length + 1), title, completed: false, lastModifiedDate: "2026-12-10T12:00:00Z",
+      update: vi.fn(async function (this: { title: string; lastModifiedDate: string }, change: { title: string }) {
+        this.title = change.title;
+        this.lastModifiedDate = "2026-12-10T12:10:00Z";
+      }),
+    };
+  }
+  calendars.mockResolvedValue([{ ...list("personal"),
+    listReminders: async () => rows.filter(row => !row.completed),
+    createReminder: async ({ title }: { title: string }) => {
+      const row = reminder(title);
+      rows.push(row);
+      return row;
+    },
+  }]);
+  return { rows, reminder };
+}
+
+it("updates the same open shopping reminder when the quantity changes", async () => {
+  const { rows } = trackedList();
+  for (const amount of [500, 500, 750, 750, 900]) await addToReminders("Shopping list", onions(amount), destination);
+  expect(rows.map(row => row.title)).toEqual(["900 g Onions"]);
+  expect(rows[0]!.update).toHaveBeenCalledTimes(2);
+});
+
+it.each(["manual", "completed", "renamed", "edited", "other kitchen"])("preserves a %s reminder on quantity change", async kind => {
+  const { rows, reminder } = trackedList();
+  if (kind === "manual") rows.push(reminder("500 g Onions"));
+  await addToReminders("Shopping list", onions(500), destination);
+  const original = rows[0]!;
+  if (kind === "completed") original.completed = true;
+  if (kind === "renamed") original.title = "My onions";
+  if (kind === "edited") original.lastModifiedDate = "2026-12-10T12:15:00Z";
+  const title = original.title;
+  await addToReminders("Shopping list", onions(750), kind === "other kitchen" ? { ...destination, kitchenId: "other" } : destination);
+  expect(original.update).not.toHaveBeenCalled();
+  expect(original.title).toBe(title);
+  expect(rows.map(row => row.title)).toEqual([title, "750 g Onions"]);
 });
