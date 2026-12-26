@@ -1,5 +1,5 @@
 import {
-  editedFiber, matchScannedIngredient, scannedInput, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedLeftover, manualBatch, takenPortion, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
+  editedFiber, matchScannedIngredient, scannedInput, KitchenError, MEALS, UNSORTED_SECTION, addDays, cookedBatch, correctedLeftover, eatenPortion, manualBatch, takenPortion, remainingServings, ingredientGroups, nativeKitchenAction, parseDay, parseGroups,
   parseIngredientInput, cookedRemaining, parseLeftoverServings, parseLines, parseMeal, parseRecipeInput,
   parseRecipeUses, parseServings, parseStockAmount, requiredName, scaledLines, weekStart,
   type KitchenSnapshot, type KitchenSync, type RecipeLine, type RecipeLineInput,
@@ -266,8 +266,8 @@ export const reducers = {
   },
   "leftover.eat": (kitchen, action) => {
     const item = find(kitchen.leftovers, action.id);
-    const remaining = item.servings - parseLeftoverServings(action.servings);
-    return take(kitchen, action.id, remaining <= 0.001 ? item.servings : action.servings, "portion");
+    const eaten = eatenPortion({ servings: item.servings, batch: item.batch ?? manualBatch(item.servings) }, parseLeftoverServings(action.servings));
+    return { ...kitchen, leftovers: kitchen.leftovers.map((one) => one.id === item.id ? { ...one, ...eaten } : one).filter((one) => one.servings > 0) };
   },
   "batch.log": (kitchen, action) => take(kitchen, action.id, action.amount, action.unit, action.revision),
   "batch.correct": correct,
@@ -278,7 +278,7 @@ export const reducers = {
     const existing = kitchen.leftovers.find(one => one.id === action.id);
     if (existing) {
       if (existing.servings !== remainingServings(item.servings, 1) || existing.batch?.revision !== action.revision) return kitchen;
-      return { ...kitchen, leftovers: kitchen.leftovers.map(one => one.id === action.id ? { ...one, servings: item.servings } : one) };
+      return { ...kitchen, leftovers: kitchen.leftovers.map(one => one.id === action.id ? { ...one, servings: item.servings, batch: item.batch ?? one.batch } : one) };
     }
     return { ...kitchen, leftovers: [...kitchen.leftovers, item] };
   },

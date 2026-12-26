@@ -4,7 +4,7 @@ import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { type Sql, type TransactionSql } from "postgres";
 import type { PlatformPrincipal } from "#security";
 import {
-  addDays, cookedBatch, correctedLeftover, manualBatch, takenPortion, today,
+  addDays, cookedBatch, correctedLeftover, eatenPortion, manualBatch, takenPortion, today,
   type BatchCorrection, type BatchFacts,
   type ExtraItem,
   type Ingredient,
@@ -720,9 +720,9 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       await begin(async (tx) => {
         const item = await lockBatch(tx, id);
         if (!item.servings) throw new KitchenError("This leftover does not exist.", "not_found");
-        const remaining = item.servings - eaten;
-        await tx`update tools.kitchen_leftovers set servings = ${remaining <= 0.001 ? 0 : remaining},
-          undo = ${undoId ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)}
+        const { servings: remaining, batch } = eatenPortion(item, eaten);
+        await tx`update tools.kitchen_leftovers set servings = ${remaining},
+          undo = ${undoId ? tx.json({ id: undoId, servings: item.servings, logged: item.batch.logged ?? null }) : null}, batch = ${tx.json(batch)}
           where kitchen_id = ${k} and id = ${id}`;
       });
     },
@@ -730,11 +730,12 @@ function scope(sql: Db, kitchen: Kitchen): KitchenScope {
       await begin(async (tx) => {
         const item = await lockBatch(tx, id);
         if (!item.servings) return;
-        await tx`update tools.kitchen_leftovers set servings = 0, undo = ${undoId ? tx.json({ id: undoId, servings: item.servings }) : null}, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
+        await tx`update tools.kitchen_leftovers set servings = 0, undo = ${undoId ? tx.json({ id: undoId, servings: item.servings, logged: item.batch.logged ?? null }) : null}, batch = ${tx.json(item.batch)} where kitchen_id = ${k} and id = ${id}`;
       });
     },
     async restoreLeftover(id, undoId, revision) {
-      const [restored] = isUuid(id) ? await sql`update tools.kitchen_leftovers set servings = (undo->>'servings')::float8, undo = null
+      const [restored] = isUuid(id) ? await sql`update tools.kitchen_leftovers set servings = (undo->>'servings')::float8, undo = null,
+        batch = case when jsonb_typeof(undo->'logged') = 'object' then jsonb_set(batch, '{logged}', undo->'logged') else batch - 'logged' end
         where kitchen_id = ${k} and id = ${id} and undo->>'id' = ${undoId}
           and (batch->>'revision')::int = ${revision} returning id` : [];
       if (!restored) throw new KitchenError("This batch changed. The removal cannot be undone.", "conflict");

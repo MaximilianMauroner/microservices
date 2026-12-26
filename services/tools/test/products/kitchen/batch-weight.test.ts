@@ -73,6 +73,21 @@ describe.skipIf(!sql)("a corrected cooked weight in PostgreSQL", () => {
     await expect(mixed.kitchen.correctBatch(mixed.id, { revision: 2, cookedGrams: 800, perServing })).rejects.toThrow("already logged");
   });
 
+  it("counts servings that were eaten, and no longer after Undo", async () => {
+    const eaten = await batch(), undoId = randomUUID();
+    await eaten.kitchen.takePortion(eaten.id, 250, "g", 2);
+    await eaten.kitchen.eatLeftover(eaten.id, 2, undoId);
+    await expect(eaten.kitchen.correctBatch(eaten.id, { revision: 2, cookedGrams: 800, perServing })).rejects.toThrow("already logged");
+    await eaten.kitchen.restoreLeftover(eaten.id, undoId, 2);
+    expect((await eaten.kitchen.leftovers())[0]).toMatchObject({ servings: 2, batch: { logged: { grams: 500, gramServings: 2, portions: 0 } } });
+    expect((await eaten.kitchen.correctBatch(eaten.id, { revision: 2, cookedGrams: 800, perServing })).servings).toBeCloseTo(1.5);
+
+    const removed = await batch(), other = randomUUID();
+    await removed.kitchen.removeLeftover(removed.id, other);
+    await removed.kitchen.restoreLeftover(removed.id, other, 2);
+    expect((await removed.kitchen.leftovers())[0]).toMatchObject({ servings: 3, batch: { logged: { grams: 250 } } });
+  });
+
   it("keeps a removed batch removed, and the servings of a batch from before grams were kept", async () => {
     const removed = await batch();
     await removed.kitchen.removeLeftover(removed.id);

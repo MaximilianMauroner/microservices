@@ -154,6 +154,11 @@ export function takenPortion({ servings, batch }: BatchState, amount: number, un
   return { servings: remaining, batch: { ...batch, logged } };
 }
 
+/** What is left after some servings were eaten. A rest too small to eat goes with them. */
+export function eatenPortion(state: BatchState, servings: number): BatchState {
+  return takenPortion(state, state.servings - servings <= 0.001 ? state.servings : servings, "portion");
+}
+
 export type BatchCorrection = Readonly<{ revision: number; cookedGrams: number | null; perServing: BatchNutrition }>;
 
 export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): BatchFacts {
