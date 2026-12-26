@@ -10,6 +10,7 @@ import { cn } from "../../platform/ui/lib/utils.js";
 import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, UNDO_MS, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
 import { folderOf, FOLDERS, isFresh, RoundList, Section, type Folder } from "./inbox.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
+import { failedOr, Unclear } from "./act.js";
 import { describe, isWide, NOTICE_MS, NotUndone, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
 import { getReviewInbox } from "./server-functions.js";
 import { formatWhen, useNow } from "./time.js";
@@ -142,12 +143,13 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
       goTo(id);
     } catch (error) {
       const last = error instanceof NotUndone ? error.last : undefined;
+      if (error instanceof Unclear) reload().catch(() => undefined);
       if (last) {
         setLeft((before) => new Map(before).set(id, { ...entry, id: last }));
         undoable.current.push(id);
         if (performance.now() - entry.at + entry.agoMs < NOTICE_MS) setNotice(id);
       }
-      toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
+      toast.add({ title: failedOr("This was not undone", error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
     }
   }
 

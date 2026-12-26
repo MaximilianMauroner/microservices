@@ -245,6 +245,9 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         const [undone] = await tx`update tools.review_rounds r set state = 'open', sent_at = null, closed_at = null where r.id = ${roundId}
           and coalesce(r.closed_at, r.sent_at) > clock_timestamp() - make_interval(secs => ${UNDO_MS / 1000}) and not exists (select 1 from tools.review_rounds n where n.key = r.key and n.round > r.round) returning r.id`;
         if (!undone) throw new ReviewConflict("It is too late to undo this.");
+        // A save from before the Send can still be on its way. New revisions refuse it, also where nothing was answered.
+        await tx`update tools.review_rounds set revisions = revisions || (select jsonb_object_agg(key, gen_random_uuid()::text)
+          from (select id as key from tools.review_items where round_id = ${roundId} union all select ${NOTE}::text) drafts) where id = ${roundId}`;
       });
     },
 

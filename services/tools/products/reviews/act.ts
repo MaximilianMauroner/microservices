@@ -3,6 +3,12 @@ import { resolveReviewAction } from "./server-functions.js";
 
 const ASK_AGAIN_MS = 2000;
 
+/** The reply was lost, and another tab or device did something before the page could ask. So it can have happened or not. */
+export class Unclear extends Error {}
+
+/** The title of an error message. It only says that something failed when that is known. */
+export const failedOr = (failure: string, error: unknown) => error instanceof Unclear ? "This review changed in another tab or on another device" : failure;
+
 /**
  * Does something with a whole round, after the last action that this page has seen. Without a reply it can have happened or not,
  * so this calls `onUnknown` and asks the server until that is known. It never says that something failed while nobody knows.

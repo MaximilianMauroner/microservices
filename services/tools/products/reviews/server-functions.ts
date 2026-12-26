@@ -98,7 +98,8 @@ export const resolveReviewAction = createServerFn({ method: "POST" })
   .handler(({ data }): Promise<ActionReply> => reply(async () => {
     const result = await reviews().resolve(data.roundId, data.action);
     if ("agoMs" in result) return { done: result };
-    return { ...result, refused: result.last ? "The connection was lost before it reached the server. Try again." : "This review was changed in another tab or on another device since. Look at it again." };
+    if (!result.last) return { unclear: "The connection was lost, so it is not known whether this happened. Look at the review again." };
+    return { ...result, refused: "The connection was lost before it reached the server. Try again." };
   }));
 
 /** The page calls this once it shows a report. Loading is not enough, because hovering over a link already loads the round. */

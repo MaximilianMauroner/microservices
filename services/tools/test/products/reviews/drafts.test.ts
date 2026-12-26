@@ -116,6 +116,29 @@ it("keeps only what was not sent when the review went out in another tab", async
   expect(draftsOf(load("sent", "sent"), server).unsent()).toEqual([]);
 });
 
+it("brings back nothing that Max deleted while a screenshot still uploads", async () => {
+  const { now, other, replies, server, load } = fakeServer();
+  other("a", said("no"));
+  let arrive = () => undefined as void;
+  const drafts = draftsOf(load("deleted"), { ...server, addPicture: () => new Promise((next) => { arrive = () => next("picture"); }) });
+  replies.push("never arrived");
+  drafts.save("a", said("yes"), 0);
+  await drafts.flush().catch(() => undefined);
+  const upload = drafts.upload("a", [new File([], "a.png"), new File([], "b.png")]);
+  // The other tab sent the rejection. Max deletes what was not sent, and the other tab takes the Send back.
+  expect(draftsOf(load("deleted", "sent"), server)).toBe(drafts);
+  drafts.discard();
+  expect(drafts.answer("a")).toEqual(said("no"));
+  other("a", said("no, really"));
+  const later = draftsOf(load("deleted"), server);
+  expect(later.answer("a")).toEqual(said("no, really"));
+  arrive();
+  await upload;
+  await saveAllDrafts();
+  expect(later.answer("a")).toEqual(said("no, really"));
+  expect(now("a").draft).toEqual(said("no, really"));
+});
+
 it("takes no change while it is frozen, and cannot freeze during an upload", async () => {
   const { now, server, load } = fakeServer(), drafts = draftsOf(load("frozen"), server);
   drafts.save("a", said("seen"), 60_000);

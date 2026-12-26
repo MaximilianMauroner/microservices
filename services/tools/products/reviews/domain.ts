@@ -148,8 +148,8 @@ export type DraftWrite = Readonly<{ id: string; base: string; mine: readonly str
 export const ROUND = ":round";
 /** One Send, Snooze, Dismiss, Bring back, Undo or Mark finished. It follows the action `base`, and does nothing when there was another one since. */
 export type RoundAction = Readonly<{ id: string; base: string }>;
-/** `agoMs` is the time since then, by the clock of the database. `refused` and `conflict` mean that nothing happened. The next try follows `last` when there is one. */
-export type ActionReply = Readonly<{ done: Readonly<{ agoMs: number }> }> | Readonly<{ conflict: SavedDrafts }> | Readonly<{ refused: string; last?: string | undefined }>;
+/** `agoMs` is the time since then, by the clock of the database. `refused` and `conflict` mean that nothing happened. The next try follows `last` when there is one. `unclear` means that nobody can say any more. */
+export type ActionReply = Readonly<{ done: Readonly<{ agoMs: number }> }> | Readonly<{ conflict: SavedDrafts }> | Readonly<{ refused: string; last?: string | undefined }> | Readonly<{ unclear: string }>;
 
 export const MAX_ITEMS = 30;
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;

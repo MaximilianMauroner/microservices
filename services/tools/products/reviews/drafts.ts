@@ -54,6 +54,10 @@ export class ReviewDrafts {
   /** The revision that each draft here is based on. */
   readonly #revisions = new Map<string, string>();
   readonly #items = new Map<string, ReviewItem>();
+  /** What the round had when it was last loaded. */
+  #loaded: ReadonlyMap<string, SavedDraft> = new Map();
+  /** Counts up when Max deletes what was not sent. A save or an upload from before that changes nothing here any more. */
+  #discards = 0;
   /** Still has to be saved. */
   readonly #changed = new Set<string>();
   /** The ids of the saves without a reply. One of them can have arrived, and then the next save replaces that. */
@@ -78,8 +82,9 @@ export class ReviewDrafts {
   reload(round: ReviewRound) {
     this.#open = round.state === "open";
     for (const item of round.items) this.#items.set(item.id, item);
-    const here = new Map(this.#state.here);
-    for (const [key, draft] of [[NOTE, round.note] as const, ...round.items.map((item) => [item.id, item.answer ?? null] as const)]) {
+    const here = new Map(this.#state.here), drafts = [[NOTE, round.note] as const, ...round.items.map((item) => [item.id, item.answer ?? null] as const)];
+    this.#loaded = new Map(drafts.map(([key, draft]) => [key, { draft, revision: round.revisions?.[key] ?? "" }]));
+    for (const [key, draft] of drafts) {
       // A save can have arrived without a reply before the round was sent.
       if (!this.#open && this.unsent().includes(key) && sameDraft(this.#items.get(key), here.get(key) ?? null, draft)) this.#forget(key);
       if (this.#written.has(key)) continue;
@@ -116,11 +121,13 @@ export class ReviewDrafts {
   /** Adds pictures to an answer, one after the other. It goes on when Max leaves the round, and Send waits for it. */
   async upload(itemId: string, files: readonly File[]): Promise<void> {
     if (this.#state.frozen) return;
+    const discards = this.#discards;
     this.#set({ uploads: [...this.#state.uploads, itemId] });
     this.#keep();
     try {
       for (const file of files) {
         const id = await this.#server.addPicture(this.#roundId, itemId, file), answer = this.answer(itemId);
+        if (discards !== this.#discards) return;
         this.save(itemId, { ...answer, pictures: [...answer.pictures ?? [], id] }, 0);
       }
     } finally {
@@ -159,11 +166,12 @@ export class ReviewDrafts {
     this.#failed.clear();
     let error: unknown;
     for (let key = this.#next(); key !== undefined; key = this.#next()) {
-      const mine = this.#mine.get(key) ?? [], id = crypto.randomUUID();
+      const mine = this.#mine.get(key) ?? [], id = crypto.randomUUID(), discards = this.#discards;
       this.#changed.delete(key);
       this.#mine.set(key, [...mine, id]);
       try {
         const reply = await this.#server.save(this.#roundId, key, this.#state.here.get(key) ?? EMPTY, { id, base: this.#revisions.get(key) ?? "", mine });
+        if (discards !== this.#discards) continue;
         if ("saved" in reply) {
           this.#mine.delete(key);
           this.#revisions.set(key, reply.saved.revision);
@@ -178,6 +186,7 @@ export class ReviewDrafts {
         // Not a reply of this version of the server.
         else throw new Error("This was not saved.");
       } catch (reason) {
+        if (discards !== this.#discards) continue;
         // Max changed it again meanwhile. That one is still to be tried, and it takes back the lost one.
         if (this.#changed.has(key)) continue;
         error ??= reason;
@@ -216,10 +225,14 @@ export class ReviewDrafts {
     this.saveNow();
   }
 
-  /** Gives up what was not sent, once Max has seen it on a round that is already sent. */
+  /** Gives up what was not sent, once Max has seen it on a round that is already sent. The page then has what the round has, also when it opens again. */
   discard() {
+    const here = new Map(this.#state.here);
+    this.#discards++;
+    this.#failed.clear();
     for (const key of this.unsent()) this.#forget(key);
-    this.#set({ conflicts: {}, failed: "" });
+    for (const [key, { draft, revision }] of this.#loaded) { here.set(key, draft); this.#revisions.set(key, revision); this.#written.delete(key); }
+    this.#set({ here, conflicts: {}, failed: "" });
     this.#keep();
   }
 

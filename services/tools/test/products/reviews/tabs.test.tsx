@@ -216,6 +216,34 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     expect((await saved(id)).state).toBe(later === "send" ? "sent" : "cancelled");
   });
 
+  it.each(["send", "dismiss"] as const)("never lets an approval that was on its way arrive after a %s was taken back", async (action) => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", rejected);
+    await open(id);
+    const arrive = delay("saveDraft");
+    await click("Approve", answersFor("a"));
+    await (action === "send" ? reviews.send(id, "") : reviews.dismiss(id));
+    await reviews.undo(id);
+    arrive();
+    await settle();
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+    expect(versions("answer")).not.toBeNull();
+  });
+
+  it("says that nobody knows whether a Send arrived when another tab went on before the page could ask", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    await open(id);
+    lose.add("send");
+    intercept = (name) => { if (name === "resolve") { intercept = undefined; throw new Error("The connection was lost."); } };
+    await click("Send");
+    expect((await saved(id)).state).toBe("sent");
+    await reviews.settle(id);
+    await vi.waitFor(async () => { await settle(); expect(document.body.textContent).toContain("not known whether this happened"); }, 5_000);
+    expect(document.body.textContent).not.toContain("not sent");
+    expect(done).not.toHaveBeenCalled();
+  }, 15_000);
+
   it("shows that a Send arrived when only its reply was lost", async () => {
     const id = await ask([approval("a")]);
     await reviews.saveDraft(id, "a", approved);

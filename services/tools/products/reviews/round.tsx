@@ -11,7 +11,7 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { act, lastAction } from "./act.js";
+import { act, failedOr, lastAction, Unclear } from "./act.js";
 import { ChangedElsewhere, NotSent } from "./conflict.js";
 import { DocumentReview } from "./document.js";
 import { draftsOf, EMPTY, type DraftServer } from "./drafts.js";
@@ -50,6 +50,7 @@ export class NotUndone extends Error { constructor(message: string, readonly las
 /** Throws `NotUndone` only when it is sure that nothing was taken back. */
 export async function takeBack(roundId: string, handled: Handled, onUnknown: () => void = () => undefined) {
   const { reply } = await act(roundId, handled.id, (action) => undoReview({ data: { roundId, action } }), onUnknown);
+  if ("unclear" in reply) throw new Unclear(reply.unclear);
   if ("refused" in reply) throw new NotUndone(reply.refused, reply.last);
 }
 
@@ -86,7 +87,7 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
       const unknown: string[] = [];
       takeBack(round.id, handled, () => { unknown.push(toast.add({ title: "It is not known yet whether this was undone", description: "Checking until the server answers.", timeout: 0 })); }).finally(() => unknown.forEach((id) => toast.close(id))).then(() => router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } })).then(() => router.invalidate())
         .catch((error: unknown) => {
-          toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
+          toast.add({ title: failedOr("This was not undone", error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
           if (error instanceof NotUndone && error.last && performance.now() - since < NOTICE_MS) offerUndo({ ...handled, id: error.last }, since);
         });
     };
@@ -247,9 +248,9 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
       }
       // The next try follows what the page then shows.
       reload().catch(() => undefined);
-      throw new Error(reply.refused);
+      throw "unclear" in reply ? new Unclear(reply.unclear) : new Error(reply.refused);
     }
-    catch (error) { toast.add({ title: failure, description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
+    catch (error) { toast.add({ title: failedOr(failure, error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
     finally { drafts.thaw(); }
   }
 
@@ -263,9 +264,10 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
     try {
       const { reply } = await act(roundId, base, (action) => settleReview({ data: { roundId, action } }), () => undefined);
       await router.invalidate();
+      if ("unclear" in reply) throw new Unclear(reply.unclear);
       if ("refused" in reply) throw new Error(reply.refused);
     }
-    catch (error) { toast.add({ title: "The review did not change", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
+    catch (error) { toast.add({ title: failedOr("The review did not change", error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
     finally { setSettling(false); }
   }
 
