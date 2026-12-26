@@ -9,7 +9,7 @@ import {
 
 type SummaryRow = { id: string; key: string; round: number; project: string | null; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; dismissal: ReviewDismissal | null; later: boolean; snoozed_until: Date | null; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
 type InboxRow = SummaryRow & { items: { type: ReviewItemType; options: number; multiple: boolean; answer: ReviewAnswer | null; outcome: string }[] };
-type RoundRow = SummaryRow & { thread: string; context: string; next_step: string; if_unanswered: string; link: string | null; note: string; revisions?: Revisions | null };
+type RoundRow = SummaryRow & { thread: string; context: string; next_step: string; if_unanswered: string; link: string | null; callback?: string | null; note: string; revisions?: Revisions | null };
 type Revisions = Readonly<Record<string, string>>;
 type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: string; body: string; link: string | null; pictures: ReviewPicture[]; document: ReviewDocument | null; parts: ReviewOption[] | null; brief: ReviewBrief | null; options: ReviewOption[]; multiple: boolean; recommended: string | null; changed: string; answer: ReviewAnswer | null; outcome: string; replies: ReviewReplies };
 
@@ -40,7 +40,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
   const sharedColumns = sql`r.id, r.key, r.round, r.project, r.thread, r.title, r.context, r.next_step, r.if_unanswered, r.link, r.category, r.blocking, ${putOff} as later, r.snoozed_until, r.unread, r.note, r.created_at, ${counts}`;
   const roundColumns = sql`${sharedColumns}, r.state, r.dismissal, r.sent_at, r.closed_at`;
   const pageColumns = sql`${roundColumns}, r.revisions`;
-  const agentColumns = sql`${sharedColumns}, ${agentState} as state, case when ${held} then null else r.dismissal end as dismissal,
+  const agentColumns = sql`${sharedColumns}, r.callback, ${agentState} as state, case when ${held} then null else r.dismissal end as dismissal,
     case when ${held} then null else r.sent_at end as sent_at, case when ${held} then null else r.closed_at end as closed_at`;
   const itemColumns = sql`round_id, id, type, title, body, link, document, parts, brief, options, multiple, recommended, changed, answer, outcome, replies,
     coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'own', p.own) order by p.own, p.position) from tools.review_images p where p.round_id = review_items.round_id and p.item_id = review_items.id), '[]'::jsonb) as pictures`;
@@ -51,7 +51,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     return rows.map((row) => {
       const own = items.filter((item) => item.round_id === row.id);
       return {
-        ...summary(row), thread: row.thread, context: row.context, next: row.next_step, ifUnanswered: row.if_unanswered, ...(row.link ? { link: row.link } : {}), note: row.note, items: own.map(itemFromRow),
+        ...summary(row), thread: row.thread, context: row.context, next: row.next_step, ifUnanswered: row.if_unanswered, ...(row.link ? { link: row.link } : {}), ...(row.callback ? { callback: row.callback } : {}), note: row.note, items: own.map(itemFromRow),
         ...(row.revisions === undefined ? {} : { revisions: Object.fromEntries([[ROUND, row.revisions?.[ROUND] ?? ""], [NOTE, revision(row.revisions, NOTE, row.note)], ...own.map((item) => [item.id, revision(row.revisions, item.id, item.answer)])]) })
       };
     });
@@ -109,8 +109,8 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
           (select id from tools.review_rounds where closed_at < now() - make_interval(days => ${IMAGE_RETENTION_DAYS}))`;
         const id = randomUUID();
         const round = replaced ? last.round : (last?.round ?? 0) + 1;
-        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, category, context, next_step, if_unanswered, link, blocking, state, later, snoozed_until, created_at)
-          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.category}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.blocking}, 'open', ${replaced && last.later}, ${replaced ? last.snoozed_until : null}, ${new Date()})`;
+        await tx`insert into tools.review_rounds (id, key, round, project, thread, title, category, context, next_step, if_unanswered, link, callback, blocking, state, later, snoozed_until, created_at)
+          values (${id}, ${input.key}, ${round}, ${input.project}, ${input.thread}, ${input.title}, ${input.category}, ${input.context}, ${input.next}, ${input.ifUnanswered}, ${input.link ?? null}, ${input.callback ?? null}, ${input.blocking}, 'open', ${replaced && last.later}, ${replaced ? last.snoozed_until : null}, ${new Date()})`;
         for (const [position, item] of input.items.entries()) {
           await tx`insert into tools.review_items (round_id, id, position, type, title, body, link, document, parts, brief, options, multiple, recommended, changed)
             values (${id}, ${item.id}, ${position}, ${item.type}, ${item.title}, ${item.body}, ${item.link ?? null},
@@ -276,10 +276,10 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     async markDelivered(roundId: string): Promise<void> {
       await sql.begin(async (tx) => {
         await refuseHeld(tx, roundId);
-        const [dismissed] = UUID.test(roundId) ? await tx`update tools.review_rounds set dismissal = 'delivered' where id = ${roundId} and dismissal is not null returning id` : [];
+        const [dismissed] = UUID.test(roundId) ? await tx`update tools.review_rounds set dismissal = 'delivered', callback = null where id = ${roundId} and dismissal is not null returning id` : [];
         if (dismissed) return;
         if (await requireState(tx, roundId, ["sent", "delivered", "done"], "This round has not been sent.") !== "sent") return;
-        await tx`update tools.review_rounds set state = 'delivered' where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'delivered', callback = null where id = ${roundId}`;
       });
     },
 
@@ -299,7 +299,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         if (questions.length) throw new ReviewInputError(`Answer Max's question: ${questions.join(", ")}.`);
         for (const [id, texts] of Object.entries(replies)) await tx`update tools.review_items set replies = ${tx.json(texts)} where round_id = ${roundId} and id = ${id}`;
         for (const [id, outcome] of Object.entries(outcomes)) await tx`update tools.review_items set outcome = ${outcome} where round_id = ${roundId} and id = ${id}`;
-        await tx`update tools.review_rounds set state = 'done', unread = ${Object.keys(outcomes).length > 0}, closed_at = ${new Date()} where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'done', callback = null, unread = ${Object.keys(outcomes).length > 0}, closed_at = ${new Date()} where id = ${roundId}`;
       });
     },
 
@@ -310,7 +310,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         await requireState(tx, roundId, ["open"], "Only an open round can be cancelled.");
         await refuseStarted(tx, roundId);
         await follow(tx, roundId);
-        await tx`update tools.review_rounds set state = 'cancelled', closed_at = clock_timestamp() where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'cancelled', callback = null, closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
 
@@ -330,7 +330,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["sent", "delivered"], "Only a sent round can be marked finished.");
         await follow(tx, roundId, action);
-        await tx`update tools.review_rounds set state = 'done', closed_at = clock_timestamp() where id = ${roundId}`;
+        await tx`update tools.review_rounds set state = 'done', callback = null, closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
 

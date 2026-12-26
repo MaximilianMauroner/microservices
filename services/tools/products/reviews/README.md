@@ -85,6 +85,10 @@ delivers answers.
   review but without drafts. `dismissal` is `pending` until the agent API gets
   `delivered` for the round. `GET /api/reviews?dismissal=pending` finds these. A
   round that the agent cancelled has no `dismissal`.
+- An agent can give a round a `callback`, a secret https address that starts its
+  thread. Reviews only stores it: Fleet's delivery timer calls it. The agent API
+  returns it, the pages never do, and it is erased once the round is delivered,
+  closed or cancelled.
 - No answer, a dismissed round, and a comment without a pick are not approval.
 - A round goes from `open` to `sent`, `delivered` and `done`, or ends as
   `cancelled`. The inbox marks a round that stays `sent` or `delivered` for
