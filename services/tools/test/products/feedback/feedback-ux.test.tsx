@@ -96,12 +96,12 @@ describe("feedback recovery and actions", () => {
     await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[submission]} />));
     const reopen = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Reopen follow-up")!;
     await act(async () => reopen.click());
-    expect(update).toHaveBeenLastCalledWith({ data: { submissionId: "response", reviewState: "unread", followUpState: "wanted" } });
+    expect(update).toHaveBeenLastCalledWith({ data: { submissionId: "response", followUpState: "wanted" } });
     await act(async () => root.render(<FeedbackInbox forms={[form]} submissions={[{ ...submission, followUpState: "none" }]} />));
     expect(container.textContent).not.toContain("Follow-up done");
     await act(async () => root.render(<FeedbackResponsePage submission={submission} />));
     await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Reopen follow-up")!.click());
-    expect(update).toHaveBeenLastCalledWith({ data: { submissionId: "response", reviewState: "unread", followUpState: "wanted" } });
+    expect(update).toHaveBeenLastCalledWith({ data: { submissionId: "response", followUpState: "wanted" } });
     await act(async () => root.render(<FeedbackResponsePage submission={{ ...submission, followUpState: "none" }} />));
     expect(container.textContent).not.toContain("follow-up");
   });
