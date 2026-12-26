@@ -16,7 +16,7 @@ const sql = databaseUrl && process.env.TOOLS_TEST_DATABASE_CONFIRM === "tools-pl
 
 /** The bucket. `down` counts the calls that still fail. */
 const stored = new Map<string, Buffer>();
-let down = 0, damaged = false, during: (() => Promise<unknown>) | undefined;
+let down = 0, damaged = false, during: (() => Promise<unknown>) | undefined, beforeDelete: (() => Promise<unknown>) | undefined;
 const call = () => { if (down > 0) { down--; throw new Error("The bucket does not answer."); } };
 const bodies = {
   async putHtml(id: string, path: string, _: unknown, options: { objectKey?: string }) { const run = during; during = undefined; await run?.(); call(); stored.set(options.objectKey ?? htmlKey(id), damaged ? Buffer.from("half") : await readFile(path)); if (damaged) throw new Error("The file arrived damaged."); },
@@ -25,7 +25,7 @@ const bodies = {
     const body = stored.get(options.objectKey ?? htmlKey(id));
     return body ? { body: Readable.from([body]), bytes: body.length, sha256: createHash("sha256").update(body).digest("hex"), lastModified: new Date() } : null;
   },
-  async deleteUpload(id: string, options: { objectKey?: string } = {}) { call(); stored.delete(options.objectKey ?? htmlKey(id)); }
+  async deleteUpload(id: string, options: { objectKey?: string } = {}) { const run = beforeDelete; beforeDelete = undefined; await run?.(); call(); stored.delete(options.objectKey ?? htmlKey(id)); }
 } as unknown as UploadBodyStorage;
 
 const id = "p".repeat(32), other = "o".repeat(32);
@@ -36,7 +36,7 @@ beforeEach(async () => {
     readRelationKind: async () => (await sql<{ kind: string }[]>`select c.relkind::text kind from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = ${DISPOSABLE_DATABASE_SENTINEL.relation}`)[0]?.kind,
     readValue: async () => (await sql<{ value: string }[]>`select sentinel_value value from public.tools_runtime_test_sentinel where sentinel_key = ${DISPOSABLE_DATABASE_SENTINEL.key}`)[0]?.value,
   }, async () => { await sql`truncate artifacts.objects, artifacts.operations, artifacts.upload_sessions cascade`; });
-  stored.clear(); down = 0; damaged = false; during = undefined;
+  stored.clear(); down = 0; damaged = false; during = beforeDelete = undefined;
   folder = await mkdtemp(join(tmpdir(), "interrupted-update-"));
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -136,6 +136,26 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     damaged = true;
     await expect(put("new")).rejects.toThrow("damaged");
     expect(await read()).toBe("old");
+  });
+
+  it("never deletes the file of another page that a request reads during the recovery", async () => {
+    await put("fine", other);
+    await interrupt("first");
+    stored.set(htmlKey(id), Buffer.from("half"));
+    await later();
+    expect(await storage.getHtml(other, { objectKey: htmlKey(other) })).not.toBeNull();
+    expect([await read(other), stored.size, await pending()]).toEqual(["fine", 1, []]);
+  });
+
+  it("never publishes a first upload while a slow recovery removes its file", async () => {
+    await put("fine", other);
+    await interrupt("first");
+    await later();
+    // The writer finishes after all, and a second recovery starts, before the first one deletes.
+    beforeDelete = async () => { stored.set(htmlKey(id), Buffer.from("first")); await later(); await read(other); };
+    await read(other);
+    expect(await sql!`select id from artifacts.objects where id = ${id}`).toEqual([]);
+    expect(stored.has(htmlKey(id))).toBe(false);
   });
 
   it("keeps the file of an upload that is published after someone else asked", async () => {

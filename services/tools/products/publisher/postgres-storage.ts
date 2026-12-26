@@ -445,7 +445,9 @@ export async function reconcileArtifactOperations(bodies: UploadBodyStorage, sql
   }
 }
 
-async function reconcileOperation(bodies: UploadBodyStorage, sql: Sql, operation: PendingOperation, options?: { signal?: AbortSignal }) {
+async function reconcileOperation(bodies: UploadBodyStorage, sql: Sql, operation: PendingOperation, request?: { signal?: AbortSignal }) {
+  // The request can be about another page and name its file, so only the signal is taken over.
+  const options = request?.signal ? { signal: request.signal } : {};
   if (operation.operation_kind === "delete") {
     await sql`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${operation.artifact_id}`;
     await deleteArtifactBodies(bodies, sql, operation.artifact_id, options);
@@ -478,8 +480,15 @@ async function reconcileOperation(bodies: UploadBodyStorage, sql: Sql, operation
     }
   }
   else {
-    // Nothing else knows about what a damaged first upload left behind.
-    if (unpublished) await bodies.deleteUpload(operation.artifact_id, options);
+    if (unpublished) {
+      // Nothing else knows about what a damaged first upload left behind. Once this is a delete, a writer that is still at work cannot publish the file any more.
+      const claimed = await sql`update artifacts.operations set operation_kind = 'delete', payload = null
+        where operation_id = ${operation.operation_id} and owner_id = ${operation.owner_id} returning operation_id`;
+      if (!claimed.length) return;
+      await bodies.deleteUpload(operation.artifact_id, options);
+      await finalizeDelete(sql, owner(operation), operation.artifact_id);
+      return;
+    }
     await sql`delete from artifacts.operations where operation_id = ${operation.operation_id} and owner_id = ${operation.owner_id}`;
   }
 }
