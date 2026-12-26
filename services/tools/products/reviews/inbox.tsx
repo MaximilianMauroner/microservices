@@ -49,7 +49,7 @@ export function RoundList({ rounds }: { rounds: readonly InboxRound[] }) {
 function RoundLine({ round, now }: { round: InboxRound; now: number | undefined }) {
   const project = `${round.project ?? NO_PROJECT} · `;
   if (round.state === "open") return <>{project}{round.snoozedUntil ? now === undefined ? "Snoozed" : `Back ${formatWhen(round.snoozedUntil, now)}` : "Snoozed without a time"}{round.answered.some(Boolean) ? " · draft" : ""}</>;
-  if (round.state === "cancelled") return <>{project}Dismissed or cancelled</>;
+  if (round.state === "cancelled") return <>{project}{round.dismissal ? "Dismissed" : "Dismissed or cancelled"}</>;
   if (round.state === "done") return <>{project}{round.result || "Finished without a report"}</>;
   if (now !== undefined && isStuck(round, now)) return <>{project}<span className="text-warning">No report for a day</span></>;
   return <>{project}{round.state === "sent" ? "On its way to the agent" : "The agent has your answers"}</>;
