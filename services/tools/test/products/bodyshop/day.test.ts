@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { type CheckIn, type FoodEntry, loggingDay, templateOn, type TemplateComponent } from "../../../products/bodyshop/domain.js";
 import { daySummaries, effectiveFiberRange, entryCheck, entryNutrients } from "../../../products/bodyshop/model/day.js";
+import type { BodyshopScope } from "../../../products/bodyshop/repository.js";
+import { correctEntry } from "../../../products/bodyshop/service.js";
 
 let next = 0;
 function entry(day: string, meal: FoodEntry["meal"], amount: number | null, override: Partial<FoodEntry> = {}): FoodEntry {
@@ -17,6 +19,22 @@ const checkIn = (day: string, reported: CheckIn["reported"], override: CheckIn["
 });
 
 describe("Bodyshop day calculations", () => {
+  it.each([
+    { patch: { food: "Apple" }, protein: null },
+    { patch: { unit: "piece", amount: 1 }, protein: null },
+    { patch: {}, protein: 3.7 },
+    { patch: { food: "yogurt", amount: 200 }, protein: 7.4 },
+  ])("keeps omitted nutrients only for compatible corrections: $patch", async ({ patch, protein }) => {
+    const original = entry("2026-01-01", "Breakfast", 100);
+    const scope = {
+      exclusive: (run: (locked: BodyshopScope) => unknown) => run(scope),
+      get: async () => original,
+      save: async () => {},
+    } as unknown as BodyshopScope;
+    const corrected = await correctEntry(scope, original.id, { ...patch, nutrients: { kcal: 52 } });
+    expect(entryNutrients(corrected)).toMatchObject({ kcal: 52, protein });
+  });
+
   it("scales the reference to the amount, and leaves values empty when the entry does not match its reference", () => {
     expect(entryNutrients(entry("2026-11-01", "Dinner", 250)).kcal).toBe(160);
     expect(entryNutrients(entry("2026-11-01", "Dinner", 250, { unit: "ml" })).kcal).toBeNull();

@@ -17,9 +17,14 @@ export function registerKitchenTools(server: McpServer, store: KitchenStore, pri
 
   async function kitchen(ref: string | undefined): Promise<KitchenScope> {
     const kitchens = await available();
-    const match = ref === undefined
-      ? (kitchens.length === 1 ? kitchens[0] : undefined)
-      : kitchens.find((one) => one.id === ref || one.name.toLowerCase() === ref.trim().toLowerCase());
+    const key = ref?.trim();
+    const byId = kitchens.find((one) => one.id === key);
+    if (byId) return store.open(who, byId.id);
+    const matches = key === undefined ? kitchens : kitchens.filter((one) => one.name.toLowerCase() === key.toLowerCase());
+    if (key !== undefined && matches.length > 1) {
+      throw new KitchenError("Several kitchens have that name. Use the kitchen id from kitchen_list.");
+    }
+    const match = matches.length === 1 ? matches[0] : undefined;
     if (!match) {
       throw new KitchenError(ref === undefined
         ? `Name the kitchen. You can open: ${kitchens.map((one) => one.name).join(", ") || "none"}.`

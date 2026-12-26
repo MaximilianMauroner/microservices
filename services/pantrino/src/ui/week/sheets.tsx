@@ -227,7 +227,7 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
     onClose();
   }
 
-  const batch = entry.cooked ? data.kitchen.leftovers.find((one) => one.id === entry.id) : undefined;
+  const batch = entry.cooked ? data.kitchen.leftovers.find(one => (one.batch?.planId ?? one.id) === entry.id) : undefined;
   if (logging) {
     const food = batch ? fromBatch(data.kitchen.kitchen.id, batch)
       : fromRecipe({ name: entry.recipe, servings: entry.servings, lines: entry.lines }, new Map(data.kitchen.ingredients.map((one) => [one.id, one])));
