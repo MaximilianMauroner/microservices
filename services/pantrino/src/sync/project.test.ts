@@ -488,6 +488,7 @@ describe("a corrected cooked weight", () => {
     const rest = (...actions: Parameters<typeof queue>[0]) => home(project(small, queue(actions))).leftovers[0];
     expect(rest(...three, weigh(400))?.servings).toBeCloseTo(1);
     expect(rest(...three, weigh(300))).toBeUndefined();
+    expect(rest(log(100.4), log(200.3), weigh(300.7))).toBeUndefined();
     expect(rest(...three, weigh(700), weigh(400, 2), weigh(300, 3))).toBeUndefined();
   });
 

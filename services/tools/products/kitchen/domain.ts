@@ -99,8 +99,8 @@ export type BatchFacts = Readonly<{
   perServing: BatchNutrition;
   missing: readonly { ingredient: string; nutrients: readonly BatchNutrient[] }[];
   revision: number;
-  /** Portions taken by weight, and the servings they counted as. A corrected weight counts them again. Missing on batches from before this was kept. */
-  weighed?: Readonly<{ grams: number; servings: number }>;
+  /** What was logged from it: by weight, with the servings that counted as, and by portion. A corrected weight counts the grams again. Missing on batches from before this was kept. */
+  logged?: Readonly<{ grams: number; gramServings: number; portions: number }>;
 }>;
 export type Leftover = Readonly<{ id: string; name: string; servings: number; useBy: string; batch?: BatchFacts }>;
 
@@ -140,16 +140,18 @@ export function remainingServings(available: number, taken: number): number {
   return remaining;
 }
 
+const rounded = (value: number) => Math.round(value * 1e9) / 1e9;
 type BatchState = Readonly<{ servings: number; batch: BatchFacts }>;
 
 /** What is left of a batch after one portion. */
 export function takenPortion({ servings, batch }: BatchState, amount: number, unit: "g" | "portion"): BatchState {
   const taken = portionServings(batch, amount, unit);
   const remaining = remainingServings(servings, taken);
-  if (unit !== "g") return { servings: remaining, batch };
+  const before = batch.logged ?? { grams: 0, gramServings: 0, portions: 0 };
   // What was really taken off, so that rounding never adds up to a portion too many.
-  const weighed = { grams: (batch.weighed?.grams ?? 0) + amount, servings: (batch.weighed?.servings ?? 0) + servings - remaining };
-  return { servings: remaining, batch: { ...batch, weighed } };
+  const off = servings - remaining;
+  const logged = unit === "g" ? { ...before, grams: rounded(before.grams + amount), gramServings: before.gramServings + off } : { ...before, portions: before.portions + off };
+  return { servings: remaining, batch: { ...batch, logged } };
 }
 
 export type BatchCorrection = Readonly<{ revision: number; cookedGrams: number | null; perServing: BatchNutrition }>;
@@ -164,13 +166,15 @@ export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): 
 /** A corrected batch and what is left of it. 250 g are more servings of a batch that weighs 800 g than of one that weighs 1,000 g. */
 export function correctedLeftover({ servings, batch: before }: BatchState, correction: BatchCorrection): BatchState {
   const batch = correctedBatch(before, correction);
-  if (!before.weighed || !batch.cookedGrams) return { servings, batch };
-  const { grams } = before.weighed, counted = servings + before.weighed.servings;
-  const remaining = Math.round((counted - grams / batch.cookedGrams * batch.totalServings) * 1e9) / 1e9;
-  if (grams > batch.cookedGrams || (servings > 0 && remaining < 0)) throw new KitchenError("More of this batch is already logged than this weight allows. Check the cooked weight.");
-  // A finished or removed batch stays that way.
-  if (servings <= 0) return { servings, batch };
-  return { servings: remaining, batch: { ...batch, weighed: { grams, servings: counted - remaining } } };
+  if (!before.logged || !batch.cookedGrams) return { servings, batch };
+  const { grams, gramServings, portions } = before.logged;
+  const weighed = grams / batch.cookedGrams * batch.totalServings, remaining = rounded(servings + gramServings - weighed);
+  // A used-up or removed batch has nothing left to compare with, so there the whole batch is the limit.
+  const tooMuch = grams > batch.cookedGrams || (servings > 0 ? remaining < 0 : weighed > gramServings && rounded(weighed + portions - batch.totalServings) > 0);
+  if (tooMuch) throw new KitchenError("More of this batch is already logged than this weight allows. Check the cooked weight.");
+  // It also stays used up or removed.
+  if (servings <= 0) return { servings, batch: { ...batch, logged: { grams, gramServings: weighed, portions } } };
+  return { servings: remaining, batch: { ...batch, logged: { grams, gramServings: servings + gramServings - remaining, portions } } };
 }
 
 /**

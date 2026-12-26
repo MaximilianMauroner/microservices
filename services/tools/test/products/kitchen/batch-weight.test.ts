@@ -65,6 +65,12 @@ describe.skipIf(!sql)("a corrected cooked weight in PostgreSQL", () => {
     await expect(kitchen.correctBatch(id, { revision: 2, cookedGrams: 800, perServing })).rejects.toThrow("already logged");
     await kitchen.correctBatch(id, { revision: 2, cookedGrams: 1200, perServing });
     expect(await servings()).toBeUndefined();
+
+    // 500 g and two of four portions: at 800 g that would be four and a half.
+    const mixed = await batch();
+    await mixed.kitchen.takePortion(mixed.id, 250, "g", 2);
+    await mixed.kitchen.takePortion(mixed.id, 2, "portion", 2);
+    await expect(mixed.kitchen.correctBatch(mixed.id, { revision: 2, cookedGrams: 800, perServing })).rejects.toThrow("already logged");
   });
 
   it("keeps a removed batch removed, and the servings of a batch from before grams were kept", async () => {
@@ -74,7 +80,7 @@ describe.skipIf(!sql)("a corrected cooked weight in PostgreSQL", () => {
     expect(await removed.servings()).toBeUndefined();
 
     const old = await batch();
-    await sql!`update tools.kitchen_leftovers set batch = batch - 'weighed' where id = ${old.id}`;
+    await sql!`update tools.kitchen_leftovers set batch = batch - 'logged' where id = ${old.id}`;
     await old.kitchen.correctBatch(old.id, { revision: 2, cookedGrams: 800, perServing });
     expect(await old.servings()).toBe(3);
   });
