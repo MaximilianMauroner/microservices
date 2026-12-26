@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Ingredient, Kitchen, StockItem } from "../../../products/kitchen/domain.js";
+import type { Ingredient, Kitchen, Leftover, StockItem } from "../../../products/kitchen/domain.js";
 
 const mocks = vi.hoisted(() => ({ run: vi.fn(), invalidate: vi.fn() }));
 vi.mock("../../../products/kitchen/server-functions.js", () => ({ runKitchenAction: mocks.run }));
@@ -24,7 +24,7 @@ const input = () => document.querySelector<HTMLInputElement>('input[inputmode="d
 
 afterEach(() => vi.resetAllMocks());
 
-async function show(check: () => Promise<void>, language: "en" | "de" = "en") {
+async function show(check: () => Promise<void>, language: "en" | "de" = "en", leftovers: Leftover[] = []) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
@@ -34,7 +34,7 @@ async function show(check: () => Promise<void>, language: "en" | "de" = "en") {
   try {
     await act(async () => root.render(<LanguageProvider value={language}><Toaster timeout={0}><KitchenPantryPage
       kitchen={kitchen} kitchens={[kitchen]} isAdmin today="2026-11-02" ingredients={[ingredient]}
-      recipes={[]} stock={[stock]} leftovers={[]}
+      recipes={[]} stock={[stock]} leftovers={leftovers}
     /></Toaster></LanguageProvider>));
     await check();
   } finally {
@@ -143,3 +143,17 @@ it("still accepts an explicit zero amount", () => show(async () => {
   await edit("0");
   expect(mocks.run).toHaveBeenCalledWith({ data: { kitchenId: "kitchen", action: { type: "stock.set", ingredientId: ingredient.id, amount: 0 } } });
 }));
+
+it.each([["Throw away", 2], ["Ate 1 serving", 1]] as const)("restores the original batch after %s", async (label, servings) => {
+  const { manualBatch } = await import("../../../products/kitchen/domain.js");
+  const batch = { ...manualBatch(2, 400), cookedGrams: 800, recipeId: "recipe", revision: 3 };
+  const leftover = { id: "batch", name: "Rice", servings, useBy: "2026-11-04", batch };
+  const button = (text: string) => [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === text)!;
+  await show(async () => {
+    await act(async () => button(label).click());
+    const { undoId } = mocks.run.mock.calls[0]![0].data.action;
+    await act(async () => button("Undo").click());
+    expect(mocks.run.mock.lastCall?.[0].data.action).toEqual({ type: "leftover.restore", id: "batch", undoId, revision: 3 });
+    expect(undoId).toEqual(expect.any(String));
+  }, "en", [leftover]);
+});
