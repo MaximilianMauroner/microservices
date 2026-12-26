@@ -60,7 +60,8 @@ export interface FeedbackPersonRepository {
   listRecentSubmissions(limit: number): Promise<readonly FeedbackSubmission[]>;
   submissionPage(formId?: string, cursor?: SubmissionCursor): Promise<SubmissionPage>;
   getSubmission(id: string): Promise<FeedbackSubmission | undefined>;
-  updateSubmission(id: string, input: { reviewState: FeedbackReviewState; followUpState: FeedbackFollowUpState }): Promise<FeedbackSubmission | undefined>;
+  /** Changes only what `input` names. Someone who shares the form can have changed the other one meanwhile. */
+  updateSubmission(id: string, input: { reviewState?: FeedbackReviewState; followUpState?: FeedbackFollowUpState }): Promise<FeedbackSubmission | undefined>;
   deleteSubmission(id: string): Promise<boolean>;
 }
 
@@ -190,7 +191,7 @@ export function feedbackRepository(sql: Sql, key: Buffer, adminEmail?: string): 
           return row ? submissionFromRow(row, encryption) : undefined;
         },
         async updateSubmission(id, input) {
-          await sql`update tools.feedback_submissions set review_state = ${input.reviewState}, follow_up_state = ${input.followUpState} where id = ${id} and form_id in (${visibleForms})`;
+          await sql`update tools.feedback_submissions set review_state = coalesce(${input.reviewState ?? null}, review_state), follow_up_state = coalesce(${input.followUpState ?? null}, follow_up_state) where id = ${id} and form_id in (${visibleForms})`;
           return this.getSubmission(id);
         },
         async deleteSubmission(id) {
