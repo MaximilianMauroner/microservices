@@ -158,6 +158,22 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect(stored.has(htmlKey(id))).toBe(false);
   });
 
+  it("leaves no file of a first upload that its owner revokes before the file has arrived", async () => {
+    during = () => mine.deleteUpload(id);
+    await expect(put("first")).rejects.toThrow("no longer owned");
+    expect([await read(), await pending(), stored.size]).toEqual([null, [], 0]);
+  });
+
+  it("goes on with other expired files when one of them is revoked during the cleanup", async () => {
+    await put("one", other);
+    await put("two");
+    await sql!`update artifacts.objects set kind = 'file', expires_at = now() - interval '1 hour'`;
+    beforeDelete = () => mine.deleteUpload(other);
+    await storage.deleteExpiredTemporaryFiles(new Date());
+    expect([await pending(), stored.size]).toEqual([[], 0]);
+    expect(await sql!`select id from artifacts.objects where revoked_at is null`).toEqual([]);
+  });
+
   it("keeps the file of an upload that is published after someone else asked", async () => {
     stored.set(htmlKey(id), Buffer.from("first"));
     await storage.owner("someone else").deleteUpload(id);

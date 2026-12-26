@@ -131,7 +131,7 @@ export function createMetadataBackedUploadStorage(
             finalize: async (operation) => {
               if (await finalizePut(sql, operation, intended) === "replace_conflict") throw new HtmlUpdateConflictError();
             }
-          });
+          }).catch(async (error: unknown) => { if (!current) await removeUnpublished(bodies, sql, id, ownerSubject); throw error; });
         },
         getHtml: (id, options) => readHtml(id, options, ownerSubject),
         async putTemporaryFile(id, filePath, metadata, options) {
@@ -153,7 +153,7 @@ export function createMetadataBackedUploadStorage(
               finalizationOperation = operation;
               finalized = await finalizePut(sql, operation, intended) === "committed";
             }
-          });
+          }).catch(async (error: unknown) => { await removeUnpublished(bodies, sql, id, ownerSubject); throw error; });
           if (!finalized) {
             if (!finalizationOperation) throw new Error("Guest upload finalization lost its operation owner");
             await bodies.deleteUpload(id, options);
@@ -270,14 +270,15 @@ export function createMetadataBackedUploadStorage(
         if (!pending) break;
         try {
           await deleteArtifactBodies(bodies, sql, pending.id, options);
+          await finalizeDelete(sql, pending.operation, pending.id, fence);
         } catch (error) {
-          await commitTask(sql, fence, async tx => tx`update artifacts.operations
+          const mine = await commitTask(sql, fence, async tx => tx`update artifacts.operations
             set lease_until = now() + interval '1 minute'
-            where operation_id = ${pending.operation.operationId} and owner_id = ${pending.operation.ownerId}`);
-          failures.push(error);
+            where operation_id = ${pending.operation.operationId} and owner_id = ${pending.operation.ownerId} returning operation_id`);
+          // Otherwise its owner revoked the file meanwhile, and that finishes the rest.
+          if (mine.length) failures.push(error);
           continue;
         }
-        await finalizeDelete(sql, pending.operation, pending.id, fence);
         deleted++;
       }
       if (failures.length) throw new AggregateError(failures, "Upload cleanup failed");
@@ -347,6 +348,31 @@ async function revoke(sql: Sql, id: string, ownerSubject: string): Promise<Opera
     await tx`update artifacts.objects set revoked_at = coalesce(revoked_at, now()) where id = ${id}`;
     return { operationId: row.operation_id, ownerId };
   });
+}
+
+/**
+ * A first upload that failed because it was revoked meanwhile can have stored its file after the revoke. Nothing else knows about
+ * that file. An upload that is still pending, or a page that exists, keeps it.
+ */
+async function removeUnpublished(bodies: UploadBodyStorage, sql: Sql, id: string, ownerSubject: string) {
+  try {
+    const operationId = crypto.randomUUID(), ownerId = crypto.randomUUID();
+    const remove = await sql.begin(async (tx) => {
+      const [claimed] = await tx`insert into artifacts.operations (operation_id, artifact_id, owner_id, owner_subject, lease_until, operation_kind)
+        values (${operationId}, ${id}, ${ownerId}, ${ownerSubject}, now() + ${RETRY_LEASE_MS} * interval '1 millisecond', 'delete')
+        on conflict (artifact_id) do nothing returning operation_id`;
+      const [page] = await tx`select 1 from artifacts.objects where id = ${id}`;
+      const [pending] = await tx`select 1 from artifacts.operations where artifact_id = ${id} and operation_kind <> 'delete'`;
+      if (page && claimed) await tx`delete from artifacts.operations where operation_id = ${operationId}`;
+      return !page && !pending;
+    });
+    if (!remove) return;
+    await bodies.deleteUpload(id);
+    await sql`delete from artifacts.operations where operation_id = ${operationId} and owner_id = ${ownerId}`;
+  } catch (error) {
+    // The upload has its own error to report, and the operation lets a later request try again.
+    console.error(JSON.stringify({ event: "publisher.unpublished_cleanup_failed", artifactId: id, errorType: error instanceof Error ? error.name : "UnknownError" }));
+  }
 }
 
 /** Leaves the unpublished body of a replacement to the cleanup of failed uploads. */
