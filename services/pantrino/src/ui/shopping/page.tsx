@@ -4,8 +4,9 @@ import { ChevronDown, ChevronUp, Plus } from "lucide-react-native";
 import { useLocalSearchParams } from "expo-router";
 import { type ReactNode, useEffect, useState } from "react";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { Alert, Linking, Platform, Share, StyleSheet, View } from "react-native";
-import type { OpenKitchen } from "../../state";
+import { ActionSheetIOS, Alert, Linking, Platform, Share, StyleSheet, View } from "react-native";
+import { localVault, vault } from "../../storage/vault";
+import { type OpenKitchen, useSync } from "../../state";
 import { Button, byGroup, Empty, FloatingButton, GroupDot, groupLabel, GroupLabel, GroupList, LIST_MOTION, Press, Screen, Snackbar, T, type Notice, weekLabel, StepNav, ShareButton } from "../kit";
 import { addToReminders } from "./reminders";
 import { shoppingItems, shoppingText } from "./share-text";
@@ -19,6 +20,7 @@ import { type RowChange, rowChanges, shoppingView } from "./view";
 
 export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
   const text = useText(TEXT);
+  const { mode } = useSync();
   const language = useLanguage();
   const colors = useColors();
   const [week, setWeek] = useState(() => weekStart(today));
@@ -45,7 +47,20 @@ export function Shopping({ kitchen, today, planFrom, change }: OpenKitchen) {
   }
   async function sendToReminders() {
     try {
-      const result = await addToReminders(text.title, shoppingItems({ list: shopping, groups: kitchen.kitchen.groups, language }));
+      const result = await addToReminders(text.title, shoppingItems({ list: shopping, groups: kitchen.kitchen.groups, language }), {
+        kitchenId: kitchen.kitchen.id,
+        storage: mode === "local" ? localVault : vault,
+        choose: options => new Promise(resolve => {
+          const labels = options.map(option => `${option.create ? text.newList : option.title} · ${option.source}`);
+          // EventKit does not expose sharing details. Never offer indistinguishable destinations.
+          const duplicates = labels.flatMap((label, i) => labels.indexOf(label) === labels.lastIndexOf(label) ? [] : [i]);
+          ActionSheetIOS.showActionSheetWithOptions({
+            title: text.chooseList, message: duplicates.length ? text.renameLists : undefined,
+            options: [...labels, text.cancel], disabledButtonIndices: duplicates, cancelButtonIndex: labels.length,
+          }, index => resolve(options[index]?.id ?? null));
+        }),
+      });
+      if (result.kind === "cancelled") return;
       setNotice(result.kind === "denied"
         ? { message: text.remindersDenied, action: { label: text.settings, run: () => void Linking.openSettings() } }
         : { message: text.addedToReminders(result.added) });
