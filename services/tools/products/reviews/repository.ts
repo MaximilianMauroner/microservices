@@ -101,9 +101,11 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         if (replaced) {
           await refuseStarted(tx, last.id);
           await tx`delete from tools.review_rounds where id = ${last.id}`;
-        } else if (last && (last.state === "sent" || last.state === "delivered")) {
+        } else if (last) {
           await refuseHeld(tx, last.id);
-          throw new ReviewConflict(`Round ${last.round} has answers you have not reported on. Close it first.`);
+          if (last.state === "sent" || last.state === "delivered") {
+            throw new ReviewConflict(`Round ${last.round} has answers you have not reported on. Close it first.`);
+          }
         }
         await tx`delete from tools.review_images where round_id in
           (select id from tools.review_rounds where closed_at < now() - make_interval(days => ${IMAGE_RETENTION_DAYS}))`;
