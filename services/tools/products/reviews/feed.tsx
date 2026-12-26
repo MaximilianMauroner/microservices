@@ -10,7 +10,7 @@ import { cn } from "../../platform/ui/lib/utils.js";
 import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, UNDO_MS, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
 import { folderOf, FOLDERS, isFresh, RoundList, Section, type Folder } from "./inbox.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
-import { describe, isWide, NotUndone, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
+import { describe, isWide, NOTICE_MS, NotUndone, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
 import { getReviewInbox } from "./server-functions.js";
 import { formatWhen, useNow } from "./time.js";
 
@@ -26,8 +26,6 @@ const JUMP_MS = 700;
 /** A repository name never starts with a colon. */
 const ALL = ":all", WITHOUT_PROJECT = ":none";
 const projectValue = (round: Pick<InboxRound, "project">) => round.project ?? WITHOUT_PROJECT;
-/** How long the header offers Undo. The server allows a little more. */
-const NOTICE_MS = 8000;
 const LEFT = { sent: "Sent", snoozed: "Snoozed", dismissed: "Dismissed" } as const;
 
 type Left = Handled & Readonly<{ title: string; /** A feed that was asked for after this moment knows better. */ at: number }>;

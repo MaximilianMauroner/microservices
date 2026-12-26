@@ -181,7 +181,8 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         if (!row) throw new ReviewInputError("This item is no longer part of the round.");
         const item = itemFromRow(row), answer = parseReviewAnswer(item, value) ?? null, { revisions } = await savedNote(tx, roundId);
         refuseStale(revisions, itemId, row.answer, write);
-        if (sameDraft(item, row.answer, answer)) return { draft: row.answer, revision: revision(revisions, itemId, row.answer) };
+        // An earlier save of this page can still arrive. A new revision refuses that one, so this answer stays.
+        if (sameDraft(item, row.answer, answer)) return { draft: row.answer, revision: revision(write?.mine.length ? await setRevision(tx, roundId, itemId, write.id) : revisions, itemId, row.answer) };
         const [now] = await tx<{ answer: ReviewAnswer | null }[]>`update tools.review_items set answer = ${answer ? tx.json(answer) : null} where round_id = ${roundId} and id = ${itemId} returning answer`;
         return { draft: now!.answer, revision: revision(await setRevision(tx, roundId, itemId, write?.id), itemId, now!.answer) };
       });
@@ -193,7 +194,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its note cannot change.");
         const note = parseNote(value), { note: saved, revisions } = await savedNote(tx, roundId);
         refuseStale(revisions, NOTE, saved, write);
-        if (sameDraft(undefined, saved, note)) return { draft: saved, revision: revision(revisions, NOTE, saved) };
+        if (sameDraft(undefined, saved, note)) return { draft: saved, revision: revision(write?.mine.length ? await setRevision(tx, roundId, NOTE, write.id) : revisions, NOTE, saved) };
         await tx`update tools.review_rounds set note = ${note} where id = ${roundId}`;
         return { draft: note, revision: revision(await setRevision(tx, roundId, NOTE, write?.id), NOTE, note) };
       });
@@ -251,11 +252,15 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     async resolve(roundId: string, action: RoundAction): Promise<{ agoMs: number } | { last: string | undefined }> {
       return sql.begin(async (tx) => {
         await requireState(tx, roundId, REVIEW_STATES, "");
-        const [row] = await tx<{ last: string; ago: number }[]>`select coalesce(revisions->>${ROUND}::text, '') as last, coalesce(extract(epoch from clock_timestamp() - coalesce(closed_at, sent_at)) * 1000, 0)::float8 as ago from tools.review_rounds where id = ${roundId}`;
+        const [row] = await tx<{ last: string; ago: number }[]>`select coalesce(revisions->>${ROUND}::text, '') as last, coalesce(extract(epoch from clock_timestamp() - coalesce(sent_at, closed_at)) * 1000, 0)::float8 as ago from tools.review_rounds where id = ${roundId}`;
         if (row!.last === action.id) return { agoMs: Math.max(0, row!.ago) };
+        // This was already settled, and only the reply got lost.
+        const never = neverHappened(action);
+        if (row!.last === never) return { last: never };
         // Another tab has done something since, so Max has to look at that first.
         if (row!.last !== action.base) return { last: undefined };
-        return { last: (await setRevision(tx, roundId, ROUND))![ROUND] };
+        await setRevision(tx, roundId, ROUND, never);
+        return { last: never };
       });
     },
 
@@ -309,9 +314,10 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     },
 
     /** Max settles a sent round that no agent will finish. */
-    async settle(roundId: string): Promise<void> {
+    async settle(roundId: string, action?: RoundAction): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["sent", "delivered"], "Only a sent round can be marked finished.");
+        await follow(tx, roundId, action);
         await tx`update tools.review_rounds set state = 'done', closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
@@ -349,6 +355,12 @@ function refuseStale(revisions: Revisions | null, key: string, saved: Draft, wri
 async function follow(tx: TransactionSql, roundId: string, action?: RoundAction) {
   if (action && ((await savedNote(tx, roundId)).revisions?.[ROUND] ?? "") !== action.base) throw new ReviewConflict("This review was sent, snoozed, dismissed or taken back in another tab or on another device since. Look at it again first.");
   await setRevision(tx, roundId, ROUND, action?.id);
+}
+
+/** What a round keeps in the place of an action that never arrived. The same action always gives the same id. */
+function neverHappened(action: RoundAction): string {
+  const hash = createHash("sha256").update(`never:${action.id}`).digest("hex");
+  return [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join("-");
 }
 
 async function savedNote(tx: TransactionSql, roundId: string): Promise<{ note: string; revisions: Revisions | null }> {

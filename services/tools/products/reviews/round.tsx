@@ -29,6 +29,9 @@ const COMMENT_SAVE_DELAY_MS = 600;
 /** While the agent has the answers, its report shows up without a reload. */
 const REFRESH_MS = 10_000;
 
+/** How long the pages offer Undo. The server allows a little more. */
+export const NOTICE_MS = 8000;
+
 /** Shorter rounds are quicker to answer as a list. */
 const ONE_BY_ONE_FROM = 4;
 
@@ -68,16 +71,26 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   });
 
   function finished(handled: Handled) {
+    offerUndo(handled, performance.now() - handled.agoMs);
+    forgetInbox(router);
+    // The answer can come after Max has left for another page.
+    if (shown.current) void router.navigate({ to: "/reviews" });
+  }
+
+  /** For as long as the inbox would, counted from `since`. */
+  function offerUndo(handled: Handled, since: number) {
+    const left = NOTICE_MS - (performance.now() - since);
+    if (left <= 0) { toast.add({ title: describe(handled), type: "success" }); return; }
     const undo = () => {
       toast.close(toastId);
       const unknown: string[] = [];
       takeBack(round.id, handled, () => { unknown.push(toast.add({ title: "It is not known yet whether this was undone", description: "Checking until the server answers.", timeout: 0 })); }).finally(() => unknown.forEach((id) => toast.close(id))).then(() => router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } })).then(() => router.invalidate())
-        .catch((error: unknown) => toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }));
+        .catch((error: unknown) => {
+          toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
+          if (error instanceof NotUndone && error.last && performance.now() - since < NOTICE_MS) offerUndo({ ...handled, id: error.last }, since);
+        });
     };
-    const toastId = toast.add({ title: describe(handled), type: "success", timeout: 8000, actionProps: { children: "Undo", onClick: undo } });
-    forgetInbox(router);
-    // The answer can come after Max has left for another page.
-    if (shown.current) void router.navigate({ to: "/reviews" });
+    const toastId = toast.add({ title: describe(handled), type: "success", timeout: left, actionProps: { children: "Undo", onClick: undo } });
   }
 
   return <main id="main" className="tools-page">
@@ -245,7 +258,11 @@ export function RoundView({ round, history, current, onDone, reload }: { round: 
   const dismiss = () => finish((action) => dismissReview({ data: { roundId, action } }), "The review was not dismissed", { kind: "dismissed" });
   async function settle() {
     setSettling(true);
-    try { await settleReview({ data: { roundId: round.id } }); await router.invalidate(); }
+    try {
+      const { reply } = await act(roundId, lastAction(round), (action) => settleReview({ data: { roundId, action } }), () => undefined);
+      await router.invalidate();
+      if ("refused" in reply) throw new Error(reply.refused);
+    }
     catch (error) { toast.add({ title: "The review did not change", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
     finally { setSettling(false); }
   }

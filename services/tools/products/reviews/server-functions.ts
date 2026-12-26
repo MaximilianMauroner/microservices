@@ -116,8 +116,8 @@ export const dismissReview = createServerFn({ method: "POST" })
 /** Ends a sent round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
-  .handler(({ data }) => reviews().settle(data.roundId));
+  .validator((input: { roundId: string; action: RoundAction }) => ({ roundId: String(input.roundId), action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().settle(data.roundId, data.action)));
 
 function parseUntil(value: unknown) {
   if (value === undefined) return undefined;

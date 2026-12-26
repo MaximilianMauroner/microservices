@@ -487,7 +487,7 @@ describe.skipIf(!sql)("the life of a round", () => {
     const base = async (id: string, key = "merge") => (await reviews.get(id))!.revisions![key]!;
     const save = async (roundId: string, answer: unknown, base: string, id = randomUUID(), mine: string[] = []) => (await pages.saveReviewDraft({ data: { roundId, itemId: "merge", answer, write: { id, base, mine } } as never })) as { saved?: { draft: unknown; revision: string }; conflict?: Record<string, { draft: unknown; revision: string }>; refused?: string };
     const action = async (id: string) => ({ id: randomUUID(), base: await base(id, ":round") });
-    const saveNote = async (roundId: string, note: string, base: string) => (await pages.saveReviewNote({ data: { roundId, note, write: { id: randomUUID(), base, mine: [] } } })) as Awaited<ReturnType<typeof save>>;
+    const saveNote = async (roundId: string, note: string, base: string, mine: string[] = []) => (await pages.saveReviewNote({ data: { roundId, note, write: { id: randomUUID(), base, mine } } })) as Awaited<ReturnType<typeof save>>;
     beforeEach(() => { server.reviews = reviews; });
 
     it("never replaces a newer answer with one from a tab that has not seen it", async () => {
@@ -519,16 +519,30 @@ describe.skipIf(!sql)("the life of a round", () => {
     });
 
     it("knows this page's own saves without a reply, and lets none arrive after a newer one", async () => {
-      const id = await open(), start = await base(id), first = randomUUID(), second = randomUUID();
+      const id = await open(), start = await base(id), first = randomUUID(), again = randomUUID(), second = randomUUID();
       await save(id, approval, start, first);
       // The page got no reply. The same again changes nothing, and a newer one replaces it.
-      expect((await save(id, { ...approval, comment: "  " }, start, randomUUID(), [first])).saved).toEqual({ draft: approval, revision: await base(id) });
-      const { saved } = await save(id, cleared, start, second, [first]);
+      expect((await save(id, { ...approval, comment: "  " }, start, again, [first])).saved).toEqual({ draft: approval, revision: await base(id) });
+      const { saved } = await save(id, cleared, start, second, [first, again]);
       expect(saved!.draft).toBeNull();
       expect((await save(id, approval, start, first)).conflict).toEqual({ merge: saved });
       // The same content from a tab that has not seen this one is no reason to give it the new revision.
       expect((await save(id, cleared, start)).conflict).toEqual({ merge: saved });
       expect((await save(id, { picks: ["nothing like this"], comment: "" }, saved!.revision)).refused).toContain("not one of the options");
+    });
+
+    it("never lets a save arrive after the correction that takes it back, also when that says what is already saved", async () => {
+      const id = await open(), late = randomUUID();
+      const { revision: start } = (await save(id, rejection, await base(id))).saved!;
+      // An approval is still on its way when Max goes back to the rejection.
+      const corrected = (await save(id, rejection, start, randomUUID(), [late])).saved!;
+      expect((await save(id, approval, start, late)).conflict).toEqual({ merge: corrected });
+      expect(await answer(id)).toEqual(rejection);
+      const note = (await saveNote(id, "Not on Friday.", await base(id, ":note"))).saved!;
+      const kept = (await saveNote(id, "Not on Friday.", note.revision, [late])).saved!;
+      expect((await saveNote(id, "", note.revision)).conflict).toEqual({ ":note": kept });
+      expect(await pages.sendReview({ data: { roundId: id, note: "Not on Friday.", answers: { merge: rejection }, action: await action(id) } })).toMatchObject({ done: {} });
+      expect(await reviews.get(id)).toMatchObject({ note: "Not on Friday.", items: [{ answer: rejection }, {}] });
     });
 
     it.each(["a\0b", "half \ud83e"])("refuses text that the database cannot store: %j", async (text) => {
@@ -597,6 +611,36 @@ describe.skipIf(!sql)("the life of a round", () => {
       // Another tab took it back, so it no longer counts.
       await reviews.undo(id);
       expect(await reviews.resolve(id, next)).toEqual({ last: undefined });
+    });
+
+    it("counts the time since the Send, not since the round was finished", async () => {
+      const id = await open(), next = await action(id);
+      await reviews.saveDraft(id, "merge", approval);
+      await reviews.send(id, "", undefined, next);
+      await sql!`update tools.review_rounds set sent_at = now() - interval '1 minute', state = 'done', closed_at = now()`;
+      expect((await reviews.resolve(id, next) as { agoMs: number }).agoMs).toBeGreaterThanOrEqual(60_000);
+    });
+
+    it("says the same again when its own reply about a lost action was lost too", async () => {
+      const id = await open(), next = await action(id), first = await reviews.resolve(id, next);
+      expect(first).toEqual({ last: expect.any(String) });
+      expect(await reviews.resolve(id, next)).toEqual(first);
+      await reviews.postpone(id, true);
+      expect(await reviews.resolve(id, next)).toEqual({ last: undefined });
+    });
+
+    it("marks only the Send finished that Max saw", async () => {
+      const id = await open();
+      await reviews.saveDraft(id, "merge", approval);
+      await reviews.send(id, "");
+      const late = await action(id);
+      await reviews.undo(id);
+      await reviews.send(id, "");
+      expect(await pages.settleReview({ data: { roundId: id, action: late } })).toMatchObject({ refused: expect.stringContaining("Look at it again") });
+      expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+      await expect(pages.settleReview({ data: { roundId: id } } as never)).rejects.toThrow("reload the page");
+      expect(await pages.settleReview({ data: { roundId: id, action: await action(id) } })).toMatchObject({ done: {} });
+      expect(await reviews.get(id)).toMatchObject({ state: "done" });
     });
 
     it("tells the agent the answers in the same form as before, and nothing of revisions", async () => {

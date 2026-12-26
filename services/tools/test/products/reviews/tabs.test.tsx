@@ -19,7 +19,7 @@ vi.mock("@tanstack/react-start", async (original) => {
   return { ...await original<object>(), createServerFn, getGlobalStartContext: () => ({ runtime: { reviews: server.reviews } }) };
 });
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: async () => undefined, clearCache: () => undefined, navigate: async () => undefined }), Link: ({ children }: { children: unknown }) => children, notFound: () => new Error("not found") }));
-const { RoundView, takeBack } = await import("../../../products/reviews/round.js");
+const { ReviewRoundPage, RoundView, takeBack } = await import("../../../products/reviews/round.js");
 const { ReviewFeed } = await import("../../../products/reviews/feed.js");
 const { Toaster } = await import("../../../platform/ui/components/ui/toast.js");
 
@@ -256,6 +256,41 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     await late;
     expect(await payload(id)).toMatchObject({ state: "open" });
   });
+
+  it("never lets an approval arrive after Max went back to the rejection", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", rejected);
+    await open(id);
+    let late: Promise<unknown> | undefined;
+    // The connection drops while the approval waits somewhere. It arrives after the correction was saved.
+    intercept = (name, run) => { if (name !== "saveDraft") return; intercept = undefined; late = new Promise((next) => { release = () => next(run().catch(() => undefined)); }); throw new Error("The connection was lost."); };
+    await click("Approve", answersFor("a"));
+    await click("Reject", answersFor("a"));
+    if (!(await saved(id)).items[0]!.answer) await click("Reject", answersFor("a"));
+    expect(late).toBeDefined();
+    release();
+    await late;
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+    await click("Send");
+    expect(await payload(id)).toMatchObject({ state: "sent", items: [{ answer: rejected }] });
+  });
+
+  it("offers Undo again on the page of one review when neither the Undo nor the first answer about it arrived", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    const round = await saved(id);
+    root = createRoot(host);
+    await act(async () => root!.render(<Toaster timeout={0}><ReviewRoundPage round={round} history={{}} /></Toaster>));
+    await click("Send");
+    expect((await saved(id)).state).toBe("sent");
+    intercept = (name) => { if (name === "undo") { intercept = undefined; throw new Error("The connection was lost."); } };
+    lose.add("resolve");
+    await click("Undo");
+    await vi.waitFor(async () => { await settle(); expect(document.body.textContent).toContain("This was not undone"); }, 4_000);
+    expect((await saved(id)).state).toBe("sent");
+    await click("Undo");
+    expect((await saved(id)).state).toBe("open");
+  }, 15_000);
 
   it("brings a review back in the inbox when only the reply to its Undo was lost", async () => {
     const id = await ask([approval("a")]);

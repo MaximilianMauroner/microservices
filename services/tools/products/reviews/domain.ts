@@ -145,7 +145,7 @@ export type DraftWrite = Readonly<{ id: string; base: string; mine: readonly str
 
 /** Where a round keeps the id of what Max did last with the whole of it, beside the ids of its drafts. */
 export const ROUND = ":round";
-/** One Send, Snooze, Dismiss, Bring back or Undo. It follows the action `base`, and does nothing when there was another one since. */
+/** One Send, Snooze, Dismiss, Bring back, Undo or Mark finished. It follows the action `base`, and does nothing when there was another one since. */
 export type RoundAction = Readonly<{ id: string; base: string }>;
 /** `agoMs` is the time since then, by the clock of the database. `refused` and `conflict` mean that nothing happened. The next try follows `last` when there is one. */
 export type ActionReply = Readonly<{ done: Readonly<{ agoMs: number }> }> | Readonly<{ conflict: SavedDrafts }> | Readonly<{ refused: string; last?: string | undefined }>;
