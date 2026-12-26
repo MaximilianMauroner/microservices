@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReviewAnswer, ReviewItem, ReviewRound } from "../../../products/reviews/domain.js";
 
 const server = vi.hoisted(() => ({
-  addReviewPicture: vi.fn(), getReviewInbox: vi.fn(), dismissReview: vi.fn(), markReviewRead: vi.fn(), postponeReview: vi.fn(), saveReviewDraft: vi.fn(), saveReviewNote: vi.fn(), sendReview: vi.fn(), settleReview: vi.fn(), undoReview: vi.fn(), undoSnooze: vi.fn()
+  addReviewPicture: vi.fn(), getReviewInbox: vi.fn(), dismissReview: vi.fn(), markReviewRead: vi.fn(), postponeReview: vi.fn(), saveReviewDraft: vi.fn(), saveReviewNote: vi.fn(), sendReview: vi.fn(), settleReview: vi.fn(), undoReview: vi.fn(), resolveReviewAction: vi.fn()
 }));
 vi.mock("../../../products/reviews/server-functions.js", () => server);
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: async () => undefined, clearCache: () => undefined, navigate: async () => undefined }), Link: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
@@ -35,14 +35,15 @@ beforeEach(() => {
   window.matchMedia ??= (() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
   server.saveReviewDraft.mockImplementation(async (call) => savedReply(call));
   server.saveReviewNote.mockImplementation(async (call) => savedReply(call));
-  server.sendReview.mockResolvedValue({});
+  for (const action of [server.sendReview, server.postponeReview, server.undoReview]) action.mockResolvedValue({ done: { agoMs: 0 } });
+  server.resolveReviewAction.mockResolvedValue({ refused: "It did not arrive." });
   host = document.body.appendChild(document.createElement("div"));
 });
 afterEach(async () => { await close(); host.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
 async function show(value: ReviewRound) {
   root = createRoot(host);
-  await act(async () => root!.render(<Toaster timeout={0}><RoundView round={value} history={{}} current onDone={done} /></Toaster>));
+  await act(async () => root!.render(<Toaster timeout={0}><RoundView round={value} history={{}} current onDone={done} reload={async () => undefined} /></Toaster>));
 }
 async function close() { await act(async () => root?.unmount()); root = undefined; }
 const settle = () => act(async () => { await new Promise((next) => setTimeout(next, 30)); });
@@ -80,7 +81,7 @@ it("saves the note about the whole review while Max writes, and when he leaves",
   await write("Anything about the whole review", "Not on Friday.");
   await close();
   await settle();
-  expect(server.saveReviewNote).toHaveBeenCalledWith({ data: { roundId: expect.any(String), note: "Not on Friday.", write: { id: expect.any(String), base: "loaded" } } });
+  expect(server.saveReviewNote).toHaveBeenCalledWith({ data: { roundId: expect.any(String), note: "Not on Friday.", write: { id: expect.any(String), base: "loaded", mine: [] } } });
 });
 
 it("sends only after every screenshot has arrived", async () => {
@@ -117,7 +118,7 @@ it("shows both versions when another tab saved a newer answer, and sends nothing
   expect(server.sendReview).not.toHaveBeenCalled();
   await click("Use this page's");
   await settle();
-  expect(server.saveReviewDraft).toHaveBeenLastCalledWith({ data: { roundId: expect.any(String), itemId: "a", answer: { picks: ["approve"], comment: "after lunch" }, write: { id: expect.any(String), base: "elsewhere" } } });
+  expect(server.saveReviewDraft).toHaveBeenLastCalledWith({ data: { roundId: expect.any(String), itemId: "a", answer: { picks: ["approve"], comment: "after lunch" }, write: { id: expect.any(String), base: "elsewhere", mine: [] } } });
   expect(document.querySelector("[role=alert][aria-label='Two versions of this answer']")).toBeNull();
 });
 
@@ -131,7 +132,7 @@ it("shows the newer answer that a Send runs into, and takes it over", async () =
   await click("Send");
   await settle();
   expect(server.sendReview.mock.calls.at(-1)![0].data.answers).toEqual({ a: rejected });
-  expect(done).toHaveBeenCalledWith({ kind: "sent" });
+  expect(done).toHaveBeenCalledWith({ kind: "sent", id: server.sendReview.mock.calls.at(-1)![0].data.action.id, agoMs: 0 });
 });
 
 it("still has what Max wrote when a save fails, he leaves, and comes back", async () => {
@@ -245,15 +246,15 @@ it("takes back a snooze with U only for as long as the page offers it", async ()
   await act(async () => root!.render(<Toaster timeout={0}><ReviewFeed folder="inbox" reload={async () => undefined} feed={{ rounds: [inbox], waiting: [{ round: value, history: {} }], startedAt: 0 }} /></Toaster>));
   const snooze = async () => { await key("s"); await act(async () => { [...document.querySelectorAll("button")].find((element) => element.textContent!.includes("Next week"))!.click(); }); await settle(); };
   await snooze();
-  const { id } = server.postponeReview.mock.calls[0]![0].data;
+  const { id } = server.postponeReview.mock.calls[0]![0].data.action;
   at(9_000);
   await key("u");
-  expect(server.undoSnooze.mock.calls).toEqual([[{ data: { roundId: value.id, id } }]]);
+  expect(server.undoReview.mock.calls).toEqual([[{ data: { roundId: value.id, action: { id: expect.any(String), base: id } } }]]);
   await snooze();
-  expect(server.postponeReview.mock.calls[1]![0].data.id).not.toBe(id);
+  expect(server.postponeReview.mock.calls[1]![0].data.action.id).not.toBe(id);
   at(9_000 + 11_000);
   await key("u");
-  expect(server.undoSnooze).toHaveBeenCalledTimes(1);
+  expect(server.undoReview).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).toContain("Nothing to undo");
   clock.mockRestore();
 });

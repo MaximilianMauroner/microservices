@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
-  askText, hasAnswer, MAX_OWN_IMAGES, NOTE, parseReviewAnswer, ReviewAnswersChanged, ReviewConflict, ReviewInputError, sendProblems,
+  askText, hasAnswer, MAX_OWN_IMAGES, NOTE, parseNote, parseReviewAnswer, ReviewAnswersChanged, ReviewConflict, ReviewInputError, REVIEW_STATES, ROUND, sameDraft, sendProblems,
   HOLD_MS, UNDO_MS, type Draft, type DraftWrite, type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
-  type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState, type SavedDraft, type SavedDrafts
+  type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState, type RoundAction, type SavedDraft, type SavedDrafts
 } from "./domain.js";
 
 type SummaryRow = { id: string; key: string; round: number; project: string | null; title: string; category: ReviewCategory; blocking: boolean; state: ReviewState; later: boolean; snoozed_until: Date | null; unread: boolean; item_count: number; answered_count: number; created_at: Date; sent_at: Date | null; closed_at: Date | null };
@@ -17,11 +16,6 @@ type ItemRow = { round_id: string; id: string; type: ReviewItemType; title: stri
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Finished rounds keep their text. Their images go after this time, because they take nearly all of the space. */
 const IMAGE_RETENTION_DAYS = 90;
-
-/** Where a round keeps the id of its snooze, beside the ids of its drafts. */
-const SNOOZE = ":snooze";
-/** A page from before drafts had revisions cannot say which one it started from. It may write only what nobody has written yet. */
-const OLD_PAGE = "This review was changed in another tab, or this page is older than the last update. Copy what you wrote, then reload the page.";
 
 /** Undo holds it alone, and agents share it while they read. */
 const UNDO_LOCK = "reviews:undo";
@@ -57,7 +51,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       const own = items.filter((item) => item.round_id === row.id);
       return {
         ...summary(row), thread: row.thread, context: row.context, next: row.next_step, ifUnanswered: row.if_unanswered, ...(row.link ? { link: row.link } : {}), note: row.note, items: own.map(itemFromRow),
-        ...(row.revisions === undefined ? {} : { revisions: Object.fromEntries([[NOTE, revision(row.revisions, NOTE, row.note)], ...own.map((item) => [item.id, revision(row.revisions, item.id, item.answer)])]) })
+        ...(row.revisions === undefined ? {} : { revisions: Object.fromEntries([[ROUND, row.revisions?.[ROUND] ?? ""], [NOTE, revision(row.revisions, NOTE, row.note)], ...own.map((item) => [item.id, revision(row.revisions, item.id, item.answer)])]) })
       };
     });
   }
@@ -177,77 +171,59 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
     },
 
     /**
-     * Saves a draft answer on an open round. An empty answer clears it. `write` names the revision that it replaces. When another
-     * tab or device has saved since, that answer stays. A save that already arrived is known by its content and changes nothing,
-     * unless a newer one came after it. `"old page"` comes from a page without revisions. Without `write`, the last save wins.
+     * Saves a draft answer on an open round. An empty answer clears it. `write` says what it replaces. When another tab or device
+     * has saved since, that answer stays. Without `write`, the last save wins.
      */
-    async saveDraft(roundId: string, itemId: string, value: unknown, write?: DraftWrite | "old page"): Promise<SavedDraft> {
+    async saveDraft(roundId: string, itemId: string, value: unknown, write?: DraftWrite): Promise<SavedDraft> {
       return sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its answers cannot change.");
-        const [item] = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId} and id = ${itemId}`;
-        if (!item) throw new ReviewInputError("This item is no longer part of the round.");
-        const answer = savedForm(item, value), { revisions } = await savedNote(tx, roundId);
-        if (!mayWrite(revisions, itemId, item.answer, answer, write)) return { draft: item.answer, revision: revision(revisions, itemId, item.answer) };
+        const [row] = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId} and id = ${itemId}`;
+        if (!row) throw new ReviewInputError("This item is no longer part of the round.");
+        const item = itemFromRow(row), answer = parseReviewAnswer(item, value) ?? null, { revisions } = await savedNote(tx, roundId);
+        refuseStale(revisions, itemId, row.answer, write);
+        if (sameDraft(item, row.answer, answer)) return { draft: row.answer, revision: revision(revisions, itemId, row.answer) };
         const [now] = await tx<{ answer: ReviewAnswer | null }[]>`update tools.review_items set answer = ${answer ? tx.json(answer) : null} where round_id = ${roundId} and id = ${itemId} returning answer`;
-        return { draft: now!.answer, revision: revision(await setRevision(tx, roundId, itemId, writeId(write)), itemId, now!.answer) };
+        return { draft: now!.answer, revision: revision(await setRevision(tx, roundId, itemId, write?.id), itemId, now!.answer) };
       });
     },
 
     /** Saves the draft of the note about the whole round. `write` works as for an answer. */
-    async saveNote(roundId: string, note: string, write?: DraftWrite | "old page"): Promise<SavedDraft> {
+    async saveNote(roundId: string, value: unknown, write?: DraftWrite): Promise<SavedDraft> {
       return sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its note cannot change.");
-        return writeNote(tx, roundId, note, write);
+        const note = parseNote(value), { note: saved, revisions } = await savedNote(tx, roundId);
+        refuseStale(revisions, NOTE, saved, write);
+        if (sameDraft(undefined, saved, note)) return { draft: saved, revision: revision(revisions, NOTE, saved) };
+        await tx`update tools.review_rounds set note = ${note} where id = ${roundId}`;
+        return { draft: note, revision: revision(await setRevision(tx, roundId, NOTE, write?.id), NOTE, note) };
       });
     },
 
-    /**
-     * Puts an open round off, or back. With `until` it comes back by itself. The drafts stay with it. `id` names this snooze for its Undo.
-     * Only an old page sends a `note`. Its Undo looks like bringing the round back, so it may not end a snooze with an `id`.
-     */
-    async postpone(roundId: string, later: boolean, note?: string, until?: Date, id?: string): Promise<void> {
+    /** Puts an open round off, or back. With `until` it comes back by itself. The drafts stay with it. */
+    async postpone(roundId: string, later: boolean, until?: Date, action?: RoundAction): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
-        if (note !== undefined) {
-          await writeNote(tx, roundId, note, "old page");
-          if (!later && (await snooze(tx, roundId)).id) throw new ReviewConflict(OLD_PAGE);
-        }
+        await follow(tx, roundId, action);
         await tx`update tools.review_rounds set later = ${later}, snoozed_until = ${later && until ? until : null} where id = ${roundId}`;
-        await setRevision(tx, roundId, SNOOZE, later ? id : undefined);
       });
     },
 
-    /** Takes back the snooze with this `id`. A round that is already back stays as it is, and so does one that was snoozed again since. */
-    async undoSnooze(roundId: string, id: string): Promise<void> {
+    /** `shown` holds the answers on Max's screen, and exactly those are sent with the `note`. When another tab or device has saved others, nothing is sent. */
+    async send(roundId: string, value: unknown, shown?: Readonly<Record<string, unknown>>, action?: RoundAction): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent.");
-        const current = await snooze(tx, roundId);
-        if (!current.later) return;
-        if (current.id !== id) throw new ReviewConflict("This review was snoozed again since, so it stays snoozed.");
-        await tx`update tools.review_rounds set later = false, snoozed_until = null where id = ${roundId}`;
-        await setRevision(tx, roundId, SNOOZE, undefined);
-      });
-    },
-
-    /**
-     * `shown` holds the answers on Max's screen, and exactly those are sent. When another tab or device has saved others, nothing is sent.
-     * `noteIsDraft` says that the page saved its note before, so a different one is newer.
-     */
-    async send(roundId: string, note: string, shown?: Readonly<Record<string, unknown>>, noteIsDraft = false): Promise<void> {
-      await sql.begin(async (tx) => {
-        await requireState(tx, roundId, ["open"], "This round was already sent.");
-        const items = await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId}`;
+        await follow(tx, roundId, action);
+        const note = parseNote(value), items = (await tx<ItemRow[]>`select ${itemColumns} from tools.review_items where round_id = ${roundId}`).map(itemFromRow);
         if (shown) {
           const { note: saved, revisions } = await savedNote(tx, roundId);
           const others: SavedDrafts = Object.fromEntries([
-            ...items.filter((item) => !isDeepStrictEqual(savedForm(item, shown[item.id] ?? { picks: [], comment: "" }), item.answer)).map((item) => [item.id, item.answer] as const),
-            ...(noteIsDraft && saved !== note ? [[NOTE, saved] as const] : [])
+            ...items.filter((item) => !sameDraft(item, (shown[item.id] ?? null) as Draft, item.answer ?? null)).map((item) => [item.id, item.answer ?? null] as const),
+            ...(sameDraft(undefined, saved, note) ? [] : [[NOTE, saved] as const])
           ].map(([key, draft]) => [key, { draft, revision: revision(revisions, key, draft) }]));
           if (Object.keys(others).length) throw new ReviewAnswersChanged("You changed these answers in another tab or on another device. Reload the page to see them, then send.", others);
-          if (!noteIsDraft) await writeNote(tx, roundId, note, "old page");
         }
         if (!note && !items.some((item) => item.answer)) throw new ReviewInputError("Answer at least one item before you send.");
-        if (Object.keys(sendProblems(items.map((item) => ({ id: item.id, ...(item.answer ? { answer: item.answer } : {}) })))).length) throw new ReviewInputError("Say what to change on every item marked Change.");
+        if (Object.keys(sendProblems(items)).length) throw new ReviewInputError("Say what to change on every item marked Change.");
         // Pictures that were added and then removed again are not sent.
         await tx`delete from tools.review_images p using tools.review_items i where p.round_id = ${roundId} and p.own and i.round_id = p.round_id and i.id = p.item_id
           and not coalesce(i.answer->'pictures', '[]'::jsonb) ? p.id`;
@@ -255,14 +231,31 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       });
     },
 
-    /** Takes back a Send or a dismissal shortly after it, with every draft in place. The agent does not see the answers before that time is over. */
-    async undo(roundId: string): Promise<void> {
+    /** Takes back the Send, the dismissal or the snooze that `action` names as its `base`, with every draft in place. The first two only shortly after, because then the agent sees the answers. */
+    async undo(roundId: string, action?: RoundAction): Promise<void> {
       await sql.begin(async (tx) => {
         await tx`select pg_advisory_xact_lock(hashtextextended(${UNDO_LOCK}, 0))`;
-        await requireState(tx, roundId, ["sent", "cancelled"], "The agent already has this round.");
+        const state = await requireState(tx, roundId, ["open", "sent", "cancelled"], "The agent already has this round.");
+        await follow(tx, roundId, action);
+        if (state === "open") { await tx`update tools.review_rounds set later = false, snoozed_until = null where id = ${roundId}`; return; }
         const [undone] = await tx`update tools.review_rounds r set state = 'open', sent_at = null, closed_at = null where r.id = ${roundId}
           and coalesce(r.closed_at, r.sent_at) > clock_timestamp() - make_interval(secs => ${UNDO_MS / 1000}) and not exists (select 1 from tools.review_rounds n where n.key = r.key and n.round > r.round) returning r.id`;
         if (!undone) throw new ReviewConflict("It is too late to undo this.");
+      });
+    },
+
+    /**
+     * Tells a page that got no reply whether its action happened, and how long ago. When it did not, it never will: a request that
+     * is still on its way then finds another `base`, and the page can try again after `last`. So it can say for sure that nothing was sent.
+     */
+    async resolve(roundId: string, action: RoundAction): Promise<{ agoMs: number } | { last: string | undefined }> {
+      return sql.begin(async (tx) => {
+        await requireState(tx, roundId, REVIEW_STATES, "");
+        const [row] = await tx<{ last: string; ago: number }[]>`select coalesce(revisions->>${ROUND}::text, '') as last, coalesce(extract(epoch from clock_timestamp() - coalesce(closed_at, sent_at)) * 1000, 0)::float8 as ago from tools.review_rounds where id = ${roundId}`;
+        if (row!.last === action.id) return { agoMs: Math.max(0, row!.ago) };
+        // Another tab has done something since, so Max has to look at that first.
+        if (row!.last !== action.base) return { last: undefined };
+        return { last: (await setRevision(tx, roundId, ROUND))![ROUND] };
       });
     },
 
@@ -301,15 +294,16 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         await refuseHeld(tx, roundId);
         await requireState(tx, roundId, ["open"], "Only an open round can be cancelled.");
         await refuseStarted(tx, roundId);
+        await follow(tx, roundId);
         await tx`update tools.review_rounds set state = 'cancelled', closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
 
-    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The note stays for an undo. */
-    async dismiss(roundId: string, note?: string): Promise<void> {
+    /** Max does not want to answer an open round. A round that was sent in another tab stays sent. The drafts stay for an undo. */
+    async dismiss(roundId: string, action?: RoundAction): Promise<void> {
       await sql.begin(async (tx) => {
         await requireState(tx, roundId, ["open"], "This round was already sent or closed.");
-        if (note !== undefined) await writeNote(tx, roundId, note, "old page");
+        await follow(tx, roundId, action);
         await tx`update tools.review_rounds set state = 'cancelled', closed_at = clock_timestamp() where id = ${roundId}`;
       });
     },
@@ -338,29 +332,23 @@ async function refuseStarted(tx: TransactionSql, roundId: string) {
   if (started) throw new ReviewConflict("Max has started answering this round. Wait for the answers.");
 }
 
-/** The answer in the form in which the database returns it, or `null` when it is empty. */
-const savedForm = (item: ItemRow, value: unknown): ReviewAnswer | null => JSON.parse(JSON.stringify(parseReviewAnswer(itemFromRow(item), value) ?? null)) as ReviewAnswer | null;
-
 /**
  * Names the last write of a draft. The content is part of it, so it also changes when a version of this server without revisions
  * writes during a deploy, and rows from before the column have one too.
  */
 const revision = (revisions: Revisions | null | undefined, key: string, draft: Draft) => `${revisions?.[key] ?? ""}:${createHash("sha256").update(JSON.stringify(draft)).digest("base64url").slice(0, 16)}`;
 
-/** Returns false when the draft already is as asked. Throws when the page has not seen what it would replace. */
-function mayWrite(revisions: Revisions | null, key: string, saved: Draft, next: Draft, write: DraftWrite | "old page" | undefined): boolean {
-  if (!write) return true;
-  if (isDeepStrictEqual(saved, next)) return false;
+/** Refuses a save by a page that has not seen what it would replace, also when that says the same as before. */
+function refuseStale(revisions: Revisions | null, key: string, saved: Draft, write: DraftWrite | undefined) {
   const current = revision(revisions, key, saved);
-  if (write === "old page" ? !saved && revisions?.[key] === undefined : write.base === current) return true;
-  throw new ReviewAnswersChanged(OLD_PAGE, { [key]: { draft: saved, revision: current } });
+  if (!write || write.base === current || write.mine.includes(revisions?.[key] ?? "")) return;
+  throw new ReviewAnswersChanged("You changed this in another tab or on another device.", { [key]: { draft: saved, revision: current } });
 }
 
-/** A write without an id of its own still needs one, so that a page which has not seen it finds out. */
-function writeId(write: DraftWrite | "old page" | undefined): string {
-  if (!write || write === "old page") return randomUUID();
-  if (!UUID.test(write.id)) throw new ReviewInputError("This save is not valid.");
-  return write.id;
+/** Records an action on the whole round. Refuses it when the page has not seen the last one, such as a Send that was taken back. */
+async function follow(tx: TransactionSql, roundId: string, action?: RoundAction) {
+  if (action && ((await savedNote(tx, roundId)).revisions?.[ROUND] ?? "") !== action.base) throw new ReviewConflict("This review was sent, snoozed, dismissed or taken back in another tab or on another device since. Look at it again first.");
+  await setRevision(tx, roundId, ROUND, action?.id);
 }
 
 async function savedNote(tx: TransactionSql, roundId: string): Promise<{ note: string; revisions: Revisions | null }> {
@@ -368,23 +356,11 @@ async function savedNote(tx: TransactionSql, roundId: string): Promise<{ note: s
   return row!;
 }
 
-async function writeNote(tx: TransactionSql, roundId: string, note: string, write: DraftWrite | "old page" | undefined): Promise<SavedDraft> {
-  const { note: saved, revisions } = await savedNote(tx, roundId);
-  if (!mayWrite(revisions, NOTE, saved, note, write)) return { draft: saved, revision: revision(revisions, NOTE, saved) };
-  await tx`update tools.review_rounds set note = ${note} where id = ${roundId}`;
-  return { draft: note, revision: revision(await setRevision(tx, roundId, NOTE, writeId(write)), NOTE, note) };
-}
-
-async function setRevision(tx: TransactionSql, roundId: string, key: string, id: string | undefined): Promise<Revisions | null> {
-  const [row] = id === undefined
-    ? await tx<{ revisions: Revisions | null }[]>`update tools.review_rounds set revisions = revisions - ${key}::text where id = ${roundId} returning revisions`
-    : await tx<{ revisions: Revisions | null }[]>`update tools.review_rounds set revisions = coalesce(revisions, '{}'::jsonb) || jsonb_build_object(${key}::text, ${id}::text) where id = ${roundId} returning revisions`;
+/** Without an `id` it gets a new one, so that a page which has not seen this finds out. */
+async function setRevision(tx: TransactionSql, roundId: string, key: string, id: string = randomUUID()): Promise<Revisions | null> {
+  if (!UUID.test(id)) throw new ReviewInputError("This request is not valid.");
+  const [row] = await tx<{ revisions: Revisions | null }[]>`update tools.review_rounds set revisions = coalesce(revisions, '{}'::jsonb) || jsonb_build_object(${key}::text, ${id}::text) where id = ${roundId} returning revisions`;
   return row!.revisions;
-}
-
-async function snooze(tx: TransactionSql, roundId: string): Promise<{ later: boolean; id: string | null }> {
-  const [row] = await tx<{ later: boolean; id: string | null }[]>`select later and (snoozed_until is null or snoozed_until > now()) as later, revisions->>${SNOOZE}::text as id from tools.review_rounds where id = ${roundId}`;
-  return row!;
 }
 
 async function requireState(tx: TransactionSql, id: string, allowed: readonly ReviewState[], refusal: string): Promise<ReviewState> {

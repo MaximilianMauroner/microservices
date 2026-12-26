@@ -10,7 +10,7 @@ import { cn } from "../../platform/ui/lib/utils.js";
 import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, UNDO_MS, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
 import { folderOf, FOLDERS, isFresh, RoundList, Section, type Folder } from "./inbox.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
-import { describe, isWide, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
+import { describe, isWide, NotUndone, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
 import { getReviewInbox } from "./server-functions.js";
 import { formatWhen, useNow } from "./time.js";
 
@@ -47,6 +47,8 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
   const [help, setHelp] = useState(false);
   /** The round whose Undo is in the header. A message at the bottom would cover Send of the next review. */
   const [notice, setNotice] = useState<string>();
+  /** The reply to an Undo was lost. */
+  const [unknown, setUnknown] = useState(false);
   const jump = useRef<string>(undefined), jumpedAt = useRef(0), undoable = useRef<string[]>([]);
   /** The folder that was asked for, so that F pressed twice goes two folders on. */
   const asked = useRef(folder);
@@ -119,7 +121,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
     const at = open.indexOf(round.id), next = open[at + 1] ?? open.find((id) => id !== round.id) ?? "";
     undoable.current.push(round.id);
     setLeft((before) => new Map(before).set(round.id, { ...handled, title: round.title, at: performance.now() }));
-    setNotice(round.id);
+    setNotice(handled.agoMs < NOTICE_MS ? round.id : undefined);
     goTo(next);
     // The refresh tries again when this fails.
     reload().catch(() => undefined);
@@ -127,19 +129,27 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
 
   /** U takes back the last one for as long as the server would. A later U would hit a review that Max has long moved on from. */
   async function undo(id = undoable.current.at(-1)) {
-    const last = id === undefined ? undefined : left.get(id), entry = last && performance.now() - last.at < UNDO_MS ? last : undefined;
+    const last = id === undefined ? undefined : left.get(id), entry = last && performance.now() - last.at + last.agoMs < UNDO_MS ? last : undefined;
     if (id === undefined || !entry) { toast.add({ title: "Nothing to undo", type: "info" }); return; }
     undoable.current = undoable.current.filter((other) => other !== id);
     setNotice(undefined);
     try {
-      await takeBack(id, entry);
+      await takeBack(id, entry, () => setUnknown(true)).finally(() => setUnknown(false));
       // The new feed can already show the review again. When it does not load, the next refresh brings the review back.
       setLeft((before) => new Map(before).set(id, { ...entry, at: performance.now() }));
       try { await reload(); } catch { toast.add({ title: "Undone. The review is back once you are online again.", type: "info" }); return; }
       setLeft((before) => { const next = new Map(before); next.delete(id); return next; });
       if (folder !== "inbox") openFolder("inbox");
       goTo(id);
-    } catch (error) { toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
+    } catch (error) {
+      const last = error instanceof NotUndone ? error.last : undefined;
+      if (last) {
+        setLeft((before) => new Map(before).set(id, { ...entry, id: last }));
+        undoable.current.push(id);
+        if (performance.now() - entry.at + entry.agoMs < NOTICE_MS) setNotice(id);
+      }
+      toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
+    }
   }
 
   useKeys((key) => {
@@ -160,7 +170,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
     <header className="sticky top-13 z-20 -mx-3 border-b bg-background px-3 py-2 md:top-0">
       <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="text-lg max-sm:mr-auto font-semibold tracking-[-0.01em]">{folder !== "inbox" ? FOLDERS[folder] : waiting.size ? `${waiting.size} to go` : "Reviews"}</h1>
-        <div role="status" className="flex min-h-9 min-w-0 items-center text-sm sm:mr-auto">{notice && left.has(notice) ? <><span className="truncate text-muted-foreground">{describe(left.get(notice)!)}</span>
+        <div role="status" className="flex min-h-9 min-w-0 items-center text-sm sm:mr-auto">{unknown ? <span className="text-muted-foreground">Not known yet whether this was undone. Checking…</span> : notice && left.has(notice) ? <><span className="truncate text-muted-foreground">{describe(left.get(notice)!)}</span>
           <Button type="button" variant="ghost" size="sm" className="font-semibold max-sm:h-11" onClick={() => void undo(notice)}>Undo<Key>U</Key></Button></> : null}</div>
         <nav aria-label="Review folders" className="-mx-2 flex max-sm:order-last max-sm:w-full">
           {(Object.keys(FOLDERS) as Folder[]).map((name) => <Link key={name} to="/reviews" search={name === "inbox" ? {} : { folder: name }} activeOptions={{ exact: true, includeSearch: true }}
@@ -198,7 +208,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
               className={cn("mx-auto scroll-mt-35 pt-8 pb-4 outline-none transition-opacity duration-150 motion-reduce:transition-none sm:scroll-mt-26 md:scroll-mt-13", isWide(round) ? "max-w-5xl" : "max-w-3xl", id !== current && "opacity-55 hover:opacity-80")}>
               <p className="text-sm text-muted-foreground"><RoundFacts round={round} /></p>
               <h2 id={`review-title-${id}`} className="mt-1 mb-2 text-xl leading-snug font-semibold tracking-[-0.012em]">{round.title}</h2>
-              <RoundView round={round} history={history} current={folder === "inbox" && id === current} onDone={(handled) => finished(round, handled)} />
+              <RoundView round={round} history={history} current={folder === "inbox" && id === current} onDone={(handled) => finished(round, handled)} reload={reload} />
             </article>
           </li>;
         })}

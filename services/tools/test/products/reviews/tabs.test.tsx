@@ -20,6 +20,7 @@ vi.mock("@tanstack/react-start", async (original) => {
 });
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: async () => undefined, clearCache: () => undefined, navigate: async () => undefined }), Link: ({ children }: { children: unknown }) => children, notFound: () => new Error("not found") }));
 const { RoundView, takeBack } = await import("../../../products/reviews/round.js");
+const { ReviewFeed } = await import("../../../products/reviews/feed.js");
 const { Toaster } = await import("../../../platform/ui/components/ui/toast.js");
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -30,7 +31,13 @@ const approved = { picks: ["approve"], comment: "" }, rejected = { picks: ["reje
 const approval = (id: string) => ({ id, type: "approve", title: `Merge ${id}?`, approve: "Merges it.", reject: "Closes it." });
 
 /** The server does what it was asked, and the reply never arrives. */
-const lose = new Set<keyof ReviewRepository>();
+const lose = new Set<string>();
+/** Nothing reaches the server. */
+let offline = false;
+/** The request is on its way until the test lets it arrive. */
+const delayed = new Map<string, Promise<void>>();
+/** Sees each call first and can answer in its place. */
+let intercept: ((name: string, run: () => Promise<unknown>) => void) | undefined, release = () => undefined as void;
 let running = 0, host: HTMLElement, root: Root | undefined;
 const done = vi.fn();
 
@@ -41,6 +48,10 @@ beforeEach(async () => {
     readValue: async () => (await sql<{ value: string }[]>`select sentinel_value value from public.tools_runtime_test_sentinel where sentinel_key = ${DISPOSABLE_DATABASE_SENTINEL.key}`)[0]?.value,
   }, async () => { await sql`truncate tools.review_rounds cascade`; });
   server.reviews = new Proxy(reviews, { get: (target, name: keyof ReviewRepository) => typeof target[name] !== "function" ? target[name] : async (...args: unknown[]) => {
+    if (offline) throw new Error("The connection was lost.");
+    intercept?.(name, async () => (target[name] as (...args: unknown[]) => unknown)(...args));
+    const arrives = delayed.get(name);
+    if (arrives) { delayed.delete(name); await arrives; }
     running++;
     try {
       const result = await (target[name] as (...args: unknown[]) => unknown)(...args);
@@ -54,14 +65,14 @@ beforeEach(async () => {
   window.matchMedia ??= (() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
   host = document.body.appendChild(document.createElement("div"));
 });
-afterEach(async () => { lose.clear(); await close(); host?.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { lose.clear(); delayed.clear(); offline = false; await close(); host?.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 afterAll(async () => { await sql?.end(); });
 
 const ask = async (items: unknown[] = [approval("a"), approval("b")]) => (await reviews.ask(parseReviewRound({ key: "my-app:merge", project: "my-app", thread: "thread-1", title: "Merges", next: "Merges them.", ifUnanswered: "Nothing is merged.", items }))).id;
 async function open(id: string) {
   const round = (await reviews.get(id))!;
   root = createRoot(host);
-  await act(async () => root!.render(<Toaster timeout={0}><RoundView round={round} history={{}} current onDone={done} /></Toaster>));
+  await act(async () => root!.render(<Toaster timeout={0}><RoundView round={round} history={{}} current onDone={done} reload={async () => undefined} /></Toaster>));
 }
 async function close() { await act(async () => root?.unmount()); root = undefined; }
 /** Until the page has nothing left to ask the server. */
@@ -77,6 +88,9 @@ async function write(label: string, value: string) {
   await act(async () => { field(label).blur(); });
   await settle();
 }
+const touch = async (label: string) => { await act(async () => { field(label).focus(); field(label).blur(); }); await settle(); };
+/** Holds the next request of this name back until the returned function runs. */
+function delay(name: string) { let arrive!: () => void; delayed.set(name, new Promise((next) => { arrive = next; })); return arrive; }
 const button = (name: string, within: ParentNode = document) => [...within.querySelectorAll<HTMLButtonElement>("button")].find((element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/^\d/, "").startsWith(name))!;
 async function click(name: string, within?: ParentNode) { await act(async () => { button(name, within).click(); }); await settle(); }
 const answersFor = (id: string) => document.querySelector(`[role=group][aria-label="Answer for Merge ${id}?"]`)!;
@@ -121,6 +135,177 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     expect(versions("note")).not.toBeNull();
   });
 
+  it("keeps the other tab's decision when it went back to what the lost save said", async () => {
+    const id = await ask();
+    await open(id);
+    lose.add("saveDraft");
+    await click("Reject", answersFor("a"));
+    offline = true;
+    await click("Approve", answersFor("a"));
+    // The other tab sees the rejection, changes it, and changes it back.
+    await reviews.saveDraft(id, "a", approved);
+    await reviews.saveDraft(id, "a", rejected);
+    offline = false;
+    await touch("Comment for Merge a?");
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+    expect(versions("answer")!.textContent).toMatch(/Saved there\s*Reject.*not saved\s*Approve/s);
+    await click("Use the saved one");
+    await click("Send");
+    await click("Send anyway");
+    expect(await payload(id)).toMatchObject({ state: "sent", items: [{ id: "a", answer: rejected }, { id: "b" }] });
+  });
+
+  it("does the same for the note when the other tab went back to it", async () => {
+    const id = await ask();
+    await open(id);
+    lose.add("saveNote");
+    await write(NOTE_FIELD, "Not on Friday.");
+    offline = true;
+    await write(NOTE_FIELD, "Any day.");
+    await otherNote(id, "Any day but Friday.");
+    await otherNote(id, "Not on Friday.");
+    offline = false;
+    await touch(NOTE_FIELD);
+    expect((await saved(id)).note).toBe("Not on Friday.");
+    await click("Use the saved one");
+    await click("Send");
+    await click("Send anyway");
+    expect(await payload(id)).toMatchObject({ state: "sent", note: "Not on Friday." });
+  });
+
+  it("asks nothing when both tabs say the same", async () => {
+    const id = await ask();
+    await open(id);
+    await reviews.saveDraft(id, "a", approved);
+    await click("Approve", answersFor("a"));
+    expect(versions("answer")).toBeNull();
+    await click("Reject", answersFor("a"));
+    expect((await saved(id)).items[0]!.answer).toEqual(rejected);
+  });
+
+  it("never releases an approval that was taken back while a Send was on its way", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    await open(id);
+    const send = delay("send");
+    await click("Send");
+    await reviews.send(id, "");
+    await reviews.undo(id);
+    send();
+    await settle();
+    expect(await payload(id)).toMatchObject({ state: "open", items: [{ id: "a" }] });
+    expect(done).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("in another tab");
+    // Max looks at it again, and now he does send it.
+    await close();
+    await open(id);
+    await click("Send");
+    expect(await payload(id)).toMatchObject({ state: "sent", items: [{ answer: approved }] });
+  });
+
+  it.each(["send", "dismiss"] as const)("never takes back a later %s with an Undo that was on its way", async (later) => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    await open(id);
+    await click("Send");
+    const arrive = delay("undo"), undo = takeBack(id, done.mock.calls[0]![0]).catch(() => undefined);
+    await reviews.undo(id);
+    await (later === "send" ? reviews.send(id, "") : reviews.dismiss(id));
+    arrive();
+    await undo;
+    expect((await saved(id)).state).toBe(later === "send" ? "sent" : "cancelled");
+  });
+
+  it("shows that a Send arrived when only its reply was lost", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    await open(id);
+    lose.add("send");
+    await click("Send");
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ kind: "sent" }));
+    expect(document.body.textContent).not.toContain("not sent");
+    await takeBack(id, done.mock.calls[0]![0]);
+    expect(await payload(id)).toMatchObject({ state: "open" });
+  });
+
+  it("says that it is not known yet whether a Send arrived, until the server answers", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    await open(id);
+    offline = true;
+    await click("Send");
+    expect(document.body.textContent).toContain("not known yet");
+    expect(document.body.textContent).not.toContain("not sent");
+    expect(field("Comment for Merge a?").matches(":disabled")).toBe(true);
+    offline = false;
+    await vi.waitFor(async () => { await settle(); expect(document.body.textContent).toContain("not sent"); }, 5_000);
+    expect(document.body.textContent).not.toContain("not known yet");
+    expect(field("Comment for Merge a?").matches(":disabled")).toBe(false);
+  }, 15_000);
+
+  it("never sends later what it said was not sent", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    await open(id);
+    let late: Promise<unknown> | undefined;
+    // The connection drops while the request waits somewhere. It arrives after the page has asked what happened.
+    intercept = (name, run) => { if (name !== "send") return; intercept = undefined; late = new Promise((next) => { release = () => next(run().catch(() => undefined)); }); throw new Error("The connection was lost."); };
+    await click("Send");
+    expect(document.body.textContent).toContain("not sent");
+    release();
+    await late;
+    expect(await payload(id)).toMatchObject({ state: "open" });
+  });
+
+  it("brings a review back in the inbox when only the reply to its Undo was lost", async () => {
+    const id = await ask([approval("a")]);
+    await reviews.saveDraft(id, "a", approved);
+    vi.stubGlobal("scrollTo", () => undefined);
+    const feed = async () => { const waiting = await reviews.waiting(); return { rounds: await reviews.inbox(), waiting: waiting.map((round) => ({ round, history: {} })), startedAt: performance.now() }; };
+    const show = async () => { const next = await feed(); await act(async () => root!.render(<Toaster timeout={0}><ReviewFeed folder="inbox" feed={next} reload={show} /></Toaster>)); };
+    root = createRoot(host);
+    await show();
+    await click("Send");
+    expect((await saved(id)).state).toBe("sent");
+    // This one never arrives, so nothing changed and Undo is there again.
+    intercept = (name) => { if (name === "undo") { intercept = undefined; throw new Error("The connection was lost."); } };
+    await click("Undo");
+    expect(document.body.textContent).toContain("not undone");
+    expect((await saved(id)).state).toBe("sent");
+    await act(async () => { document.querySelectorAll<HTMLElement>("[data-slot=toast-close], [aria-label=Close], [aria-label=Dismiss]").forEach((close) => close.click()); });
+    lose.add("undo");
+    await click("Undo");
+    expect((await saved(id)).state).toBe("open");
+    expect(button("Send")).toBeDefined();
+  });
+
+  it("saves the other items and its own correction when one save always fails", async () => {
+    const id = await ask();
+    await open(id);
+    await write("Comment for Merge a?", "bad\0");
+    await write("Comment for Merge b?", "good");
+    await write(NOTE_FIELD, "note");
+    expect(await saved(id)).toMatchObject({ note: "note", items: [{}, { answer: { comment: "good" } }] });
+    await write("Comment for Merge a?", "bad");
+    expect((await saved(id)).items[0]!.answer).toEqual({ picks: [], comment: "bad" });
+    expect(document.body.textContent).not.toContain("not saved yet");
+  });
+
+  it("says that a suggested edit was not sent when it differs by a space", async () => {
+    const id = await ask([{ id: "a", type: "document", title: "Script", document: { sections: [{ id: "s", lines: [{ id: "l", text: "Add cream now." }] }] } }]);
+    const edit = (rewrite: string) => ({ picks: [], comment: "", notes: [{ id: "n", line: "l", version: "a", start: 4, end: 9, comment: "", rewrite }] });
+    await reviews.saveDraft(id, "a", edit("milk"));
+    await open(id);
+    await act(async () => { document.querySelector<HTMLElement>("mark")!.click(); });
+    offline = true;
+    await write("Replace with", " milk");
+    await close();
+    await reviews.send(id, "");
+    offline = false;
+    await open(id);
+    expect(document.querySelector("[role=alert][aria-label='Not sent']")).not.toBeNull();
+  });
+
   it("sees no conflict after the lost reply to a clear", async () => {
     const id = await ask();
     await reviews.saveDraft(id, "a", approved);
@@ -144,9 +329,17 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     expect(handled.kind).toBe("snoozed");
     // The other tab brings the round back and snoozes it again, also until next week.
     await reviews.postpone(id, false);
-    await reviews.postpone(id, true, undefined, handled.until);
+    await reviews.postpone(id, true, handled.until);
     await takeBack(id, handled).catch(() => undefined);
     expect(await saved(id)).toMatchObject({ later: true, snoozedUntil: handled.until.toISOString() });
+  });
+
+  it("lets a page from before the update bring back nothing that was cleared before it either", async () => {
+    const id = await ask(), pages = await import("../../../products/reviews/server-functions.js");
+    await expect(pages.saveReviewDraft({ data: { roundId: id, itemId: "a", answer: approved } as never })).rejects.toThrow("reload the page");
+    await expect(pages.sendReview({ data: { roundId: id, note: "Any day.", answers: {} } as never })).rejects.toThrow("reload the page");
+    expect(await saved(id)).toMatchObject({ state: "open", note: "" });
+    expect((await saved(id)).items[0]!.answer).toBeUndefined();
   });
 
   it("lets a page from before the update bring back neither an answer nor a note that was cleared", async () => {
@@ -158,7 +351,7 @@ describe.skipIf(!sql)("a review that is open in two tabs", () => {
     const old = async (call: () => Promise<unknown>) => call().then(() => "saved", () => "refused");
     expect(await old(() => pages.saveReviewDraft({ data: { roundId: id, itemId: "a", answer: approved } as never }))).toBe("refused");
     expect(await old(() => pages.sendReview({ data: { roundId: id, note: "Any day.", answers: {} } as never }))).toBe("refused");
-    expect(await old(() => pages.dismissReview({ data: { roundId: id, note: "Any day." } }))).toBe("refused");
+    expect(await old(() => pages.dismissReview({ data: { roundId: id, note: "Any day." } as never }))).toBe("refused");
     expect(await saved(id)).toMatchObject({ state: "open", note: "" });
     expect((await saved(id)).items[0]!.answer).toBeUndefined();
   });

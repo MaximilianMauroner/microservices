@@ -1,4 +1,4 @@
-import { hasAnswer, NOTE, type Draft, type DraftWrite, type ReviewAnswer, type ReviewRound, type SavedDraft, type SavedDrafts } from "./domain.js";
+import { hasAnswer, NOTE, sameDraft, type Draft, type DraftWrite, type ReviewAnswer, type ReviewItem, type ReviewRound, type SavedDraft, type SavedDrafts } from "./domain.js";
 
 export const EMPTY: ReviewAnswer = { picks: [], comment: "" };
 
@@ -14,11 +14,14 @@ type State = Readonly<{
   here: ReadonlyMap<string, Draft>;
   /** The saved versions that differ from what Max wrote here. */
   conflicts: SavedDrafts;
-  failed: boolean;
+  /** Why something is not saved, or empty. */
+  failed: string;
   /** The item of each upload that still runs. */
   uploads: readonly string[];
   /** A Send, Snooze or Dismiss is on its way, so nothing may change. */
   frozen: boolean;
+  /** Its reply was lost, so nobody knows yet whether it happened. */
+  unknown: boolean;
 }>;
 
 /** Drafts that still have something to save, to upload or to send, by round. They outlive the page of the round, so leaving never loses anything. */
@@ -50,17 +53,20 @@ export class ReviewDrafts {
   readonly #server: DraftServer;
   /** The revision that each draft here is based on. */
   readonly #revisions = new Map<string, string>();
-  /** Changed since the last save began. */
+  readonly #items = new Map<string, ReviewItem>();
+  /** Still has to be saved. */
   readonly #changed = new Set<string>();
-  /** Saves without a reply. Each is repeated exactly as it was, so the server knows it again and it never counts as a newer one. */
-  readonly #unsure = new Map<string, Readonly<{ draft: Draft; write: DraftWrite }>>();
+  /** The ids of the saves without a reply. One of them can have arrived, and then the next save replaces that. */
+  readonly #mine = new Map<string, readonly string[]>();
+  /** What was not saved in this attempt. It waits, so that the others still save. */
+  readonly #failed = new Map<string, string>();
   /** Written on this page, so what it knows is newer than a round that was loaded meanwhile. */
   readonly #written = new Set<string>();
   readonly #listeners = new Set<() => void>();
   #open = true;
   #running: Promise<void> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #state: State = { here: new Map(), conflicts: {}, failed: false, uploads: [], frozen: false };
+  #state: State = { here: new Map(), conflicts: {}, failed: "", uploads: [], frozen: false, unknown: false };
 
   constructor(round: ReviewRound, server: DraftServer) {
     this.#roundId = round.id;
@@ -71,10 +77,11 @@ export class ReviewDrafts {
   /** Takes over a newly loaded round, except where Max wrote something here. That keeps its old revision, so a newer answer still shows as a conflict. */
   reload(round: ReviewRound) {
     this.#open = round.state === "open";
+    for (const item of round.items) this.#items.set(item.id, item);
     const here = new Map(this.#state.here);
     for (const [key, draft] of [[NOTE, round.note] as const, ...round.items.map((item) => [item.id, item.answer ?? null] as const)]) {
       // A save can have arrived without a reply before the round was sent.
-      if (!this.#open && this.unsent().includes(key) && sameDraft(here.get(key) ?? null, draft)) this.#forget(key);
+      if (!this.#open && this.unsent().includes(key) && sameDraft(this.#items.get(key), here.get(key) ?? null, draft)) this.#forget(key);
       if (this.#written.has(key)) continue;
       here.set(key, draft);
       this.#revisions.set(key, round.revisions?.[key] ?? "");
@@ -88,7 +95,7 @@ export class ReviewDrafts {
   #set(state: Partial<State>) { this.#state = { ...this.#state, ...state }; for (const listener of this.#listeners) listener(); }
 
   /** What the server does not have yet, as far as this page knows. */
-  unsent(): readonly string[] { return [...new Set([...this.#unsure.keys(), ...this.#changed])]; }
+  unsent(): readonly string[] { return [...new Set([...this.#mine.keys(), ...this.#changed])]; }
   answer(itemId: string): ReviewAnswer { const draft = this.#state.here.get(itemId); return draft && typeof draft !== "string" ? draft : EMPTY; }
   /** Everything as the page shows it. */
   snapshot(): Readonly<{ answers: Readonly<Record<string, ReviewAnswer>>; note: string }> {
@@ -99,6 +106,7 @@ export class ReviewDrafts {
     if (this.#state.frozen) return;
     this.#changed.add(key);
     this.#written.add(key);
+    this.#failed.delete(key);
     this.#set({ here: new Map(this.#state.here).set(key, draft) });
     this.#keep();
     clearTimeout(this.#timer);
@@ -129,15 +137,16 @@ export class ReviewDrafts {
     this.#keep();
     return true;
   }
-  thaw() { this.#set({ frozen: false }); this.#keep(); }
+  thaw() { this.#set({ frozen: false, unknown: false }); this.#keep(); }
+  readonly unknown = () => this.#set({ unknown: true });
 
-  readonly saveNow = () => { if (this.#next(new Set()) !== undefined) this.flush().catch(() => undefined); };
+  readonly saveNow = () => { if ([...this.#changed].some((key) => !Object.hasOwn(this.#state.conflicts, key))) this.flush().catch(() => undefined); };
 
   /** Resolves once everything is saved. */
   flush(): Promise<void> {
     clearTimeout(this.#timer);
     if (!this.#open) return Promise.resolve();
-    this.#running ??= this.#drain().then(() => { if (this.#state.failed) this.#set({ failed: false }); }, (error: unknown) => { this.#set({ failed: true }); throw error; }).finally(() => { this.#running = undefined; this.#keep(); });
+    this.#running ??= this.#drain().finally(() => { this.#running = undefined; this.#set({ failed: this.#failed.values().next().value ?? "" }); this.#keep(); });
     return this.#running.then(() => {
       if (Object.keys(this.#state.conflicts).length) throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
       // Something can have changed right after the last save.
@@ -145,28 +154,44 @@ export class ReviewDrafts {
     });
   }
 
+  /** Tries everything once. A save names this page's own ones that got no reply, so a correction can follow one that never works. */
   async #drain() {
-    const refused = new Map<string, string>();
-    for (let key = this.#next(refused); key !== undefined; key = this.#next(refused)) {
-      const save = this.#unsure.get(key) ?? { draft: this.#state.here.get(key) ?? null, write: { id: crypto.randomUUID(), base: this.#revisions.get(key) ?? "" } };
-      if (!this.#unsure.has(key)) this.#changed.delete(key);
-      this.#unsure.set(key, save);
-      const reply = await this.#server.save(this.#roundId, key, save.draft ?? EMPTY, save.write);
-      if ("saved" in reply) { this.#unsure.delete(key); this.#revisions.set(key, reply.saved.revision); }
-      else if ("conflict" in reply) { this.#unsure.delete(key); this.conflict(reply.conflict); }
-      else if ("refused" in reply) { this.#unsure.delete(key); this.#changed.add(key); refused.set(key, reply.refused); }
-      // Not a reply of this version of the server.
-      else throw new Error("This was not saved.");
+    this.#failed.clear();
+    let error: unknown;
+    for (let key = this.#next(); key !== undefined; key = this.#next()) {
+      const mine = this.#mine.get(key) ?? [], id = crypto.randomUUID();
+      this.#changed.delete(key);
+      this.#mine.set(key, [...mine, id]);
+      try {
+        const reply = await this.#server.save(this.#roundId, key, this.#state.here.get(key) ?? EMPTY, { id, base: this.#revisions.get(key) ?? "", mine });
+        if ("saved" in reply) { this.#mine.delete(key); this.#revisions.set(key, reply.saved.revision); }
+        else if ("conflict" in reply) this.conflict(reply.conflict);
+        else if ("refused" in reply) {
+          if (mine.length) this.#mine.set(key, mine); else this.#mine.delete(key);
+          throw new Error(reply.refused);
+        }
+        // Not a reply of this version of the server.
+        else throw new Error("This was not saved.");
+      } catch (reason) {
+        error ??= reason;
+        this.#changed.add(key);
+        this.#failed.set(key, this.#mine.has(key) ? "Your last change is not saved yet. Sending tries again." : `Not saved: ${(reason as Error).message}`);
+      }
     }
-    for (const reason of refused.values()) throw new Error(reason);
+    if (this.#failed.size) throw error;
   }
 
-  #next(refused: Pick<ReadonlySet<string>, "has">) { return this.unsent().find((key) => !Object.hasOwn(this.#state.conflicts, key) && !refused.has(key)); }
+  #next() { return [...this.#changed].find((key) => !Object.hasOwn(this.#state.conflicts, key) && !this.#failed.has(key)); }
 
-  /** Keeps both versions. */
+  /** Keeps both versions. When the other one says what Max sees here, there is nothing to choose. */
   conflict(saved: SavedDrafts) {
-    for (const key of Object.keys(saved)) { this.#changed.add(key); this.#written.add(key); }
-    this.#set({ conflicts: { ...this.#state.conflicts, ...saved } });
+    const others = Object.entries(saved).filter(([key, { draft, revision }]) => {
+      this.#forget(key);
+      if (!sameDraft(this.#items.get(key), this.#state.here.get(key) ?? null, draft)) { this.#changed.add(key); this.#written.add(key); return true; }
+      this.#revisions.set(key, revision);
+      return false;
+    });
+    this.#set({ conflicts: { ...this.#state.conflicts, ...Object.fromEntries(others) } });
     this.#keep();
   }
 
@@ -184,11 +209,11 @@ export class ReviewDrafts {
   /** Gives up what was not sent, once Max has seen it on a round that is already sent. */
   discard() {
     for (const key of this.unsent()) this.#forget(key);
-    this.#set({ conflicts: {}, failed: false });
+    this.#set({ conflicts: {}, failed: "" });
     this.#keep();
   }
 
-  #forget(key: string) { this.#changed.delete(key); this.#unsure.delete(key); }
+  #forget(key: string) { this.#changed.delete(key); this.#mine.delete(key); }
 
   #keep() {
     if (this.unsent().length || this.#running || this.#state.uploads.length || this.#state.frozen) unfinished.set(this.#roundId, this);
@@ -196,12 +221,4 @@ export class ReviewDrafts {
     if (typeof window === "undefined") return;
     if (unfinished.size) window.addEventListener("beforeunload", warn); else window.removeEventListener("beforeunload", warn);
   }
-}
-
-/** The server trims texts, leaves out what is empty and orders the fields its own way. */
-function sameDraft(one: Draft, other: Draft): boolean {
-  const form = (value: unknown): unknown => typeof value === "string" ? value.trim() : Array.isArray(value) ? value.map(form)
-    : value && typeof value === "object" ? Object.entries(value).filter(([, entry]) => typeof entry !== "object" || Object.keys(entry as object).length).sort(([a], [b]) => a < b ? -1 : 1).map(([key, entry]) => [key, form(entry)]) : value;
-  const empty = (draft: Draft) => draft === null || (typeof draft !== "string" && !hasAnswer(draft));
-  return empty(one) ? empty(other) : !empty(other) && JSON.stringify(form(one)) === JSON.stringify(form(other));
 }

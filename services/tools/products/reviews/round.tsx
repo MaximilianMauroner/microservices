@@ -11,18 +11,19 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
+import { act, lastAction } from "./act.js";
 import { ChangedElsewhere, NotSent } from "./conflict.js";
 import { DocumentReview } from "./document.js";
 import { draftsOf, EMPTY, type DraftServer } from "./drafts.js";
 import { OrderReview } from "./order.js";
 import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
-import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, NOTE, sendProblems, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound } from "./domain.js";
+import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, NOTE, sendProblems, type ActionReply, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound, type RoundAction } from "./domain.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
 import { SnoozeDialog } from "./snooze.js";
 import { formatAgo, formatWhen, useNow } from "./time.js";
 import { scrollBehavior } from "../../platform/ui/lib/scroll-motion.js";
 import { AnswerBar, RoundOutcome } from "./status.js";
-import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, saveReviewNote, sendReview, settleReview, undoReview, undoSnooze } from "./server-functions.js";
+import { addReviewPicture, dismissReview, markReviewRead, postponeReview, saveReviewDraft, saveReviewNote, sendReview, settleReview, undoReview } from "./server-functions.js";
 
 const COMMENT_SAVE_DELAY_MS = 600;
 /** While the agent has the answers, its report shows up without a reload. */
@@ -31,17 +32,22 @@ const REFRESH_MS = 10_000;
 /** Shorter rounds are quicker to answer as a list. */
 const ONE_BY_ONE_FROM = 4;
 
-/** What Max did with an open round. */
-export type Handled = Readonly<{ kind: "sent" | "dismissed" } | { kind: "snoozed"; until: Date; /** Tells this snooze from a later one. */ id: string }>;
+/** What Max did with an open round. Undo takes back the action `id`, which happened `agoMs` before the page knew. */
+export type Handled = Readonly<{ id: string; agoMs: number }> & Done;
+type Done = Readonly<{ kind: "sent" | "dismissed" } | { kind: "snoozed"; until: Date }>;
 
 /** The router would first show the inbox as it was before, with this round still in its old place. */
 const forgetInbox = (router: ReturnType<typeof useRouter>) => router.clearCache({ filter: (match) => match.routeId === "/reviews/" });
 
 export const describe = (handled: Handled) => handled.kind === "snoozed" ? `Snoozed until ${formatWhen(handled.until)}` : handled.kind === "sent" ? "Answers sent" : "Dismissed";
 
-export async function takeBack(roundId: string, handled: Handled) {
-  if (handled.kind === "snoozed") await undoSnooze({ data: { roundId, id: handled.id } });
-  else await undoReview({ data: { roundId } });
+/** Undo can be tried again on the action `last`, because the request never arrived. */
+export class NotUndone extends Error { constructor(message: string, readonly last: string | undefined) { super(message); } }
+
+/** Throws `NotUndone` only when it is sure that nothing was taken back. */
+export async function takeBack(roundId: string, handled: Handled, onUnknown: () => void = () => undefined) {
+  const { reply } = await act(roundId, handled.id, (action) => undoReview({ data: { roundId, action } }), onUnknown);
+  if ("refused" in reply) throw new NotUndone(reply.refused, reply.last);
 }
 
 /** One round on its own page, for a link to it, a snoozed round and results. What waits is answered in the inbox. */
@@ -49,6 +55,8 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   const router = useRouter();
   const [help, setHelp] = useState(false);
   const wide = isWide(round);
+  const shown = useRef(true);
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
 
   useRefresh(() => { if (round.state === "sent" || round.state === "delivered") void router.invalidate(); }, REFRESH_MS);
   useEffect(() => { if (round.unread) markReviewRead({ data: { roundId: round.id } }).catch(() => undefined); }, [round.id, round.unread]);
@@ -62,18 +70,20 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
   function finished(handled: Handled) {
     const undo = () => {
       toast.close(toastId);
-      takeBack(round.id, handled).then(() => router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } })).then(() => router.invalidate())
+      const unknown: string[] = [];
+      takeBack(round.id, handled, () => { unknown.push(toast.add({ title: "It is not known yet whether this was undone", description: "Checking until the server answers.", timeout: 0 })); }).finally(() => unknown.forEach((id) => toast.close(id))).then(() => router.navigate({ to: "/reviews/$roundId", params: { roundId: round.id } })).then(() => router.invalidate())
         .catch((error: unknown) => toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }));
     };
     const toastId = toast.add({ title: describe(handled), type: "success", timeout: 8000, actionProps: { children: "Undo", onClick: undo } });
     forgetInbox(router);
-    void router.navigate({ to: "/reviews" });
+    // The answer can come after Max has left for another page.
+    if (shown.current) void router.navigate({ to: "/reviews" });
   }
 
   return <main id="main" className="tools-page">
     <div className={cn("mx-auto", wide ? "max-w-5xl" : "max-w-3xl")}>
       <PageHeader title={round.title} parent={{ label: "Reviews", to: "/reviews" }} facts={<RoundFacts round={round} />} />
-      <RoundView round={round} history={history} current onDone={finished} />
+      <RoundView round={round} history={history} current onDone={finished} reload={() => router.invalidate()} />
     </div>
     <ShortcutsDialog open={help} onOpenChange={setHelp} />
   </main>;
@@ -97,10 +107,10 @@ export function RoundFacts({ round }: { round: ReviewRound }) {
  * The questions of one round and what to do with it. Answers save as drafts while Max works, and the agent sees nothing until they are sent.
  * Only the `current` round listens to the keyboard, because the inbox shows many.
  */
-export function RoundView({ round, history, current, onDone }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void }) {
+export function RoundView({ round, history, current, onDone, reload }: { round: ReviewRound; history: ReviewHistory; current: boolean; onDone: (handled: Handled) => void; /** Gets the round again, because it was changed elsewhere. */ reload: () => Promise<void> }) {
   const router = useRouter();
   const editable = round.state === "open";
-  const { drafts, here, failed, conflicts, uploads, frozen } = useDrafts(round);
+  const { drafts, here, failed, conflicts, uploads, frozen, unknown } = useDrafts(round);
   const answers = Object.fromEntries(round.items.map((item) => [item.id, drafts.answer(item.id)])), note = String(here.get(NOTE) ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({});
@@ -208,35 +218,31 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
     if (left) setConfirming("send"); else void send();
   }
 
-  /** Saves everything as Max sees it now and then does `action`. The review takes no change meanwhile, and all of it stays when this fails. */
-  async function finish(action: () => Promise<Handled | undefined>, failure: string) {
+  /** Saves everything as Max sees it now and then does `run`. The review takes no change until it is known whether that happened, and all of it stays when it did not. */
+  async function finish(run: (action: RoundAction) => Promise<ActionReply>, failure: string, done: Done | (() => Promise<void>)) {
     if (!drafts.freeze()) { toast.add({ title: uploading ? "Wait until the screenshot is added" : "This review is still being saved", type: "info" }); return; }
     try {
       await drafts.flush();
-      const handled = await action();
-      if (handled) onDone(handled);
+      const { id, reply } = await act(round.id, lastAction(round), run, drafts.unknown);
+      if ("done" in reply) { if (typeof done === "function") await done(); else onDone({ ...done, id, agoMs: reply.done.agoMs }); return; }
+      if ("conflict" in reply) {
+        drafts.conflict(reply.conflict);
+        goToConflict(Object.keys(reply.conflict));
+        throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
+      }
+      // The next try follows what the page then shows.
+      reload().catch(() => undefined);
+      throw new Error(reply.refused);
     }
     catch (error) { toast.add({ title: failure, description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
     finally { drafts.thaw(); }
   }
 
-  const send = () => {
-    const shown = drafts.snapshot();
-    return finish(async () => {
-      const { conflict } = await sendReview({ data: { roundId: round.id, ...shown, noteIsDraft: true } });
-      if (!conflict) return { kind: "sent" };
-      drafts.conflict(conflict);
-      goToConflict(Object.keys(conflict));
-      throw new Error("You also changed this review in another tab or on another device. Choose which version counts first.");
-    }, "The answers were not sent");
-  };
-  const snooze = (until: Date) => finish(async () => {
-    const id = crypto.randomUUID();
-    await postponeReview({ data: { roundId: round.id, later: true, until: until.toISOString(), id } });
-    return { kind: "snoozed", until, id };
-  }, "The review was not snoozed");
-  const bringBack = () => finish(async () => { await postponeReview({ data: { roundId: round.id, later: false } }); forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${round.id}` }); return undefined; }, "The review was not moved");
-  const dismiss = () => finish(async () => { await dismissReview({ data: { roundId: round.id } }); return { kind: "dismissed" }; }, "The review was not dismissed");
+  const roundId = round.id;
+  const send = () => { const shown = drafts.snapshot(); return finish((action) => sendReview({ data: { roundId, ...shown, action } }), "The answers were not sent", { kind: "sent" }); };
+  const snooze = (until: Date) => finish((action) => postponeReview({ data: { roundId, later: true, until: until.toISOString(), action } }), "The review was not snoozed", { kind: "snoozed", until });
+  const bringBack = () => finish((action) => postponeReview({ data: { roundId, later: false, action } }), "The review was not moved", async () => { forgetInbox(router); await router.navigate({ to: "/reviews", hash: `review-${roundId}` }); });
+  const dismiss = () => finish((action) => dismissReview({ data: { roundId, action } }), "The review was not dismissed", { kind: "dismissed" });
   async function settle() {
     setSettling(true);
     try { await settleReview({ data: { roundId: round.id } }); await router.invalidate(); }
@@ -297,7 +303,8 @@ export function RoundView({ round, history, current, onDone }: { round: ReviewRo
           <Button type="button" className="h-11 px-4 sm:h-9" disabled={busy || uploading || (!answered && !note.trim())} onClick={requestSend}>{busy ? "Saving…" : "Send"}<Key className="bg-background/20 text-current">Ctrl ↵</Key></Button>
         </div>
         {conflicted.length ? <p className="w-full text-xs text-destructive">You also changed this review in another tab or on another device. Choose which version counts, then send.</p>
-          : failed ? <p className="w-full text-xs text-destructive">Your last change is not saved yet. Sending tries again.</p>
+          : unknown ? <p className="w-full text-xs text-destructive" role="alert">The connection was lost. It is not known yet whether this arrived. Checking until the server answers.</p>
+          : failed ? <p className="w-full text-xs text-destructive">{failed}</p>
           : selected.size > 1 ? <p className="w-full text-xs text-muted-foreground">{selected.size} selected. An answer on one goes to all of them.</p> : null}
       </div> : null}
       {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setConfirming("settle")}>Mark finished</Button> : null}

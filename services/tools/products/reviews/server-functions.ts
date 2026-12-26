@@ -1,7 +1,7 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn, getGlobalStartContext } from "@tanstack/react-start";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
-import { parseOwnImage, ReviewAnswersChanged, ReviewConflict, ReviewInputError, type DraftWrite, type ReviewAnswer, type SavedDraft, type SavedDrafts } from "./domain.js";
+import { parseOwnImage, ReviewAnswersChanged, ReviewConflict, ReviewInputError, type ActionReply, type DraftWrite, type ReviewAnswer, type RoundAction, type SavedDrafts } from "./domain.js";
 import type { SaveReply } from "./drafts.js";
 
 function reviews() {
@@ -12,10 +12,10 @@ function reviews() {
 
 /**
  * The page shows a conflict with both versions, so it gets the saved one as a result. An error would only carry its message.
- * A refusal is a result too: after an error, the page has to assume that the draft may have been saved.
+ * A refusal is a result too: after an error, the page has to assume that it may have happened.
  */
-async function reply(save: () => Promise<SavedDraft>): Promise<SaveReply> {
-  try { return { saved: await save() }; }
+async function reply<Result>(run: () => Promise<Result>): Promise<Result | Readonly<{ conflict: SavedDrafts }> | Readonly<{ refused: string }>> {
+  try { return await run(); }
   catch (error) {
     if (error instanceof ReviewAnswersChanged) return { conflict: error.saved };
     if (error instanceof ReviewInputError || error instanceof ReviewConflict) return { refused: error.message };
@@ -23,9 +23,15 @@ async function reply(save: () => Promise<SavedDraft>): Promise<SaveReply> {
   }
 }
 
-function parseWrite(value: DraftWrite | undefined): DraftWrite | undefined {
-  return value && { id: String(value.id), base: String(value.base) };
+const act = (run: () => Promise<void>): Promise<ActionReply> => reply(async () => { await run(); return { done: { agoMs: 0 } }; });
+
+/** A page from before revisions cannot say what it has seen, so it changes nothing. It shows this error. */
+function parseAction(value: RoundAction | undefined): RoundAction {
+  if (!value) throw new ReviewConflict("This page is older than the last update. Copy what you wrote, then reload the page.");
+  return { id: String(value.id), base: String(value.base) };
 }
+
+const parseWrite = (value: DraftWrite | undefined): DraftWrite => ({ ...parseAction(value), mine: Array.isArray(value?.mine) ? value.mine.map(String) : [] });
 
 /** Only the admin reads and answers reviews, because they hold private project work. */
 export const getReviewInbox = createServerFn({ method: "GET" })
@@ -49,19 +55,15 @@ export const getReviewRound = createServerFn({ method: "GET" })
     return { round, history: await reviews().history(round) };
   });
 
-/** A page from before drafts had revisions sends no `write`. It may only fill in what nobody has written yet, and gets an error otherwise, because it cannot show a conflict. */
 export const saveReviewDraft = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; itemId: string; answer: ReviewAnswer; write?: DraftWrite }) => ({ roundId: String(input.roundId), itemId: String(input.itemId), answer: input.answer, write: parseWrite(input.write) }))
-  .handler(async ({ data }): Promise<SaveReply> => {
-    const save = () => reviews().saveDraft(data.roundId, data.itemId, data.answer, data.write ?? "old page");
-    return data.write ? reply(save) : { saved: await save() };
-  });
+  .validator((input: { roundId: string; itemId: string; answer: ReviewAnswer; write: DraftWrite }) => ({ roundId: String(input.roundId), itemId: String(input.itemId), answer: input.answer, write: parseWrite(input.write) }))
+  .handler(({ data }): Promise<SaveReply> => reply(async () => ({ saved: await reviews().saveDraft(data.roundId, data.itemId, data.answer, data.write) })));
 
 export const saveReviewNote = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string; write: DraftWrite }) => ({ roundId: String(input.roundId), note: parseNote(input.note), write: parseWrite(input.write) }))
-  .handler(({ data }) => reply(() => reviews().saveNote(data.roundId, data.note, data.write ?? "old page")));
+  .validator((input: { roundId: string; note: string; write: DraftWrite }) => ({ roundId: String(input.roundId), note: input.note, write: parseWrite(input.write) }))
+  .handler(({ data }): Promise<SaveReply> => reply(async () => ({ saved: await reviews().saveNote(data.roundId, data.note, data.write) })));
 
 export const addReviewPicture = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
@@ -72,32 +74,32 @@ export const addReviewPicture = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => ({ id: await reviews().addPicture(data.roundId, data.itemId, parseOwnImage(new Uint8Array(await data.file.arrayBuffer()))) }));
 
-/** `noteIsDraft` comes from a page that saves its note as a draft and can show a conflict. */
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note: string; answers: Readonly<Record<string, ReviewAnswer>>; noteIsDraft?: boolean }) => ({ roundId: String(input.roundId), note: parseNote(input.note), answers: input.answers, noteIsDraft: input.noteIsDraft === true }))
-  .handler(async ({ data }): Promise<Readonly<{ conflict?: SavedDrafts }>> => {
-    try { await reviews().send(data.roundId, data.note, data.answers ?? {}, data.noteIsDraft); return {}; }
-    catch (error) { if (data.noteIsDraft && error instanceof ReviewAnswersChanged) return { conflict: error.saved }; throw error; }
-  });
+  .validator((input: { roundId: string; note: string; answers: Readonly<Record<string, ReviewAnswer>>; action: RoundAction }) => ({ roundId: String(input.roundId), note: input.note, answers: input.answers, action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().send(data.roundId, data.note, data.answers ?? {}, data.action)));
 
-/** `until` is when a snoozed round comes back, and `id` names this snooze for its Undo. Only a page from before notes were drafts sends a `note`. */
+/** `until` is when a snoozed round comes back. */
 export const postponeReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note?: string; later: boolean; until?: string; id?: string }) => ({ roundId: String(input.roundId), note: input.note === undefined ? undefined : parseNote(input.note), later: input.later === true, until: parseUntil(input.until), id: input.id === undefined ? undefined : String(input.id) }))
-  .handler(({ data }) => reviews().postpone(data.roundId, data.later, data.note, data.until, data.id));
+  .validator((input: { roundId: string; later: boolean; until?: string; action: RoundAction }) => ({ roundId: String(input.roundId), later: input.later === true, until: input.until, action: parseAction(input.action) }))
+  .handler(({ data }) => act(async () => reviews().postpone(data.roundId, data.later, parseUntil(data.until), data.action)));
 
-/** Takes back the snooze with this `id`, and no later one. */
-export const undoSnooze = createServerFn({ method: "POST" })
-  .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; id: string }) => ({ roundId: String(input.roundId), id: String(input.id) }))
-  .handler(({ data }) => reviews().undoSnooze(data.roundId, data.id));
-
-/** Takes back a Send or a dismissal for a few seconds after it. */
+/** Takes back the Send, the dismissal or the snooze that is the `base` of `action`. */
 export const undoReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
-  .handler(({ data }) => reviews().undo(data.roundId));
+  .validator((input: { roundId: string; action: RoundAction }) => ({ roundId: String(input.roundId), action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().undo(data.roundId, data.action)));
+
+/** Says whether an action happened that got no reply. */
+export const resolveReviewAction = createServerFn({ method: "POST" })
+  .middleware([requirePlatformSession])
+  .validator((input: { roundId: string; action: RoundAction }) => ({ roundId: String(input.roundId), action: parseAction(input.action) }))
+  .handler(({ data }): Promise<ActionReply> => reply(async () => {
+    const result = await reviews().resolve(data.roundId, data.action);
+    if ("agoMs" in result) return { done: result };
+    return { ...result, refused: result.last ? "The connection was lost before it reached the server. Try again." : "This review was changed in another tab or on another device since. Look at it again." };
+  }));
 
 /** The page calls this once it shows a report. Loading is not enough, because hovering over a link already loads the round. */
 export const markReviewRead = createServerFn({ method: "POST" })
@@ -108,18 +110,14 @@ export const markReviewRead = createServerFn({ method: "POST" })
 /** Max does not want to answer this round. */
 export const dismissReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
-  .validator((input: { roundId: string; note?: string }) => ({ roundId: String(input.roundId), note: input.note === undefined ? undefined : parseNote(input.note) }))
-  .handler(({ data }) => reviews().dismiss(data.roundId, data.note));
+  .validator((input: { roundId: string; action: RoundAction }) => ({ roundId: String(input.roundId), action: parseAction(input.action) }))
+  .handler(({ data }) => act(() => reviews().dismiss(data.roundId, data.action)));
 
 /** Ends a sent round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string }) => ({ roundId: String(input.roundId) }))
   .handler(({ data }) => reviews().settle(data.roundId));
-
-function parseNote(value: unknown) {
-  return String(value ?? "").trim().slice(0, 4000);
-}
 
 function parseUntil(value: unknown) {
   if (value === undefined) return undefined;

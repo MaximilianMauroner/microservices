@@ -6,7 +6,7 @@ import { draftsOf, saveAllDrafts, type DraftServer } from "../../../products/rev
 const said = (comment: string) => ({ picks: [], comment });
 const item = { type: "text", options: [], multiple: false } as const;
 
-/** Follows the rules of the repository: it normalizes, a save replaces only the revision it names, and one that already arrived changes nothing. */
+/** Follows the rules of the repository: it normalizes, and a save replaces only the revision it names or a save without a reply of the same page. */
 function fakeServer() {
   const stored = new Map<string, { draft: Draft; revision: string }>([[NOTE, { draft: "", revision: "" }]]), replies: ("lost" | "never arrived" | "refused")[] = [], writes: DraftWrite[] = [];
   let count = 0;
@@ -18,20 +18,17 @@ function fakeServer() {
       await new Promise((next) => setTimeout(next, 1));
       const reply = replies.shift();
       if (reply === "never arrived") throw new Error("offline");
-      // It refuses the content, so it never refuses a save that it has already taken.
-      if (reply === "refused" && now(key).revision !== write.id) return { refused: "This answer is not one of the options." };
+      if (reply === "refused") return { refused: "This answer is not one of the options." };
       writes.push(write);
       const draft = key === NOTE ? (value as string).trim() : parseReviewAnswer(item, value) ?? null;
-      if (!isDeepStrictEqual(now(key).draft, draft)) {
-        if (write.base !== now(key).revision) return { conflict: { [key]: now(key) } };
-        stored.set(key, { draft, revision: write.id });
-      }
+      if (write.base !== now(key).revision && !write.mine.includes(now(key).revision)) return { conflict: { [key]: now(key) } };
+      if (!isDeepStrictEqual(now(key).draft, draft)) stored.set(key, { draft, revision: write.id });
       if (reply === "lost") throw new Error("offline");
       return { saved: now(key) };
     },
     addPicture: async () => "picture"
   };
-  const load = (id: string, state = "open") => ({ id, state, note: now(NOTE).draft, revisions: Object.fromEntries([NOTE, "a", "b"].map((key) => [key, now(key).revision])), items: ["a", "b"].map((key) => ({ id: key, ...(now(key).draft ? { answer: now(key).draft as ReviewAnswer } : {}) })) }) as unknown as ReviewRound;
+  const load = (id: string, state = "open") => ({ id, state, note: now(NOTE).draft, revisions: Object.fromEntries([NOTE, "a", "b"].map((key) => [key, now(key).revision])), items: ["a", "b"].map((key) => ({ id: key, ...item, pictures: [], ...(now(key).draft ? { answer: now(key).draft as ReviewAnswer } : {}) })) }) as unknown as ReviewRound;
   return { now, other, replies, writes, server, load };
 }
 
@@ -46,11 +43,11 @@ it("sees no conflict in fast typing, lost replies, lost requests and refusals of
     if (length % 5 === 0) await new Promise((next) => setTimeout(next, 3));
   }
   for (let tries = 0; tries < 100 && (drafts.unsent().length || drafts.state().failed); tries++) await drafts.flush().catch(() => undefined);
-  expect([drafts.state().failed, drafts.state().conflicts]).toEqual([false, {}]);
+  expect([drafts.state().failed, drafts.state().conflicts]).toEqual(["", {}]);
   expect([now("a").draft, now(NOTE).draft]).toEqual([said("x".repeat(60)), "y".repeat(60)]);
 });
 
-it("repeats a save without a reply as the same one, before anything newer", async () => {
+it("names its save without a reply, so that a newer one can replace it and nobody else's", async () => {
   const { other, now, replies, writes, server, load } = fakeServer();
   other("a", said("no"));
   const drafts = draftsOf(load("repeat"), server);
@@ -59,8 +56,7 @@ it("repeats a save without a reply as the same one, before anything newer", asyn
   await drafts.flush().catch(() => undefined);
   drafts.save("a", said("yes, today"), 0);
   await drafts.flush();
-  expect(writes[1]).toEqual(writes[0]);
-  expect(writes[2]!.base).toBe(writes[0]!.id);
+  expect(writes[1]).toMatchObject({ base: writes[0]!.base, mine: [writes[0]!.id] });
   expect(now("a").draft).toEqual(said("yes, today"));
 
   replies.push("lost");
