@@ -286,7 +286,11 @@ export function kitchenStore(sql: Sql): KitchenStore {
         const lines = [];
         for (const line of recipe.lines) {
           const source = ingredients.get(line.ingredientId)!;
-          const existing = await findIngredient(tx, target.id, source.name);
+          const [existing] = await tx<{ id: string; unit: string }[]>`select id, unit from tools.kitchen_ingredients
+            where kitchen_id = ${target.id} and lower(name) = lower(${source.name.trim()}) for share`;
+          if (source.unit !== line.unit || (existing && existing.unit !== line.unit)) {
+            throw new KitchenError(`Cannot copy ${source.name} with a different unit. Check the units in both kitchens.`, "conflict");
+          }
           const id = existing?.id ?? (await into.saveIngredient(undefined, source)).id;
           lines.push({ ingredientId: id, amount: line.amount, note: line.note });
         }
