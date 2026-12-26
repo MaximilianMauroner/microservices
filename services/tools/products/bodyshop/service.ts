@@ -229,8 +229,9 @@ async function correctLocked(scope: BodyshopScope, id: string, patch: EntryPatch
     // New values merge with the values the entry has now, scaled to a new amount in the same unit, so correcting the calories keeps the protein.
     const defined = Object.fromEntries(Object.entries(patch.nutrients).filter(([, value]) => value !== undefined));
     const sameUnit = patch.unit === undefined || sameName(patch.unit, entry.unit);
-    const scale = patch.amount && entry.amount && sameUnit ? patch.amount / entry.amount : 1;
-    const current = Object.fromEntries(Object.entries(entryNutrients(entry)).map(([key, value]) => [key, value === null ? null : value * scale]));
+    const sameFood = patch.food === undefined || sameName(patch.food, entry.food);
+    const scale = patch.amount && entry.amount ? patch.amount / entry.amount : 1;
+    const current = sameFood && sameUnit ? Object.fromEntries(Object.entries(entryNutrients(entry)).map(([key, value]) => [key, value === null ? null : value * scale])) : {};
     const nutrients = { ...current, ...defined };
     const replaced = entryFrom({ food: patch.food ?? entry.food, meal: next.meal, amount: patch.amount ?? entry.amount, unit: patch.unit ?? entry.unit, nutrients, range: next.range, fiberRange: next.fiberRange, source: "Estimated" }, [], next.day, next.time, entry.createdAt);
     next = { ...next, foodKey: sameName(replaced.food, entry.food) ? entry.foodKey : undefined, food: replaced.food, amount: replaced.amount, unit: replaced.unit, reference: replaced.reference, source: entry.source === "Saved food" ? "Estimated" : entry.source };

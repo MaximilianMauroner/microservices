@@ -764,11 +764,12 @@ function Plan(props: MoneyTrackerPageData) {
       </MoneyPanel>
     );
   }
-  const history = Math.round(historical.monthlyContribution);
-  const monthly = contribution ?? history;
+  const history = historical.monthlyContribution;
+  const monthly = prediction.monthlyContribution;
   const final = prediction.forecast.at(-1)!;
   const current = months.at(-1)!.total;
   const added = monthly * horizonMonths;
+  const growth = Math.round((final.estimate - current - added) * 100) / 100;
   const years = horizonMonths / 12;
   const observed = prediction.points.filter((point) => point.actual !== undefined).slice(-24);
   const points: FanPoint[] = [
@@ -785,7 +786,7 @@ function Plan(props: MoneyTrackerPageData) {
         <div className="flex flex-wrap items-end gap-x-7 gap-y-3 px-4 py-3.5">
           <label className="grid min-w-64 flex-[1_1_18rem] gap-1.5 text-xs text-muted-foreground">
             Monthly contribution
-            <span>{formatEuro(history)} is your average monthly contribution to the portfolio.</span>
+            <span>{formatEuro(history, { precise: !Number.isInteger(history) })} is your average monthly contribution to the portfolio.</span>
             <span className="flex items-center gap-3">
               <span className="grid flex-1 gap-1">
                 <Slider
@@ -804,7 +805,7 @@ function Plan(props: MoneyTrackerPageData) {
                   className="w-16 bg-transparent text-right text-sm text-foreground tabular-nums outline-none"
                   inputMode="decimal"
                   aria-label="Monthly contribution in euro"
-                  value={contributionDraft ?? monthly}
+                  value={contributionDraft ?? Number(monthly.toFixed(2))}
                   onChange={(event) => {
                     // Keep what was typed; "250,00" means 250 €, not 25.000 €. Contributions are whole, non-negative euros.
                     const draft = event.currentTarget.value;
@@ -826,13 +827,13 @@ function Plan(props: MoneyTrackerPageData) {
             <Segmented label="Horizon" value={horizon} onValue={setHorizon} options={HORIZONS} />
           </div>
           {contribution !== undefined && contribution !== history ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => { setContributionDraft(undefined); setContribution(undefined); }}>Use history: {formatEuro(history)}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => { setContributionDraft(undefined); setContribution(undefined); }}>Use history: {formatEuro(history, { precise: !Number.isInteger(history) })}</Button>
           ) : null}
         </div>
         <StatStrip label="Projection summary" className="rounded-none border-t shadow-none">
           <Stat label={`In ${countLabel(years, "year")}`} value={formatEuro(final.estimate)} detail={`80% range ${formatCompact(final.range[0])} – ${formatCompact(final.range[1])} €`} />
-          <Stat label="You add" value={formatEuro(added)} detail={`${horizonMonths} × ${formatEuro(monthly)}`} />
-          <Stat label="Growth, central" value={formatEuro(final.estimate - current - added, { signed: true })} tone={final.estimate - current - added} detail={`${formatRatio(prediction.annualGrowthRate)} per year`} />
+          <Stat label="You add" value={formatEuro(added)} detail={`${horizonMonths} × ${formatEuro(monthly, { precise: !Number.isInteger(monthly) })}`} />
+          <Stat label="Growth, central" value={formatEuro(growth, { signed: true })} tone={growth} detail={`${formatRatio(prediction.annualGrowthRate)} per year`} />
           <Stat label="Inflation only" value={formatEuro(final.inflation)} detail={`${formatRatio(prediction.annualInflationRate)} per year, same contributions`} />
           {planning.ready ? <Stat label="Median net flow" value={formatMinor(planning.medianMonthlyNetMinor, { signed: true })} tone={planning.medianMonthlyNetMinor} detail={`Per month, last ${countLabel(planning.observedMonthCount, "month")}`} /> : null}
         </StatStrip>

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { rootCertificates } from 'node:tls';
-import { configuration, legacyInventory, preflight, references, requireSourceIdentity, restore } from '../../../products/publisher/scripts/release-paired-backup.mjs';
+import { configuration, legacyInventory, loadBackup, preflight, references, requireSourceIdentity, restore } from '../../../products/publisher/scripts/release-paired-backup.mjs';
 
 const script = fileURLToPath(new URL('../../../products/publisher/scripts/release-paired-backup.mjs', import.meta.url));
 const artifactRoot = fileURLToPath(new URL('../../../../../.agents/artifacts/direct-upload-release-proof-vm-20261016/', import.meta.url));
@@ -182,6 +182,30 @@ test('missing temporary roots fail closed and unrelated files do not block', asy
   await assert.rejects(() => legacyInventory([path.join(directory, 'missing')]));
   await symlink(directory, path.join(directory, 'linked-root'));
   await assert.rejects(() => legacyInventory([path.join(directory, 'linked-root')]));
+});
+
+test('legacy and streamed backups compare the same ordered rows and reject file changes', async t => {
+  const directory = await fixture(t);
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const dump = 'fixture dump';
+  await writeFile(path.join(directory, 'database.dump'), dump);
+  const state = { 'artifacts.objects': [], 'artifacts.operations': [], 'artifacts.upload_links': [],
+    'artifacts.upload_sessions': [], 'tools.notes': ['{"text":"a"}', '{"text":"a"}', '{"text":"é"}'] };
+  const lines = Object.entries(state).flatMap(([name, rows]) => [[name], ...rows.map(raw => [name, raw])]);
+  const streamed = lines.map(record => JSON.stringify(record) + '\n').join('');
+  const legacy = JSON.stringify(state, null, 2) + '\n';
+  for (const [format, database] of [[1, legacy], [2, streamed]]) {
+    const file = path.join(directory, format === 1 ? 'database.json' : 'database.jsonl');
+    const manifest = JSON.stringify({ format, databaseSha256: hash(database), objects: [],
+      dump: { bytes: Buffer.byteLength(dump), sha256: hash(dump) } });
+    await writeFile(file, database);
+    await writeFile(path.join(directory, 'manifest.json'), manifest);
+    await writeFile(path.join(directory, 'COMPLETE'), hash(manifest) + '\n');
+    const stored = await loadBackup(directory);
+    assert.equal(stored.database.sha256, hash(streamed));
+    await writeFile(file, database.replace('é', 'x'));
+    await assert.rejects(loadBackup(directory), /database manifest changed/);
+  }
 });
 
 test('a corrupt backup is rejected before any target connection or write', async t => {
