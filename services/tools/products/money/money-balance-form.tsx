@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { parseEuroAmount } from "./money-amount-input.js";
+import { hasSeveralCells, parseEuroAmount } from "./money-amount-input.js";
 
 /** Today in the browser's own calendar, not UTC, so a balance typed after midnight lands on the right day. */
 function localToday() {
@@ -78,7 +78,13 @@ export function BalanceForm({
       </label>
       <label className="grid gap-1 text-xs text-muted-foreground">
         Amount in €
-        <Input name="value" required inputMode="decimal" autoFocus placeholder="0,00" aria-invalid={amountInvalid || undefined} aria-describedby={amountInvalid ? errorId : undefined} onChange={(event) => {
+        <Input name="value" required inputMode="decimal" autoFocus placeholder="0,00" aria-invalid={amountInvalid || undefined} aria-describedby={amountInvalid ? errorId : undefined} onPaste={(event) => {
+          // The field would turn a new line into a space, and "12 345" is one valid amount.
+          if (!hasSeveralCells(event.clipboardData.getData("text"))) return;
+          event.preventDefault();
+          setAmountInvalid(true);
+          setError("That is more than one amount. Copy a single one.");
+        }} onChange={(event) => {
           if (amountInvalid && parseEuroAmount(event.currentTarget.value) !== undefined) {
             setAmountInvalid(false);
             setError(undefined);
