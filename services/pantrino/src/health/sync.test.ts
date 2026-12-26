@@ -172,3 +172,60 @@ it("reads the diary when only the first part of an import reached Tools, but not
   expect(healthSync.snapshot().status).toBe("failed");
   expect(afterImport).toHaveBeenCalledOnce();
 });
+
+it("reconciles an expired token only inside the readable weight history", async () => {
+  const now = Date.now();
+  const reading = (externalId: string, days: number) => ({
+    type: "upsert", weight: { provider: "health-connect", externalId, measuredAt: new Date(now - days * 86_400_000).toISOString(),
+      kg: 70, modifiedAt: new Date(now).toISOString(), offsetSeconds: null, sourceApp: "scale" },
+  });
+  const kept = reading("kept", 1);
+  const old = reading("older", 45);
+  const removed = reading("removed", 2);
+  const weight = { since: new Date(now - 60 * 86_400_000).toISOString() };
+  mocks.storage.set("health-connect:owner", JSON.stringify({ weight }));
+  const page = { changes: [], token: "first", more: false, expired: false };
+  mocks.weightChanges.mockResolvedValue(page);
+  mocks.weights.mockResolvedValueOnce({ changes: [old, kept, removed] });
+  await healthSync.connectSession(() => undefined);
+  await vi.waitFor(() => expect(saved().weight.token).toBe("first"));
+  healthSync.clearSession();
+  mocks.importWeight.mockClear();
+  mocks.weightChanges.mockResolvedValueOnce({ ...page, expired: true }).mockResolvedValue({ ...page, token: "fresh" });
+  mocks.weights.mockResolvedValueOnce({ changes: [], next: "second" }).mockResolvedValueOnce({ changes: [kept] });
+  await healthSync.connectSession(() => undefined);
+  await vi.waitFor(() => expect(saved().weight.token).toBe("fresh"));
+  const sent = mocks.importWeight.mock.calls.flatMap(([changes]) => changes);
+  expect(sent.filter(change => change.type === "delete")).toEqual([{ type: "delete", externalId: "removed", provider: "health-connect" }]);
+  expect(saved().weight.historyGap).toBe(true);
+});
+
+it("does not infer deletions from a failed history page or lost permission", async () => {
+  const weight = { since: new Date(Date.now() - 7 * 86_400_000).toISOString(), token: "expired",
+    imported: [["a", new Date(Date.now() - 86_400_000).toISOString()]] };
+  mocks.storage.set("health-connect:owner", JSON.stringify({ weight }));
+  const page = { changes: [], token: "fresh", more: false, expired: false };
+  mocks.weightChanges.mockResolvedValueOnce({ ...page, expired: true }).mockResolvedValue(page);
+  mocks.weights.mockResolvedValueOnce({ changes: [], next: "second" }).mockRejectedValueOnce(new Error("interrupted"));
+  await healthSync.connectSession(() => undefined);
+  await vi.waitFor(() => expect(healthSync.snapshot().status).toBe("failed"));
+  expect(saved().weight.imported).toEqual(weight.imported);
+  expect(mocks.importWeight).not.toHaveBeenCalled();
+  mocks.weights.mockResolvedValue({ changes: [] });
+  mocks.permissions.mockResolvedValueOnce(["weight"]).mockResolvedValue([]);
+  await healthSync.sync();
+  expect(mocks.importWeight).not.toHaveBeenCalled();
+  expect(saved().weight.token).toBeUndefined();
+});
+
+it("flags a legacy token gap without guessing which records were deleted", async () => {
+  const weight = { since: "2026-10-26T00:00:00.000Z", token: "expired" };
+  mocks.storage.set("health-connect:owner", JSON.stringify({ weight }));
+  const page = { changes: [], token: "fresh", more: false, expired: false };
+  mocks.weightChanges.mockResolvedValueOnce({ ...page, expired: true }).mockResolvedValue(page);
+  mocks.weights.mockResolvedValue({ changes: [] });
+  await healthSync.connectSession(() => undefined);
+  await vi.waitFor(() => expect(saved().weight.token).toBe("fresh"));
+  expect(saved().weight.historyGap).toBe(true);
+  expect(mocks.importWeight).not.toHaveBeenCalled();
+});
