@@ -904,9 +904,12 @@ function planningAnalytics(months: MoneySpendingAnalytics["months"], review: Mon
     projections: ready ? ([6, 12, 60] as const).map((projectionMonths) => ({ months: projectionMonths, changeMinor: median * projectionMonths })) : [] };
 }
 
-/** Cash-account transactions after a day. Trade Republic rows count toward its derived cash account. */
+/** The first day that an account has a balance someone entered or imported. Trade Republic cash is derived from its ledger before that day. */
+const firstExplicitDay = (sql: Sql | TransactionSql, own: MoneyOwner, account: string) => sql`(select min(s.snapshot_date) from ${own.snapshots} s where s.account_id = ${sql(account)}.id)`;
+
+/** Cash-account transactions after a day. Trade Republic rows count toward its derived cash account, up to its first entered balance. */
 function classifiedCashTransactions(sql: TransactionSql, own: MoneyOwner, from: string) {
-  return sql`select c.cash_id, t.local_date, t.flow_kind, t.description, t.source_type, t.base_amount_minor, t.base_fee_minor, t.base_tax_minor,
+  return sql`select case when t.local_date <= coalesce(c.derived_until, 'infinity') then c.cash_id else c.source_id::text end cash_id, t.local_date, t.flow_kind, t.description, t.source_type, t.base_amount_minor, t.base_fee_minor, t.base_tax_minor,
       case
         when t.flow_kind = 'transfer' and t.transfer_group_id is not null then 'internal_transfer'
         when t.flow_kind = 'transfer' then coalesce(t.transfer_disposition, 'unreviewed')
@@ -914,17 +917,16 @@ function classifiedCashTransactions(sql: TransactionSql, own: MoneyOwner, from: 
       end effective_flow
     from (${effectiveTransactions(sql, own)}) t
     join (
-      select source.id source_id, coalesce(trade_republic_cash.id, source.id)::text cash_id
+      select source.id source_id, coalesce(trade_republic_cash.id, source.id)::text cash_id, ${firstExplicitDay(sql, own, "trade_republic_cash")} derived_until
       from ${own.accounts} source
       left join ${own.accounts} trade_republic_cash
         on source.provider = 'portfolio_export' and trade_republic_cash.provider = 'portfolio_export' and trade_republic_cash.role = 'cash'
         and regexp_replace(trade_republic_cash.external_ref, ':(cash|investment)$', '') = regexp_replace(source.external_ref, ':(cash|investment)$', '')
-        and not exists (select 1 from ${own.snapshots} s where s.account_id = trade_republic_cash.id)
     ) c on c.source_id = t.account_id
     where t.base_currency = 'EUR' and t.flow_kind <> 'balance_adjustment' and t.local_date > ${from}`;
 }
 
-/** Explicit balance snapshots, monthly Trade Republic cash derived from its ledger, and unobserved accounts. */
+/** Explicit balance snapshots, monthly Trade Republic cash derived from its ledger before the first of them, and unobserved accounts. */
 function balanceSnapshotRows(sql: Sql | TransactionSql, own: MoneyOwner) {
   return sql<SnapshotRow[]>`with explicit_snapshots as (
     select distinct on (s.account_id, s.snapshot_date) s.account_id::text account_id, s.snapshot_date::text snapshot_date,
@@ -945,7 +947,7 @@ function balanceSnapshotRows(sql: Sql | TransactionSql, own: MoneyOwner) {
         on cash_account.provider = 'portfolio_export' and cash_account.role = 'cash'
         and regexp_replace(cash_account.external_ref, ':(cash|investment)$', '') = regexp_replace(source_account.external_ref, ':(cash|investment)$', '')
       where source_account.provider = 'portfolio_export' and t.currency = 'EUR'
-        and not exists (select 1 from ${own.snapshots} s where s.account_id = cash_account.id)
+        and t.local_date < coalesce(${firstExplicitDay(sql, own, "cash_account")}, 'infinity')
       group by cash_account.id, date_trunc('month', t.local_date), cash_account.currency,
         cash_account.display_name, cash_account.role, cash_account.provider, cash_account.deprecated
     ) monthly

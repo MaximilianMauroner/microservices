@@ -89,6 +89,35 @@ describe("document synchronization", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("keeps newer presence and checkpoints when a save answer for the same version arrives late", async () => {
+    vi.useFakeTimers();
+    const view = client("a"), remote = server();
+    edit(view, "A");
+    let finishSave!: () => void;
+    const submit = vi.fn(async (body: SubmitSteps) => {
+      const answer = remote.submit(body);
+      return new Promise<SyncUpdate>(resolve => { finishSave = () => resolve(answer); });
+    });
+    const newer = { presence: [{ name: "Guest" }], checkpoints: [{ _id: "new" }] } as unknown as Pick<SyncUpdate, "presence" | "checkpoints">;
+    let finishPoll!: () => void;
+    const pull = vi.fn().mockImplementationOnce(() => new Promise<SyncUpdate>(resolve => { finishPoll = () => resolve({ ...remote.pull(0), ...newer }); }))
+      .mockImplementation(forever);
+    const update = vi.fn(), recovered = vi.fn();
+    const controller = createSyncController(view, { pull, submit }, { update, error: vi.fn(), recovered });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      finishPoll();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ version: 1, ...newer }));
+      finishSave();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ version: 1, ...newer }));
+      expect(update).toHaveBeenCalledOnce();
+      expect(sendableSteps(view.state)).toBeNull();
+      expect(view.state.doc.textContent).toBe(remote.text());
+    } finally { controller.destroy(); }
+  });
+
   it("keeps a save failure visible through a successful read until local edits are acknowledged", async () => {
     vi.useFakeTimers();
     const view = client("a"), remote = server();

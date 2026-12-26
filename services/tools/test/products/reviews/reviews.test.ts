@@ -114,6 +114,14 @@ describe("a text to review", () => {
     expect(answer([], { end: "b" })).toEqual({ picks: [], comment: "", versions: { end: "b" } });
   });
 
+  it("keeps a suggested edit that only adds a space", () => {
+    const notes = [{ ...note, rewrite: " ducks" }], saved = parseReviewAnswer(item(), { picks: [], comment: "", notes })!;
+    expect(saved.notes).toEqual([{ ...note, quote: "ducks", rewrite: " ducks" }]);
+    // Opening the round again and sending it checks the saved answer once more.
+    expect(parseReviewAnswer(item(), saved)).toEqual(saved);
+    expect(() => parseReviewAnswer(item(), { picks: [], comment: "", notes: [{ ...note, rewrite: " ".repeat(4001) }] })).toThrow("longer than 4000");
+  });
+
   it("reads as Max would have it: picked versions, rewrites and cuts", () => {
     const [hook, end] = item().document!.sections[0]!.lines as [never, never];
     const answer = parseReviewAnswer(item(), { picks: [], comment: "", versions: { end: "b" }, notes: [{ ...note, rewrite: "geese" }, { ...note, id: "n2", start: 9, end: 15, tag: "cut" }] });
@@ -463,6 +471,32 @@ describe.skipIf(!sql)("the life of a round", () => {
     await reviews.send(id, "");
     await expect(reviews.dismiss(id, "not now")).rejects.toThrow(ReviewConflict);
     expect(await reviews.get(id)).toMatchObject({ state: "sent" });
+  });
+
+  it("tells the agent once about a dismissal and its note, but not the drafts", async () => {
+    const { id } = await reviews.ask(parseReviewRound(round()));
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "secret draft" });
+    await reviews.dismiss(id, "wrong captions");
+    const { body } = await call("?dismissal=pending");
+    expect(body.rounds).toMatchObject([{ id, state: "cancelled", dismissal: "pending", note: "wrong captions" }]);
+    expect(JSON.stringify(body)).not.toContain("secret draft");
+    for (let repeat = 0; repeat < 2; repeat++) expect((await call(`/${id}`, { action: "delivered" })).body).toMatchObject({ state: "cancelled", dismissal: "delivered" });
+    expect((await call("?dismissal=pending")).body.rounds).toEqual([]);
+    expect((await call("?dismissal=other")).status).toBe(400);
+  });
+
+  it("says nothing about a dismissal that Max can still take back, or about the agent's own cancellation", async () => {
+    const held = reviewRepository(sql!, 60_000), { id } = await held.ask(parseReviewRound(round()));
+    await held.dismiss(id, "not now");
+    expect(await held.find({ dismissal: "pending" })).toEqual([]);
+    expect(await held.forAgent(id)).not.toHaveProperty("dismissal");
+    expect(await held.forAgent(id)).toMatchObject({ state: "open" });
+    await expect(held.markDelivered(id)).rejects.toThrow("take it back");
+    await held.undo(id);
+    expect(await held.get(id)).not.toHaveProperty("dismissal");
+    const own = await reviews.ask(parseReviewRound(round({ key: "my-app:own" })));
+    await reviews.cancel(own.id);
+    expect(await reviews.find({ dismissal: "pending" })).toEqual([]);
   });
 
   it("takes back a dismissal, unless the agent has asked again", async () => {

@@ -1,3 +1,4 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import type { DaySummary } from "../../../products/bodyshop/domain.js";
 import { IMPORT_SHEETS, planImport, reconcile } from "../../../products/bodyshop/import/plan.js";
@@ -35,6 +36,31 @@ describe("Bodyshop workbook import", () => {
   it("stops on a missing sheet or column and names it", () => {
     const result = plan(workbook({ "Food Log": [HEADERS["Food Log"].filter((header) => header !== "Meal"), row("Food Log", {})] }));
     expect(result.errors.map((note) => note.message)).toEqual(expect.arrayContaining([`The column "Meal" is missing.`, `The sheet "Foods" is missing.`]));
+  });
+
+  it("refuses calendar days that do not exist and names the row", () => {
+    const templates = (day: string) => plan(workbook({ "Meal Templates": [[...HEADERS["Meal Templates"]], row("Meal Templates", { Template: "Lunch", "Food / alias": "Rice", Meal: "Lunch", "Effective from": day })] }));
+    for (const day of ["2026-02-30", "2026-02-29", "2026-13-01", "2026-00-10"]) {
+      const result = templates(day);
+      expect(result.records.template, day).toEqual([]);
+      expect(result.errors).toContainEqual({ source: "Meal Templates!2", message: "The effective date is not a date." });
+    }
+    expect(templates("2028-02-29").records.template[0]!.record.effectiveFrom).toBe("2028-02-29");
+  });
+
+  it("stops on a second check-in for the same day and names both rows", () => {
+    const result = plan(workbook({ "Check-ins": [[...HEADERS["Check-ins"]],
+      row("Check-ins", { Date: 46287, "Completion override": "Complete" }), row("Check-ins", { Date: 46288 }), row("Check-ins", { Date: "2026-09-22", "Completion override": "Partial" })] }));
+    expect(result.errors).toContainEqual({ source: "Check-ins!4", message: "Check-ins!2 is already the check-in for 2026-09-22. Keep one row for each day." });
+    expect(result.records.checkin.map((one) => one.source)).toEqual(["Check-ins!2", "Check-ins!3"]);
+  });
+
+  it.each(["../comments/comment1.xml", "/xl/comments/comment1.xml"])("reads comments where other programs store them: %s", (target) => {
+    const { "xl/comments1.xml": part, ...files } = unzipSync(eatingWorkbook());
+    const relations = "xl/worksheets/_rels/sheet1.xml.rels";
+    files[relations] = strToU8(strFromU8(files[relations]!).replace("../comments1.xml", target));
+    const moved = zipSync({ ...files, "xl/comments/comment1.xml": part! });
+    expect(readWorkbook(moved, IMPORT_SHEETS).get("Food Log")!.comments).toEqual(new Map([["AA2", "Label says 0 g fiber."]]));
   });
 
   it("refuses a file that is not a workbook", () => {

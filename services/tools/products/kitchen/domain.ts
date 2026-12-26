@@ -99,6 +99,8 @@ export type BatchFacts = Readonly<{
   perServing: BatchNutrition;
   missing: readonly { ingredient: string; nutrients: readonly BatchNutrient[] }[];
   revision: number;
+  /** What was logged from it: by weight, with the servings that counted as, and by portion. A corrected weight counts the grams again. Missing on batches from before this was kept. */
+  logged?: Readonly<{ /** Servings that were there before the first of it. */ from: number; grams: number; gramServings: number; portions: number }>;
 }>;
 export type Leftover = Readonly<{ id: string; name: string; servings: number; useBy: string; batch?: BatchFacts }>;
 
@@ -138,6 +140,25 @@ export function remainingServings(available: number, taken: number): number {
   return remaining;
 }
 
+const rounded = (value: number) => Math.round(value * 1e9) / 1e9;
+type BatchState = Readonly<{ servings: number; batch: BatchFacts }>;
+
+/** What is left of a batch after one portion. */
+export function takenPortion({ servings, batch }: BatchState, amount: number, unit: "g" | "portion"): BatchState {
+  const taken = portionServings(batch, amount, unit);
+  const remaining = remainingServings(servings, taken);
+  const before = batch.logged ?? { from: servings, grams: 0, gramServings: 0, portions: 0 };
+  // What was really taken off, so that rounding never adds up to a portion too many.
+  const off = servings - remaining;
+  const logged = unit === "g" ? { ...before, grams: rounded(before.grams + amount), gramServings: before.gramServings + off } : { ...before, portions: before.portions + off };
+  return { servings: remaining, batch: { ...batch, logged } };
+}
+
+/** What is left after some servings were eaten. A rest too small to eat goes with them. */
+export function eatenPortion(state: BatchState, servings: number): BatchState {
+  return takenPortion(state, state.servings - servings <= 0.001 ? state.servings : servings, "portion");
+}
+
 export type BatchCorrection = Readonly<{ revision: number; cookedGrams: number | null; perServing: BatchNutrition }>;
 
 export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): BatchFacts {
@@ -146,6 +167,21 @@ export function correctedBatch(batch: BatchFacts, correction: BatchCorrection): 
     .filter((item) => item.nutrients.length);
   return { ...batch, cookedGrams: correction.cookedGrams, perServing: correction.perServing, missing, revision: batch.revision + 1 };
 }
+
+/** A corrected batch and what is left of it. 250 g are more servings of a batch that weighs 800 g than of one that weighs 1,000 g. */
+export function correctedLeftover({ servings, batch: before }: BatchState, correction: BatchCorrection): BatchState {
+  const batch = correctedBatch(before, correction);
+  if (!before.logged || !batch.cookedGrams) return { servings, batch };
+  const { from, grams, gramServings, portions } = before.logged;
+  const weighed = grams / batch.cookedGrams * batch.totalServings, remaining = rounded(servings + gramServings - weighed);
+  // A used-up or removed batch has nothing left to compare with, so there the limit is what it started with.
+  const tooMuch = grams > batch.cookedGrams || (servings > 0 ? remaining < 0 : weighed > gramServings && rounded(weighed + portions - from) > 0);
+  if (tooMuch) throw new KitchenError("More of this batch is already logged than this weight allows. Check the cooked weight.");
+  // It also stays used up or removed.
+  if (servings <= 0) return { servings, batch: { ...batch, logged: { from, grams, gramServings: weighed, portions } } };
+  return { servings: remaining, batch: { ...batch, logged: { from, grams, gramServings: servings + gramServings - remaining, portions } } };
+}
+
 /**
  * An item on the shopping list that no meal needs. A one-time item leaves the list when you buy it.
  * An every-week item stays: `bought` says if it is bought for the week the list shows.

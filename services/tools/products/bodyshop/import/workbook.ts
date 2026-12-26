@@ -15,7 +15,8 @@ const MAX_EXTRACTED_BYTES = 160 * 1024 * 1024;
  * A missing sheet is left out of the result; the caller decides whether it is required.
  */
 export function readWorkbook(bytes: Uint8Array, wanted: readonly string[]): Map<string, Sheet> {
-  const workbook = unzip(bytes, (name) => name === "xl/workbook.xml" || name === "xl/_rels/workbook.xml.rels" || name === "xl/sharedStrings.xml");
+  const budget = { used: 0 };
+  const workbook = unzip(bytes, (name) => name === "xl/workbook.xml" || name === "xl/_rels/workbook.xml.rels" || name === "xl/sharedStrings.xml", { used: 0 });
   const sheets: { name: string; relationship: string }[] = [];
   parse(text(workbook, "xl/workbook.xml"), (parser) => parser.on("opentag", (tag) => {
     if (tag.name === "sheet") sheets.push({ name: String(tag.attributes.name ?? ""), relationship: String(tag.attributes["r:id"] ?? "") });
@@ -26,24 +27,28 @@ export function readWorkbook(bytes: Uint8Array, wanted: readonly string[]): Map<
   }));
   const paths = new Map(sheets.filter((sheet) => wanted.includes(sheet.name)).map((sheet) => [sheet.name, targets.get(sheet.relationship) ?? ""]));
   const relationFiles = new Set([...paths.values()].map((path) => posix.join(posix.dirname(path), "_rels", `${posix.basename(path)}.rels`)));
-  const parts = unzip(bytes, (name) => [...paths.values()].includes(name) || relationFiles.has(name) || /^xl\/comments\d*\.xml$/.test(name));
+  const parts = unzip(bytes, (name) => [...paths.values()].includes(name) || relationFiles.has(name), budget);
+  // Excel writes xl/comments1.xml, other programs xl/comments/comment1.xml. Only the sheet's relations name the real part.
+  const commentPaths = new Map([...paths.values()].map((path) => [path, commentTargets(parts, path)]));
+  const commentFiles = new Set([...commentPaths.values()].flat());
+  const commentParts = commentFiles.size ? unzip(bytes, (name) => commentFiles.has(name), budget) : {};
   const strings = sharedStrings(workbook["xl/sharedStrings.xml"] ? text(workbook, "xl/sharedStrings.xml") : "");
 
   const result = new Map<string, Sheet>();
   for (const [name, path] of paths) {
     if (!parts[path]) continue;
-    result.set(name, { name, rows: cells(text(parts, path), strings), comments: comments(parts, path) });
+    result.set(name, { name, rows: cells(text(parts, path), strings), comments: comments(commentParts, commentPaths.get(path)!) });
   }
   return result;
 }
 
-function unzip(bytes: Uint8Array, keep: (name: string) => boolean): Record<string, Uint8Array> {
-  let total = 0;
+/** `budget` is shared by passes that together must stay under the limit. */
+function unzip(bytes: Uint8Array, keep: (name: string) => boolean, budget: { used: number }): Record<string, Uint8Array> {
   try {
     return unzipSync(bytes, { filter(file) {
       if (!keep(file.name)) return false;
-      total += file.originalSize;
-      if (total > MAX_EXTRACTED_BYTES) throw new BodyshopError("The workbook is too large to read.", "too_large");
+      budget.used += file.originalSize;
+      if (budget.used > MAX_EXTRACTED_BYTES) throw new BodyshopError("The workbook is too large to read.", "too_large");
       return true;
     } });
   } catch (error) {
@@ -124,14 +129,18 @@ function cells(xml: string, strings: readonly string[]): Map<number, Map<string,
   return rows;
 }
 
-function comments(files: Record<string, Uint8Array>, sheetPath: string): Map<string, string> {
-  const found = new Map<string, string>();
+function commentTargets(files: Record<string, Uint8Array>, sheetPath: string): string[] {
   const relations = posix.join(posix.dirname(sheetPath), "_rels", `${posix.basename(sheetPath)}.rels`);
-  if (!files[relations]) return found;
+  if (!files[relations]) return [];
   const targets: string[] = [];
   parse(text(files, relations), (parser) => parser.on("opentag", (tag) => {
     if (tag.name === "Relationship" && String(tag.attributes.Type ?? "").endsWith("/comments")) targets.push(resolve(posix.dirname(sheetPath), String(tag.attributes.Target ?? "")));
   }));
+  return targets;
+}
+
+function comments(files: Record<string, Uint8Array>, targets: readonly string[]): Map<string, string> {
+  const found = new Map<string, string>();
   for (const target of targets) {
     if (!files[target]) continue;
     let ref = "";

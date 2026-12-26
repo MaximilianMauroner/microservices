@@ -73,6 +73,7 @@ export type ReviewItem = Readonly<{
   replies: ReviewReplies;
 }>;
 
+export type ReviewDismissal = "pending" | "delivered";
 export type ReviewRoundSummary = Readonly<{
   id: string;
   key: string;
@@ -83,6 +84,8 @@ export type ReviewRoundSummary = Readonly<{
   category: ReviewCategory;
   blocking: boolean;
   state: ReviewState;
+  /** Set when Max dismissed the round: whether its thread has been told. */
+  dismissal?: ReviewDismissal;
   /** Put off by Max. Only means something while the round is open. */
   later: boolean;
   /** When it comes back by itself. Missing when Max put it off without a time. */
@@ -320,7 +323,7 @@ function parseNotes(item: Pick<ReviewItem, "document"> & { pictures?: readonly P
     if (!spans.length || spans.some(({ start, end, text }) => !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= end || end > text.length)) throw new ReviewInputError("This comment does not point into the text.");
     // The quote is read from the stored text, so the agent always sees the words the comment is about.
     const quote = spans.map(({ start, end, text }) => text.slice(start, end)).join("\n");
-    const rewrite = input.rewrite === undefined || spans.length > 1 ? undefined : optionalText(input.rewrite, "The suggested edit", 4000);
+    const rewrite = input.rewrite === undefined || spans.length > 1 ? undefined : exactText(input.rewrite, "The suggested edit", 4000);
     return { ...base, ...anchor, quote, ...(rewrite !== undefined && rewrite !== quote ? { rewrite } : {}) };
   }).filter(hasContent);
   if (new Set(notes.map((note) => note.id)).size !== notes.length) throw new ReviewInputError("Each comment needs its own id.");
@@ -478,6 +481,13 @@ function optionalText(value: unknown, name: string, maximum: number): string {
   const result = value.trim();
   if (result.length > maximum) throw new ReviewInputError(`${name} is longer than ${maximum} characters.`);
   return result;
+}
+
+/** Keeps the spaces at both ends, because they can be all that a suggested edit changes. */
+function exactText(value: unknown, name: string, maximum: number): string {
+  if (typeof value !== "string") throw new ReviewInputError(`${name} must be text.`);
+  if (value.length > maximum) throw new ReviewInputError(`${name} is longer than ${maximum} characters.`);
+  return value;
 }
 
 function webAddress(value: unknown, name: string): string | undefined {

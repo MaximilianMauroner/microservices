@@ -12,7 +12,7 @@ function reply(status: number, body: unknown, headers?: Record<string, string>) 
   return Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
-/** `GET` finds rounds by state, project or key. An empty project finds rounds without one. `POST` asks for a review. */
+/** `GET` finds rounds by state, project, key or dismissal. An empty project finds rounds without one. `POST` asks for a review. */
 export function handleReviews(request: Request, api: ReviewApi) {
   return asAgent(request, api, async () => {
     if (request.method === "POST") {
@@ -22,8 +22,10 @@ export function handleReviews(request: Request, api: ReviewApi) {
     const query = new URL(request.url).searchParams;
     const state = query.get("state") ?? undefined;
     if (state && !REVIEW_STATES.includes(state as ReviewState)) throw new ReviewInputError(`state must be one of ${REVIEW_STATES.join(", ")}.`);
+    const dismissal = query.get("dismissal") ?? undefined;
+    if (dismissal !== undefined && dismissal !== "pending" && dismissal !== "delivered") throw new ReviewInputError("dismissal must be pending or delivered.");
     const project = query.has("project") ? query.get("project") || null : undefined, key = query.get("key") ?? undefined;
-    const rounds = await api.reviews.find({ ...(state ? { state: state as ReviewState } : {}), ...(project === undefined ? {} : { project }), ...(key ? { key } : {}) });
+    const rounds = await api.reviews.find({ ...(state ? { state: state as ReviewState } : {}), ...(project === undefined ? {} : { project }), ...(key ? { key } : {}), ...(dismissal ? { dismissal } : {}) });
     return reply(200, { rounds: rounds.map((round) => agentView(round, api.publicOrigin)) });
   });
 }
@@ -50,11 +52,11 @@ export function handleReview(request: Request, id: string, api: ReviewApi) {
   });
 }
 
-/** Answers in an open round are drafts, so agents see neither them nor how many there are. */
+/** Answers in an open or dismissed round are drafts, so agents see neither them nor how many there are. The note on a dismissal is for the agent. */
 export function agentView(round: ReviewRound, publicOrigin: string) {
   const { answeredCount, items, note, unread: _unread, ...rest } = round;
   const url = `${publicOrigin}/reviews/${round.id}`;
-  if (round.state === "open" || round.state === "cancelled") return { ...rest, url, items: items.map(({ answer: _draft, ...item }) => ({ ...item, pictures: item.pictures.filter((picture) => !picture.own) })) };
+  if (round.state === "open" || round.state === "cancelled") return { ...rest, url, ...(round.dismissal ? { note } : {}), items: items.map(({ answer: _draft, ...item }) => ({ ...item, pictures: item.pictures.filter((picture) => !picture.own) })) };
   return { ...rest, url, answeredCount, note, items };
 }
 

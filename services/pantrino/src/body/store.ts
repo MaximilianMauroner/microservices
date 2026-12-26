@@ -28,19 +28,37 @@ function activeDay(): string | undefined {
   return snapshot?.day;
 }
 const listeners = new Set<() => void>();
+type Stored = Tagged<BodyshopAppSnapshot> | typeof DENIED | null;
+/** What the vault should hold, and what it is known to hold. They differ after a failed save, so the next answer saves again, even an unchanged one. */
+let wanted: Stored = null;
+let stored: Stored = null;
+let writing: Promise<void> = Promise.resolve();
 
-/** Stores a new snapshot. The one already shown is stored already, or came from the vault. */
-function set(next: Partial<BodyState>, store = Boolean(next.snapshot) && next.snapshot !== state.snapshot) {
+/** One write at a time, and only the latest value, so a slow older write cannot end up on top of a newer one. */
+function persist(value: NonNullable<Stored>): Promise<void> {
+  wanted = value;
+  const write = writing.then(async () => {
+    if (wanted !== value || stored === value) return;
+    stored = null;
+    await vault.saveSetting(CACHE, value === DENIED ? DENIED : JSON.stringify(value));
+    if (wanted === value) stored = value;
+  });
+  writing = write.catch(() => undefined);
+  return write;
+}
+
+/** Shows a snapshot and stores it, unless the vault holds it already. */
+function set(next: Partial<BodyState>) {
   state = { ...state, ...next };
   if (next.status === "ready" || next.snapshot === null) state = { snapshot: state.snapshot, status: state.status };
-  if (store) void vault.saveSetting(CACHE, JSON.stringify(next.snapshot));
+  if (next.snapshot) void persist(next.snapshot).catch(() => undefined);
   listeners.forEach((listener) => listener());
 }
 
 async function denyAccess() {
   epoch += 1;
   set({ snapshot: null, status: "no-access" });
-  await vault.saveSetting(CACHE, DENIED);
+  await persist(DENIED);
 }
 
 function failed(error: unknown): BodyStatus {
@@ -61,7 +79,10 @@ export const bodyStore = {
     const mine = epoch;
     const cached = await vault.setting(CACHE).catch(() => null);
     if (mine !== epoch) return;
-    if (cached === DENIED) set({ snapshot: null, status: "no-access" });
+    if (cached === DENIED) {
+      set({ snapshot: null, status: "no-access" });
+      wanted = stored = DENIED;
+    }
     else if (cached) {
       try {
         const snapshot = JSON.parse(cached) as Tagged<BodyshopAppSnapshot>;
@@ -73,7 +94,10 @@ export const bodyStore = {
           snapshot.entries.every(entry => entry?.nutrients && typeof entry.food === "string") &&
           snapshot.history.every(row => Number.isFinite(row?.kg) && parseDay(row.day) === row.day) &&
           (!snapshot.trends || Array.isArray(snapshot.trends) && snapshot.trends.every(row => parseDay(row.day) === row.day)) &&
-          (!snapshot.workouts || workoutSession.array().safeParse(snapshot.workouts).success)) set({ snapshot }, false);
+          (!snapshot.workouts || workoutSession.array().safeParse(snapshot.workouts).success)) {
+          wanted = stored = snapshot;
+          set({ snapshot });
+        }
       } catch { /* A damaged cache must not prevent online recovery. */ }
     }
     await bodyStore.refresh();
@@ -148,6 +172,7 @@ export const bodyStore = {
 
   reset() {
     epoch += 1;
+    wanted = stored = null;
     set({ snapshot: null, status: "unknown" });
   },
 };
