@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
+import { backfillArtifactMetadata } from "../../../products/publisher/artifact-backfill.js";
 import { createMetadataBackedUploadStorage } from "../../../products/publisher/postgres-storage.js";
 import { htmlKey, type UploadBodyStorage } from "../../../products/publisher/storage.js";
 
@@ -178,6 +181,30 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     during = async () => { await mine.deleteUpload(id); beforeDelete = listed; };
     await expect(put("first")).rejects.toThrow("no longer owned");
     expect([await visible(), await pending(), stored.size]).toEqual([[], [], 0]);
+  });
+
+  it("lists no file that is deleted while the metadata import of a deployment looks at it", async () => {
+    // A bucket with three pages. The first goes before the import looks at it, the second between its look and its insert.
+    const [gone, going, kept] = ["g", "h", "k"].map((letter) => letter.repeat(32)) as [string, string, string], looks = new Map<string, number>();
+    const bucket = createServer((request, response) => {
+      const url = new URL(request.url!, "http://bucket"), key = url.pathname.replace("/bucket/", "");
+      if (url.searchParams.has("list-type")) {
+        const pages = url.searchParams.get("prefix") === "pages/" ? [gone, going, kept] : [];
+        return response.setHeader("content-type", "application/xml").end(`<ListBucketResult><IsTruncated>false</IsTruncated>${pages.map((page) => `<Contents><Key>pages/${page}.html</Key><Size>5</Size></Contents>`).join("")}</ListBucketResult>`);
+      }
+      const look = (looks.get(key) ?? 0) + 1; looks.set(key, look);
+      if (key.includes(gone) || (key.includes(going) && look > 1)) response.statusCode = 404; else response.setHeader("content-length", "5");
+      response.end();
+    });
+    await new Promise<void>((resolve) => bucket.listen(0, "127.0.0.1", resolve));
+    try {
+      const env = { DATABASE_URL: databaseUrl, AUTH_ALLOWED_GOOGLE_SUBJECT: "admin", ARTIFACT_S3_BUCKET: "bucket", ARTIFACT_S3_REGION: "local", ARTIFACT_S3_FORCE_PATH_STYLE: "true",
+        ARTIFACT_S3_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`, ARTIFACT_S3_ACCESS_KEY_ID: "test", ARTIFACT_S3_SECRET_ACCESS_KEY: "test" } as unknown as NodeJS.ProcessEnv;
+      await backfillArtifactMetadata(env);
+      await backfillArtifactMetadata(env);
+      expect(await sql!`select id from artifacts.objects where revoked_at is null`).toEqual([{ id: kept }]);
+      expect(looks.get(`pages/${kept}.html`)).toBe(3);
+    } finally { bucket.closeAllConnections(); await new Promise((resolve) => bucket.close(resolve)); }
   });
 
   it("tries again when the bucket fails while the file of a revoked first upload is removed", async () => {

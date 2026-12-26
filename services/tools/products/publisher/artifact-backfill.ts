@@ -21,25 +21,34 @@ export async function backfillArtifactMetadata(env: NodeJS.ProcessEnv = process.
           if (!object.Key) continue;
           const id = artifactId(object.Key, prefix);
           if (!id) continue;
-          const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: object.Key }));
+          const head = await headObject(client, bucket, object.Key);
+          if (!head) continue;
           const metadata = head.Metadata ?? {};
           const kind = prefix === "pages/" ? "html" : "file";
           const filename = decode(metadata["original-name-base64"]) ?? (kind === "html" ? `${id}.html` : `${id}.bin`);
           const contentType = head.ContentType ?? (kind === "html" ? "text/html; charset=utf-8" : "application/octet-stream");
           const updatedAt = object.LastModified ?? head.LastModified ?? new Date();
           const expiresAt = kind === "file" ? parseDate(metadata["expires-at"]) ?? head.Expires : undefined;
-          await sql`
+          const imported = await sql`
             insert into artifacts.objects
               (id, owner_subject, kind, filename, content_type, bytes, object_key, project, created_at, updated_at, expires_at)
             values (${id}, ${adminSubject}, ${kind}, ${filename}, ${contentType}, ${head.ContentLength ?? object.Size ?? 0}, ${object.Key},
               ${decode(metadata["project-base64"]) ?? null}, ${updatedAt}, ${updatedAt}, ${expiresAt ?? null})
-            on conflict (id) do nothing
+            on conflict (id) do nothing returning id
           `;
+          // The server still runs, so a delete can have removed the file meanwhile. One that goes on after this check hides the row itself.
+          if (imported.length && !(await headObject(client, bucket, object.Key))) await sql`update artifacts.objects set revoked_at = now() where id = ${id}`;
         }
         continuationToken = listed.NextContinuationToken;
       } while (continuationToken);
     }
   } finally { client.destroy(); await sql.end(); }
+}
+
+/** Finds nothing when the object was deleted after it was listed. */
+async function headObject(client: S3Client, bucket: string, key: string) {
+  try { return await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key })); }
+  catch (error) { if (error instanceof Error && ["NotFound", "NoSuchKey"].includes(error.name)) return undefined; throw error; }
 }
 
 export function artifactId(key: string, prefix: "pages/" | "files/") {
