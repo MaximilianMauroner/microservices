@@ -174,11 +174,10 @@ async function getJson(url: URL, signal: AbortSignal, fetcher: typeof fetch): Pr
   return fetcher(url, { headers: { Accept: "application/json", "User-Agent": USER_AGENT }, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
 }
 
-/** A page with too few products before the end is a mistake of the source. The next run asks for it again, and nothing is removed. */
+/** A page with fewer products than the source says it has there is a mistake of the source. The next run asks for it again, and nothing is removed. */
 function isLastPage(source: string, page: number, received: number, size: number, total: number): boolean {
-  if (page * size >= total) return true;
-  if (received < size) throw new Error(`${source} sent only ${received} products on page ${page}, but has ${total}.`);
-  return false;
+  if (received < Math.min(size, total - (page - 1) * size)) throw new Error(`${source} sent only ${received} products on page ${page}, but has ${total}.`);
+  return page * size >= total;
 }
 
 const OFF_PAGE_SIZE = 100;
