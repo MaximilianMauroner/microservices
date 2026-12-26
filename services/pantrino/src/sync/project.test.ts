@@ -494,7 +494,7 @@ describe("a corrected cooked weight", () => {
 
   it("knows how much of the meal was left over", () => {
     // Four servings at 1,000 g, of which two were left over: 500 g.
-    const half = { servings: 2, batch: { ...cooked().leftovers[0]!.batch!, logged: undefined } };
+    const half = { servings: 2, batch: { ...home(cooked()).leftovers[0]!.batch!, logged: undefined } };
     const empty = takenPortion(half, 500, "g");
     expect(empty.servings).toBe(0);
     expect(() => correctedLeftover(empty, { revision: 1, cookedGrams: 800, perServing })).toThrow("already logged");
