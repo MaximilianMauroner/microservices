@@ -33,6 +33,8 @@ describe("ingredient form", () => {
     expect(chooseUnit(scanned, undefined, "g", "en").values.kcal).toBe("64");
     const piece = chooseUnit(scanned, undefined, "piece", "en");
     expect(piece.values.kcal).toBe("");
+    // A value that was typed over the scanned one stays.
+    expect(chooseUnit({ ...scanned, values: { ...scanned.values, kcal: "90" } }, undefined, "piece", "en").values).toMatchObject({ kcal: "90", protein: "" });
     // What is typed after that is no longer from the scan.
     expect(chooseUnit(typed(piece), undefined, "g", "en").values.kcal).toBe("350");
   });

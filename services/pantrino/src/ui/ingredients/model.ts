@@ -14,8 +14,8 @@ export type IngredientDraft = {
   typedGroup: string;
   notes: string;
   values: NutrientFields;
-  /** The values were filled in per 100 g or ml, from a product or a photographed table. */
-  scanned?: boolean;
+  /** The values as a product or a photographed table filled them in, per 100 g or ml. */
+  scanned?: NutrientFields;
   size: string;
   uses: ReadonlyMap<string, string>;
 };
@@ -101,7 +101,7 @@ export type Scanned = Readonly<{ name?: string; unit: "g" | "ml"; nutrition: Nut
  */
 export function withScan(draft: IngredientDraft, existing: Ingredient | undefined, scanned: Scanned, language: "en" | "de"):
   { draft: IngredientDraft; result: "filled" | "otherUnit" } {
-  if (!existing) return { draft: { ...withUnit(draft, scanned.unit, language), name: scanned.name ?? draft.name, size: "", values: nutritionFields(scanned.nutrition, language), scanned: true }, result: "filled" };
+  if (!existing) return { draft: { ...withUnit(draft, scanned.unit, language), name: scanned.name ?? draft.name, size: "", values: nutritionFields(scanned.nutrition, language), scanned: nutritionFields(scanned.nutrition, language) }, result: "filled" };
   if (draft.unit !== scanned.unit) return { draft, result: "otherUnit" };
   const values = { ...draft.values };
   const scannedValues = nutritionFields(scanned.nutrition, language);
@@ -114,15 +114,22 @@ export function withScan(draft: IngredientDraft, existing: Ingredient | undefine
 /** The amount a quick add to a recipe starts with, so one tap is enough for the usual case. */
 export const USUAL_AMOUNT: Readonly<Record<IngredientUnit, number>> = { g: 100, ml: 100, piece: 1, can: 1 };
 
+/** Only what was typed. */
+function withoutScanned(values: NutrientFields, scanned: NutrientFields): NutrientFields {
+  const typed = (key: keyof Nutrition) => values[key] === scanned[key] ? "" : values[key];
+  return { kcal: typed("kcal"), protein: typed("protein"), carbs: typed("carbs"), fat: typed("fat"), fiber: typed("fiber") };
+}
+
 /**
  * The draft after a tap on a unit. A new ingredient keeps the typed nutrition. A saved one goes back to its saved nutrition,
- * which then waits for the conversion. Nutrition from a scan is per 100 g or ml, so it is wrong for one piece.
+ * which then waits for the conversion. What a scan filled in is per 100 g or ml, so it is wrong for one piece.
  */
 export function chooseUnit(draft: IngredientDraft, existing: Ingredient | undefined, unit: IngredientUnit, language: "en" | "de"): IngredientDraft {
   if (unit === draft.unit) return draft;
-  const keep = !existing && !(draft.scanned && isCountedUnit(unit) !== isCountedUnit(draft.unit));
   const next = { ...withUnit(draft, unit, language), size: "" };
-  return keep ? next : { ...next, values: nutritionFields(existing?.nutrition, language), scanned: false };
+  if (existing) return { ...next, values: nutritionFields(existing.nutrition, language) };
+  if (!draft.scanned || isCountedUnit(unit) === isCountedUnit(draft.unit)) return next;
+  return { ...next, values: withoutScanned(draft.values, draft.scanned), scanned: undefined };
 }
 
 /** The draft in another unit. A recipe amount that is still the usual amount of the old unit takes the usual amount of the new one. */
