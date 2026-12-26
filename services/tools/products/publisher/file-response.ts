@@ -15,7 +15,9 @@ type FileResponseOptions = {
 
 export async function serveTemporaryFile(
   request: Request,
-  options: FileResponseOptions
+  options: FileResponseOptions,
+  /** The file was replaced while the first try answered this request. */
+  replaced = false
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
   const match = matchFilePath(url.pathname);
@@ -39,6 +41,9 @@ export async function serveTemporaryFile(
     return rangeNotSatisfiable(metadata.bytes);
   }
 
+  // A date has whole seconds, so after a replacement it cannot tell the two files apart. The whole new file is always right.
+  if (replaced) range = undefined;
+
   const ifRange = range ? request.headers.get("if-range") : undefined;
   if (range && ifRange) {
     if (!ifRangeAllowsPartialResponse(ifRange, metadata.sha256, metadata.lastModified)) {
@@ -57,7 +62,8 @@ export async function serveTemporaryFile(
     }
     if (isNotModified(request, headers)) return new Response(null, { status: 304, headers });
   }
-  if (request.method === "GET" && !ifRange && !conditional && options.storage.presignTemporaryFile) {
+  // After a replacement the client would ask storage for the same part again, so this one is sent from here.
+  if (request.method === "GET" && !replaced && !ifRange && !conditional && options.storage.presignTemporaryFile) {
     const delivery = fileDelivery(metadata, new URL(request.url).searchParams.get("download") === "1");
     const expiresInSeconds = metadata.expiresAt
       ? Math.min(DIRECT_VIDEO_URL_SECONDS,
@@ -89,11 +95,18 @@ export async function serveTemporaryFile(
     }
   }
 
+  /** The checks above were about the first file, and this part would come from another one. */
+  const startAgain = range !== undefined && !replaced;
+
   try {
     const file = request.method === "HEAD" ? metadata : await options.storage.getTemporaryFile(id, {
       range,
       signal: request.signal
     });
+    if (startAgain && file && (file.sha256 !== metadata.sha256 || file.lastModified?.getTime() !== metadata.lastModified?.getTime())) {
+      file.body.destroy();
+      return await serveTemporaryFile(request, options, true);
+    }
     if (!file || isExpired(file.expiresAt, getNow())) {
       file?.body.destroy();
       return new Response(null, { status: 404 });
@@ -114,6 +127,11 @@ export async function serveTemporaryFile(
     // XML can embed XHTML script. This response comes from the Tools origin, so it must not run.
     if (delivery?.kind === "inline" && delivery.contentType.endsWith("xml")) headers.set("Content-Security-Policy", "sandbox");
     applyRepresentationHeaders(headers, file.bytes, file.sha256, file.lastModified);
+    if (preconditionFailed(request, headers)) {
+      file.body.destroy();
+      headers.set("Content-Length", "0");
+      return new Response(null, { status: 412, headers });
+    }
     if (file.contentRange) {
       headers.set("Content-Range", file.contentRange);
     }
@@ -124,6 +142,7 @@ export async function serveTemporaryFile(
     return new Response(toWebStream(file.body), { status, headers });
   } catch (error) {
     if (error instanceof RangeNotSatisfiableError) {
+      if (startAgain && error.totalBytes !== metadata.bytes) return serveTemporaryFile(request, options, true);
       if (isExpired(error.expiresAt, getNow())) {
         return new Response(null, { status: 404 });
       }
