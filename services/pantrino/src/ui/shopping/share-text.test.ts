@@ -29,6 +29,9 @@ describe("share text", () => {
   });
 
   it("gives one entry per item, in the same order, for apps that keep each item as its own checkbox", () => {
-    expect(shoppingItems({ list, groups: ["Vegetables", "Pantry"], language: "en" })).toEqual(["Coffee", "Toilet paper", "500 g Onions", "1.5 kg Rice"]);
+    expect(shoppingItems({ list, groups: ["Vegetables", "Pantry"], language: "en" })).toEqual([
+      { id: "extra:2", title: "Coffee" }, { id: "extra:1", title: "Toilet paper" },
+      { id: "ingredient:Onions", title: "500 g Onions" }, { id: "ingredient:Rice", title: "1.5 kg Rice" },
+    ]);
   });
 });
