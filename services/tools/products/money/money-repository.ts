@@ -14,6 +14,8 @@ import {
   inferMoneyCategory,
   revolutCashSourceKey,
   revolutSavingsSourceKeys,
+  revolutTradingMatchKey,
+  REVOLUT_TRADING_FORMAT,
   REVOLUT_CASH_FORMAT,
   type MoneyBalanceSnapshotInput,
   type MoneyCategory,
@@ -1438,6 +1440,35 @@ async function existingTransactionIds(sql: Sql | TransactionSql, own: MoneyOwner
     const rows = await sql<{ id: string; source_key: string }[]>`select id, source_key from ${own.transactions} owned_transactions where source_key in ${sql(keys)}`;
     for (const row of rows) for (const sourceKey of alternateOwners.get(row.source_key) ?? []) {
       if (!existing.has(sourceKey)) existing.set(sourceKey, row.id);
+    }
+  }
+  // Keep raw statement keys. Match remaining trades one-to-one across differently formatted exports.
+  const trades = transactions.filter((item) => item.tradingMatchKey && !existing.has(item.sourceKey));
+  if (trades.length) {
+    const matched = new Set(existing.values());
+    const candidates = new Map<string, string[]>();
+    const dates = trades.map((item) => item.localDate).sort();
+    const rows = await sql<{
+      id: string; occurred_at: Date; source_type: string; amount_minor: string; currency: string; symbol: string | null;
+      quantity: string | null; unit_price: string | null; price_currency: string | null; fx_rate: string | null;
+    }[]>`select t.id, t.occurred_at, t.source_type, t.amount_minor::text, t.currency, e.symbol,
+        e.quantity::text, e.unit_price::text, e.price_currency, e.fx_rate::text
+      from ${own.transactions} t join ${own.events} e on e.transaction_id = t.id
+      join ${own.imports} i on i.id = t.import_id
+      where i.format = ${REVOLUT_TRADING_FORMAT} and t.local_date between ${dates[0]!} and ${dates.at(-1)!}
+      order by t.source_row desc, t.id`;
+    for (const row of rows) {
+      if (matched.has(row.id)) continue;
+      const key = revolutTradingMatchKey(row.occurred_at.toISOString(), row.source_type, integer(row.amount_minor),
+        row.currency, row.symbol, row.quantity, row.unit_price, row.price_currency, row.fx_rate);
+      const ids = candidates.get(key) ?? [];
+      ids.push(row.id);
+      candidates.set(key, ids);
+    }
+    for (const trade of trades) {
+      if (existing.has(trade.sourceKey)) continue;
+      const id = candidates.get(trade.tradingMatchKey!)?.pop();
+      if (id) existing.set(trade.sourceKey, id);
     }
   }
   const cash = transactions.filter((item) => item.provider === "revolut" && item.accountRole === "cash"
