@@ -211,9 +211,10 @@ export class MoneyMarketDataService {
 }
 
 function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["readHistoryInputs"]>> & { events: readonly MoneyMarketValuationEvent[] }) {
-  if (!inputs.events.length || !inputs.prices.length) return [];
+  if (!inputs.events.length) return [];
   const firstEventDate = inputs.events.map((event) => event.localDate).sort()[0]!;
-  const dates = [...new Set(inputs.prices.map((price) => price.date).filter((date) => date >= firstEventDate))].sort();
+  const quoteDates = new Set(inputs.prices.map((price) => price.date).filter((date) => date >= firstEventDate));
+  const dates = [...new Set([...quoteDates, ...inputs.events.map((event) => event.localDate)])].sort();
   const events = [...inputs.events].sort((left, right) => left.localDate.localeCompare(right.localDate) || left.occurredAt.localeCompare(right.occurredAt) || left.sourceOrder.localeCompare(right.sourceOrder));
   const prices = [...inputs.prices].sort((left, right) => left.date.localeCompare(right.date) || left.canonicalKey.localeCompare(right.canonicalKey));
   const rates = [...inputs.usdRates].sort((left, right) => left.date.localeCompare(right.date));
@@ -252,8 +253,9 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
       previousInflation = latestInflation;
       inflationBenchmarkMinor = undefined;
       target7PercentMinor = undefined;
-      return [];
+      return [{ date, costBasisMinor: 0, knownMarketValueMinor: 0, knownUnrealizedGainMinor: 0, target7PercentMinor: 0, complete: true }];
     }
+    if (!quoteDates.has(date)) return [];
     let costBasisMinor = 0;
     let knownMarketValueMinor = 0;
     let complete = true;
