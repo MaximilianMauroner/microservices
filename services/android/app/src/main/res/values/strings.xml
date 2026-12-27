@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tools</string>
+    <string name="shortcut_reviews">Reviews</string>
+    <string name="shortcut_money">Money</string>
+    <string name="shortcut_publisher">Publisher</string>
+    <string name="shortcut_links">Short links</string>
+</resources>
