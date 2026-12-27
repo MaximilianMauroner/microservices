@@ -145,4 +145,81 @@ describe("refreshing ICE servers during long calls", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shares one in-flight ICE lookup across timer and retry, cancels it on leave, and ignores late results", async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    vi.stubGlobal("crypto", { subtle: { digest: async () => new Uint8Array(32) } });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] }) },
+    });
+
+    const restarts: RTCConfiguration[] = [];
+    let pc!: { config: RTCConfiguration; connectionState: RTCPeerConnectionState };
+    vi.stubGlobal("RTCPeerConnection", class {
+      connectionState: RTCPeerConnectionState = "connected";
+      config: RTCConfiguration;
+      constructor(config: RTCConfiguration) { this.config = config; pc = this; }
+      setConfiguration(config: RTCConfiguration) { this.config = config; }
+      getStats() { return Promise.resolve([]); }
+      getSenders() { return []; }
+      restartIce() { restarts.push(this.config); }
+      close() { this.connectionState = "closed"; }
+    });
+
+    const turn1 = { iceServers: [{ urls: ["turn:turn1.example.invalid"], username: "u1", credential: "c1" }] };
+    const stale = { iceServers: [{ urls: ["turn:stale.example.invalid"], username: "u-stale", credential: "c-stale" }] };
+    const requests: Array<{ resolve: (value: unknown) => void; reject: (reason?: unknown) => void; signal?: AbortSignal | null }> = [];
+    vi.mocked(request).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/inbox")) return new Promise(() => {});
+      if (!path.endsWith("/ice")) return null;
+      let resolve!: (value: unknown) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<unknown>((res, rej) => { resolve = res; reject = rej; });
+      requests.push({ resolve, reject, signal: init?.signal });
+      if (requests.length === 1) return turn1;
+      if (requests.length === 3) throw new Error("offline");
+      return promise;
+    });
+
+    const peerId = "ffffffffffffffff";
+    let call!: ReturnType<typeof useCall>;
+    function Harness() {
+      call = useCall("room-token", "session-1234567890", [{ id: peerId, name: "Peer", call: { audio: true, video: false } }]);
+      return null;
+    }
+
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => { root.render(createElement(Harness)); });
+      await act(async () => { await call.join(); });
+      expect(requests).toHaveLength(1);
+
+      // Scheduled refresh opens one request; pressing retry while it is in flight shares it.
+      await act(async () => { await vi.advanceTimersByTimeAsync(ICE_REFRESH_MS); });
+      expect(requests).toHaveLength(2);
+      await act(async () => { call.retry(peerId); });
+      expect(requests).toHaveLength(2);
+
+      // Leaving cancels the shared lookup; resolving it late must not restart, schedule timers, or overwrite iceServers.
+      await act(async () => { call.leave(); });
+      expect(requests[1]!.signal?.aborted).toBe(true);
+      await act(async () => {
+        requests[1]!.resolve(stale);
+        await vi.advanceTimersByTimeAsync(ICE_REFRESH_MS * 2);
+      });
+      expect(restarts).toHaveLength(0);
+      expect(requests).toHaveLength(2);
+
+      // Re-joining when /ice fails must not see the stale response that resolved after leaving.
+      await act(async () => { await call.join(); });
+      expect(requests).toHaveLength(3);
+      expect(pc.config).not.toEqual(stale);
+    } finally {
+      await act(async () => { root.unmount(); });
+      vi.mocked(request).mockReset();
+      vi.useRealTimers();
+    }
+  });
 });

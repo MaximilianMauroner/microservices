@@ -147,8 +147,23 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const iceNeedsRefresh = useRef(false);
   const iceRetryCount = useRef(0);
   const iceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const icePending = useRef<Promise<void> | null>(null);
+  const iceController = useRef<AbortController | null>(null);
+  const callEpoch = useRef(0);
   const joinedRef = useRef(false);
   const path = `/${encodeURIComponent(token)}`;
+
+  const cancelIce = useCallback(() => {
+    callEpoch.current += 1;
+    if (iceTimer.current) { clearTimeout(iceTimer.current); iceTimer.current = null; }
+    iceController.current?.abort();
+    iceController.current = null;
+    icePending.current = null;
+    iceServers.current = FALLBACK_ICE_SERVERS;
+    iceFetchedAt.current = 0;
+    iceNeedsRefresh.current = false;
+    iceRetryCount.current = 0;
+  }, []);
 
   const scheduleIce = useCallback((run: () => void) => {
     if (iceTimer.current) { clearTimeout(iceTimer.current); iceTimer.current = null; }
@@ -163,31 +178,45 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     }, delay);
   }, []);
 
-  const loadIce = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const timeout = AbortSignal.timeout(ICE_TIMEOUT_MS);
-      const found = await request<{ iceServers: RTCIceServer[]; relayUnavailable?: boolean }>(`${path}/ice`, {
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
-      const valid = Array.isArray(found.iceServers) && found.iceServers.length > 0;
-      if (found.relayUnavailable) {
+  const loadIce = useCallback((): Promise<void> => {
+    if (icePending.current) return icePending.current;
+    const epoch = callEpoch.current;
+    const controller = new AbortController();
+    iceController.current = controller;
+    const promise = (async () => {
+      try {
+        const found = await request<{ iceServers: RTCIceServer[]; relayUnavailable?: boolean }>(`${path}/ice`, {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(ICE_TIMEOUT_MS)]),
+        });
+        if (controller.signal.aborted || epoch !== callEpoch.current) return;
+        const valid = Array.isArray(found.iceServers) && found.iceServers.length > 0;
+        if (found.relayUnavailable) {
+          iceNeedsRefresh.current = true;
+          if (valid && iceFetchedAt.current === 0) iceServers.current = found.iceServers;
+          return;
+        }
+        if (valid) {
+          iceServers.current = found.iceServers;
+          iceFetchedAt.current = Date.now();
+          iceNeedsRefresh.current = false;
+          iceRetryCount.current = 0;
+          applyIceServers(Array.from(links.current.values(), link => link.pc), found.iceServers);
+        }
+      } catch {
+        if (controller.signal.aborted || epoch !== callEpoch.current) return;
         iceNeedsRefresh.current = true;
-        if (valid && iceFetchedAt.current === 0) iceServers.current = found.iceServers;
-        return;
+      } finally {
+        if (iceController.current === controller) {
+          icePending.current = null;
+          iceController.current = null;
+        }
+        if (joinedRef.current && !controller.signal.aborted && epoch === callEpoch.current) {
+          scheduleIce(() => { void loadIce(); });
+        }
       }
-      if (valid) {
-        iceServers.current = found.iceServers;
-        iceFetchedAt.current = Date.now();
-        iceNeedsRefresh.current = false;
-        iceRetryCount.current = 0;
-        applyIceServers(Array.from(links.current.values(), link => link.pc), found.iceServers);
-      }
-    } catch {
-      if (signal?.aborted) return;
-      iceNeedsRefresh.current = true;
-    } finally {
-      if (joinedRef.current && !signal?.aborted) scheduleIce(() => { void loadIce(signal); });
-    }
+    })();
+    icePending.current = promise;
+    return promise;
   }, [path, scheduleIce]);
 
   useEffect(() => { void publicId(sessionId).then(setMyId); }, [sessionId]);
@@ -491,12 +520,10 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
       if (iceTimer.current) { clearTimeout(iceTimer.current); iceTimer.current = null; }
       return;
     }
-    const controller = new AbortController();
-    scheduleIce(() => { void loadIce(controller.signal); });
+    scheduleIce(() => { void loadIce(); });
     return () => {
       joinedRef.current = false;
       if (iceTimer.current) { clearTimeout(iceTimer.current); iceTimer.current = null; }
-      controller.abort();
     };
   }, [joined, loadIce, scheduleIce]);
 
@@ -507,6 +534,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     unlockAudio();
     setJoining(true);
     setProblem(null);
+    callEpoch.current += 1;
     // Relay logins are fetched alongside the camera prompt, so joining is no slower.
     const servers = loadIce();
     const voice = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
@@ -521,30 +549,34 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     }
     await servers;
     setJoining(false);
-    if (!stream) return;
+    if (!stream) { cancelIce(); return; }
     localRef.current = stream;
     setLocal(stream);
     setAudio(stream.getAudioTracks().length > 0);
     setVideo(stream.getVideoTracks().length > 0);
     setHasCamera(stream.getVideoTracks().length > 0);
     setJoined(true);
-  }, [joined, joining, loadIce]);
+  }, [joined, joining, loadIce, cancelIce]);
 
   const leave = useCallback(() => {
+    joinedRef.current = false;
+    cancelIce();
     for (const id of [...links.current.keys()]) { send(id, { bye: true }); drop(id); }
     localRef.current?.getTracks().forEach(track => track.stop());
     localRef.current = null;
     setLocal(null);
     setJoined(false);
     setSpeaking(new Set());
-  }, [drop, send]);
+  }, [cancelIce, drop, send]);
 
   // Hanging up when the page goes away keeps the camera light from staying on.
   useEffect(() => () => {
+    joinedRef.current = false;
+    cancelIce();
     localRef.current?.getTracks().forEach(track => track.stop());
     for (const link of links.current.values()) link.pc.close();
     links.current.clear();
-  }, []);
+  }, [cancelIce]);
 
   const dismissProblem = useCallback(() => setProblem(null), []);
   const toggleAudio = useCallback(() => {
