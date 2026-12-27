@@ -13,6 +13,8 @@ const FALLBACK_ICE_SERVERS: RTCIceServer[] = [{ urls: ["stun:stun.cloudflare.com
 const ICE_TIMEOUT_MS = 5000;
 /** Refreshes ICE servers well within the 2-hour relay credential lifetime. */
 export const ICE_REFRESH_MS = 45 * 60 * 1000;
+const ICE_RETRY_BASE_MS = 15_000;
+const ICE_RETRY_MAX_MS = 5 * 60 * 1000;
 const SPEAKING_LEVEL = 0.045;
 const SPEAKING_HOLD_MS = 450;
 /**
@@ -142,21 +144,51 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const localRef = useRef<MediaStream | null>(null);
   const iceServers = useRef<RTCIceServer[]>(FALLBACK_ICE_SERVERS);
   const iceFetchedAt = useRef(0);
+  const iceNeedsRefresh = useRef(false);
+  const iceRetryCount = useRef(0);
+  const iceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const joinedRef = useRef(false);
   const path = `/${encodeURIComponent(token)}`;
+
+  const scheduleIce = useCallback((run: () => void) => {
+    if (iceTimer.current) { clearTimeout(iceTimer.current); iceTimer.current = null; }
+    if (!joinedRef.current) return;
+    const delay = iceNeedsRefresh.current
+      ? Math.min(ICE_RETRY_MAX_MS, ICE_RETRY_BASE_MS * 2 ** iceRetryCount.current)
+      : ICE_REFRESH_MS;
+    if (iceNeedsRefresh.current) iceRetryCount.current += 1;
+    iceTimer.current = setTimeout(() => {
+      iceTimer.current = null;
+      run();
+    }, delay);
+  }, []);
 
   const loadIce = useCallback(async (signal?: AbortSignal) => {
     try {
       const timeout = AbortSignal.timeout(ICE_TIMEOUT_MS);
-      const found = await request<{ iceServers: RTCIceServer[] }>(`${path}/ice`, {
+      const found = await request<{ iceServers: RTCIceServer[]; relayUnavailable?: boolean }>(`${path}/ice`, {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
-      if (Array.isArray(found.iceServers) && found.iceServers.length) {
+      const valid = Array.isArray(found.iceServers) && found.iceServers.length > 0;
+      if (found.relayUnavailable) {
+        iceNeedsRefresh.current = true;
+        if (valid && iceFetchedAt.current === 0) iceServers.current = found.iceServers;
+        return;
+      }
+      if (valid) {
         iceServers.current = found.iceServers;
         iceFetchedAt.current = Date.now();
+        iceNeedsRefresh.current = false;
+        iceRetryCount.current = 0;
         applyIceServers(Array.from(links.current.values(), link => link.pc), found.iceServers);
       }
-    } catch { /* STUN alone still connects most networks */ }
-  }, [path]);
+    } catch {
+      if (signal?.aborted) return;
+      iceNeedsRefresh.current = true;
+    } finally {
+      if (joinedRef.current && !signal?.aborted) scheduleIce(() => { void loadIce(signal); });
+    }
+  }, [path, scheduleIce]);
 
   useEffect(() => { void publicId(sessionId).then(setMyId); }, [sessionId]);
 
@@ -239,7 +271,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
         pc.restartIce();
         arm();
       };
-      if (Date.now() - iceFetchedAt.current >= ICE_REFRESH_MS) {
+      if (iceNeedsRefresh.current || Date.now() - iceFetchedAt.current >= ICE_REFRESH_MS) {
         void loadIce().finally(go);
       } else {
         go();
@@ -454,11 +486,19 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
 
   // Refreshes ICE servers while in a call so sessions longer than 2 hours keep valid relay credentials.
   useEffect(() => {
-    if (!joined) return;
+    joinedRef.current = joined;
+    if (!joined) {
+      if (iceTimer.current) { clearTimeout(iceTimer.current); iceTimer.current = null; }
+      return;
+    }
     const controller = new AbortController();
-    const timer = setInterval(() => { void loadIce(controller.signal); }, ICE_REFRESH_MS);
-    return () => { clearInterval(timer); controller.abort(); };
-  }, [joined, loadIce]);
+    scheduleIce(() => { void loadIce(controller.signal); });
+    return () => {
+      joinedRef.current = false;
+      if (iceTimer.current) { clearTimeout(iceTimer.current); iceTimer.current = null; }
+      controller.abort();
+    };
+  }, [joined, loadIce, scheduleIce]);
 
   const join = useCallback(async () => {
     if (joined || joining) return;
@@ -574,7 +614,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
       link.pc.restartIce();
       link.arm?.();
     };
-    if (Date.now() - iceFetchedAt.current >= ICE_REFRESH_MS) {
+    if (iceNeedsRefresh.current || Date.now() - iceFetchedAt.current >= ICE_REFRESH_MS) {
       void loadIce().finally(go);
     } else {
       go();

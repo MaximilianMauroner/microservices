@@ -1,5 +1,12 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { applyIceServers, diagnoseFailure, ICE_REFRESH_MS, sendCamera } from "../../../products/watch/call.js";
+import { applyIceServers, diagnoseFailure, ICE_REFRESH_MS, sendCamera, useCall } from "../../../products/watch/call.js";
+import { request } from "../../../products/watch/client.js";
+
+vi.mock("../../../products/watch/client.js", () => ({ request: vi.fn() }));
+vi.mock("../../../products/watch/audio.js", () => ({ audioContext: () => null, unlockAudio: () => {} }));
 
 const host = "candidate:1 1 udp 2122260223 4b1f6a2e-1c8d-4a55-9d6c-3f2e1a0b9c7d.local 54321 typ host generation 0";
 const srflx = "candidate:2 1 udp 1686052607 203.0.113.5 46154 typ srflx raddr 0.0.0.0 rport 0 generation 0";
@@ -66,5 +73,76 @@ describe("refreshing ICE servers during long calls", () => {
     expect(active.setConfiguration).toHaveBeenCalledWith({ iceServers: fresh });
     expect(closed.setConfiguration).not.toHaveBeenCalled();
     expect(failing.setConfiguration).toHaveBeenCalledWith({ iceServers: fresh });
+  });
+
+  it("keeps valid relay servers on temporary outage, retries with backoff, and re-fetches before retry", async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    vi.stubGlobal("crypto", { subtle: { digest: async () => new Uint8Array(32) } });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] }) },
+    });
+
+    const restarts: RTCConfiguration[] = [];
+    let pc!: { config: RTCConfiguration; connectionState: RTCPeerConnectionState };
+    vi.stubGlobal("RTCPeerConnection", class {
+      connectionState: RTCPeerConnectionState = "connected";
+      config: RTCConfiguration;
+      constructor(config: RTCConfiguration) { this.config = config; pc = this; }
+      setConfiguration(config: RTCConfiguration) { this.config = config; }
+      getStats() { return Promise.resolve([]); }
+      getSenders() { return []; }
+      restartIce() { restarts.push(this.config); }
+      close() { this.connectionState = "closed"; }
+    });
+
+    const turn1 = { iceServers: [{ urls: ["turn:turn1.example.invalid"], username: "u1", credential: "c1" }] };
+    const turn2 = { iceServers: [{ urls: ["turn:turn2.example.invalid"], username: "u2", credential: "c2" }] };
+    const degraded = { iceServers: [{ urls: ["stun:stun.example.invalid"] }], relayUnavailable: true };
+    const responses = [turn1, degraded, degraded, turn2];
+    let iceCalls = 0;
+    vi.mocked(request).mockImplementation(async (path: string) => {
+      if (path.endsWith("/inbox")) return new Promise(() => {});
+      if (!path.endsWith("/ice")) return null;
+      const next = responses[Math.min(iceCalls, responses.length - 1)]!;
+      iceCalls += 1;
+      return next;
+    });
+
+    const peerId = "ffffffffffffffff";
+    let call!: ReturnType<typeof useCall>;
+    function Harness() {
+      call = useCall("room-token", "session-1234567890", [{ id: peerId, name: "Peer", call: { audio: true, video: false } }]);
+      return null;
+    }
+
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => { root.render(createElement(Harness)); });
+      await act(async () => { await call.join(); });
+      expect(pc.config).toEqual(turn1);
+      expect(iceCalls).toBe(1);
+
+      // Scheduled refresh at 45m hits temporary outage: keep turn1, do not replace with STUN-only.
+      await act(async () => { await vi.advanceTimersByTimeAsync(ICE_REFRESH_MS); });
+      expect(iceCalls).toBe(2);
+      expect(pc.config).toEqual(turn1);
+
+      // Pressing retry before backoff fires triggers a fresh lookup before restartIce(), still keeping turn1 if outage persists.
+      await act(async () => { call.retry(peerId); await Promise.resolve(); });
+      expect(iceCalls).toBe(3);
+      expect(restarts).toEqual([turn1]);
+      expect(pc.config).toEqual(turn1);
+
+      // Backoff timer fires soon (< 1 minute) and recovers turn2 once provider is back.
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(iceCalls).toBe(4);
+      expect(pc.config).toEqual(turn2);
+    } finally {
+      await act(async () => { root.unmount(); });
+      vi.mocked(request).mockReset();
+      vi.useRealTimers();
+    }
   });
 });

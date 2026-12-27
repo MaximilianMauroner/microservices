@@ -298,6 +298,26 @@ describe("watch room handler", () => {
     expect(iceCalls).toBe(1);
   });
 
+  it("distinguishes temporary relay unavailability from rooms without relay access", async () => {
+    const stun = [{ urls: ["stun:stun.example.test:3478"] }];
+    const { get, post } = setup(
+      undefined,
+      undefined,
+      async () => ({ iceServers: stun, relayUnavailable: true }),
+      undefined,
+      async (request) => request.headers.get("Cookie") === "session=signed-in"
+    );
+
+    const anonRoom = await (await post("", {})).json();
+    const anonIce = await (await get(`/${anonRoom.token}/ice`)).json();
+    expect(anonIce.relayUnavailable).toBeUndefined();
+    expect(Array.isArray(anonIce.iceServers)).toBe(true);
+
+    const signedInRoom = await (await post("", {}, { Cookie: "session=signed-in" })).json();
+    const signedInIce = await (await get(`/${signedInRoom.token}/ice`)).json();
+    expect(signedInIce).toEqual({ iceServers: stun, relayUnavailable: true });
+  });
+
   it("keeps existing rooms without relay metadata working with public STUN", async () => {
     const servers = [{ urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
     let iceCalls = 0;

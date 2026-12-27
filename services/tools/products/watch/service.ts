@@ -1,7 +1,7 @@
 import { createDocumentChanges } from "../documents/changes.js";
 import { createYouTubeComments } from "./comments.js";
 import { createWatchHandler, type SessionCheck, type TitleLookup } from "./http.js";
-import { createIceServers, type RelayConfig } from "./relay.js";
+import { createIceLookup, type RelayConfig } from "./relay.js";
 import { createYouTubeLookup } from "./youtube.js";
 import { createWatchRepository, WATCH_CHANNEL } from "./repository.js";
 
@@ -15,7 +15,7 @@ export function createWatchTogether(databaseUrl: string, publicOrigin: string, r
     return videoId ? youtube.video(videoId) : undefined;
   };
   return {
-    handle: createWatchHandler(repository, changes, publicOrigin, videoFacts, createYouTubeComments(), createIceServers(relay), youtube.playlist, hasSession),
+    handle: createWatchHandler(repository, changes, publicOrigin, videoFacts, createYouTubeComments(), createIceLookup(relay), youtube.playlist, hasSession),
     readiness: repository.readiness,
     async close() {
       await changes.close();

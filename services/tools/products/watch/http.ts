@@ -107,7 +107,9 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
         if (!allowIce(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
         const found = await repository.open(token);
         if (!found) return unavailable();
-        return json({ iceServers: found.relayAllowed ? await lookupIce() : [PUBLIC_STUN] });
+        if (!found.relayAllowed) return json({ iceServers: [PUBLIC_STUN] });
+        const answer = await lookupIce();
+        return json(Array.isArray(answer) ? { iceServers: answer } : answer);
       }
       if (request.method === "GET" && action === "updates") {
         const version = Number(url.searchParams.get("version"));
