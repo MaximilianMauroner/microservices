@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="reviews" android:enabled="true" android:icon="@drawable/ic_mark" android:shortcutShortLabel="@string/shortcut_reviews">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="net.mauroner.tools" android:targetClass="net.mauroner.tools.MainActivity">
+            <extra android:name="path" android:value="/reviews" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="money" android:enabled="true" android:icon="@drawable/ic_mark" android:shortcutShortLabel="@string/shortcut_money">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="net.mauroner.tools" android:targetClass="net.mauroner.tools.MainActivity">
+            <extra android:name="path" android:value="/money" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="publisher" android:enabled="true" android:icon="@drawable/ic_mark" android:shortcutShortLabel="@string/shortcut_publisher">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="net.mauroner.tools" android:targetClass="net.mauroner.tools.MainActivity">
+            <extra android:name="path" android:value="/publisher" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="links" android:enabled="true" android:icon="@drawable/ic_mark" android:shortcutShortLabel="@string/shortcut_links">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="net.mauroner.tools" android:targetClass="net.mauroner.tools.MainActivity">
+            <extra android:name="path" android:value="/links" />
+        </intent>
+    </shortcut>
+</shortcuts>

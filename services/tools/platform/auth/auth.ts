@@ -24,6 +24,7 @@ import {
 } from "../database/postgres-schema.js";
 import type { PlatformAuthConfig } from "../config.js";
 import { MCP_PATH } from "../access/mcp.js";
+import { nativeApp } from "./native-app.js";
 import { APP_CLIENT_IDS, APP_CLIENTS, withAppConsentPrompt, type AppClientId } from "./app-clients.js";
 import { createPeopleRepository, type PeopleRepository } from "../access/people.js";
 import { REVIEW_ACCOUNT, isReviewUser, reviewPrincipal } from "./review-account.js";
@@ -38,7 +39,8 @@ const DISABLED_CREDENTIAL_PATHS = [
 export function createPlatformIdentity(config: PlatformAuthConfig, databaseUrl: string) {
   const sql = connectPostgres(databaseUrl, { max: 2, idle_timeout: 120 });
   const people = createPeopleRepository(sql, config.allowedGoogleEmail);
-  const auth = createPlatformAuth(config, sql, people);
+  // The App Review account stays in the browser and Pantrino, so it gets no session in the Tools app.
+  const auth = createPlatformAuth(config, sql, people, async (user) => !isReviewUser(user) && Boolean(await principalForUser(user)));
   const principalFor = async (identity: { subject: string; email: string }) =>
     principalFromIdentity(identity, config.allowedGoogleSubject, config.allowedGoogleEmail) ??
       memberPrincipal(identity, await people.grantsFor(identity.subject));
@@ -50,10 +52,7 @@ export function createPlatformIdentity(config: PlatformAuthConfig, databaseUrl: 
         const session = await auth.api.getSession({ headers: request.headers });
         if (!session) return undefined;
         if (isReviewUser(session.user)) return reviewPrincipal(sql, config.reviewAccount);
-        const [account] = await sql<{ subject: string }[]>`
-          select account_id subject from tools.auth_accounts
-          where user_id = ${session.user.id} and provider_id = 'google'`;
-        return account && principalFor({ subject: account.subject, email: session.user.email });
+        return await principalForUser(session.user);
       } catch {
         return undefined;
       }
@@ -67,6 +66,13 @@ export function createPlatformIdentity(config: PlatformAuthConfig, databaseUrl: 
     },
     close: () => sql.end({ timeout: 5 })
   };
+
+  async function principalForUser(user: { id: string; email: string }) {
+    const [account] = await sql<{ subject: string }[]>`
+      select account_id subject from tools.auth_accounts
+      where user_id = ${user.id} and provider_id = 'google'`;
+    return account && principalFor({ subject: account.subject, email: user.email });
+  }
 
   async function resolveBearer(request: Request, accepts: (clientId: string) => boolean): Promise<PlatformPrincipal | undefined> {
     const token = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -86,7 +92,7 @@ export function createPlatformIdentity(config: PlatformAuthConfig, databaseUrl: 
 
 export type PlatformIdentity = ReturnType<typeof createPlatformIdentity>;
 
-function createPlatformAuth(config: PlatformAuthConfig, sql: postgres.Sql, people: PeopleRepository) {
+function createPlatformAuth(config: PlatformAuthConfig, sql: postgres.Sql, people: PeopleRepository, acceptsNativeApp: (user: { id: string; email: string }) => Promise<boolean>) {
   return betterAuth({
     appName: "Mauroner Tools",
     baseURL: config.publicOrigin,
@@ -219,6 +225,7 @@ function createPlatformAuth(config: PlatformAuthConfig, sql: postgres.Sql, peopl
           return {};
         }
       }),
+      nativeApp({ publicOrigin: config.publicOrigin, accepts: acceptsNativeApp }),
       tanstackStartCookies()
     ]
   });

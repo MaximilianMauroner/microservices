@@ -41,9 +41,9 @@ function useScheduleClock(links: readonly ShortLink[]): Date {
 }
 
 /** The admin's list of short links. Each one redirects `/s/:slug` to its address. */
-export function ShortLinksManager({ links, publicOrigin }: { links: readonly ShortLinkWithVisits[]; publicOrigin: string }) {
+export function ShortLinksManager({ links, publicOrigin, sharedUrl }: { links: readonly ShortLinkWithVisits[]; publicOrigin: string; sharedUrl?: string | undefined }) {
   const router = useRouter();
-  const [editing, setEditing] = useState<Editing>();
+  const [editing, setEditing] = useState<Editing | undefined>(() => sharedUrl ? { draft: { ...EMPTY, targetUrl: sharedUrl } } : undefined);
   const [removing, setRemoving] = useState<ShortLink>();
   const now = useScheduleClock(links);
 
