@@ -304,7 +304,7 @@ describe("Money redesign views", () => {
         message: "The unresolved transfers changed. Preview the rule again."
       }), { status: 400, headers: { "Content-Type": "application/json" } }));
     const data = pageData({
-      transferRuleOptions: [{ provider: "revolut", sourceType: "Transfer", unresolvedCount: 1 }],
+      transferRuleOptions: [{ provider: "revolut", sourceType: "Transfer", count: 1, unresolvedCount: 1 }],
       transferReview: { linkedPairs: 0, unlinkedCount: 1, unresolvedPositiveCount: 0, unresolvedNegativeCount: 1 }
     });
     const host = document.createElement("div");
@@ -430,7 +430,7 @@ describe("Money redesign views", () => {
     expect(investmentsHtml).not.toContain("FX from 30 Apr");
     expect(investmentsHtml).toContain("FX from 15 Jan");
 
-    const reviewHtml = renderToStaticMarkup(<MoneyReviewView {...data} />);
+    const reviewHtml = renderToStaticMarkup(<MoneyReviewView {...data} tab="queue" />);
     expect(reviewHtml).toContain("Price from 1 May");
     expect(reviewHtml).not.toContain("FX from 30 Apr");
     expect(reviewHtml).toContain("FX from 15 Jan");
@@ -464,7 +464,7 @@ describe("Money redesign views", () => {
     const staleOverview = renderToStaticMarkup(<MoneyTrackerPage {...staleOnly} view="overview" />);
     expect(staleOverview).not.toContain("totals leave");
     expect(staleOverview).toContain("review to keep totals up to date.");
-    const staleReview = renderToStaticMarkup(<MoneyReviewView {...staleOnly} />);
+    const staleReview = renderToStaticMarkup(<MoneyReviewView {...staleOnly} tab="queue" />);
     expect(staleReview).toContain("Portfolio value uses the last known price for these positions.");
 
     const unpricedOnly = pageData({
@@ -484,7 +484,7 @@ describe("Money redesign views", () => {
     });
     const unpricedOverview = renderToStaticMarkup(<MoneyTrackerPage {...unpricedOnly} view="overview" />);
     expect(unpricedOverview).toContain("totals leave unpriced positions out until you review them.");
-    const unpricedReview = renderToStaticMarkup(<MoneyReviewView {...unpricedOnly} />);
+    const unpricedReview = renderToStaticMarkup(<MoneyReviewView {...unpricedOnly} tab="queue" />);
     expect(unpricedReview).toContain("Positions without a price are left out of portfolio value.");
     expect(unpricedReview).not.toContain("last known price");
 
