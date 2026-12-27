@@ -65,7 +65,7 @@ function Panel({ side, translation, action: { color, icon: Icon, label } }: { si
   );
   const content = useAnimatedStyle(() => ({ opacity: interpolate(translation.value * sign, [0, THRESHOLD], [0.35, 1], "clamp") }));
   return (
-    <View style={[styles.action, { [side]: 0, backgroundColor: color }]}>
+    <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.action, { [side]: 0, backgroundColor: color }]}>
       <Animated.View style={[styles.actionBody, content]}>
         <Icon size={20} color={colors.onPage} />
         <T weight="semibold" style={{ color: colors.onPage, fontSize: 12 }}>{label}</T>

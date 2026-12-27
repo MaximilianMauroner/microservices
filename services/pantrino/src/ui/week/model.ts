@@ -66,3 +66,10 @@ export function restoreMeal(entry: PlanEntry): QueuedAction {
     },
   };
 }
+
+export function parseBatchWeight(weight: string) {
+  const grams = weight.trim() ? Number(weight.replace(",", ".")) : undefined;
+  return grams === undefined || (Number.isFinite(grams) && grams > 0)
+    ? { grams }
+    : { error: "invalidWeight" as const };
+}

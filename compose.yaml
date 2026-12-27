@@ -104,6 +104,9 @@ services:
       UPLOAD_TOKEN: local-upload-token-00000000000000000000000000
       TOWER_HEARTBEAT_TOKEN: local-tower-heartbeat-token-000000000000000
       REVIEWS_AGENT_TOKEN: local-reviews-agent-token-0000000000000000
+      # Fixed test keys for local Compose only.
+      FEEDBACK_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      BODYSHOP_ENCRYPTION_KEY: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA
       TOOLS_ENVIRONMENT: local
       CHECKER_INTERVAL_MS: 300000
     command: ["pnpm", "--dir", "services/tools", "run", "start"]
