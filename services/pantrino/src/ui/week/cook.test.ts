@@ -1,3 +1,4 @@
+import { parseBatchWeight } from "./model";
 import type { KitchenSnapshot } from "@tools-platform/service/kitchen-contract";
 import { afterEach, expect, it, vi } from "vitest";
 import type { OutboxItem, QueuedAction } from "../../sync/model";
@@ -78,4 +79,13 @@ it.each([
   vi.setSystemTime(new Date(tap));
   notice.action!.run();
   expect(queue(actions).at(-1)?.action).toMatchObject({ type: "batch.log", day });
+});
+
+it("explains invalid cooked weights and accepts blank or positive grams", () => {
+  for (const weight of ["0", "-5", "abc", "Infinity"]) {
+    expect(parseBatchWeight(weight)).toEqual({ error: "invalidWeight" });
+  }
+  expect(parseBatchWeight("  ")).toEqual({ grams: undefined });
+  expect(parseBatchWeight("450")).toEqual({ grams: 450 });
+  expect(parseBatchWeight("1,5")).toEqual({ grams: 1.5 });
 });
