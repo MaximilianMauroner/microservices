@@ -322,10 +322,17 @@ function PriceQueue({ positions }: { positions: MoneyTrackerPageData["marketData
       setRefreshing(false);
     }
   };
+  const hasStale = positions.some((position) => position.state === "stale");
+  const hasUnpriced = positions.some((position) => position.state === "unpriced");
+  const description = hasStale && hasUnpriced
+    ? "Stale positions use their last known price; unpriced positions are left out of portfolio value."
+    : hasUnpriced
+      ? "Positions without a price are left out of portfolio value."
+      : "Portfolio value uses the last known price for these positions.";
   return (
     <MoneyPanel
       title={<QueueTitle title="Prices" count={positions.length} />}
-      description="Portfolio value uses the last known price for these positions"
+      description={description}
       actions={
         <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
           <RefreshCw />

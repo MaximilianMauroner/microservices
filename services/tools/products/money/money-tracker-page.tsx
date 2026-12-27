@@ -284,7 +284,7 @@ function Overview(props: MoneyTrackerPageData) {
           <CircleAlert className="money-callout__icon" aria-hidden="true" />
           <span className="min-w-52 flex-1">
             <strong className="font-semibold">{open.map(([count, one, many]) => countLabel(count, one, many)).join(", ")}</strong>
-            <span className="text-muted-foreground"> · totals leave these out until you review them.</span>
+            <span className="text-muted-foreground"> · {missingPrices ? "totals leave unpriced positions out until you review them." : "review to keep totals up to date."}</span>
           </span>
           <Link to="/money" search={{ view: "review" }} className={buttonVariants({ variant: "outline", size: "sm" })}>
             Review

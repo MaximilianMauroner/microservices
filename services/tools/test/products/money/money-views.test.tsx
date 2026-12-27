@@ -435,4 +435,60 @@ describe("Money redesign views", () => {
     expect(reviewHtml).not.toContain("FX from 30 Apr");
     expect(reviewHtml).toContain("FX from 15 Jan");
   });
+
+  it("uses accurate Overview/Review price wording and offers Other in the Investments asset filter", () => {
+    const staleOnly = pageData({
+      marketData: {
+        asOf: "2026-06-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "listing:XNAS:AAPL",
+          name: "Apple Inc.",
+          assetClass: "equity",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          marketValueMinor: 12_000,
+          unrealizedGainMinor: 2_000,
+          close: "120",
+          currency: "USD",
+          quotePerEuro: "1",
+          fxRateDate: "2026-01-15",
+          priceDate: "2026-06-10",
+          providerKey: "AAPL",
+          state: "stale",
+          staleReason: "fx"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 12_000, knownUnrealizedGainMinor: 2_000, complete: true }
+      }
+    });
+    const staleOverview = renderToStaticMarkup(<MoneyTrackerPage {...staleOnly} view="overview" />);
+    expect(staleOverview).not.toContain("totals leave");
+    expect(staleOverview).toContain("review to keep totals up to date.");
+    const staleReview = renderToStaticMarkup(<MoneyReviewView {...staleOnly} />);
+    expect(staleReview).toContain("Portfolio value uses the last known price for these positions.");
+
+    const unpricedOnly = pageData({
+      marketData: {
+        asOf: "2026-06-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "unmapped:revolut:AMZN",
+          name: "AMZN",
+          assetClass: "unknown",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          state: "unpriced"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 0, knownUnrealizedGainMinor: 0, complete: false }
+      }
+    });
+    const unpricedOverview = renderToStaticMarkup(<MoneyTrackerPage {...unpricedOnly} view="overview" />);
+    expect(unpricedOverview).toContain("totals leave unpriced positions out until you review them.");
+    const unpricedReview = renderToStaticMarkup(<MoneyReviewView {...unpricedOnly} />);
+    expect(unpricedReview).toContain("Positions without a price are left out of portfolio value.");
+    expect(unpricedReview).not.toContain("last known price");
+
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={unpricedOnly.marketData} investments={unpricedOnly.investments} />);
+    expect(investmentsHtml).toMatch(/<option[^>]*value="unknown"[^>]*>Other<\/option>/);
+  });
 });

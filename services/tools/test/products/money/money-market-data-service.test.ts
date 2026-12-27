@@ -420,6 +420,44 @@ describe("money market-data service", () => {
     const priceOnlyStale = await priceOnlyStaleService.snapshot("owner", { history: "none" });
     expect(priceOnlyStale.positions[0]).toMatchObject({ state: "stale", staleReason: "price" });
   });
+
+  it("deduplicates repeated unpriced position names in check-in moves", async () => {
+    const repository = fakeRepository();
+    repository.readValuationInputs = vi.fn().mockResolvedValue({
+      events: [
+        {
+          accountKey: "revolut",
+          canonicalKey: "unmapped:revolut:AMZN",
+          name: "AMZN",
+          assetClass: "equity",
+          occurredAt: "2026-06-01T10:00:00Z",
+          localDate: "2026-06-01",
+          sourceOrder: "0001",
+          eventKind: "buy",
+          quantity: "1",
+          baseAmountMinor: -10_000,
+          baseFeeMinor: 0
+        },
+        {
+          accountKey: "scalable",
+          canonicalKey: "unmapped:scalable:AMZN",
+          name: "AMZN",
+          assetClass: "equity",
+          occurredAt: "2026-06-02T10:00:00Z",
+          localDate: "2026-06-02",
+          sourceOrder: "0002",
+          eventKind: "buy",
+          quantity: "2",
+          baseAmountMinor: -20_000,
+          baseFeeMinor: 0
+        }
+      ],
+      prices: []
+    });
+    const service = new MoneyMarketDataService(repository, {} as never, {} as never, () => new Date("2026-06-10T12:00:00Z"));
+    const snap = await service.snapshot("owner", { since: "2026-06-05", history: "none" });
+    expect(snap.movesSince?.unpricedNames).toEqual(["AMZN"]);
+  });
 });
 
 function fakeRepository(): MoneyMarketDataRepository {

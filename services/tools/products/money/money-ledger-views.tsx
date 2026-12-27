@@ -473,7 +473,7 @@ export function MoneyInvestmentsView({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string>();
   const [positionQuery, setPositionQuery] = useState("");
-  const [positionClass, setPositionClass] = useState<"all" | "equity" | "etf" | "crypto">("all");
+  const [positionClass, setPositionClass] = useState<"all" | "equity" | "etf" | "crypto" | "unknown">("all");
   const [positionSort, setPositionSort] = useState<MoneySort<PositionSortKey>>({ key: "value", direction: "desc" });
   const movesSince = useMemo(() => new Map(checkIn?.positions.map((move) => [move.canonicalKey, move])), [checkIn]);
   const cutoff = new Date(marketData.asOf);
@@ -658,6 +658,7 @@ export function MoneyInvestmentsView({
               <NativeSelectOption value="etf">ETFs</NativeSelectOption>
               <NativeSelectOption value="equity">Stocks</NativeSelectOption>
               <NativeSelectOption value="crypto">Crypto</NativeSelectOption>
+              <NativeSelectOption value="unknown">Other</NativeSelectOption>
             </NativeSelect>
           </>
         }
