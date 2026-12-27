@@ -198,6 +198,17 @@ it("uses the persisted retry time and skips missed catalog slots after sleep", a
   } finally { vi.useRealTimers(); }
 });
 
+// postgres.js 4 fails a transaction with the server's own code when PostgreSQL shuts down or crashes.
+it.each(["57P01", "57P02"])("marks a run that the database ended with %s for a retry", async (code) => {
+  const repository = { acquire: vi.fn().mockResolvedValue(true), complete: vi.fn().mockResolvedValue(undefined), close: vi.fn() };
+  const run = vi.fn().mockRejectedValue(Object.assign(new Error("terminating connection"), { code }));
+  const scheduler = startAlignedScheduler({ intervalMs: 300_000, lease: { repository, taskId: "checker", ownerId: "one", durationMs: 270_000 },
+    run, logger: { info: vi.fn(), error: vi.fn() }, now: () => 0 });
+  await scheduler.wait();
+  await scheduler.close();
+  expect(repository.complete).toHaveBeenCalledWith(expect.objectContaining({ result: expect.objectContaining({ retryable: true }) }));
+});
+
 describe("a task that a restart interrupts", () => {
   const day = 86_400_000, minute = 60_000;
   /** Follows the rules of the PostgreSQL leases for one slot. */
