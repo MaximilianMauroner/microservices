@@ -61,10 +61,13 @@ function compress(body: ReadableStream<Uint8Array>, encoding: "br" | "gzip") {
 }
 
 /** React writes about 2 KB at a time, and compressing each write alone costs two to three times the CPU. */
-async function* joinWaitingChunks(source: AsyncIterable<Buffer>) {
-  // One read returns everything buffered, so waiting a turn lets chunks that are already rendered join up.
+async function* joinWaitingChunks(source: Readable) {
   for await (const chunk of source) {
-    yield chunk;
+    // Before Node 26 one read returned everything buffered. Now it returns one chunk, so the rest is read here.
+    const waiting: Buffer[] = [chunk];
+    for (let next = source.read(); next !== null; next = source.read()) waiting.push(next);
+    yield Buffer.concat(waiting);
+    // Waiting a turn lets chunks that are already rendered join up.
     await setImmediate();
   }
 }
