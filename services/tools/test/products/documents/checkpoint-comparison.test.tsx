@@ -80,16 +80,30 @@ it("shows an ordinary comparison in one go", async () => {
 });
 
 it("drops a half-shown comparison when another checkpoint is chosen", async () => {
+  // Hold the next paint so the selection changes while the first comparison is still rendering.
+  const request = window.requestAnimationFrame.bind(window);
+  const cancel = window.cancelAnimationFrame.bind(window);
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    if (!rowCount()) return request(callback);
+    frames.set(--id, callback);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (frame: number) => {
+    if (frame < 0) frames.delete(frame);
+    else cancel(frame);
+  });
   mocks.documentRequest.mockResolvedValueOnce({ older: body(manyLines("first", 4000)), newer: body("") });
   mocks.documentRequest.mockResolvedValueOnce({ older: body("second"), newer: body("other") });
   openComparison();
-  await until(() => rowCount() > 0);
-  expect(rowCount()).toBeLessThan(4000);
+  await until(() => rowCount() > 0 && frames.size > 0);
+  expect(rowCount()).toBe(400);
   const select = host.querySelector("select")!;
   select.value = "a";
   select.dispatchEvent(new Event("change", { bubbles: true }));
   await until(() => rowCount() === 2);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(frames.size, "the pending render was cancelled").toBe(0);
   expect([...host.querySelectorAll(".diff-row code")].map((node) => node.textContent)).toEqual(["second", "other"]);
   expect(host.querySelector(".diff-summary")!.textContent).toBe("+1 line−1 line");
 });
