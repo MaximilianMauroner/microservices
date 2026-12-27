@@ -31,14 +31,16 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  overlayRef,
   ...props
 }: SheetPrimitive.Popup.Props & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
+  overlayRef?: React.Ref<HTMLDivElement>
 }) {
   return (
     <SheetPortal>
-      <SheetOverlay />
+      <SheetOverlay ref={overlayRef} />
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         data-side={side}
