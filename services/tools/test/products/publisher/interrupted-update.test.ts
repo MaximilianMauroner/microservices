@@ -222,8 +222,9 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
       await backfillArtifactMetadata(env);
       await revoked;
       await backfillArtifactMetadata(env);
-      expect(await sql!`select id from artifacts.objects where revoked_at is null`).toEqual([{ id: kept }]);
+      // First, so that a revoke that did not wait is reported as such.
       expect(looks).toEqual([gone, going, kept, gone]);
+      expect(await sql!`select id from artifacts.objects where revoked_at is null`).toEqual([{ id: kept }]);
       // Only the interrupted upload is still pending, for its own recovery.
       expect(await sql!`select artifact_id, operation_kind from artifacts.operations`).toEqual([{ artifact_id: busy, operation_kind: "put_html" }]);
     } finally { bucket.closeAllConnections(); await new Promise((resolve) => bucket.close(resolve)); }
