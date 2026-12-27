@@ -638,9 +638,9 @@ function ModalSheet({ open, preventDismiss = false, onClose, onDismiss, title, d
         <KeyboardAvoidingView behavior="padding"
           style={{ flex: 1, justifyContent: "flex-end", paddingTop: insets.top + 12 }}>
           <Animated.View style={[StyleSheet.absoluteFill, dim]}>
-            <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)" }} onPress={dismiss} accessibilityLabel={text.close} />
+            <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)" }} onPress={dismiss} accessible={false} importantForAccessibility="no" aria-hidden tabIndex={-1} />
           </Animated.View>
-          <Animated.View onLayout={(event) => { height.value = event.nativeEvent.layout.height; }}
+          <Animated.View accessibilityViewIsModal onLayout={(event) => { height.value = event.nativeEvent.layout.height; }}
             style={[styles.sheet, {
               backgroundColor: colors.card, borderColor: colors.border, width: layout.sheetWidth, height: layout.usableWidth < 360 ? "100%" : undefined,
               alignSelf: "center", marginLeft: insets.left, marginRight: insets.right,
