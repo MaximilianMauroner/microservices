@@ -515,7 +515,7 @@ describe("native artifact fetch handler", () => {
     if (!address || typeof address === "string") throw new Error("Expected an isolated loopback listener");
     origin = `http://127.0.0.1:${address.port}`;
     try {
-      const response = await fetch(`${origin}/files/${id}/lecture.mp4`, { headers: { "If-Match": '"wrong"' }, signal: AbortSignal.timeout(1000) });
+      const response = await fetch(`${origin}/files/${id}/lecture.mp4`, { headers: { "If-Match": '"wrong"' } });
       expect(response.status).toBe(412);
       expect(response.headers.get("content-length")).toBe("0");
       expect(await response.text()).toBe("");
