@@ -181,3 +181,10 @@ it("says which link it deletes, so a reused address is not mistaken for it", asy
   await click("Delete link");
   expect(mocks.remove).toHaveBeenCalledExactlyOnceWith({ data: { slug: "link-0", createdAt: "2026-12-01T00:00:00.000Z" } });
 });
+
+it("opens a new link with the address that the Android app shared, and creates nothing by itself", async () => {
+  await act(async () => root.render(<ShortLinksManager links={[]} publicOrigin="https://tools.example" sharedUrl="https://example.com/shared?a=1" />));
+  expect(document.body.textContent).toContain("New short link");
+  expect(values()).toEqual(["", "https://example.com/shared?a=1", ""]);
+  expect(mocks.create).not.toHaveBeenCalled();
+});
