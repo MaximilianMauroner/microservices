@@ -146,7 +146,7 @@ function isTransient(error: unknown): boolean {
   if (error instanceof AggregateError) return error.errors.some(isTransient);
   if (!(error instanceof Error)) return false;
   const code = "code" in error ? String(error.code) : "";
-  return ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "57P03", "40001", "40P01",
+  return ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "57P01", "57P02", "57P03", "40001", "40P01",
     "CONNECTION_CLOSED", "provider_unavailable", "rate_limited"].includes(code)
     || error.name === "TimeoutError" || error.message === "fetch failed" || /answered (429|5\d\d)\b/.test(error.message)
     || ("$retryable" in error && !!error.$retryable);
