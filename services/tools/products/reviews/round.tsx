@@ -206,6 +206,18 @@ export function RoundView({ round, history, current, steps = false, soon = false
     if (steps && current) window.scrollTo({ top: 0, behavior: "instant" });
   }, [steps, current, at]);
 
+  const root = useRef<HTMLDivElement>(null);
+  /** Gives the pictures of a step all the height that the rest of it leaves, above the bar with Enter. */
+  const fit = useEffectEvent(() => { if (steps && current && active && root.current) fitPictures(root.current, cardOf(active)); });
+  // Any change can add or remove a line above the pictures.
+  useLayoutEffect(() => fit());
+  useEffect(() => {
+    if (!steps || !current) return;
+    const again = () => fit();
+    window.addEventListener("resize", again);
+    return () => window.removeEventListener("resize", again);
+  }, [steps, current]);
+
   const sendStep = useRef<HTMLElement>(null);
   function goToStep(step: number, write = false) {
     setAt(step);
@@ -489,8 +501,8 @@ export function RoundView({ round, history, current, steps = false, soon = false
     const button = event.target instanceof Element ? event.target.closest("button, [role=radio], [role=checkbox]") : null;
     if (steps && event.detail && button && button === document.activeElement && !button.closest("[data-note-editor]")) (active ? cardOf(active) : sendStep.current)?.focus({ preventScroll: true });
   }
-  return <div onClick={release} className={cn(steps && "flex min-h-[calc(100dvh-4rem)] flex-col")}>
-      {steps ? <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">{heading}<StepTrack items={round.items} answered={(item) => isAnswered(answers[item.id])} at={at} onGo={goToStep} /></div> : null}
+  return <div ref={root} onClick={release} className={cn(steps && "flex min-h-[calc(100dvh-3.8125rem)] flex-col max-sm:min-h-[calc(100dvh-10.625rem)]")}>
+      {steps ? <div className="mb-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">{heading}<StepTrack items={round.items} answered={(item) => isAnswered(answers[item.id])} at={at} onGo={goToStep} /></div> : null}
       <section aria-label="About this review" className={cn("mb-5 grid gap-3", steps && (at > 0 || (!round.context && !round.link)) && "hidden")}>
         {editable ? null : <RoundOutcome round={round} />}
         {round.context ? <p className="max-w-3xl whitespace-pre-wrap">{round.context}</p> : null}
@@ -533,14 +545,18 @@ export function RoundView({ round, history, current, steps = false, soon = false
         <dt className="text-muted-foreground">Without an answer</dt><dd>{round.ifUnanswered}</dd>
       </dl> : null}
 
-      {editable ? <div data-review-actions={current || undefined} className={cn("z-10 flex flex-wrap items-center gap-x-1 gap-y-1 bg-background py-3", steps ? "mt-auto" : "mt-4", current && "sticky bottom-0 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-t before:from-background")}>
+      {editable ? <div data-review-actions={current || undefined} className={cn("z-10 flex flex-wrap items-center gap-x-1 gap-y-1 bg-background", steps ? "mt-auto py-2 before:h-3" : "mt-4 py-3 before:h-5", current && "sticky bottom-0 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:bg-linear-to-t before:from-background")}>
         {round.later
           ? <Button type="button" variant="ghost" className="-ml-2.5 h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void bringBack()}>Bring back<Key>I</Key></Button>
           : null}
         <Button type="button" variant="ghost" className={cn("h-11 text-muted-foreground sm:h-9", !round.later && "-ml-2.5")} disabled={busy || uploading} onClick={() => setSnoozing(true)}><AlarmClockIcon aria-hidden="true" /><span className={cn(steps && "max-sm:sr-only")}>Snooze</span><Key>S</Key></Button>
         <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" disabled={busy || uploading} onClick={() => void dismiss()}><XIcon aria-hidden="true" /><span className={cn(steps && "max-sm:sr-only")}>Dismiss</span><Key>D</Key></Button>
-        {steps ? <div className="ml-auto flex min-w-0 items-center gap-1 max-sm:flex-1">
-          <p role="status" className="mr-2 min-w-0 text-sm text-muted-foreground max-sm:sr-only">{said}</p>
+        {/* The picture has the height, so the comment can stand out of sight below the answers. */}
+        {steps && active?.pictures.some((picture) => !picture.own) ? <div className="flex items-center gap-1 max-lg:hidden">
+          <Button type="button" variant="ghost" className="h-9 text-muted-foreground" onClick={() => writeComment(active)}>{given?.comment ? "Edit comment" : "Comment"}<Key>R</Key></Button>
+        </div> : null}
+        {steps ? <div className="ml-auto flex min-w-0 items-center justify-end gap-1 max-sm:flex-1 sm:flex-1 sm:basis-80">
+          <p role="status" className="mr-2 line-clamp-2 min-w-0 text-sm leading-tight text-muted-foreground max-sm:sr-only">{said}</p>
           <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" aria-label="Previous question" disabled={!at} onClick={() => step(-1)}><ArrowUpIcon aria-hidden="true" /></Button>
           <Button type="button" variant="ghost" className="h-11 text-muted-foreground sm:h-9" aria-label="Next question, without an answer" disabled={!active} onClick={() => step(1)}><ArrowDownIcon aria-hidden="true" /></Button>
           <Button type="button" className="h-11 min-w-0 px-4 max-sm:flex-1 sm:h-9 sm:max-w-80" disabled={busy || !next || (!active && (uploading || (!answered && !note.trim())))} onClick={decide}><span className="truncate">{next ?? "Choose an answer"}</span><Key className="bg-background/20 text-current">Enter</Key></Button>
@@ -594,6 +610,24 @@ const elementId = (round: Pick<ReviewRound, "id">, item: Pick<ReviewItem, "id">)
 
 /** The part of the window between the bar at the top and the one with Send. */
 const TOP = 60, BOTTOM = 72;
+/** In a low window the picture gets smaller than the first of these only for the answers, and never smaller than the second. */
+const SHOT_GOOD = 224, SHOT_MIN = 120;
+/** Where it is on the page. An animation does not change it. */
+const topOf = (element: HTMLElement) => { let top = 0; for (let at: Element | null = element; at instanceof HTMLElement; at = at.offsetParent) top += at.offsetTop; return top; };
+/** Room above the bar, and between the parts below the pictures. The next part must not look out over the bar. */
+const GAP = 12, PART_GAP = 8;
+
+/** Sets the height for the pictures of a question: from their place down to the bar, without what must stay in sight below them. */
+function fitPictures(root: HTMLElement, card: HTMLElement | null) {
+  const shot = card?.querySelector<HTMLElement>("[data-shot]"), bar = root.querySelector<HTMLElement>("[data-review-actions]");
+  if (!card || !shot || !bar) return;
+  const height = (element: Element | null | undefined) => element instanceof HTMLElement && element.offsetHeight ? element.offsetHeight + PART_GAP : 0;
+  const kept = (kind: string) => [...card.querySelectorAll(`[data-below="${kind}"]`)].map(height), sum = (all: readonly number[]) => all.reduce((one, other) => one + other, 0);
+  const line = shot.nextElementSibling?.tagName === "P" ? shot.nextElementSibling : null;
+  const withAnswers = window.innerHeight - bar.offsetHeight - GAP - topOf(shot) - Math.max(0, ...kept("version")) - sum(kept("")) - height(line);
+  const withAll = withAnswers - sum(kept("extra"));
+  card.style.setProperty("--shot", `${withAll >= SHOT_GOOD ? withAll : Math.max(SHOT_MIN, Math.min(SHOT_GOOD, withAnswers))}px`);
+}
 const allInSight = (card: HTMLElement) => { const box = card.getBoundingClientRect(); return box.top >= TOP && box.bottom <= window.innerHeight - BOTTOM; };
 /** Max reads about here. The inbox uses the same line to tell which review is the current one. */
 const isRead = (card: HTMLElement) => { const box = card.getBoundingClientRect(), line = window.innerHeight * .35; return box.top <= line && box.bottom > line; };
@@ -657,34 +691,46 @@ function ItemCard({ roundId, item, number, active, eager, answer, previous, edit
     onAddPictures(files);
   }
 
-  return <div role="group" id={id} data-question="" tabIndex={-1} onPaste={paste} aria-labelledby={`${id}-title`} aria-current={(active && number !== undefined) || undefined} className={cn("relative grid scroll-mt-32 gap-3 outline-none md:scroll-mt-18", steps && (item.brief ? "[--shot:max(14rem,calc(100dvh-26rem))]" : "[--shot:max(14rem,calc(100dvh-21rem))]"), active && number !== undefined && "before:absolute before:inset-y-0 before:-left-3 before:w-0.75 before:rounded-full before:bg-primary", selected && "-mx-3 rounded-xl bg-muted/60 p-3")}>
-    <div className="flex items-start gap-3">
-      {number ? <span className={cn("min-w-4 text-sm leading-6 tabular-nums text-muted-foreground", active && "font-semibold text-foreground")}>{editable && isAnswered(answer) ? <CheckIcon className="mt-1 size-4 text-positive" aria-label="Answered" /> : number}</span> : null}
-      <div className="min-w-0 flex-1">
-        <h3 id={`${id}-title`} className={cn("font-semibold whitespace-pre-wrap", steps ? "text-2xl leading-tight tracking-[-0.012em]" : "text-base")}>{item.title}</h3>
-        {item.body ? <p className="mt-1 text-sm whitespace-pre-wrap text-muted-foreground">{item.body}</p> : null}
-      </div>
-      {selectable ? <label className="-m-2 flex items-center gap-2 p-2 text-xs text-muted-foreground"><Checkbox checked={selected} onCheckedChange={(checked) => onSelect(checked === true)} />Select</label> : null}
+  // With pictures to switch between, the question shares its line with the buttons for that.
+  const heading = <div className="flex items-start gap-3">
+    {number ? <span className={cn("min-w-4 text-sm leading-6 tabular-nums text-muted-foreground", active && "font-semibold text-foreground")}>{editable && isAnswered(answer) ? <CheckIcon className="mt-1 size-4 text-positive" aria-label="Answered" /> : number}</span> : null}
+    <div className="min-w-0 flex-1">
+      <h3 id={`${id}-title`} className={cn("font-semibold whitespace-pre-wrap", steps ? "text-xl leading-tight tracking-[-0.012em] sm:text-2xl" : "text-base")}>{item.title}</h3>
+      {item.body ? <p className="mt-1 text-sm whitespace-pre-wrap text-muted-foreground">{item.body}</p> : null}
     </div>
+    {selectable ? <label className="-m-2 flex items-center gap-2 p-2 text-xs text-muted-foreground"><Checkbox checked={selected} onCheckedChange={(checked) => onSelect(checked === true)} />Select</label> : null}
+  </div>;
+  const before = previous || item.changed ? <div className="grid gap-1 border-l-2 pl-3 text-sm">
+    {previous ? <p><span className="text-muted-foreground">You said in round {previous.round}: </span>{[answerLabel(previous, previous.answer), previous.answer.comment].filter(Boolean).join(" · ")}</p> : null}
+    {previous?.outcome ? <p><span className="text-muted-foreground">The agent did: </span>{previous.outcome}</p> : null}
+    {item.changed ? <p><span className="text-muted-foreground">Changed since: </span>{item.changed}</p> : null}
+  </div> : null;
+  const inBar = steps && (item.type === "compare" || Boolean(item.brief)), pictured = item.pictures.some((picture) => !picture.own);
+  const bar = inBar ? <div className="grid gap-2">{heading}{before}</div> : null;
 
-    {previous || item.changed ? <div className="grid gap-1 border-l-2 pl-3 text-sm">
-      {previous ? <p><span className="text-muted-foreground">You said in round {previous.round}: </span>{[answerLabel(previous, previous.answer), previous.answer.comment].filter(Boolean).join(" · ")}</p> : null}
-      {previous?.outcome ? <p><span className="text-muted-foreground">The agent did: </span>{previous.outcome}</p> : null}
-      {item.changed ? <p><span className="text-muted-foreground">Changed since: </span>{item.changed}</p> : null}
-    </div> : null}
+  // The answers of a comparison stand right below its pictures, before anything else.
+  const versions = steps && editable && item.type === "compare" && pictured;
+  /** The first click on a version that is not on the screen shows it. One on what is there decides. */
+  const choose = (option: string, index: number) => versions && at !== undefined && index < item.options.length && index !== at ? onSwitch(index) : pick(option);
+  const answers = choices.length ? <div role="group" data-below={item.type === "compare" && !versions ? undefined : ""} aria-label={`Answer for ${item.title}`} className={cn("grid", steps ? "gap-2" : "-mx-3 gap-0.5", item.type === "rate" && "grid-cols-3", versions ? "grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]" : steps && pictured && choices.length <= 3 && "sm:grid-cols-3")}>
+    {choices.map((option, index) => !versions && item.type === "compare" && option.id !== NONE_OF_THESE ? null
+      : <Pick key={option.id} number={index + 1} active={active} on={answer.picks.includes(option.id)} marked={marked === option.id} steps={steps} short={versions} onClick={() => choose(option.id, index)} label={option.label} effect={option.effect} recommended={option.id === item.recommended} />)}
+  </div> : null;
+
+  return <div role="group" id={id} data-question="" tabIndex={-1} onPaste={paste} aria-labelledby={`${id}-title`} aria-current={(active && number !== undefined) || undefined} className={cn("relative grid scroll-mt-32 gap-3 outline-none md:scroll-mt-18", steps && (item.brief ? "[--shot:max(14rem,calc(100dvh-18rem))]" : "[--shot:max(14rem,calc(100dvh-13rem))]"), active && number !== undefined && "before:absolute before:inset-y-0 before:-left-3 before:w-0.75 before:rounded-full before:bg-primary", selected && "-mx-3 rounded-xl bg-muted/60 p-3")}>
+    {inBar ? null : heading}
+
+    {inBar ? null : before}
 
     {item.pictures.some((picture) => picture.id === "main") ? <PictureReview {...answering} onView={onView} title={item.title} id="main" src={pictureAddress(roundId, item.id, "main")} /> : null}
-    {item.brief ? <GoAhead {...answering} steps={steps} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} /> : null}
-    {item.type === "compare" ? <Comparison {...answering} steps={steps} marked={marked} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} onPick={pick} /> : null}
+    {item.brief ? <GoAhead {...answering} steps={steps} heading={bar} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} /> : null}
+    {item.type === "compare" ? <Comparison {...answering} steps={steps} heading={item.brief ? null : bar} answers={versions ? answers : undefined} marked={marked} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} onPick={pick} /> : null}
     {item.type === "order" ? <OrderReview item={item} answer={answer} editable={editable} marked={marked} onChange={onChange} /> : null}
     {item.document ? <DocumentReview {...answering} title={item.title} document={item.document} /> : null}
     {item.link ? <OutsideLink href={item.link} /> : null}
 
     {editable ? <>
-      {choices.length ? <div role="group" aria-label={`Answer for ${item.title}`} className={cn("grid", steps ? "gap-2" : "-mx-3 gap-0.5", item.type === "rate" && "grid-cols-3", steps && item.pictures.some((picture) => !picture.own) && item.type !== "compare" && choices.length <= 3 && "sm:grid-cols-3")}>
-        {choices.map((option, index) => item.type === "compare" && option.id !== NONE_OF_THESE ? null
-          : <Pick key={option.id} number={index + 1} active={active} on={answer.picks.includes(option.id)} marked={marked === option.id} steps={steps} onClick={() => pick(option.id)} label={option.label} effect={option.effect} recommended={option.id === item.recommended} />)}
-      </div> : null}
+      {versions ? null : answers}
       {item.multiple ? <p className="-mt-1 text-xs text-muted-foreground">Choose as many as you like.</p> : null}
       {item.type === "rate" ? <div role="group" aria-label={`Score for ${item.title}`} className="flex items-center gap-1">
         {Array.from({ length: 10 }, (_, index) => index + 1).map((score) => <button key={score} type="button" aria-pressed={answer.score === score} aria-label={`${score} out of 10`}
@@ -692,7 +738,7 @@ function ItemCard({ roundId, item, number, active, eager, answer, previous, edit
           onClick={() => { const { score: before, ...rest } = answer; onChange(before === score ? rest : { ...rest, score }); }}>{score}</button>)}
       </div> : null}
       <div className="grid gap-1.5">
-        <Textarea id={`${id}-comment`} value={answer.comment} onChange={(event) => onChange({ ...answer, comment: event.target.value }, COMMENT_SAVE_DELAY_MS)} onBlur={onBlur} maxLength={4000} rows={item.type === "text" ? 4 : 2}
+        <Textarea id={`${id}-comment`} className="scroll-mb-24" value={answer.comment} onChange={(event) => onChange({ ...answer, comment: event.target.value }, COMMENT_SAVE_DELAY_MS)} onBlur={onBlur} maxLength={4000} rows={item.type === "text" ? 4 : 2}
           aria-label={`${item.type === "text" ? "Answer" : "Comment"} for ${item.title}`} aria-invalid={Boolean(problem) || undefined} placeholder={item.type === "text" ? "Your answer" : answer.picks.includes("change") ? "What should change?" : answer.picks.includes("cannot") ? "What is in the way?" : needsContext ? "What do you need to know?" : item.document ? "Anything about the whole text" : "Comment"} />
         {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
       </div>
@@ -711,13 +757,13 @@ function ItemCard({ roundId, item, number, active, eager, answer, previous, edit
   </div>;
 }
 
-function Pick({ number, active, on, marked, steps, label, effect, recommended, onClick }: { number: number; active: boolean; on: boolean; /** Enter takes this one. */ marked: boolean; steps: boolean; label: string; effect?: string | undefined; recommended: boolean; onClick: () => void }) {
-  return <button type="button" aria-pressed={on} onClick={onClick} className={cn("group flex min-h-11 items-start gap-3 rounded-lg px-3 py-2.5 text-left text-[0.9375rem] leading-5 hover:bg-accent/60 aria-pressed:bg-accent", steps && "border", marked && "border-foreground ring-1 ring-foreground")}>
+function Pick({ number, active, on, marked, steps, short = false, label, effect, recommended, onClick }: { number: number; active: boolean; on: boolean; /** Enter takes this one. */ marked: boolean; steps: boolean; /** Several stand on one line, so it takes less room. */ short?: boolean; label: string; effect?: string | undefined; recommended: boolean; onClick: () => void }) {
+  return <button type="button" aria-pressed={on} onClick={onClick} className={cn("group flex min-h-11 items-start gap-3 rounded-lg px-3 py-2.5 text-left text-[0.9375rem] leading-5 hover:bg-accent/60 aria-pressed:bg-accent", steps && "border", short && "gap-2 py-2", marked && "border-foreground ring-1 ring-foreground")}>
     <span aria-hidden="true" className={cn("grid size-5 shrink-0 place-items-center rounded-sm bg-foreground/10 font-mono text-[0.6875rem] font-medium text-muted-foreground", active && "text-foreground", on && "bg-primary text-primary-foreground")}>
       {on ? <CheckIcon className="size-3.5" /> : <><span className="max-lg:hidden">{number}</span><span className="size-1.5 rounded-full bg-current opacity-50 lg:hidden" /></>}
     </span>
-    <span className="min-w-0 flex-1"><span className="font-medium">{label}</span>{effect ? <span className="mt-0.5 block text-sm text-muted-foreground">{effect}</span> : null}</span>
-    {recommended ? <span className="shrink-0 text-sm text-muted-foreground">Agent's pick</span> : null}
+    <span className="min-w-0 flex-1"><span className="font-medium">{label}</span>{recommended && short ? <span className="ml-1.5 text-xs text-muted-foreground">Agent's pick</span> : null}{effect ? <span className={cn("mt-0.5 block text-sm text-muted-foreground", short && "max-sm:hidden")}>{effect}</span> : null}</span>
+    {recommended && !short ? <span className="shrink-0 text-sm text-muted-foreground">Agent's pick</span> : null}
   </button>;
 }
 

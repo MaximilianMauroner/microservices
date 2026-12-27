@@ -31,7 +31,14 @@ delivers answers.
   an order save at once, because they have to add up first. `↑` and
   `↓` go to another question without an answer, also into the next round. A key
   that does nothing says so.
-- A click on an answer decides at once, because it is aimed at that answer.
+- In a step the pictures get all the height between their place and the bar with
+  Enter. `fitPictures` in `round.tsx` measures it, and takes off what is marked
+  with `data-below`: every answer, and the parts to mix. So all answers are in
+  sight with the picture. In a low window the parts to mix give way first.
+  The answers of a comparison also switch its versions.
+  On a wide window the bar has "Comment", because that field can be out of sight.
+- A click on an answer decides at once, because it is aimed at that answer. Only
+  a version that is not on the screen is shown first, and the next click picks it.
 - `L` changes to the list with every waiting round in full on one page, and back.
   The browser remembers the choice (`mode.tsx`). The page of one round follows it
   while the round is open.
