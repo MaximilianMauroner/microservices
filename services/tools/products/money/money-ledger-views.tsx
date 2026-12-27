@@ -498,7 +498,7 @@ export function MoneyInvestmentsView({
   const priced = marketData.positions.filter((position) => position.marketValueMinor !== undefined);
   const pricedCostBasisMinor = priced.reduce((sum, position) => sum + position.costBasisMinor, 0);
   const unpricedCount = marketData.positions.filter((position) => position.state === "unpriced").length;
-  const needsPrice = marketData.positions.filter((position) => position.state !== "fresh").length;
+  const needsReview = marketData.positions.filter((position) => position.state !== "fresh").length;
   const priceDate = priced.flatMap((position) => (position.priceDate ? [position.priceDate] : [])).sort().at(-1);
   const total = priced.reduce((sum, position) => sum + (position.marketValueMinor ?? 0), 0);
   const allocation = (["etf", "equity", "crypto"] as const)
@@ -547,7 +547,7 @@ export function MoneyInvestmentsView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
           {countLabel(marketData.positions.length, "position")}{priceDate ? ` · prices from ${formatDay(priceDate)}` : ""}
-          {needsPrice ? <span className="text-warning"> · {needsPrice} without a current price</span> : null}
+          {needsReview ? <span className="text-warning"> · {countLabel(needsReview, "needs review", "need review")}</span> : null}
         </p>
         <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
           <RefreshCw className={refreshing ? "opacity-50" : ""} />

@@ -463,6 +463,11 @@ describe("Money redesign views", () => {
     });
     const staleOverview = renderToStaticMarkup(<MoneyTrackerPage {...staleOnly} view="overview" />);
     expect(staleOverview).not.toContain("totals leave");
+    expect(staleOverview).toContain("1 old exchange rate");
+    expect(staleOverview).not.toContain("1 old price");
+    const staleInvestments = renderToStaticMarkup(<MoneyInvestmentsView marketData={staleOnly.marketData} investments={staleOnly.investments} />);
+    expect(staleInvestments).toContain("1 needs review");
+    expect(staleInvestments).not.toContain("without a current price");
     expect(staleOverview).toContain("review to keep totals up to date.");
     const staleReview = renderToStaticMarkup(<MoneyReviewView {...staleOnly} tab="queue" />);
     expect(staleReview).toContain("Portfolio value uses the last known price for these positions.");
