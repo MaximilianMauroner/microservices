@@ -52,17 +52,18 @@ export type TitleLookup = (url: string) => Promise<string | VideoFacts | undefin
 export type PlaylistLookup = (listId: string) => Promise<Playlist | null>;
 /** Checks whether the caller has an active signed-in session. */
 export type SessionCheck = (request: Request) => Promise<boolean>;
-/** Room creation falls back to STUN-only if the session check takes longer than this. */
-export const SESSION_CHECK_TIMEOUT_MS = 3000;
+/** Room creation fails with a retryable error if the session check takes longer than this. */
+export const SESSION_CHECK_TIMEOUT_MS = 8000;
 
 async function checkSession(hasSession: SessionCheck, request: Request): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const lookup = Promise.resolve().then(() => hasSession(request)).then(Boolean);
+  lookup.catch(() => {});
   try {
-    const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SESSION_CHECK_TIMEOUT_MS); });
-    return await Promise.race([
-      Promise.resolve().then(() => hasSession(request)).then(Boolean, () => false),
-      timeout,
-    ]);
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("Session check timed out.")), SESSION_CHECK_TIMEOUT_MS);
+    });
+    return await Promise.race([lookup, timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -94,7 +95,12 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
       if (!token) {
         if (request.method !== "POST") return methodNotAllowed();
         if (!allowCreate(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Too many new rooms from this network. Try again in an hour.");
-        const relayAllowed = await checkSession(hasSession, request);
+        let relayAllowed: boolean;
+        try {
+          relayAllowed = await checkSession(hasSession, request);
+        } catch {
+          return json({ error: { code: "SERVICE_UNAVAILABLE", message: "The room could not be created." } }, 503);
+        }
         return room(await repository.create({ relayAllowed }));
       }
       if (!ROOM_TOKEN.test(token)) return unavailable();

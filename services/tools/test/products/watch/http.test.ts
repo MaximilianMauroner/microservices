@@ -342,48 +342,43 @@ describe("watch room handler", () => {
     expect(legacyBody.iceServers.every((server) => server.urls.every((url) => url.startsWith("stun:")) && !server.username && !server.credential)).toBe(true);
     expect(iceCalls).toBe(0);
 
-    // Room creation still succeeds with STUN-only when session lookup rejects.
-    const fallbackRoom = await post("", {});
-    expect(fallbackRoom.status).toBe(200);
-    const fallbackToken = (await fallbackRoom.json()).token as string;
-    const fallbackIce = await get(`/${fallbackToken}/ice`);
-    expect(fallbackIce.status).toBe(200);
+    // Room creation fails cleanly with 503 and creates no room when session lookup rejects.
+    const countBefore = rooms.size;
+    const failedRoom = await post("", {});
+    expect(failedRoom.status).toBe(503);
+    expect(await failedRoom.json()).toEqual({ error: { code: "SERVICE_UNAVAILABLE", message: "The room could not be created." } });
+    expect(rooms.size).toBe(countBefore);
     expect(iceCalls).toBe(0);
   });
 
-  it("creates a room without relay when the sign-in check takes too long", async () => {
+  it("returns a retryable error without creating a room when the sign-in check times out", async () => {
     vi.useFakeTimers();
     try {
       const servers = [{ urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
-      let iceCalls = 0;
-      let rejectSlow!: (reason?: unknown) => void;
-      const slow = new Promise<boolean>((_resolve, reject) => { rejectSlow = reject; });
-      const { get, post } = setup(
+      let resolveSlow!: (value: boolean) => void;
+      const slow = new Promise<boolean>((resolve) => { resolveSlow = resolve; });
+      const { post, rooms } = setup(
         undefined,
         undefined,
-        async () => { iceCalls += 1; return servers; },
+        async () => servers,
         undefined,
         () => slow
       );
 
-      expect(SESSION_CHECK_TIMEOUT_MS).toBeGreaterThanOrEqual(2000);
-      expect(SESSION_CHECK_TIMEOUT_MS).toBeLessThanOrEqual(5000);
+      expect(SESSION_CHECK_TIMEOUT_MS).toBe(8000);
 
       const pending = post("", {});
       await vi.advanceTimersByTimeAsync(SESSION_CHECK_TIMEOUT_MS);
-      const created = await pending;
-      expect(created.status).toBe(200);
-      const { token } = await created.json() as { token: string };
+      const response = await pending;
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: { code: "SERVICE_UNAVAILABLE", message: "The room could not be created." } });
+      expect(rooms.size).toBe(0);
 
-      const ice = await get(`/${token}/ice`);
-      expect(ice.status).toBe(200);
-      const body = await ice.json() as { iceServers: Array<{ urls: string[]; username?: string; credential?: string }> };
-      expect(body.iceServers.every((server) => server.urls.every((url) => url.startsWith("stun:")) && !server.username && !server.credential)).toBe(true);
-      expect(iceCalls).toBe(0);
-
-      // Late rejection after timeout must not cause an unhandled rejection.
-      rejectSlow(new Error("late failure"));
+      // A late positive result must not create any room afterwards.
+      resolveSlow(true);
       await Promise.resolve();
+      await Promise.resolve();
+      expect(rooms.size).toBe(0);
     } finally {
       vi.useRealTimers();
     }
