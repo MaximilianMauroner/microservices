@@ -495,6 +495,7 @@ export function MoneyInvestmentsView({
     [cutoffDate, history, investments.trades, period],
   );
   const priced = marketData.positions.filter((position) => position.marketValueMinor !== undefined);
+  const pricedCostBasisMinor = priced.reduce((sum, position) => sum + position.costBasisMinor, 0);
   const unpricedCount = marketData.positions.filter((position) => position.state === "unpriced").length;
   const needsPrice = marketData.positions.filter((position) => position.state !== "fresh").length;
   const priceDate = priced.flatMap((position) => (position.priceDate ? [position.priceDate] : [])).sort().at(-1);
@@ -569,7 +570,7 @@ export function MoneyInvestmentsView({
       <StatStrip label="Portfolio summary">
         <Stat label="Market value" value={formatMinor(marketData.totals.knownMarketValueMinor)} detail={!marketData.positions.length ? "No positions" : marketData.totals.complete ? "All positions priced" : "Priced positions only"} />
         <Stat label="Cost basis" value={formatMinor(marketData.totals.costBasisMinor)} detail="FIFO, with fees" />
-        <Stat label="Unrealized" value={formatMinor(marketData.totals.knownUnrealizedGainMinor, { signed: true })} tone={marketData.totals.knownUnrealizedGainMinor} detail={gainPercent(marketData.totals.knownUnrealizedGainMinor, marketData.totals.costBasisMinor)} />
+        <Stat label="Unrealized" value={formatMinor(marketData.totals.knownUnrealizedGainMinor, { signed: true })} tone={marketData.totals.knownUnrealizedGainMinor} detail={gainPercent(marketData.totals.knownUnrealizedGainMinor, pricedCostBasisMinor)} />
         <Stat label="Realized" value={formatMinor(realized.gainMinor, { signed: true })} tone={realized.gainMinor} detail={countLabel(realized.saleCount, "matched sale")} />
         <Stat label="Above inflation" value={aboveInflationMinor === undefined ? "—" : formatMinor(aboveInflationMinor, { signed: true })} tone={aboveInflationMinor} detail={aboveInflationMinor === undefined ? "Refresh to load euro-area inflation" : "Against the same deposits"} />
         <Stat label="Against 7% target" value={versusTargetMinor === undefined ? "—" : formatMinor(versusTargetMinor, { signed: true })} tone={versusTargetMinor} detail="Your planning target" />

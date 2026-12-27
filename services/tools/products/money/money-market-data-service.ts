@@ -279,6 +279,7 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
     }
     if (!quoteDates.has(date)) return [];
     let costBasisMinor = 0;
+    let pricedCostBasisMinor = 0;
     let knownMarketValueMinor = 0;
     let complete = true;
     for (const position of openPositions) {
@@ -288,6 +289,7 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
         complete = false;
         continue;
       }
+      pricedCostBasisMinor += position.costBasisMinor;
       knownMarketValueMinor += marketValueMinor(position.quantity, price.close, price.currency === "USD" ? latestUsdRate : undefined);
     }
     const basisChange = costBasisMinor - (previousCostBasisMinor ?? costBasisMinor);
@@ -305,7 +307,7 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
       costBasisMinor,
       knownMarketValueMinor,
       cumulativeRealizedGainMinor,
-      knownUnrealizedGainMinor: knownMarketValueMinor - costBasisMinor,
+      knownUnrealizedGainMinor: knownMarketValueMinor - pricedCostBasisMinor,
       ...(inflationBenchmarkMinor === undefined ? {} : { inflationBenchmarkMinor }),
       target7PercentMinor,
       complete

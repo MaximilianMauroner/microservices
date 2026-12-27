@@ -343,4 +343,41 @@ describe("Money redesign views", () => {
       fetchMock.mockRestore();
     }
   });
+
+  it("computes the portfolio unrealized percentage from priced positions only", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-08-10T12:00:00.000Z",
+        positions: [
+          {
+            canonicalKey: "listing:XNAS:AAPL",
+            name: "Apple Inc.",
+            assetClass: "equity",
+            quantity: "1",
+            costBasisMinor: 10_000,
+            marketValueMinor: 13_000,
+            unrealizedGainMinor: 3_000,
+            close: "130",
+            currency: "EUR",
+            priceDate: "2026-08-10",
+            providerKey: "AAPL",
+            state: "fresh"
+          },
+          {
+            canonicalKey: "unmapped:revolut:AMZN",
+            name: "AMZN",
+            assetClass: "unknown",
+            quantity: "1",
+            costBasisMinor: 90_000,
+            state: "unpriced"
+          }
+        ],
+        history: [],
+        totals: { costBasisMinor: 100_000, knownMarketValueMinor: 13_000, knownUnrealizedGainMinor: 3_000, complete: false }
+      }
+    });
+    const html = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(html).toContain("+30.0%");
+    expect(html).not.toContain("+3.0%");
+  });
 });
