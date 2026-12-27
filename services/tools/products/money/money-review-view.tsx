@@ -15,7 +15,7 @@ import { isRuleCategorized } from "./money-category-rules.js";
 import { MoneyImportDrop, MoneyImportHistory } from "./money-ledger-views.js";
 import { MoneyRulesView } from "./money-rules-view.js";
 import { MONEY_REVIEW_TABS, moneyReviewCount, staleMoneyCashAccounts, type MoneyReviewTab } from "./money-tracker-navigation.js";
-import { EmptyState, formatDay, formatMinor, formatMonth, MoneyPanel, TransactionDescription } from "./money-ui.js";
+import { EmptyState, formatDay, formatMinor, formatMonth, MoneyPanel, positionStatusLabel, TransactionDescription } from "./money-ui.js";
 import { countLabel } from "@/lib/count-label";
 
 const TAB_LABELS: Record<MoneyReviewTab, string> = { queue: "Queue", rules: "Rules", imports: "Imports" };
@@ -338,7 +338,7 @@ function PriceQueue({ positions }: { positions: MoneyTrackerPageData["marketData
         {positions.map((position) => (
           <li key={position.canonicalKey} className="flex items-center justify-between gap-3 px-4 py-2.5">
             <span className="min-w-0 truncate font-medium">{position.name}</span>
-            <span className="shrink-0 text-muted-foreground">{position.state === "unpriced" ? "No price" : position.fxRateDate && (!position.priceDate || position.fxRateDate < position.priceDate) ? `FX from ${formatDay(position.fxRateDate)}` : position.priceDate ? `Price from ${formatDay(position.priceDate)}` : "Old price"}</span>
+            <span className="shrink-0 text-muted-foreground">{positionStatusLabel(position)}</span>
           </li>
         ))}
       </ul>

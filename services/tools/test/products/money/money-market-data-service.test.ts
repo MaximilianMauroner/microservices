@@ -401,6 +401,24 @@ describe("money market-data service", () => {
       marketValueMinor: 10_000,
       fxRateDate: "2026-06-10"
     });
+    expect(recovered.positions[0]?.staleReason).toBeUndefined();
+
+    // Labour Day (Fri May 1): price is 5d old (> 4 -> stale), FX from Apr 30 is 6d old (<= 6 -> fresh).
+    repository.readValuationInputs = vi.fn().mockResolvedValue({
+      events: [investmentEvent("2026-01-10", "buy", "1", -10_000)],
+      prices: [{
+        canonicalKey: "listing:XNAS:AAPL",
+        providerKey: "AAPL",
+        close: "120",
+        priceDate: "2026-05-01",
+        currency: "USD",
+        quotePerEuro: "1.2",
+        fxRateDate: "2026-04-30"
+      }]
+    });
+    const priceOnlyStaleService = new MoneyMarketDataService(repository, {} as never, {} as never, () => new Date("2026-05-06T12:00:00Z"));
+    const priceOnlyStale = await priceOnlyStaleService.snapshot("owner", { history: "none" });
+    expect(priceOnlyStale.positions[0]).toMatchObject({ state: "stale", staleReason: "price" });
   });
 });
 

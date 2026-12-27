@@ -380,4 +380,59 @@ describe("Money redesign views", () => {
     expect(html).toContain("+30.0%");
     expect(html).not.toContain("+3.0%");
   });
+
+  it("labels stale price vs stale FX accurately on Investments and Review", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-05-06T10:00:00.000Z",
+        positions: [
+          {
+            canonicalKey: "listing:XNAS:AAPL",
+            name: "Apple Inc.",
+            assetClass: "equity",
+            quantity: "1",
+            costBasisMinor: 10_000,
+            marketValueMinor: 12_000,
+            unrealizedGainMinor: 2_000,
+            close: "120",
+            currency: "USD",
+            quotePerEuro: "1.2",
+            fxRateDate: "2026-04-30",
+            priceDate: "2026-05-01",
+            providerKey: "AAPL",
+            state: "stale",
+            staleReason: "price"
+          },
+          {
+            canonicalKey: "listing:XNAS:MSFT",
+            name: "Microsoft Corporation",
+            assetClass: "equity",
+            quantity: "1",
+            costBasisMinor: 10_000,
+            marketValueMinor: 12_000,
+            unrealizedGainMinor: 2_000,
+            close: "120",
+            currency: "USD",
+            quotePerEuro: "1.2",
+            fxRateDate: "2026-01-15",
+            priceDate: "2026-05-06",
+            providerKey: "MSFT",
+            state: "stale",
+            staleReason: "fx"
+          }
+        ],
+        history: [],
+        totals: { costBasisMinor: 20_000, knownMarketValueMinor: 24_000, knownUnrealizedGainMinor: 4_000, complete: true }
+      }
+    });
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(investmentsHtml).toContain("Price from 1 May");
+    expect(investmentsHtml).not.toContain("FX from 30 Apr");
+    expect(investmentsHtml).toContain("FX from 15 Jan");
+
+    const reviewHtml = renderToStaticMarkup(<MoneyReviewView {...data} />);
+    expect(reviewHtml).toContain("Price from 1 May");
+    expect(reviewHtml).not.toContain("FX from 30 Apr");
+    expect(reviewHtml).toContain("FX from 15 Jan");
+  });
 });

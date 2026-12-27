@@ -58,6 +58,7 @@ import {
   MoneyPanel,
   PanelBody,
   PanelFooter,
+  positionStatusLabel,
   SERIES,
   ShareBar,
   Stat,
@@ -681,7 +682,7 @@ export function MoneyInvestmentsView({
                   <MoneyTableRow key={position.canonicalKey}>
                     <MoneyTableCell data-label="Instrument">
                       <span className="font-medium">{position.name}</span>
-                      {position.state !== "fresh" ? <Badge variant="outline" className="ml-2 text-warning">{position.state === "unpriced" ? "No price" : position.fxRateDate && (!position.priceDate || position.fxRateDate < position.priceDate) ? `FX from ${formatDay(position.fxRateDate)}` : `Price from ${position.priceDate ? formatDay(position.priceDate) : "earlier"}`}</Badge> : null}
+                      {position.state !== "fresh" ? <Badge variant="outline" className="ml-2 text-warning">{positionStatusLabel(position)}</Badge> : null}
                       <span className="sub">{assetClassLabel(position.assetClass)} · {position.providerKey ?? positionSymbolLabel(position.canonicalKey)} · cost {formatMinor(position.costBasisMinor)}</span>
                     </MoneyTableCell>
                     <MoneyTableCell data-label="Quantity" className="num hide-sm">{Number(position.quantity).toLocaleString("de-DE", { maximumFractionDigits: 4 })}</MoneyTableCell>

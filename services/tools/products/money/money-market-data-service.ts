@@ -20,6 +20,7 @@ export type MoneyMarketPosition = Readonly<{
   priceDate?: string;
   providerKey?: string;
   state: "fresh" | "stale" | "unpriced";
+  staleReason?: "price" | "fx" | "both";
 }>;
 
 export type MoneyMarketSnapshot = Readonly<{
@@ -130,6 +131,7 @@ export class MoneyMarketDataService {
       const priceStale = ageDays(price.priceDate, now) > maxAgeDays;
       // ECB publishes FX on TARGET business days; 6 calendar days covers weekends and 4-day holidays.
       const fxStale = price.currency !== "EUR" && (!price.fxRateDate || ageDays(price.fxRateDate, now) > 6);
+      const staleReason = priceStale && fxStale ? "both" : fxStale ? "fx" : priceStale ? "price" : undefined;
       return {
         canonicalKey,
         name,
@@ -144,7 +146,8 @@ export class MoneyMarketDataService {
         ...(price.fxRateDate ? { fxRateDate: price.fxRateDate } : {}),
         priceDate: price.priceDate,
         providerKey: price.providerKey,
-        state: priceStale || fxStale ? "stale" : "fresh"
+        state: staleReason ? "stale" : "fresh",
+        ...(staleReason ? { staleReason } : {})
       };
     }).sort((left, right) => (right.marketValueMinor ?? -1) - (left.marketValueMinor ?? -1) || left.name.localeCompare(right.name));
 
