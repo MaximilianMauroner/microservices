@@ -838,7 +838,8 @@ html[data-theme="light"]:has([data-suite-accent]) {
   /* A phone on its side is too short for a fixed sidebar footer, so it scrolls with the list. */
   @media (pointer: coarse) and (max-height: 32rem) {
     [data-sidebar="sidebar"] { overflow-y: auto; }
-    [data-sidebar="sidebar"] > [data-slot="sidebar-content"] { flex: none; overflow: visible; }
+    /* Important because the component's utility classes outrank this layer. */
+    [data-sidebar="sidebar"] > [data-slot="sidebar-content"] { flex: none !important; overflow: visible !important; }
   }
 }
 
