@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppActionResult } from "@tools-platform/service/kitchen-contract";
 import { RequestTooLarge } from "./batch";
 import { createSyncEngine } from "./engine";
@@ -245,14 +245,18 @@ describe("sync engine", () => {
     expect(engine.getState().notices).toEqual([]);
   });
 
-  it("sends a run of changes in one sync once the taps settle", async () => {
+  it("sends a run of changes in one sync once the taps settle", async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const { engine, sent } = await started();
     for (let tap = 0; tap < 3; tap += 1) {
       await engine.change("home", addMilk);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await vi.advanceTimersByTimeAsync(200);
     }
     expect(sent, "nothing goes out while the taps continue").toEqual([]);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await vi.advanceTimersByTimeAsync(799);
+    expect(sent, "the last tap restarts the one-second wait").toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(sent, "one push with all three changes").toEqual([["change-1", "change-3", "change-5"]]);
   });
   it("keeps a change on screen when its vault write ends while a sync reads the outbox", async () => {
