@@ -15,7 +15,7 @@ import { formatMonth } from "../../../products/money/money-ui.js";
 
 vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => false }));
 
-const currentMonth = `${new Date().toISOString().slice(0, 7)}-01`;
+const currentMonth = "2026-12-01";
 
 function pageData(overrides: Partial<MoneyTrackerPageData> = {}): MoneyTrackerPageData {
   return {
@@ -72,6 +72,7 @@ const spending: MoneyTrackerPageData["spending"] = {
 
 describe("Money redesign views", () => {
   it("saves deprecation and restoration, shows server errors, and blocks duplicate actions while busy", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${currentMonth}T12:00:00Z`) });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const invalidate = vi.fn(async () => {});
     const router = vi.spyOn(Router, "useRouter").mockReturnValue({ invalidate } as unknown as ReturnType<typeof Router.useRouter>);
@@ -127,6 +128,7 @@ describe("Money redesign views", () => {
       await act(async () => root.unmount());
       host.remove();
       router.mockRestore();
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });
