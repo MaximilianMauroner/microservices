@@ -96,7 +96,7 @@ export function Week({ data }: { data: OpenKitchen }) {
               }
               return (
                 <View key={day} style={[styles.day, { borderBottomColor: colors.border, paddingVertical: past ? 0 : 12 }]}>
-                  <View style={[styles.date, past && { minHeight: 48, justifyContent: "center", paddingTop: 0 }]}>
+                  <View style={[styles.date, past && { width: 52, minHeight: 48, justifyContent: "center", paddingTop: 0 }]}>
                     {past ? <T muted style={{ fontSize: 13 }}>{`${parts.weekday} ${parts.number}`}</T> : <>
                     <T weight={isToday ? "semibold" : "medium"} numberOfLines={1} adjustsFontSizeToFit style={[styles.small, { color: isToday ? page.ink : colors.mutedForeground }]}>{isToday ? text.today : parts.weekday}</T>
                     <View style={[styles.number, isToday && { backgroundColor: page.hue }]}>
@@ -156,8 +156,8 @@ const styles = StyleSheet.create({
   small: { fontSize: 12 },
   day: { flexDirection: "row", gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
   pastDay: { minHeight: 48, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth },
-  date: { width: 52, alignItems: "center", gap: 4, paddingTop: 4 },
-  number: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  date: { minWidth: 52, alignItems: "center", gap: 4, paddingTop: 4 },
+  number: { minWidth: 44, minHeight: 44, paddingHorizontal: 6, borderRadius: 999, alignItems: "center", justifyContent: "center" },
   meal: { minHeight: 64, flexDirection: "row", alignItems: "flex-start", gap: 8, borderWidth: 1, borderRadius: 12, padding: 8 },
   mealTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 4 },
   cooked: { flexDirection: "row", alignItems: "center", gap: 4 },
