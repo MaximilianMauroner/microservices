@@ -78,7 +78,7 @@ describe("ICE servers", () => {
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://rtc.live.cloudflare.com/v1/turn/keys/key-id-123456/credentials/generate-ice-servers");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer token-abcdefghijklmnop");
-    expect(JSON.parse(String(init.body))).toEqual({ ttl: 43200 });
+    expect(JSON.parse(String(init.body))).toEqual({ ttl: 7200 });
     expect(first.some(server => server.username === "user-1")).toBe(true);
     time += 29 * 60 * 1000;
     await lookup();
@@ -104,7 +104,7 @@ describe("ICE servers", () => {
     const secret = "s".repeat(32);
     const lookup = createIceServers({ coturn: { urls: ["turn:turn.example.test:3478"], secret } }, fetch, () => 1_000_000_000);
     const relay = (await lookup()).find(server => server.username);
-    expect(relay?.username).toBe(`${1_000_000 + 43200}:watch`);
+    expect(relay?.username).toBe(`${1_000_000 + 7200}:watch`);
     expect(relay?.credential).toBe(createHmac("sha1", secret).update(relay?.username ?? "").digest("base64"));
   });
 });

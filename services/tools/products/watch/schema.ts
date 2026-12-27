@@ -37,5 +37,7 @@ export async function applyWatchSchema(sql: Sql): Promise<void> {
     ALTER TABLE tools.watch_presence ADD COLUMN IF NOT EXISTS status smallint NOT NULL DEFAULT 0;
     -- The message a chat message answers, if any.
     ALTER TABLE tools.watch_messages ADD COLUMN IF NOT EXISTS reply_to bigint;
+    -- Whether this room issues relay access for WebRTC calls.
+    ALTER TABLE tools.watch_rooms ADD COLUMN IF NOT EXISTS relay_allowed boolean NOT NULL DEFAULT false;
   `);
 }

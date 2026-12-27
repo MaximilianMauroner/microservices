@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { diagnoseFailure, sendCamera } from "../../../products/watch/call.js";
+import { applyIceServers, diagnoseFailure, ICE_REFRESH_MS, sendCamera } from "../../../products/watch/call.js";
 
 const host = "candidate:1 1 udp 2122260223 4b1f6a2e-1c8d-4a55-9d6c-3f2e1a0b9c7d.local 54321 typ host generation 0";
 const srflx = "candidate:2 1 udp 1686052607 203.0.113.5 46154 typ srflx raddr 0.0.0.0 rport 0 generation 0";
@@ -50,5 +50,21 @@ describe("turning the camera on during a call", () => {
     const none = connection();
     sendCamera(none.pc, track, stream);
     expect(none.addTrack).toHaveBeenCalledWith(track, stream);
+  });
+});
+
+describe("refreshing ICE servers during long calls", () => {
+  it("refreshes well before 2-hour credentials expire and updates open peer connections", () => {
+    expect(ICE_REFRESH_MS).toBeLessThan(90 * 60 * 1000);
+    const fresh: RTCIceServer[] = [{ urls: ["turns:turn.example.test:443?transport=tcp"], username: "u2", credential: "c2" }];
+    const active = { connectionState: "connected" as RTCPeerConnectionState, setConfiguration: vi.fn() };
+    const closed = { connectionState: "closed" as RTCPeerConnectionState, setConfiguration: vi.fn() };
+    const failing = { connectionState: "connected" as RTCPeerConnectionState, setConfiguration: vi.fn(() => { throw new Error("unsupported"); }) };
+
+    applyIceServers([active, closed, failing], fresh);
+
+    expect(active.setConfiguration).toHaveBeenCalledWith({ iceServers: fresh });
+    expect(closed.setConfiguration).not.toHaveBeenCalled();
+    expect(failing.setConfiguration).toHaveBeenCalledWith({ iceServers: fresh });
   });
 });

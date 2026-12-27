@@ -2,7 +2,7 @@ import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/reques
 import { clientAddress, createRateLimit } from "../../platform/security/rate-limit.js";
 import { cleanName, MAX_NAME_LENGTH, parseVideoLink, readAction, WatchError, type RoomAction } from "./domain.js";
 import { MAX_PAGE_TOKEN_LENGTH, type CommentLookup } from "./comments.js";
-import type { IceLookup } from "./relay.js";
+import { PUBLIC_STUN, type IceLookup } from "./relay.js";
 import { MAX_MESSAGE_LENGTH, MAX_SIGNAL_LENGTH, signalKey, viewerId, type CallState, type RoomSnapshot, type ViewerStatus, type WatchRepository } from "./repository.js";
 import { playlistIdOf, type Playlist, type VideoFacts } from "./youtube.js";
 
@@ -50,9 +50,11 @@ export type RoomChanges = {
 export type TitleLookup = (url: string) => Promise<string | VideoFacts | undefined>;
 /** Reads a YouTube playlist, or null when it can't be read. */
 export type PlaylistLookup = (listId: string) => Promise<Playlist | null>;
+/** Checks whether the caller has an active signed-in session. */
+export type SessionCheck = (request: Request) => Promise<boolean>;
 
 /** Every room operation needs only the capability link. Changes must come from this site. */
-export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null, lookupIce: IceLookup = async () => [], lookupPlaylist: PlaylistLookup = async () => null) {
+export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null, lookupIce: IceLookup = async () => [], lookupPlaylist: PlaylistLookup = async () => null, hasSession: SessionCheck = async () => false) {
   const allowComments = createRateLimit({ limit: COMMENT_PAGES_PER_MINUTE, windowMs: 60 * 1000 });
   const allowIce = createRateLimit({ limit: ICE_REQUESTS_PER_MINUTE, windowMs: 60 * 1000 });
   const allowCreate = createRateLimit({ limit: ROOMS_PER_HOUR, windowMs: 60 * 60 * 1000 });
@@ -77,7 +79,8 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
       if (!token) {
         if (request.method !== "POST") return methodNotAllowed();
         if (!allowCreate(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Too many new rooms from this network. Try again in an hour.");
-        return room(await repository.create());
+        const relayAllowed = await hasSession(request).catch(() => false);
+        return room(await repository.create({ relayAllowed }));
       }
       if (!ROOM_TOKEN.test(token)) return unavailable();
       if (request.method === "GET" && action === undefined) {
@@ -99,12 +102,12 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
         const found = await lookupComments(video, page);
         return json(found ?? { comments: [], next: null, total: null, unavailable: true });
       }
-      // Where this room's callers can meet: STUN, plus relay logins when a relay is configured. Only
-      // rooms can ask, so the relay is not open to the internet.
+      // ICE servers for this room's callers: public STUN, plus relay access when enabled for the room.
       if (request.method === "GET" && action === "ice") {
         if (!allowIce(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Slow down a little and try again.");
-        if (!await repository.open(token)) return unavailable();
-        return json({ iceServers: await lookupIce() });
+        const found = await repository.open(token);
+        if (!found) return unavailable();
+        return json({ iceServers: found.relayAllowed ? await lookupIce() : [PUBLIC_STUN] });
       }
       if (request.method === "GET" && action === "updates") {
         const version = Number(url.searchParams.get("version"));
@@ -212,7 +215,10 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
   };
 }
 
-function room(snapshot: RoomSnapshot) { return json({ ...snapshot, serverNow: Date.now() }); }
+function room(snapshot: RoomSnapshot) {
+  const { relayAllowed: _, ...wire } = snapshot;
+  return json({ ...wire, serverNow: Date.now() });
+}
 function unavailable() { return json({ error: { code: "ROOM_UNAVAILABLE", message: "This room does not exist or has expired." } }, 404); }
 function methodNotAllowed() { return json({ error: { code: "METHOD_NOT_ALLOWED", message: "This operation is unavailable." } }, 405); }
 

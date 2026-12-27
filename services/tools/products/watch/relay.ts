@@ -18,9 +18,9 @@ export type RelayConfig = {
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-const PUBLIC_STUN: IceServer = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] };
-/** Relay logins last this long; a call that started keeps its relay for its whole length. */
-const CREDENTIAL_TTL_SECONDS = 12 * 60 * 60;
+export const PUBLIC_STUN: IceServer = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] };
+/** Relay logins last this long; active calls refresh them before they expire. */
+const CREDENTIAL_TTL_SECONDS = 2 * 60 * 60;
 /** Fresh logins are fetched at most this often and shared by everyone, so a full room asks once. */
 const REUSE_MS = 30 * 60 * 1000;
 const CLOUDFLARE_TIMEOUT_MS = 4000;

@@ -11,6 +11,8 @@ import { audioContext, unlockAudio } from "./audio.js";
  */
 const FALLBACK_ICE_SERVERS: RTCIceServer[] = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
 const ICE_TIMEOUT_MS = 5000;
+/** Refreshes ICE servers well within the 2-hour relay credential lifetime. */
+export const ICE_REFRESH_MS = 45 * 60 * 1000;
 const SPEAKING_LEVEL = 0.045;
 const SPEAKING_HOLD_MS = 450;
 /**
@@ -101,6 +103,14 @@ async function publicId(sessionId: string): Promise<string> {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 16);
 }
 
+/** Updates active peer connections with freshly fetched ICE servers so long calls keep valid relay access. */
+export function applyIceServers(connections: Iterable<Pick<RTCPeerConnection, "connectionState" | "setConfiguration">>, servers: RTCIceServer[]): void {
+  for (const pc of connections) {
+    if (pc.connectionState === "closed") continue;
+    try { pc.setConfiguration?.({ iceServers: servers }); } catch { /* ignore closed or unsupported connections */ }
+  }
+}
+
 /** Sends a camera that was turned on during a call, without setting the connection up again where it already carries video. */
 export function sendCamera(pc: RTCPeerConnection, track: MediaStreamTrack, stream: MediaStream) {
   const transceiver = pc.getTransceivers().find(entry => entry.receiver.track.kind === "video" && entry.sender.track === null);
@@ -131,7 +141,22 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
   const links = useRef(new Map<string, Link>());
   const localRef = useRef<MediaStream | null>(null);
   const iceServers = useRef<RTCIceServer[]>(FALLBACK_ICE_SERVERS);
+  const iceFetchedAt = useRef(0);
   const path = `/${encodeURIComponent(token)}`;
+
+  const loadIce = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const timeout = AbortSignal.timeout(ICE_TIMEOUT_MS);
+      const found = await request<{ iceServers: RTCIceServer[] }>(`${path}/ice`, {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (Array.isArray(found.iceServers) && found.iceServers.length) {
+        iceServers.current = found.iceServers;
+        iceFetchedAt.current = Date.now();
+        applyIceServers(Array.from(links.current.values(), link => link.pc), found.iceServers);
+      }
+    } catch { /* STUN alone still connects most networks */ }
+  }, [path]);
 
   useEffect(() => { void publicId(sessionId).then(setMyId); }, [sessionId]);
 
@@ -209,8 +234,16 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
       link.restarts++;
       link.localCandidates = [];
       link.remoteCandidates = [];
-      pc.restartIce();
-      arm();
+      const go = () => {
+        if (links.current.get(id) !== link) return;
+        pc.restartIce();
+        arm();
+      };
+      if (Date.now() - iceFetchedAt.current >= ICE_REFRESH_MS) {
+        void loadIce().finally(go);
+      } else {
+        go();
+      }
     };
     function arm() {
       clearTimeout(link.connectTimer);
@@ -239,7 +272,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
       }
     };
     return link;
-  }, [myId, send]);
+  }, [myId, send, loadIce]);
 
   const receive = useCallback(async (from: string, message: Signal) => {
     if (message.bye) { drop(from); return; }
@@ -419,6 +452,14 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     return () => clearInterval(timer);
   }, [joined]);
 
+  // Refreshes ICE servers while in a call so sessions longer than 2 hours keep valid relay credentials.
+  useEffect(() => {
+    if (!joined) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => { void loadIce(controller.signal); }, ICE_REFRESH_MS);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [joined, loadIce]);
+
   const join = useCallback(async () => {
     if (joined || joining) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") { setProblem("unsupported"); return; }
@@ -427,9 +468,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     setJoining(true);
     setProblem(null);
     // Relay logins are fetched alongside the camera prompt, so joining is no slower.
-    const servers = request<{ iceServers: RTCIceServer[] }>(`${path}/ice`, { signal: AbortSignal.timeout(ICE_TIMEOUT_MS) })
-      .then(found => { if (Array.isArray(found.iceServers) && found.iceServers.length) iceServers.current = found.iceServers; })
-      .catch(() => { /* STUN alone still connects most networks */ });
+    const servers = loadIce();
     const voice = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
     let stream: MediaStream | null = null;
     try {
@@ -449,7 +488,7 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     setVideo(stream.getVideoTracks().length > 0);
     setHasCamera(stream.getVideoTracks().length > 0);
     setJoined(true);
-  }, [joined, joining, path]);
+  }, [joined, joining, loadIce]);
 
   const leave = useCallback(() => {
     for (const id of [...links.current.keys()]) { send(id, { bye: true }); drop(id); }
@@ -530,9 +569,17 @@ export function useCall(token: string, sessionId: string, viewers: Viewer[]) {
     link.remoteCandidates = [];
     setStatuses(previous => new Map(previous).set(id, "connecting"));
     setFailures(previous => { const next = new Map(previous); next.delete(id); return next; });
-    link.pc.restartIce();
-    link.arm?.();
-  }, []);
+    const go = () => {
+      if (links.current.get(id) !== link) return;
+      link.pc.restartIce();
+      link.arm?.();
+    };
+    if (Date.now() - iceFetchedAt.current >= ICE_REFRESH_MS) {
+      void loadIce().finally(go);
+    } else {
+      go();
+    }
+  }, [loadIce]);
 
   const peers: CallPeer[] = joined ? callers.map(viewer => ({
     id: viewer.id,
