@@ -91,7 +91,7 @@ export function DocumentsPage({ initial }: { initial: DocumentsPageData }) {
       setSelectedIds(new Set());
     } catch { setCopyFallback(links); }
   }
-  const selectionBox = (document: MarkdownAdminDocument) => <input type="checkbox" className="size-4 accent-primary" aria-label={`Select ${document.filename}`} checked={selectedIds.has(document.token)} readOnly onClick={(event) => { event.stopPropagation(); toggle(document, event.shiftKey); }} />;
+  const selectionBox = (document: MarkdownAdminDocument) => <input type="checkbox" className="size-4 accent-primary pointer-coarse:size-6" aria-label={`Select ${document.filename}`} checked={selectedIds.has(document.token)} readOnly onClick={(event) => { event.stopPropagation(); toggle(document, event.shiftKey); }} />;
 
   return <>
     <AppShell product="Document Share" accent="rose" icon={favicons.markdownShare} />

@@ -235,7 +235,7 @@ describe("TanStack Start request boundaries", () => {
 
   it("keeps Document Share sync on its own origin", () => {
     const policy = documentContentSecurityPolicy("request-nonce", false, [], true);
-    expect(policy).toContain("connect-src 'self';");
+    expect(policy).toContain("connect-src 'self' blob:;");
     expect(policy).toContain("img-src 'self' data: https:;");
     expect(policy).not.toContain("connect-src *");
   });

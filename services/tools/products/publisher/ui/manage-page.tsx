@@ -424,7 +424,7 @@ function ArtifactTable({ uploads, loaded, total, filtered, readFailed, onRetry, 
   const { copy, copied, failed: copyFailed } = useCopyToClipboard();
   const [copyTarget, setCopyTarget] = useState<UploadSummary>();
   const selectionBox = (upload: UploadSummary) => <input
-    type="checkbox" className="size-4 shrink-0 accent-primary" aria-label={`Select ${upload.filename}`}
+    type="checkbox" className="size-4 shrink-0 accent-primary pointer-coarse:size-6" aria-label={`Select ${upload.filename}`}
     checked={selectedIds.has(upload.id)} readOnly
     onClick={(event) => { event.stopPropagation(); onToggle(upload.id, event.shiftKey); }}
   />;

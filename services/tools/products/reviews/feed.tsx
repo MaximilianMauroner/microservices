@@ -208,7 +208,7 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
         {steps ? filters : null}
         <nav aria-label="Review folders" className="-mx-2 flex max-sm:order-last max-sm:w-full">
           {(Object.keys(FOLDERS) as Folder[]).map((name) => <Link key={name} to="/reviews" search={name === "inbox" ? {} : { folder: name }} activeOptions={{ exact: true, includeSearch: true }}
-            className="flex min-h-11 items-center gap-1 rounded-md px-2 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground sm:min-h-9">
+            className="flex min-h-11 pointer-coarse:min-h-12 items-center gap-1 rounded-md px-2 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground sm:min-h-9">
             {FOLDERS[name]}{name === "done" ? fresh ? <span className="rounded-full bg-positive/15 px-1.5 text-xs leading-5 font-semibold tabular-nums text-positive">{fresh}<span className="sr-only"> new</span></span> : null
               : counts[name] ? <span className="font-normal tabular-nums opacity-70">{counts[name]}</span> : null}
           </Link>)}
