@@ -32,6 +32,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -216,7 +217,7 @@ class MainActivity : Activity() {
     /** The site's sign-in page never shows in the WebView, because Google refuses to sign in there. */
     private fun interceptSignIn(url: String): Boolean {
         if (Rules.pathOf(url) != "/sign-in") return false
-        Uri.parse(url).getQueryParameter("returnTo")?.takeIf { Rules.isLocalPath(it) && !it.startsWith("/api/") }?.let { returnPath = it }
+        Uri.parse(url).getQueryParameter("returnTo")?.takeIf { Rules.isLocalPath(it) && Rules.firstSegment(Rules.ORIGIN + it) != "api" }?.let { returnPath = it }
         web.stopLoading()
         showSignIn()
         return true
@@ -257,7 +258,7 @@ class MainActivity : Activity() {
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
-                if (!request.isForMainFrame) return request.url.scheme != "https"
+                if (!request.isForMainFrame) return request.url.scheme != "https" || Rules.isPublishedPage(url)
                 // A published file is saved, never shown here. The server sends it to the storage host.
                 if (Rules.isFileUrl(url)) {
                     download(url, URLUtil.guessFileName(url, null, null), null)
@@ -267,6 +268,13 @@ class MainActivity : Activity() {
                 if (Rules.isAppUrl(url) && !Rules.isPublishedPage(url)) return interceptSignIn(url)
                 openOutside(request.url)
                 return true
+            }
+
+            // The one place every load passes, including history, restored pages, Retry and frames.
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!Rules.isPublishedPage(request.url.toString())) return null
+                val message = "Published pages open in the browser. Go back to continue."
+                return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), message.byteInputStream())
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {

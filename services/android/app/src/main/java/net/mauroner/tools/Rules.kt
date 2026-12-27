@@ -1,5 +1,6 @@
 package net.mauroner.tools
 
+import java.net.URLDecoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -27,7 +28,24 @@ object Rules {
      * HTML someone published. It is served from the Tools origin, so its script would act as the app: it opens in the
      * browser instead.
      */
-    fun isPublishedPage(url: String): Boolean = pathOf(url)?.let { it.startsWith("/artifacts/") || it.startsWith("/p/") } == true
+    fun isPublishedPage(url: String): Boolean = firstSegment(url).let { it == "artifacts" || it == "p" }
+
+    /**
+     * The first part of the path as the browser and the server read it, so that `/./p/x`, `/a/../p/x`
+     * and `/%61rtifacts/x` cannot pass as other addresses.
+     */
+    fun firstSegment(url: String): String? {
+        val path = pathOf(url) ?: return null
+        val segments = ArrayDeque<String>()
+        path.split('/', '\\').forEach { raw ->
+            when (val segment = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)) {
+                "", "." -> Unit
+                ".." -> segments.removeLastOrNull()
+                else -> segments.addLast(segment)
+            }
+        }
+        return segments.firstOrNull()?.substringBefore('/')?.lowercase()
+    }
 
     /** A file a Tools page made itself. */
     fun isAppBlob(url: String): Boolean = url.startsWith("blob:$ORIGIN/")

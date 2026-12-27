@@ -41,6 +41,10 @@ class RulesTest {
         assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/publisher"))
         assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/links?url=/p/abc"))
         assertFalse(Rules.isPublishedPage("https://evil.test/p/abc"))
+        listOf("/./artifacts/abc", "/x/../p/abc", "/%2e/artifacts/abc", "/%61rtifacts/abc", "//p/abc", "/artifacts%2Fabc", "/x\\..\\p/abc")
+            .forEach { assertTrue(it, Rules.isPublishedPage(Rules.ORIGIN + it)) }
+        assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/p/../publisher"))
+        assertEquals("api", Rules.firstSegment("https://tools.mauroner.net/./api/reports"))
     }
 
     @Test
