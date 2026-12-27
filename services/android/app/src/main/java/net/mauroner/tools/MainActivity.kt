@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private var stoppedAt = 0L
     private var backRegistered = false
     private var backCallback: OnBackInvokedCallback? = null
+    private val afterUnlock = mutableListOf<() -> Unit>()
 
     private val lockEnabled get() = preferences.getBoolean("lock", false)
 
@@ -195,6 +196,7 @@ class MainActivity : Activity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
+            allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setGeolocationEnabled(false)
         }
@@ -310,7 +312,8 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (unlocked && stoppedAt != 0L && SystemClock.elapsedRealtime() - stoppedAt > RELOCK_AFTER_MS) unlocked = false
+        relockIfStale()
+        stoppedAt = 0L
         if (lockEnabled && !unlocked) {
             lockScreen(true)
             unlock()
@@ -323,6 +326,17 @@ class MainActivity : Activity() {
         CookieManager.getInstance().flush()
     }
 
+    private fun relockIfStale() {
+        if (unlocked && stoppedAt != 0L && SystemClock.elapsedRealtime() - stoppedAt > RELOCK_AFTER_MS) unlocked = false
+    }
+
+    /** Dialogs have their own windows, which hiding the app's screen does not cover, so they wait for the unlock. */
+    private fun whenUnlocked(action: () -> Unit) {
+        // A new intent arrives before onStart, so the lock may be due and not yet applied.
+        relockIfStale()
+        if (lockEnabled && !unlocked) afterUnlock += action else action()
+    }
+
     private fun lockScreen(locked: Boolean) {
         findViewById<View>(android.R.id.content).let { content ->
             (content as FrameLayout).getChildAt(0).visibility = if (locked) View.INVISIBLE else View.VISIBLE
@@ -332,6 +346,9 @@ class MainActivity : Activity() {
     private fun unlock() = authenticate("Unlock Tools", onRefused = { moveTaskToBack(true) }) {
         unlocked = true
         lockScreen(false)
+        val waiting = afterUnlock.toList()
+        afterUnlock.clear()
+        waiting.forEach { it() }
     }
 
     private fun authenticate(title: String, onRefused: () -> Unit, onSuccess: () -> Unit) {
@@ -352,7 +369,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun offerLock() {
+    private fun offerLock() = whenUnlocked {
         val enabled = lockEnabled
         AlertDialog.Builder(this)
             .setTitle(if (enabled) "Turn off the app lock?" else "Lock Tools?")
@@ -361,6 +378,7 @@ class MainActivity : Activity() {
                 authenticate("Confirm", onRefused = {}) {
                     preferences.edit().putBoolean("lock", !enabled).apply()
                     unlocked = true
+                    lockScreen(false)
                     applySecureFlag()
                 }
             }
@@ -373,15 +391,15 @@ class MainActivity : Activity() {
     private fun checkForUpdate() {
         thread {
             val update = Updater.check() ?: return@thread
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
+            runOnUiThread { whenUnlocked {
+                if (isFinishing || isDestroyed) return@whenUnlocked
                 AlertDialog.Builder(this)
                     .setTitle("Update to ${update.version}?")
                     .setMessage("You have ${BuildConfig.VERSION_NAME}. The new version is downloaded from GitHub.")
                     .setPositiveButton("Update") { _, _ -> installUpdate(update) }
                     .setNegativeButton("Later", null)
                     .show()
-            }
+            } }
         }
     }
 
