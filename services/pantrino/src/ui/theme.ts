@@ -2,7 +2,7 @@ import { useColorScheme } from "react-native";
 
 export type PageKey = "today" | "week" | "shopping" | "kitchen" | "day" | "foods" | "weight" | "insights" | "train";
 
-/** Colors copied from services/tools/app/styles.css, so the app looks like the web Kitchen in both themes. */
+/** Colors based on services/tools/app/styles.css, so the app looks like the web Kitchen in both themes. */
 const dark = {
   background: "#000000",
   foreground: "#ffffff",
@@ -11,14 +11,14 @@ const dark = {
   mutedForeground: "#ababab",
   border: "#252525",
   control: "#121212",
-  controlBorder: "#4a4a4a",
+  controlBorder: "#636363",
   onPage: "#ffffff",
   destructive: "#ff7474",
   positive: "#6ee7b7",
   ripple: "rgba(255,255,255,0.14)",
   warning: "#fcd34d",
   /** Bodyshop pages use the Bodyshop hues from services/tools/app/styles.css. */
-  page: { week: "#c4402b", shopping: "#1f7d47", kitchen: "#7343b5", today: "#c4402b", day: "#d4503b", foods: "#23935d", weight: "#2a6fbd", insights: "#7343b5", train: "#146965" },
+  page: { week: "#c4402b", shopping: "#1f7d47", kitchen: "#7343b5", today: "#c4402b", day: "#bf3f2c", foods: "#1c7a4c", weight: "#2a6fbd", insights: "#7343b5", train: "#146965" },
   pageInk: { week: "#ff8a73", shopping: "#5fd08f", kitchen: "#c3a2f5", today: "#ff8a73", day: "#ef7d6b", foods: "#5cbf8a", weight: "#6fb0f0", insights: "#c3a2f5", train: "#69d7cd" },
   /** Bodyshop nutrient colors from services/tools/app/styles.css. */
   nutrient: { kcal: "#f2b85a", protein: "#6fb0f0", carbs: "#f2b85a", fat: "#e47ba6", fiber: "#5cbf8a" },
@@ -33,7 +33,7 @@ const light: typeof dark = {
   mutedForeground: "#686868",
   border: "#dedede",
   control: "#ffffff",
-  controlBorder: "#c4c4c4",
+  controlBorder: "#8f8f8f",
   onPage: "#ffffff",
   destructive: "#c73333",
   positive: "#047857",
@@ -41,7 +41,7 @@ const light: typeof dark = {
   warning: "#b45309",
   page: dark.page,
   pageInk: dark.page,
-  nutrient: { kcal: "#dc9415", protein: "#2a6fbd", carbs: "#dc9415", fat: "#c2477d", fiber: "#23935d" },
+  nutrient: { kcal: "#a16608", protein: "#2a6fbd", carbs: "#a16608", fat: "#c2477d", fiber: "#1c7a4c" },
   groups: ["#d4503b", "#74841a", "#b0712c", "#23935d", "#78716c", "#8655c4", "#2a7fbd", "#c24a7d"]
 };
 

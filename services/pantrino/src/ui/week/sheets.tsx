@@ -13,7 +13,7 @@ import { useLanguage, useText } from "../language";
 import { type DraftLine, draftLines, LineEditor, useResolveLines } from "../lines";
 import { useColors } from "../theme";
 import { useCook } from "./use-cook";
-import { defaultMeal, moveStrip, planStrip, restoreMeal, type WeekView } from "./model";
+import { defaultMeal, moveStrip, parseBatchWeight, planStrip, restoreMeal, type WeekView } from "./model";
 import { bodyMeal, fromBatch, fromRecipe } from "../../body/model";
 import { LogSheet } from "../body/log-sheet";
 import { TEXT as BODY_TEXT } from "../body/text";
@@ -175,8 +175,8 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
   const [meal, setMeal] = useState(entry.meal);
   const [weight, setWeight] = useState("");
   const [remaining, setRemaining] = useState(entry.servings);
-  const grams = weight.trim() ? Number(weight.replace(",", ".")) : undefined;
-  const validWeight = grams === undefined || (Number.isFinite(grams) && grams > 0);
+  const { grams, error: weightError } = parseBatchWeight(weight);
+  const validWeight = !weightError;
   const batchText = useText(BATCH_TEXT);
   const markCooked = useCook(data, notify);
   const [editing, setEditing] = useState<{ lines: DraftLine[]; error?: string } | null>(null);
@@ -227,7 +227,7 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
     onClose();
   }
 
-  const batch = entry.cooked ? data.kitchen.leftovers.find((one) => one.id === entry.id) : undefined;
+  const batch = entry.cooked ? data.kitchen.leftovers.find(one => (one.batch?.planId ?? one.id) === entry.id) : undefined;
   if (logging) {
     const food = batch ? fromBatch(data.kitchen.kitchen.id, batch)
       : fromRecipe({ name: entry.recipe, servings: entry.servings, lines: entry.lines }, new Map(data.kitchen.ingredients.map((one) => [one.id, one])));
@@ -271,7 +271,8 @@ export function EntrySheet({ entry, data, onClose, notify, presentation = "sheet
           </View>
           <View style={{ gap: 6 }}>
             <T weight="medium">{batchText.weight}</T>
-            <Field accessibilityLabel={batchText.weight} inputMode="decimal" value={weight} onChangeText={setWeight} />
+            <Field accessibilityLabel={batchText.weight} aria-invalid={!validWeight} inputMode="decimal" value={weight} onChangeText={setWeight} />
+            {weightError ? <T accessibilityRole="alert" style={{ color: colors.destructive }}>{batchText[weightError]}</T> : null}
           </View>
         </> : <T muted>{text.cookedMeal}</T>}
         <View accessibilityLabel={text.ingredientsLabel} style={{ gap: 10 }}>

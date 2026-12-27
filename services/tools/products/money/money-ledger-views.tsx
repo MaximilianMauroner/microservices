@@ -58,6 +58,7 @@ import {
   MoneyPanel,
   PanelBody,
   PanelFooter,
+  positionStatusLabel,
   SERIES,
   ShareBar,
   Stat,
@@ -241,6 +242,7 @@ export function MoneyImportDrop({ lastImport }: { lastImport?: string }) {
 /** Import history with delete and rebuild. */
 export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "imports">) {
   const router = useRouter();
+  const [confirming, setConfirming] = useState<string>();
   const [deleting, setDeleting] = useState<string>();
   const [deleteError, setDeleteError] = useState<string>();
   const [reimporting, setReimporting] = useState(false);
@@ -257,6 +259,8 @@ export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "impo
     } catch (caught) {
       setDeleteError(message(caught));
     } finally {
+      // The reason of a refusal is on the page behind the question.
+      setConfirming(undefined);
       setDeleting(undefined);
     }
   };
@@ -325,7 +329,7 @@ export function MoneyImportHistory({ imports }: Pick<MoneyTrackerPageData, "impo
                     <MoneyTableCell data-label="New rows" className="num">{item.insertedCount.toLocaleString("en-GB")}</MoneyTableCell>
                     <MoneyTableCell data-label="Duplicates" className="num hide-sm text-muted-foreground">{item.duplicateCount.toLocaleString("en-GB")}</MoneyTableCell>
                     <MoneyTableCell data-label="Actions" className="num">
-                      <AlertDialog>
+                      <AlertDialog open={confirming === item.id} onOpenChange={(open) => setConfirming(open ? item.id : undefined)}>
                         <AlertDialogTrigger aria-label={`Delete ${item.filename}`} render={<Button type="button" variant="destructive-subtle" size="icon-sm" disabled={deleting !== undefined || reimporting} />}>
                           <Trash2 />
                         </AlertDialogTrigger>
@@ -469,7 +473,7 @@ export function MoneyInvestmentsView({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string>();
   const [positionQuery, setPositionQuery] = useState("");
-  const [positionClass, setPositionClass] = useState<"all" | "equity" | "etf" | "crypto">("all");
+  const [positionClass, setPositionClass] = useState<"all" | "equity" | "etf" | "crypto" | "unknown">("all");
   const [positionSort, setPositionSort] = useState<MoneySort<PositionSortKey>>({ key: "value", direction: "desc" });
   const movesSince = useMemo(() => new Map(checkIn?.positions.map((move) => [move.canonicalKey, move])), [checkIn]);
   const cutoff = new Date(marketData.asOf);
@@ -492,7 +496,9 @@ export function MoneyInvestmentsView({
     [cutoffDate, history, investments.trades, period],
   );
   const priced = marketData.positions.filter((position) => position.marketValueMinor !== undefined);
-  const needsPrice = marketData.positions.filter((position) => position.state !== "fresh").length;
+  const pricedCostBasisMinor = priced.reduce((sum, position) => sum + position.costBasisMinor, 0);
+  const unpricedCount = marketData.positions.filter((position) => position.state === "unpriced").length;
+  const needsReview = marketData.positions.filter((position) => position.state !== "fresh").length;
   const priceDate = priced.flatMap((position) => (position.priceDate ? [position.priceDate] : [])).sort().at(-1);
   const total = priced.reduce((sum, position) => sum + (position.marketValueMinor ?? 0), 0);
   const allocation = (["etf", "equity", "crypto"] as const)
@@ -541,7 +547,7 @@ export function MoneyInvestmentsView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
           {countLabel(marketData.positions.length, "position")}{priceDate ? ` · prices from ${formatDay(priceDate)}` : ""}
-          {needsPrice ? <span className="text-warning"> · {needsPrice} without a current price</span> : null}
+          {needsReview ? <span className="text-warning"> · {countLabel(needsReview, "needs review", "need review")}</span> : null}
         </p>
         <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
           <RefreshCw className={refreshing ? "opacity-50" : ""} />
@@ -554,10 +560,18 @@ export function MoneyInvestmentsView({
           <AlertDescription>{refreshError}. Cached prices stay in use.</AlertDescription>
         </Alert>
       ) : null}
+      {!marketData.totals.complete ? (
+        <Alert>
+          <AlertTitle>Portfolio total is incomplete</AlertTitle>
+          <AlertDescription>
+            {countLabel(unpricedCount, "position has", "positions have")} no price, so market value leaves {unpricedCount === 1 ? "it" : "them"} out.
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <StatStrip label="Portfolio summary">
         <Stat label="Market value" value={formatMinor(marketData.totals.knownMarketValueMinor)} detail={!marketData.positions.length ? "No positions" : marketData.totals.complete ? "All positions priced" : "Priced positions only"} />
         <Stat label="Cost basis" value={formatMinor(marketData.totals.costBasisMinor)} detail="FIFO, with fees" />
-        <Stat label="Unrealized" value={formatMinor(marketData.totals.knownUnrealizedGainMinor, { signed: true })} tone={marketData.totals.knownUnrealizedGainMinor} detail={gainPercent(marketData.totals.knownUnrealizedGainMinor, marketData.totals.costBasisMinor)} />
+        <Stat label="Unrealized" value={formatMinor(marketData.totals.knownUnrealizedGainMinor, { signed: true })} tone={marketData.totals.knownUnrealizedGainMinor} detail={gainPercent(marketData.totals.knownUnrealizedGainMinor, pricedCostBasisMinor)} />
         <Stat label="Realized" value={formatMinor(realized.gainMinor, { signed: true })} tone={realized.gainMinor} detail={countLabel(realized.saleCount, "matched sale")} />
         <Stat label="Above inflation" value={aboveInflationMinor === undefined ? "—" : formatMinor(aboveInflationMinor, { signed: true })} tone={aboveInflationMinor} detail={aboveInflationMinor === undefined ? "Refresh to load euro-area inflation" : "Against the same deposits"} />
         <Stat label="Against 7% target" value={versusTargetMinor === undefined ? "—" : formatMinor(versusTargetMinor, { signed: true })} tone={versusTargetMinor} detail="Your planning target" />
@@ -644,6 +658,7 @@ export function MoneyInvestmentsView({
               <NativeSelectOption value="etf">ETFs</NativeSelectOption>
               <NativeSelectOption value="equity">Stocks</NativeSelectOption>
               <NativeSelectOption value="crypto">Crypto</NativeSelectOption>
+              <NativeSelectOption value="unknown">Other</NativeSelectOption>
             </NativeSelect>
           </>
         }
@@ -668,8 +683,8 @@ export function MoneyInvestmentsView({
                   <MoneyTableRow key={position.canonicalKey}>
                     <MoneyTableCell data-label="Instrument">
                       <span className="font-medium">{position.name}</span>
-                      {position.state !== "fresh" ? <Badge variant="outline" className="ml-2 text-warning">{position.state === "unpriced" ? "No price" : `Price from ${position.priceDate ? formatDay(position.priceDate) : "earlier"}`}</Badge> : null}
-                      <span className="sub">{assetClassLabel(position.assetClass)} · {position.providerKey ?? position.canonicalKey} · cost {formatMinor(position.costBasisMinor)}</span>
+                      {position.state !== "fresh" ? <Badge variant="outline" className="ml-2 text-warning">{positionStatusLabel(position)}</Badge> : null}
+                      <span className="sub">{assetClassLabel(position.assetClass)} · {position.providerKey ?? positionSymbolLabel(position.canonicalKey)} · cost {formatMinor(position.costBasisMinor)}</span>
                     </MoneyTableCell>
                     <MoneyTableCell data-label="Quantity" className="num hide-sm">{Number(position.quantity).toLocaleString("de-DE", { maximumFractionDigits: 4 })}</MoneyTableCell>
                     <MoneyTableCell data-label="Price" className="num hide-sm">{position.close && position.currency ? decimalMoney(position.close, position.currency) : "—"}</MoneyTableCell>
@@ -716,7 +731,13 @@ export function MoneyInvestmentsView({
 }
 
 function assetClassLabel(assetClass: string) {
-  return assetClass === "etf" ? "ETFs" : assetClass === "equity" ? "Stocks" : assetClass === "crypto" ? "Crypto" : assetClass;
+  return assetClass === "etf" ? "ETFs" : assetClass === "equity" ? "Stocks" : assetClass === "crypto" ? "Crypto" : assetClass === "unknown" ? "Other" : assetClass;
+}
+
+function positionSymbolLabel(canonicalKey: string) {
+  if (!canonicalKey.startsWith("unmapped:")) return canonicalKey;
+  const symbol = canonicalKey.split(":").slice(2).join(":");
+  return symbol || canonicalKey;
 }
 
 type PortfolioChartPoint = Readonly<{

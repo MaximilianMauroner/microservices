@@ -164,5 +164,31 @@ it("restores all weekly checks in one action", () => {
 it("undoes only the amount purchased in the original unit", () => show([], async () => {
   await act(async () => button("Bought Rice, 100 g")!.click());
   await act(async () => button("Undo")!.click());
-  expect(mocks.run.mock.lastCall?.[0].data.action).toEqual({ type: "stock.subtract", ingredientId: "rice", amount: 100, unit: "g" });
+  expect(mocks.run.mock.lastCall?.[0].data.action).toEqual({ type: "stock.subtract", ingredientId: "rice", amount: 100, unit: "g", operationId: expect.any(String) });
 }, [{ ingredientId: "rice", ingredient: "Rice", unit: "g", section: "Grains", needed: 125, inStock: 25, toBuy: 100, recipes: ["Curry"] }]));
+
+it("reuses the purchase receipt after losing the first response", () => show([], async () => {
+  const { applyKitchenAction } = await import("../../../products/kitchen/actions.js");
+  const receipts = new Set<string>();
+  let stock = 0;
+  const scope = { addStock: async (_id: string, amount: number) => { stock += amount; } };
+  const store = {
+    open: async () => scope, forgetOldAppliedActions: async () => {},
+    applyOnce: async (_who: unknown, id: string, _kitchen: string, work: (value: typeof scope) => Promise<void>) => {
+      if (!receipts.has(id)) await work(scope);
+      receipts.add(id);
+      return { status: "applied" };
+    }
+  } as unknown as Parameters<typeof applyKitchenAction>[0];
+  let attempts = 0;
+  mocks.run.mockImplementation(async ({ data: { action } }) => {
+    await applyKitchenAction(store, { role: "member", subject: "shopper" }, kitchen.id, action);
+    if (++attempts === 1) throw new Error("Connection lost");
+    return {};
+  });
+  await act(async () => button("Bought Rice, 500 g")!.click());
+  await act(async () => button("Try again")!.click());
+  expect(attempts).toBe(2);
+  expect(stock).toBe(500);
+  expect(receipts.size).toBe(1);
+}, [{ ingredientId: "rice", ingredient: "Rice", unit: "g", section: "Grains", needed: 500, inStock: 0, toBuy: 500, recipes: ["Curry"] }]));

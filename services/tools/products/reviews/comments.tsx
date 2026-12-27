@@ -20,6 +20,11 @@ export function withNote(answer: ReviewAnswer, note: ReviewNote): ReviewAnswer {
 
 export const withoutNote = (answer: ReviewAnswer, id: string): ReviewAnswer => ({ ...answer, notes: (answer.notes ?? []).filter((note) => note.id !== id) });
 
+/** The open comment takes the keys, so that no letter is taken for a shortcut. An old one opens without the keyboard of a phone. */
+export function focusEditor(editor: HTMLElement | null | undefined, note: ReviewNote) {
+  (hasContent(note) ? editor : editor?.querySelector("textarea"))?.focus({ preventScroll: true });
+}
+
 export function NoteEditor({ note, kind, about, canSuggest = false, onChange, onRemove, onClose, onBlur }: { note: ReviewNote; kind: "text" | "image"; about: string; canSuggest?: boolean; onChange: (note: ReviewNote, delay?: number) => void; onRemove: () => void; onClose: () => void; onBlur: () => void }) {
   const words = isPin(note) ? undefined : note;
   function toggle(tag: NoteTag) {
@@ -27,7 +32,7 @@ export function NoteEditor({ note, kind, about, canSuggest = false, onChange, on
     onChange(current === tag ? rest as ReviewNote : { ...rest, tag } as ReviewNote);
   }
   const finish = (event: KeyboardEvent) => { if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) { event.preventDefault(); onClose(); } };
-  return <div role="group" aria-label="Comment" data-note-editor="" onKeyDown={finish} className="grid gap-2.5 rounded-lg border border-primary/40 bg-background p-3 shadow-lg max-lg:rounded-b-none">
+  return <div role="group" aria-label="Comment" data-note-editor="" tabIndex={-1} onKeyDown={finish} className="grid gap-2.5 rounded-lg border border-primary/40 bg-background p-3 shadow-lg outline-none max-lg:rounded-b-none">
     <p className="line-clamp-2 border-l-2 border-warning pl-2 text-xs whitespace-pre-wrap text-muted-foreground">{about}</p>
     <Textarea value={note.comment} onChange={(event) => onChange({ ...note, comment: event.target.value }, TYPING_SAVE_DELAY_MS)} onBlur={onBlur} maxLength={4000} rows={2} aria-label="Comment" placeholder={note.tag === "question" ? "What do you want to know?" : "Comment"} />
     {words?.rewrite !== undefined ? <div className="grid gap-1"><label className="text-xs font-medium" htmlFor={`rewrite-${note.id}`}>Replace with</label>
@@ -44,7 +49,7 @@ export function NoteEditor({ note, kind, about, canSuggest = false, onChange, on
   </div>;
 }
 
-function CommentText({ note }: { note: ReviewNote }) {
+export function CommentText({ note }: { note: ReviewNote }) {
   return <>
     {!isPin(note) ? <span className="mb-1 line-clamp-2 border-l-2 border-warning pl-2 text-xs whitespace-pre-wrap text-muted-foreground">{note.quote}</span> : null}
     {note.tag ? <span className="font-medium">{NOTE_TAGS[note.tag].label}</span> : null}{note.tag && note.comment ? ": " : null}{note.comment}

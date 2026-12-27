@@ -300,10 +300,12 @@ describe("money import service", () => {
     const rule = { matchField: "description", matchOperator: "word", matchValue: "  Café   Shop  ", category: "dining" };
     await service.previewCategoryRule(rule);
     expect(preview).toHaveBeenCalledWith({ ...rule, matchValue: "cafe shop" });
-    expect(() => service.saveCategoryRule({ ...rule, actor: "operator@example.test", expectedMatchCount: -1 })).toThrow("Preview the rule");
+    const token = "a".repeat(64);
+    expect(() => service.saveCategoryRule({ ...rule, actor: "operator@example.test", expectedMatchCount: -1, previewToken: token })).toThrow("Preview the rule");
+    expect(() => service.saveCategoryRule({ ...rule, actor: "operator@example.test", expectedMatchCount: 0, previewToken: "not-a-token" })).toThrow("Preview the rule");
     const scoped = { ...rule, ruleId: "00000000-0000-4000-8000-000000000001", accountId: "00000000-0000-4000-8000-000000000000", category: "uncategorized" };
-    await service.saveCategoryRule({ ...scoped, actor: "operator@example.test", expectedMatchCount: 0 });
-    expect(save).toHaveBeenCalledWith({ ...scoped, matchValue: "cafe shop", actor: "operator@example.test", expectedMatchCount: 0 });
+    await service.saveCategoryRule({ ...scoped, actor: "operator@example.test", expectedMatchCount: 0, previewToken: token });
+    expect(save).toHaveBeenCalledWith({ ...scoped, matchValue: "cafe shop", actor: "operator@example.test", expectedMatchCount: 0, previewToken: token });
     expect(() => service.previewCategoryRule({ ...rule, matchField: "mcc", matchOperator: "equals", matchValue: "text" })).toThrow("3 or 4 digits");
     expect(() => service.previewCategoryRule({ ...rule, matchField: "source_type" })).toThrow("only match exactly");
     expect(() => service.previewCategoryRule({ ...rule, accountId: "not-an-account" })).toThrow("valid account");
@@ -520,10 +522,10 @@ class MemoryMoneyRepository implements MoneyOwnerRepository {
   async readActivityPage(input: MoneyActivityPageInput) { this.lastActivityInput = input; return { items: [], total: 0, hasMore: false }; }
 
   async setTransactionCategory() { return { affectedCount: 1 }; }
-  async previewCategoryRule() { return { matchCount: 0, changeCount: 0, manualCount: 0, examples: [] }; }
+  async previewCategoryRule() { return { matchCount: 0, changeCount: 0, manualCount: 0, previewToken: "0".repeat(64), examples: [] }; }
   async saveCategoryRule() { return { ruleId: "00000000-0000-4000-8000-000000000001", affectedCount: 0 }; }
   async deleteCategoryRule() { return undefined; }
-  async previewTransferRule(input: MoneyTransferRuleInput) { this.lastTransferRule = input; return { matchCount: 0, examples: [] }; }
+  async previewTransferRule(input: MoneyTransferRuleInput) { this.lastTransferRule = input; return { matchCount: 0, previewToken: "0".repeat(64), examples: [] }; }
   async createTransferRule() { return { affectedCount: 0 }; }
   async deleteTransferRule() { return false; }
   async setTransferDisposition() {}

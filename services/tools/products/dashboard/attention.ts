@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { PrivateSnapshotDocument } from "#domain";
+import { dashboardMonitorStatus } from "./monitor-status.js";
 import type { DocumentSummary } from "../documents/repository.js";
 import { requirePlatformSession } from "../../platform/auth/middleware.js";
 import { internalPlatformRequest, readPlatformJson, readPlatformResponse } from "../../platform/server-data.js";
@@ -86,7 +87,8 @@ export function attentionFrom(
 
 export function servicesDown(snapshot: PrivateSnapshotDocument) {
   return snapshot.catalog.entries
-    .filter((entry) => entry.lifecycle === "active" && entry.monitor?.enabled && snapshot.state.monitors[entry.id]?.status === "down")
+    .filter((entry) => entry.lifecycle === "active" && entry.monitor?.enabled
+      && dashboardMonitorStatus(entry.monitor, snapshot.state.monitors[entry.id]) === "down")
     .map((entry) => {
       const incidentId = snapshot.state.monitors[entry.id]?.openIncidentId;
       return { name: entry.name, since: snapshot.state.incidents.find(({ id }) => id === incidentId)?.startedAt ?? null };

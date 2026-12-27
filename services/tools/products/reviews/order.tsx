@@ -4,8 +4,24 @@ import { Button } from "../../platform/ui/components/ui/button.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import type { ReviewAnswer, ReviewItem, ReviewOption } from "./domain.js";
 
+/** Moves one option by `by` places. */
+export function movedInOrder(item: ReviewItem, answer: ReviewAnswer, id: string, by: number): ReviewAnswer {
+  const order = [...answer.order ?? item.options.map((option) => option.id)], from = order.indexOf(id), to = from + by;
+  if (from < 0 || to < 0 || to >= order.length) return answer;
+  order.splice(from, 1);
+  order.splice(to, 0, id);
+  return { ...answer, order };
+}
+
+/** Sets an option aside, or puts it back at the end. */
+export function setAside(item: ReviewItem, answer: ReviewAnswer, id: string): ReviewAnswer {
+  const { later = [], ...rest } = answer, order = answer.order ?? item.options.map((option) => option.id), back = later.includes(id);
+  const nextLater = back ? later.filter((entry) => entry !== id) : [...later, id];
+  return { ...rest, order: back ? [...order, id] : order.filter((entry) => entry !== id), ...(nextLater.length ? { later: nextLater } : {}) };
+}
+
 /** Options to put in order. It starts with the agent's order, which counts as an answer only once Max moves something or agrees. */
-export function OrderReview({ item, answer, editable, onChange }: { item: ReviewItem; answer: ReviewAnswer; editable: boolean; onChange: (answer: ReviewAnswer) => void }) {
+export function OrderReview({ item, answer, editable, marked, onChange }: { item: ReviewItem; /** The option that the keys move. */ marked?: string | undefined; answer: ReviewAnswer; editable: boolean; onChange: (answer: ReviewAnswer) => void }) {
   const list = useRef<HTMLOListElement>(null);
   const [dragged, setDragged] = useState<string>();
   const order = answer.order ?? item.options.map((option) => option.id), later = answer.later ?? [];
@@ -33,7 +49,7 @@ export function OrderReview({ item, answer, editable, onChange }: { item: Review
 
   return <div className="grid gap-3">
     <ol ref={list} aria-label={`Order for ${item.title}`} className="grid gap-1.5" onPointerMove={drag} onPointerUp={() => setDragged(undefined)} onPointerCancel={() => setDragged(undefined)}>
-      {order.map((id, index) => <li key={id} className={cn("flex items-center gap-2 rounded-lg border bg-card py-1.5 pr-1.5 pl-2", dragged === id && "border-primary shadow-lg")}>
+      {order.map((id, index) => <li key={id} className={cn("flex items-center gap-2 rounded-lg border bg-card py-1.5 pr-1.5 pl-2", dragged === id && "border-primary shadow-lg", marked === id && "border-foreground ring-1 ring-foreground")}>
         {editable ? <span aria-hidden="true" className="-my-1.5 -ml-2 flex cursor-grab touch-none items-center self-stretch px-2 text-muted-foreground active:cursor-grabbing"
           // The list holds the pointer, because a row that moves in the page would lose it.
           onPointerDown={(event) => { event.preventDefault(); list.current?.setPointerCapture(event.pointerId); setDragged(id); }}><GripVerticalIcon className="size-4" /></span> : null}
@@ -47,7 +63,7 @@ export function OrderReview({ item, answer, editable, onChange }: { item: Review
       </li>)}
     </ol>
     {later.length ? <section aria-label="Not now" className="grid gap-1.5"><h3 className="text-sm font-semibold text-muted-foreground">Not now</h3>
-      <ul className="grid gap-1.5">{later.map((id) => <li key={id} className="flex items-center gap-2 rounded-lg border border-dashed py-1.5 pr-1.5 pl-3"><OptionText option={option(id)} />
+      <ul className="grid gap-1.5">{later.map((id) => <li key={id} className={cn("flex items-center gap-2 rounded-lg border border-dashed py-1.5 pr-1.5 pl-3", marked === id && "border-foreground ring-1 ring-foreground")}><OptionText option={option(id)} />
         {editable ? <Button type="button" variant="ghost" size="sm" aria-label={`Put ${option(id).label} back`} onClick={() => save([...order, id], later.filter((entry) => entry !== id))}>Put back</Button> : null}</li>)}</ul>
     </section> : null}
     {editable && !answer.order ? <Button type="button" variant="outline" className="w-fit" onClick={() => save(order, later)}>This order is right</Button> : null}

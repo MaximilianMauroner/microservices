@@ -190,11 +190,10 @@ export function registerBodyshopTools(server: McpServer, store: BodyshopStore, p
     values: z.record(z.string(), z.number()).optional().describe(`Keyed by setting name. Keys: ${Object.keys(SETTING_LABELS).join(", ")}.`),
     birthday: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe("YYYY-MM-DD. Null clears it."),
     sex: z.enum(SEXES).nullable().optional().describe("For the resting energy equation. Null clears it.")
-  }, async ({ values, birthday, sex }) => {
-    const mine = scope();
+  }, async ({ values, birthday, sex }) => scope().exclusive(async (mine) => {
     if (birthday !== undefined || sex !== undefined) await updateProfile(mine, { birthday, sex });
     if (values && Object.keys(values).length) await updateSettings(mine, values as Partial<Record<SettingKey, number>>);
     const { settings, profile } = await readBodyshopSettings(mine);
     return { ...settings, ...profile };
-  });
+  }));
 }

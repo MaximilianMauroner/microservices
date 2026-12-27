@@ -124,6 +124,20 @@ describe("Money trajectory predictions", () => {
     expect(prediction?.annualGrowthRate).toBeCloseTo(1.01 ** 12 - 1);
   });
 
+  it.each(["missing", "incomplete"])("does not annualize two-month intervals across %s months", (gap) => {
+    const history = portfolio(0.01, 0).map((point, index) => ({ ...point, complete: index % 2 === 0 }));
+    const sparse = gap === "missing" ? history.filter((point) => point.complete) : history;
+    expect(projectMoneyTrajectory(months, 12, sparse)).toBeUndefined();
+  });
+
+  it("uses only adjacent months for growth, contributions and inflation", () => {
+    const history = portfolio().filter((_, index) => index !== 3);
+    const prediction = projectMoneyTrajectory(months, 12, history);
+    expect(prediction?.monthlyContribution).toBeCloseTo(500);
+    expect(prediction?.annualGrowthRate).toBeCloseTo(1.01 ** 12 - 1, 8);
+    expect(prediction?.annualInflationRate).toBeCloseTo(1.002 ** 12 - 1, 8);
+  });
+
   it("requires six complete portfolio months", () => {
     expect(
       projectMoneyTrajectory(months, 6, portfolio().slice(0, 5)),

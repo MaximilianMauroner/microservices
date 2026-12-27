@@ -24,13 +24,40 @@ delivers answers.
 - The agent can reply to each comment when it closes the round. It must reply
   to a Question.
 - The admin can add up to 10 screenshots to an answer and comment on them.
-- A round of 4 or more items can be answered one at a time.
-- `/reviews` shows every waiting round in full on one page. Send, Snooze and
-  Dismiss turn a round into one line, and the page moves on to the next. After
-  the last one it goes back to the top. A round that arrives meanwhile goes to
-  the end, so nothing moves while the admin answers.
+- `/reviews` shows one question at a time, and Send is the last step of each
+  round. The keys are always for what is on the screen, so nothing has to guess
+  which question a key is for. Numbers and arrows only show or mark something
+  (`marks` in `round.tsx`) until Enter decides. Several picks, a score and moves in
+  an order save at once, because they have to add up first. `↑` and
+  `↓` go to another question without an answer, also into the next round. A key
+  that does nothing says so.
+- In a step the pictures get all the height between their place and the bar with
+  Enter. `fitPictures` in `round.tsx` measures it, and takes off what is marked
+  with `data-below`: every answer, and the parts to mix. So all answers are in
+  sight with the picture. In a low window the parts to mix give way first.
+  The answers of a comparison also switch its versions.
+  On a wide window the bar has "Comment", because that field can be out of sight.
+- A click on an answer decides at once, because it is aimed at that answer. Only
+  a version that is not on the screen is shown first, and the next click picks it.
+- `L` changes to the list with every waiting round in full on one page, and back.
+  The browser remembers the choice (`mode.tsx`). The page of one round follows it
+  while the round is open.
+- Send, Snooze and Dismiss go on to the next round. In the list they turn a round
+  into one line, and after the last one the page goes back to the top. A round that
+  arrives meanwhile goes to the end, so nothing moves while the admin answers.
 - The keyboard works everywhere on the page. `?` lists the shortcuts
-  (`keys.tsx`). They apply to the current round, which is the one being read.
+  (`keys.tsx`). In the list they apply to the current round, which is the one
+  being read, and to its current question, which has a line beside it. A question
+  out of sight is never answered there: the first press only shows it.
+- An answer goes on to the next question without one, by key or click. The list
+  comes back to what was left out, and the steps leave that to Send. Change,
+  "I can't" and "I need more context" go to the comment instead. In the list,
+  questions with several picks, a text or an order have a Next question button.
+- Versions, and before and after, take turns on one spot of the page. `B` puts them
+  side by side. The list starts side by side, and `X` switches there.
+- `V` or "Compare large" shows the pictures over the whole window (`viewer.tsx`):
+  one at a time on the same spot, or side by side with the same scroll position.
+  Narrow screenshots start side by side.
 - A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
   from the item types unless the agent sets it. The inbox filters by it.
 - A round names its project, the repository in lowercase, or `null` for no
@@ -46,13 +73,39 @@ delivers answers.
   or dismissed round as `open` for the first 15 seconds and refuses actions on it with 409, so
   an agent never acts on answers that were taken back. The database decides both,
   with its own clock.
-- Send names the answers on the screen. When another tab or device has saved
-  others, nothing is sent and the page asks for a reload.
+- The note about the whole round is a draft like the answers.
+- Every save has an id, and the last one of each draft is kept in
+  `review_rounds.revisions`, also for a draft that was cleared. A page names the
+  revision that it replaces. When another tab or device has saved since, the
+  server keeps that version, also when it says the same as an older one, and the
+  page shows both until the admin picks one. When both say the same, there is
+  nothing to pick.
+- When the reply to a save is lost, the next save names it. So the server knows
+  that it replaces a save of the same page and not one from elsewhere. A draft
+  that cannot be saved holds up no other one.
+- Send, Snooze, Dismiss, Bring back and Undo work the same way with the whole
+  round (`:round` in the same column). Each follows the last one that the page
+  has seen. So a Send that arrives late does nothing after it was taken back,
+  and Undo takes back only the action that it belongs to.
+- These actions freeze the review. Send names the answers and the note on the
+  screen, and exactly those are sent or none. When the reply is lost, the page
+  says that it does not know yet and asks the server (`act.ts`). If the action
+  had not arrived, the server makes sure that it never will.
+- `sameDraft` in `domain.ts` is the only place that decides whether two drafts
+  are the same.
+- A page from before revisions changes nothing. It gets an error that asks to
+  copy the text and reload.
+- What could not be saved, and an upload that still runs, stay in the tab and
+  are there again when the round is opened (`drafts.ts`). When the round was
+  sent elsewhere meanwhile, its page shows what was not sent. A reload or a crash
+  before the save loses them.
+- `U` takes back a snooze for as long as a Send.
 - Dismiss works only on an open round, and Mark finished only on a sent one. A
   round that was sent in another tab stays sent.
-- Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter,
-  which sends the round.
-- The bar beside Send has one segment for each item. A segment jumps to its
+- Shortcuts do nothing in a text field, except Esc and Ctrl or ⌘ with Enter.
+  In the comment of a question that goes to the next question without an answer.
+  When there is none, it goes to the step with Send, and in the list it sends.
+- In the list, the bar beside Send has one segment for each item. A segment jumps to its
   item. After Send, the top of the round says what the agent did. The page
   refreshes while the agent has the answers.
 - The open inbox refreshes every 10 seconds, the counts elsewhere every minute.
@@ -60,6 +113,10 @@ delivers answers.
   review but without drafts. `dismissal` is `pending` until the agent API gets
   `delivered` for the round. `GET /api/reviews?dismissal=pending` finds these. A
   round that the agent cancelled has no `dismissal`.
+- An agent can give a round a `callback`, a secret https address that starts its
+  thread. Reviews only stores it: Fleet's delivery timer calls it. The agent API
+  returns it, the pages never do, and it is erased once the round is delivered,
+  closed or cancelled.
 - No answer, a dismissed round, and a comment without a pick are not approval.
 - A round goes from `open` to `sent`, `delivered` and `done`, or ends as
   `cancelled`. The inbox marks a round that stays `sent` or `delivered` for

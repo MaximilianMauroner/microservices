@@ -214,6 +214,9 @@ export class KitchenError extends Error {
   }
 }
 
+/** Also how the browser knows this refusal, because a server function sends only the message of an error. */
+export const STOCK_CHANGED = "Stock changed. Check the current amount and try again.";
+
 export const UNSORTED_SECTION = "Other";
 
 /** Sorts groups in the kitchen's order. Groups outside that order follow alphabetically, and Other comes last. */

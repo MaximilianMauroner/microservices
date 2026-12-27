@@ -169,7 +169,7 @@ export function KitchenShoppingPage(data: ShoppingData) {
                 detail={`${line.inStock ? `${text.inStock(formatAmount(line.inStock, line.unit, language))}. ` : ""}${text.forRecipes(line.recipes.join(", "))}`}
                 disabled={pending}
                 onCheck={() => run(
-                  { type: "stock.add", ingredientId: line.ingredientId, amount: line.toBuy },
+                  { type: "stock.add", ingredientId: line.ingredientId, amount: line.toBuy, unit: line.unit },
                   { title: text.addedToHome(formatAmount(line.toBuy, line.unit, language), line.ingredient), undo: { type: "stock.subtract", ingredientId: line.ingredientId, amount: line.toBuy, unit: line.unit } }
                 )}
               />

@@ -196,7 +196,10 @@ function Overview(props: MoneyTrackerPageData) {
   const trends = useMemo(() => moneyTrackerTrendStats(months, allMonths), [allMonths, months]);
   const flow = props.spending.months.filter((month) => month.observed);
   const lastMonth = flow.at(-1);
-  const stalePrices = props.marketData.positions.filter((item) => item.state !== "fresh").length;
+  const missingPrices = props.marketData.positions.filter((item) => item.state === "unpriced").length;
+  const stale = props.marketData.positions.filter((item) => item.state === "stale");
+  const stalePrices = stale.filter((item) => item.staleReason !== "fx").length;
+  const staleRates = stale.filter((item) => item.staleReason === "fx" || item.staleReason === "both").length;
   const latestMonth = props.months.at(-1);
   const activeCashAccounts = cashAccounts.filter((account) => !props.deprecatedAccountIds.includes(account));
   const coverage = cashCoverage(latestMonth, activeCashAccounts);
@@ -205,7 +208,9 @@ function Overview(props: MoneyTrackerPageData) {
   const review = [
     [props.reviewCounts.uncategorized, "uncategorized row", "uncategorized rows"],
     [props.reviewCounts.transfers, "transfer to classify", "transfers to classify"],
+    [missingPrices, "position without a price", "positions without a price"],
     [stalePrices, "old price", "old prices"],
+    [staleRates, "old exchange rate", "old exchange rates"],
     [oldBalances, "old balance", "old balances"],
   ] as const;
   const open = review.filter(([count]) => count > 0);
@@ -282,7 +287,7 @@ function Overview(props: MoneyTrackerPageData) {
           <CircleAlert className="money-callout__icon" aria-hidden="true" />
           <span className="min-w-52 flex-1">
             <strong className="font-semibold">{open.map(([count, one, many]) => countLabel(count, one, many)).join(", ")}</strong>
-            <span className="text-muted-foreground"> · totals leave these out until you review them.</span>
+            <span className="text-muted-foreground"> · {missingPrices ? "totals leave unpriced positions out until you review them." : "review to keep totals up to date."}</span>
           </span>
           <Link to="/money" search={{ view: "review" }} className={buttonVariants({ variant: "outline", size: "sm" })}>
             Review
@@ -764,11 +769,12 @@ function Plan(props: MoneyTrackerPageData) {
       </MoneyPanel>
     );
   }
-  const history = Math.round(historical.monthlyContribution);
-  const monthly = contribution ?? history;
+  const history = historical.monthlyContribution;
+  const monthly = prediction.monthlyContribution;
   const final = prediction.forecast.at(-1)!;
   const current = months.at(-1)!.total;
   const added = monthly * horizonMonths;
+  const growth = Math.round((final.estimate - current - added) * 100) / 100;
   const years = horizonMonths / 12;
   const observed = prediction.points.filter((point) => point.actual !== undefined).slice(-24);
   const points: FanPoint[] = [
@@ -785,7 +791,7 @@ function Plan(props: MoneyTrackerPageData) {
         <div className="flex flex-wrap items-end gap-x-7 gap-y-3 px-4 py-3.5">
           <label className="grid min-w-64 flex-[1_1_18rem] gap-1.5 text-xs text-muted-foreground">
             Monthly contribution
-            <span>{formatEuro(history)} is your average monthly contribution to the portfolio.</span>
+            <span>{formatEuro(history, { precise: !Number.isInteger(history) })} is your average monthly contribution to the portfolio.</span>
             <span className="flex items-center gap-3">
               <span className="grid flex-1 gap-1">
                 <Slider
@@ -804,7 +810,7 @@ function Plan(props: MoneyTrackerPageData) {
                   className="w-16 bg-transparent text-right text-sm text-foreground tabular-nums outline-none"
                   inputMode="decimal"
                   aria-label="Monthly contribution in euro"
-                  value={contributionDraft ?? monthly}
+                  value={contributionDraft ?? Number(monthly.toFixed(2))}
                   onChange={(event) => {
                     // Keep what was typed; "250,00" means 250 €, not 25.000 €. Contributions are whole, non-negative euros.
                     const draft = event.currentTarget.value;
@@ -826,13 +832,13 @@ function Plan(props: MoneyTrackerPageData) {
             <Segmented label="Horizon" value={horizon} onValue={setHorizon} options={HORIZONS} />
           </div>
           {contribution !== undefined && contribution !== history ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => { setContributionDraft(undefined); setContribution(undefined); }}>Use history: {formatEuro(history)}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => { setContributionDraft(undefined); setContribution(undefined); }}>Use history: {formatEuro(history, { precise: !Number.isInteger(history) })}</Button>
           ) : null}
         </div>
         <StatStrip label="Projection summary" className="rounded-none border-t shadow-none">
           <Stat label={`In ${countLabel(years, "year")}`} value={formatEuro(final.estimate)} detail={`80% range ${formatCompact(final.range[0])} – ${formatCompact(final.range[1])} €`} />
-          <Stat label="You add" value={formatEuro(added)} detail={`${horizonMonths} × ${formatEuro(monthly)}`} />
-          <Stat label="Growth, central" value={formatEuro(final.estimate - current - added, { signed: true })} tone={final.estimate - current - added} detail={`${formatRatio(prediction.annualGrowthRate)} per year`} />
+          <Stat label="You add" value={formatEuro(added)} detail={`${horizonMonths} × ${formatEuro(monthly, { precise: !Number.isInteger(monthly) })}`} />
+          <Stat label="Growth, central" value={formatEuro(growth, { signed: true })} tone={growth} detail={`${formatRatio(prediction.annualGrowthRate)} per year`} />
           <Stat label="Inflation only" value={formatEuro(final.inflation)} detail={`${formatRatio(prediction.annualInflationRate)} per year, same contributions`} />
           {planning.ready ? <Stat label="Median net flow" value={formatMinor(planning.medianMonthlyNetMinor, { signed: true })} tone={planning.medianMonthlyNetMinor} detail={`Per month, last ${countLabel(planning.observedMonthCount, "month")}`} /> : null}
         </StatStrip>

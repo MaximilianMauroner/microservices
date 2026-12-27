@@ -20,6 +20,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 describe("Kitchen app sync answers", () => {
   it("sends nothing again when the app holds this content, also when a proxy changed the tag's strength", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00Z") });
     const full = await read(fakeStore());
     const tag = full.headers.get("etag")!;
     expect(tag).toMatch(/^W\/"[\w-]{43}"$/);
@@ -64,7 +65,8 @@ it.skipIf(!sql)("gives the same tag to the same rows, whatever order the databas
       where n.nspname = 'public' and c.relname = ${DISPOSABLE_DATABASE_SENTINEL.relation}`)[0]?.kind,
     readValue: async () => (await sql!<{ value: string }[]>`select sentinel_value value from public.tools_runtime_test_sentinel where sentinel_key = ${DISPOSABLE_DATABASE_SENTINEL.key}`)[0]?.value,
   }, async () => { await sql!`truncate tools.kitchens cascade`; });
-  const k = randomUUID(), at = new Date("2026-12-01T10:00:00Z"), day = new Date().toISOString().slice(0, 10);
+  const k = randomUUID(), at = new Date("2026-12-01T10:00:00Z"), day = "2026-12-01";
+  vi.useFakeTimers({ toFake: ["Date"], now: at });
   const rows = Array.from({ length: 12 }, (_, i) => [i, randomUUID()] as const);
   const recipe = rows[0]![1];
   const tagOf = async (order: typeof rows) => {

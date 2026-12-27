@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { type Sql, type TransactionSql } from "postgres";
@@ -14,6 +14,8 @@ import {
   inferMoneyCategory,
   revolutCashSourceKey,
   revolutSavingsSourceKeys,
+  revolutTradingMatchKey,
+  REVOLUT_TRADING_FORMAT,
   REVOLUT_CASH_FORMAT,
   type MoneyBalanceSnapshotInput,
   type MoneyCategory,
@@ -31,6 +33,7 @@ import {
   type MoneyTransferPairRule,
   type MoneyTransferRule
 } from "./money-transfer-inference.js";
+import { survivingBalances, type SurvivingBalanceRow } from "./money-surviving-balances.js";
 import type { MoneyCashFlowDay, MoneyCashItemDay, MoneyCashSnapshotPoint, MoneySpendingRow } from "./money-checkin-domain.js";
 import { categoryRuleMatcher, isRuleCategorized, normalizeCategoryRuleText, type MoneyCategoryRuleDefinition, type MoneyCategoryRuleField, type MoneyCategoryRuleOperator, type MoneyCategoryRuleSubject } from "./money-category-rules.js";
 
@@ -88,12 +91,16 @@ export type MoneyCategoryRulePreview = Readonly<{
   changeCount: number;
   /** Matching rows with a manual category. They keep it. */
   manualCount: number;
+  /** Fingerprint of every row touched by this preview, verified before saving. */
+  previewToken: string;
   /** The newest touched rows. */
   examples: readonly MoneyCategoryRuleChange[];
 }>;
 export type MoneyTransferRuleInput = Omit<MoneyTransferRule, "id" | "priority">;
 export type MoneyTransferRulePreview = Readonly<{
   matchCount: number;
+  /** Fingerprint of every unresolved transfer matched by this preview, verified before saving. */
+  previewToken: string;
   examples: readonly Readonly<{ id: string; date: string; accountName: string; description: string; amountMinor: number; currency: string }>[];
 }>;
 /** A provider and statement type seen on transfer rows, offered as rule conditions. */
@@ -216,12 +223,12 @@ export interface MoneyOwnerRepository {
   /** Previews the rule first in match order. Pass ruleId to preview an edit of that rule. */
   previewCategoryRule(input: MoneyCategoryRuleInput & Readonly<{ ruleId?: string }>): Promise<MoneyCategoryRulePreview>;
   /** Creates or edits a rule, moves it first in match order, and applies all rules again. */
-  saveCategoryRule(input: MoneyCategoryRuleInput & Readonly<{ ruleId?: string; actor: string; expectedMatchCount: number }>): Promise<Readonly<{ ruleId: string; affectedCount: number }>>;
+  saveCategoryRule(input: MoneyCategoryRuleInput & Readonly<{ ruleId?: string; actor: string; expectedMatchCount: number; previewToken: string }>): Promise<Readonly<{ ruleId: string; affectedCount: number }>>;
   /** Removes the rule and applies the remaining rules again. */
   deleteCategoryRule(ruleId: string): Promise<Readonly<{ affectedCount: number }> | undefined>;
   previewTransferRule(input: MoneyTransferRuleInput): Promise<MoneyTransferRulePreview>;
   /** Stores the rule first in match order and applies the rule set to unresolved transfers only. */
-  createTransferRule(input: MoneyTransferRuleInput & Readonly<{ actor: string; expectedMatchCount: number }>): Promise<Readonly<{ affectedCount: number }>>;
+  createTransferRule(input: MoneyTransferRuleInput & Readonly<{ actor: string; expectedMatchCount: number; previewToken: string }>): Promise<Readonly<{ affectedCount: number }>>;
   /** Removes the rule. Transfers it already classified keep their disposition until the next reimport. */
   deleteTransferRule(ruleId: string): Promise<boolean>;
   setTransferDisposition(input: Readonly<{ transactionId: string; disposition: MoneyTransferDisposition }>): Promise<void>;
@@ -373,6 +380,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
 
         const deletedEvents = await tx<{ id: string }[]>`delete from tools.money_investment_events
           where owner_subject = ${own.subject} and transaction_id in (${onlyHere}) returning id`;
+        await rebuildBalancesWithout(tx, own, importId);
         const deletedSnapshots = await tx<{ account_id: string }[]>`delete from tools.money_balance_snapshots
           where owner_subject = ${own.subject} and import_id = ${importId} returning account_id`;
         const deletedTransactions = await tx<{ id: string }[]>`delete from tools.money_transactions
@@ -599,7 +607,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         const rules = await readCategoryRules(tx, own);
         if (input.ruleId && !rules.some((rule) => rule.id === input.ruleId)) throw new MoneyImportValidationError('rule_not_found', 'The rule no longer exists. Reload the rules.');
         const preview = categoryRulePreview(rules, await readCategoryRuleTargets(tx, own), input);
-        if (preview.matchCount !== input.expectedMatchCount) throw new MoneyImportValidationError('rule_preview_stale', 'The matching transactions changed. Preview the rule again.');
+        if (preview.matchCount !== input.expectedMatchCount || preview.previewToken !== input.previewToken) throw new MoneyImportValidationError('rule_preview_stale', 'The matching transactions changed. Preview the rule again.');
         const ruleId = await saveCategoryRuleRow(tx, own, input, input.actor, input.ruleId);
         return { ruleId, affectedCount: await applyCategoryRules(tx, own) };
       });
@@ -618,6 +626,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
       const rows = await unresolvedTransferRuleMatches(pool, own, input);
       return {
         matchCount: rows.length,
+        previewToken: transferRulePreviewToken(rows),
         examples: rows.slice(0, 20).map((row) => ({ id: row.id, date: row.local_date, accountName: row.account_name, description: row.description, amountMinor: integer(row.amount_minor), currency: row.currency }))
       };
     },
@@ -626,7 +635,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
       return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const matches = await unresolvedTransferRuleMatches(tx, own, input);
-        if (matches.length !== input.expectedMatchCount) throw new MoneyImportValidationError("rule_preview_stale", "The unresolved transfers changed. Preview the rule again.");
+        if (matches.length !== input.expectedMatchCount || transferRulePreviewToken(matches) !== input.previewToken) throw new MoneyImportValidationError("rule_preview_stale", "The unresolved transfers changed. Preview the rule again.");
         const [priority] = await tx<{ next_priority: number }[]>`select coalesce(max(priority), 90) + 10 next_priority from ${own.transferRules} owned_transferRules`;
         await tx`insert into tools.money_transfer_rules (id, owner_subject, priority, provider, source_type, description_match, match_value, amount_sign, disposition, note, active, created_at, updated_at, created_by)
           values (${randomUUID()}, ${own.subject}, ${priority!.next_priority}, ${input.provider ?? null}, ${input.sourceType ?? null}, ${input.descriptionMatch},
@@ -975,6 +984,50 @@ function latestCashBalances(rows: readonly SnapshotRow[]) {
   return balances;
 }
 
+/**
+ * Gives each day balance of the statement to the statements that stay. A day that they do not cover keeps its row, and the
+ * deletion then removes it. Throws when they cover a day but do not prove its closing balance, so nothing is lost or guessed.
+ */
+async function rebuildBalancesWithout(tx: TransactionSql, own: MoneyOwner, importId: string) {
+  const read = async (earlierDays: boolean) => (await tx<{
+    account_id: string; date: string; observed_at: Date; source_row: number; opening_minor: string; balance_minor: string; currency: string;
+    import_id: string; format: MoneyImportFormat; own_row_numbers: boolean;
+  }[]>`with affected as (
+      select account_id, snapshot_date from ${own.snapshots} s where s.origin = 'import' and s.import_id = ${importId}
+    )
+    select t.account_id::text account_id, t.local_date::text as date, coalesce(t.completed_at, t.occurred_at) observed_at, t.source_row,
+      (t.balance_after_minor - t.amount_minor + t.fee_minor + t.tax_minor)::text opening_minor, t.balance_after_minor::text balance_minor, t.currency,
+      i.id::text import_id, i.format, i.duplicate_row_count = 0 own_row_numbers
+    from ${own.transactions} t
+    join tools.money_import_transactions m on m.transaction_id = t.id
+    join ${own.imports} i on i.id = m.import_id and i.id <> ${importId}
+    where t.status = 'completed' and t.balance_after_minor is not null
+      and ${earlierDays
+        ? tx`t.local_date <= (select max(a.snapshot_date) from affected a where a.account_id = t.account_id)`
+        : tx`exists (select 1 from affected a where a.account_id = t.account_id and a.snapshot_date = t.local_date)`}
+    order by i.committed_at, i.id, t.local_date, t.source_row, t.id`).map((row): SurvivingBalanceRow => ({
+      importId: row.import_id, format: row.format, ownRowNumbers: row.own_row_numbers, accountId: row.account_id, date: row.date,
+      observedAt: row.observed_at, sourceRow: row.source_row, openingMinor: integer(row.opening_minor), balanceMinor: integer(row.balance_minor), currency: row.currency
+    }));
+  const day = (item: { accountId: string; date: string }) => `${item.accountId}:${item.date}`;
+  const rows = await read(false);
+  const affected = new Set(rows.map(day));
+  let days = survivingBalances(rows);
+  if (days.some((item) => !item.balance)) days = survivingBalances(await read(true)).filter((item) => affected.has(day(item)));
+  const undecided = days.find((item) => !item.balance);
+  if (undecided) {
+    const [account] = await tx<{ display_name: string }[]>`select display_name from ${own.accounts} owned_accounts where id = ${undecided.accountId}`;
+    throw new MoneyImportValidationError("balance_undecided", `Nothing was deleted. The other statements do not show which balance of ${account?.display_name ?? "the account"} was the last on ${undecided.date}. `
+      + "Delete the other statements that cover this day first, then this one. Then import the others again.");
+  }
+  const values = days.flatMap(({ accountId, date, balance }) => balance ? [{ owner_subject: own.subject, account_id: accountId, snapshot_date: date,
+    observed_at: balance.observedAt, value_minor: balance.valueMinor, currency: balance.currency, origin: "import", import_id: balance.importId }] : []);
+  for (const batch of chunks(values, RELATED_INSERT_CHUNK_SIZE)) {
+    if (batch.length) await tx`insert into tools.money_balance_snapshots ${tx(batch)} on conflict (account_id, snapshot_date, origin) do update set
+      observed_at = excluded.observed_at, value_minor = excluded.value_minor, currency = excluded.currency, import_id = excluded.import_id`;
+  }
+}
+
 async function restoreChangedDeprecatedAccounts(tx: TransactionSql, own: MoneyOwner) {
   const deprecated = await tx<{ id: string }[]>`select id::text id from ${own.accounts} owned_accounts where deprecated`;
   if (!deprecated.length) return;
@@ -1115,8 +1168,25 @@ function categoryRulePreview(rules: readonly (MoneyCategoryRuleDefinition & Read
     matchCount,
     changeCount: changed.length,
     manualCount,
+    previewToken: categoryRulePreviewToken(changes),
     examples: [...changed, ...changes.filter((change) => change.nextCategory === change.category)].slice(0, 25)
   };
+}
+
+function categoryRulePreviewToken(changes: readonly MoneyCategoryRuleChange[]) {
+  const hash = createHash("sha256");
+  for (const change of [...changes].sort((left, right) => left.id.localeCompare(right.id))) {
+    hash.update(`${change.id}\0${change.category}\0${change.categoryOrigin}\0${change.nextCategory}\0${change.matches ? "1" : "0"}\n`);
+  }
+  return hash.digest("hex");
+}
+
+function transferRulePreviewToken(rows: readonly Pick<TransferRulePreviewRow, "id" | "local_date" | "amount_minor">[]) {
+  const hash = createHash("sha256");
+  for (const row of [...rows].sort((left, right) => left.id.localeCompare(right.id))) {
+    hash.update(`${row.id}\0${row.local_date}\0${row.amount_minor}\n`);
+  }
+  return hash.digest("hex");
 }
 
 /** Stores a rule first in match order. It replaces another rule with the same condition. */
@@ -1438,6 +1508,35 @@ async function existingTransactionIds(sql: Sql | TransactionSql, own: MoneyOwner
     const rows = await sql<{ id: string; source_key: string }[]>`select id, source_key from ${own.transactions} owned_transactions where source_key in ${sql(keys)}`;
     for (const row of rows) for (const sourceKey of alternateOwners.get(row.source_key) ?? []) {
       if (!existing.has(sourceKey)) existing.set(sourceKey, row.id);
+    }
+  }
+  // Keep raw statement keys. Match remaining trades one-to-one across differently formatted exports.
+  const trades = transactions.filter((item) => item.tradingMatchKey && !existing.has(item.sourceKey));
+  if (trades.length) {
+    const matched = new Set(existing.values());
+    const candidates = new Map<string, string[]>();
+    const dates = trades.map((item) => item.localDate).sort();
+    const rows = await sql<{
+      id: string; occurred_at: Date; source_type: string; amount_minor: string; currency: string; symbol: string | null;
+      quantity: string | null; unit_price: string | null; price_currency: string | null; fx_rate: string | null;
+    }[]>`select t.id, t.occurred_at, t.source_type, t.amount_minor::text, t.currency, e.symbol,
+        e.quantity::text, e.unit_price::text, e.price_currency, e.fx_rate::text
+      from ${own.transactions} t join ${own.events} e on e.transaction_id = t.id
+      join ${own.imports} i on i.id = t.import_id
+      where i.format = ${REVOLUT_TRADING_FORMAT} and t.local_date between ${dates[0]!} and ${dates.at(-1)!}
+      order by t.source_row desc, t.id`;
+    for (const row of rows) {
+      if (matched.has(row.id)) continue;
+      const key = revolutTradingMatchKey(row.occurred_at.toISOString(), row.source_type, integer(row.amount_minor),
+        row.currency, row.symbol, row.quantity, row.unit_price, row.price_currency, row.fx_rate);
+      const ids = candidates.get(key) ?? [];
+      ids.push(row.id);
+      candidates.set(key, ids);
+    }
+    for (const trade of trades) {
+      if (existing.has(trade.sourceKey)) continue;
+      const id = candidates.get(trade.tradingMatchKey!)?.pop();
+      if (id) existing.set(trade.sourceKey, id);
     }
   }
   const cash = transactions.filter((item) => item.provider === "revolut" && item.accountRole === "cash"

@@ -54,7 +54,7 @@ export function handleReview(request: Request, id: string, api: ReviewApi) {
 
 /** Answers in an open or dismissed round are drafts, so agents see neither them nor how many there are. The note on a dismissal is for the agent. */
 export function agentView(round: ReviewRound, publicOrigin: string) {
-  const { answeredCount, items, note, unread: _unread, ...rest } = round;
+  const { answeredCount, items, note, unread: _unread, revisions: _revisions, ...rest } = round;
   const url = `${publicOrigin}/reviews/${round.id}`;
   if (round.state === "open" || round.state === "cancelled") return { ...rest, url, ...(round.dismissal ? { note } : {}), items: items.map(({ answer: _draft, ...item }) => ({ ...item, pictures: item.pictures.filter((picture) => !picture.own) })) };
   return { ...rest, url, answeredCount, note, items };

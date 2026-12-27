@@ -3,12 +3,14 @@ import { useEffect, useState } from "react";
 import { requireRouteSession } from "../../../platform/auth/session.js";
 import { AppShell } from "../../../platform/ui/components/app-shell.js";
 import { isWaiting } from "../../../products/reviews/domain.js";
+import { saveAllDrafts } from "../../../products/reviews/drafts.js";
 import { ReviewFeed } from "../../../products/reviews/feed.js";
 import { isFolder, type Folder } from "../../../products/reviews/inbox.js";
 import { getReviewFeed } from "../../../products/reviews/server-functions.js";
 import { setWaitingCount } from "../../../products/reviews/waiting-count.js";
 
 async function loadFeed() {
+  await saveAllDrafts();
   // The server's clock can differ from the browser's, so its feed counts as the oldest.
   const startedAt = typeof window === "undefined" ? 0 : performance.now();
   return { ...await getReviewFeed(), startedAt };

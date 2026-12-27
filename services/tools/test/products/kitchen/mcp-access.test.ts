@@ -56,3 +56,37 @@ it("hides disabled kitchens and denies reads, writes, and copies to them", async
     await server.close();
   }
 });
+
+it.each([
+  { firstName: "Home", ref: " HOME ", ambiguous: true },
+  { firstName: "second", ref: "second", ambiguous: false },
+])("resolves recipe deletion safely when the first kitchen is named $firstName", async ({ firstName, ref, ambiguous }) => {
+  const deleted: string[] = [];
+  const open = vi.fn(async (_who: PlatformPrincipal, id: string) => ({
+    recipes: async () => [{ id: `${id}-soup`, name: "Soup" }],
+    deleteRecipe: async (recipeId: string) => { deleted.push(recipeId); },
+  }));
+  const store = {
+    list: async () => [{ id: "first", name: firstName, mcpEnabled: true }, { id: "second", name: "Home", mcpEnabled: true }],
+    open,
+  } as unknown as KitchenStore;
+  const server = new McpServer({ name: "kitchen-test", version: "1.0.0" });
+  registerKitchenTools(server, store, { role: "member", subject: "member", email: "member@example.test", products: ["kitchen"] });
+  const client = new Client({ name: "kitchen-test", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  const remove = (kitchen: string) => client.callTool({ name: "recipe_delete", arguments: { kitchen, recipe: "Soup" } });
+  try {
+    if (ambiguous) {
+      expect(await remove(ref)).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/kitchen id/i) }] });
+      expect(open).not.toHaveBeenCalled();
+      expect(deleted).toEqual([]);
+    }
+    await remove("second");
+    expect(deleted).toEqual(["second-soup"]);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

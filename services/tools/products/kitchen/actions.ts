@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_ACTION_COUNT, INGREDIENT_UNITS, KitchenError, addDays, MEALS, weekStart } from "./domain.js";
+import { MAX_ACTION_COUNT, INGREDIENT_UNITS, KitchenError, STOCK_CHANGED, addDays, MEALS, weekStart } from "./domain.js";
 import type { AppliedOutcome, KitchenScope, KitchenStore } from "./repository.js";
 import { MEALS as DIARY_MEALS } from "../bodyshop/domain.js";
 import type { BodyshopScope } from "../bodyshop/repository.js";
@@ -131,7 +131,30 @@ type Who = Pick<PlatformPrincipal, "role" | "subject">;
 
 export async function applyKitchenAction(store: KitchenStore, who: Who, kitchenId: string, action: KitchenAction): Promise<unknown> {
   if (action.type === "recipe.copy") return store.copyRecipe(who, kitchenId, action.id, action.toKitchenId);
+  if ((action.type === "stock.add" || action.type === "stock.subtract" || action.type === "stock.set") && action.operationId) {
+    await store.forgetOldAppliedActions(who);
+    const fingerprint = JSON.stringify(["web", kitchenId, action.type, action.ingredientId, action.amount,
+      ...(action.type === "stock.set" ? [action.expected?.unit, action.expected?.amount, action.undoOf] : [action.unit])]);
+    const result = await store.applyOnce(who, action.operationId, kitchenId, async (kitchen, tx) => {
+      if (action.type === "stock.set" && action.undoOf) await requireLastStockChange(tx, who, kitchenId, action.ingredientId, action.undoOf);
+      return apply(kitchen, action);
+    }, fingerprint);
+    if (result.status === "rejected") throw new KitchenError(result.message, "conflict");
+    return result;
+  }
   return apply(await store.open(who, kitchenId), action);
+}
+
+/**
+ * Refuses an Undo unless the change it takes back is still the last one to this stock. Equal amounts do not show that:
+ * someone can add stock and use it up again. A change and its receipt share one transaction, so they have the same time.
+ */
+async function requireLastStockChange(tx: TransactionSql, who: Who, kitchenId: string, ingredientId: string, operationId: string): Promise<void> {
+  const [last] = await tx`select 1 from tools.kitchen_stock s join tools.kitchen_applied_actions done on done.applied_at = s.updated_at
+    where s.kitchen_id = ${kitchenId} and s.ingredient_id = ${ingredientId}
+      and done.subject = ${who.subject} and done.client_action_id = ${operationId} and done.outcome->>'status' = 'applied'
+    for update of s`;
+  if (!last) throw new KitchenError(STOCK_CHANGED, "conflict");
 }
 
 function apply(kitchen: KitchenScope, action: Exclude<KitchenAction, { type: "recipe.copy" }>): Promise<unknown> {

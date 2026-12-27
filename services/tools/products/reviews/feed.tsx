@@ -7,10 +7,12 @@ import { toast } from "../../platform/ui/components/ui/toast.js";
 import { safeErrorMessage } from "../../platform/ui/lib/error-message.js";
 import { useRefresh } from "../../platform/ui/lib/use-refresh.js";
 import { cn } from "../../platform/ui/lib/utils.js";
-import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
+import { isStuck, NO_PROJECT, REVIEW_CATEGORIES, UNDO_MS, type InboxRound, type ReviewCategory, type ReviewHistory, type ReviewRound } from "./domain.js";
 import { folderOf, FOLDERS, isFresh, RoundList, Section, type Folder } from "./inbox.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
-import { describe, isWide, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
+import { failedOr, Unclear } from "./act.js";
+import { ModeButton, setAnswerMode, useAnswerMode } from "./mode.js";
+import { describe, widthOf, NOTICE_MS, NotUndone, RoundFacts, RoundView, takeBack, type Handled } from "./round.js";
 import { getReviewInbox } from "./server-functions.js";
 import { formatWhen, useNow } from "./time.js";
 
@@ -26,8 +28,6 @@ const JUMP_MS = 700;
 /** A repository name never starts with a colon. */
 const ALL = ":all", WITHOUT_PROJECT = ":none";
 const projectValue = (round: Pick<InboxRound, "project">) => round.project ?? WITHOUT_PROJECT;
-/** How long the header offers Undo. The server allows a little more. */
-const NOTICE_MS = 8000;
 const LEFT = { sent: "Sent", snoozed: "Snoozed", dismissed: "Dismissed" } as const;
 
 type Left = Handled & Readonly<{ title: string; /** A feed that was asked for after this moment knows better. */ at: number }>;
@@ -39,6 +39,7 @@ const signature = (rounds: readonly InboxRound[]) => rounds.map((round) => [roun
 export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folder; /** Gets a new feed. The page keeps the one it has when that fails. */ reload: () => Promise<void> }) {
   const router = useRouter();
   const now = useNow(feed);
+  const mode = useAnswerMode(), steps = mode === "steps";
   const [chosenProject, setProject] = useState<string>(ALL), [chosenKind, setKind] = useState<ReviewCategory | typeof ALL>(ALL);
   /** A new round goes to the end, so nothing moves while Max answers. */
   const [order, setOrder] = useState<readonly string[]>(() => feed.waiting.map(({ round }) => round.id));
@@ -47,7 +48,9 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
   const [help, setHelp] = useState(false);
   /** The round whose Undo is in the header. A message at the bottom would cover Send of the next review. */
   const [notice, setNotice] = useState<string>();
-  const jump = useRef<string>(undefined), jumpedAt = useRef(0), undoable = useRef<string[]>([]);
+  /** The reply to an Undo was lost. */
+  const [unknown, setUnknown] = useState(false);
+  const jump = useRef<string>(undefined), jumpedAt = useRef(-JUMP_MS), undoable = useRef<string[]>([]), byPointer = useRef(false);
   /** The folder that was asked for, so that F pressed twice goes two folders on. */
   const asked = useRef(folder);
   useEffect(() => { asked.current = folder; }, [folder]);
@@ -86,11 +89,14 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
     jump.current = undefined;
     jumpedAt.current = performance.now();
     const article = target ? document.getElementById(`review-${target}`) : null;
-    if (article) { article.scrollIntoView({ block: "start" }); article.focus({ preventScroll: true }); } else window.scrollTo({ top: 0 });
+    if (steps) { window.scrollTo({ top: 0, behavior: "instant" }); article?.focus({ preventScroll: true }); }
+    else if (article) { article.scrollIntoView({ block: "start" }); article.focus({ preventScroll: true }); } else window.scrollTo({ top: 0 });
   });
 
   // While Max scrolls, the review that he reads is the current one.
   useEffect(() => {
+    // In the steps only the current one is on the page.
+    if (steps) return;
     let frame = 0;
     const follow = () => {
       cancelAnimationFrame(frame);
@@ -103,13 +109,17 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
     };
     window.addEventListener("scroll", follow, { passive: true });
     return () => { cancelAnimationFrame(frame); window.removeEventListener("scroll", follow); };
-  }, []);
+  }, [steps]);
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(undefined), NOTICE_MS);
+    const entry = left.get(notice);
+    const timer = setTimeout(() => setNotice(undefined), entry ? NOTICE_MS - entry.agoMs - (performance.now() - entry.at) : 0);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, left]);
+
+  /** A select takes letters for itself, so after a choice with the mouse the shortcuts get them back. */
+  function release(select: HTMLSelectElement) { if (byPointer.current) select.blur(); }
 
   /** An empty id is the top of the page. */
   function goTo(id: string) { jump.current = id; setChosen(id || open[0]); setHelp(false); }
@@ -119,48 +129,83 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
     const at = open.indexOf(round.id), next = open[at + 1] ?? open.find((id) => id !== round.id) ?? "";
     undoable.current.push(round.id);
     setLeft((before) => new Map(before).set(round.id, { ...handled, title: round.title, at: performance.now() }));
-    setNotice(round.id);
+    setNotice(handled.agoMs < NOTICE_MS ? round.id : undefined);
     goTo(next);
     // The refresh tries again when this fails.
     reload().catch(() => undefined);
   }
 
+  /** U takes back the last one for as long as the server would. A later U would hit a review that Max has long moved on from. */
   async function undo(id = undoable.current.at(-1)) {
-    const entry = id === undefined ? undefined : left.get(id);
+    const last = id === undefined ? undefined : left.get(id), entry = last && performance.now() - last.at + last.agoMs < UNDO_MS ? last : undefined;
     if (id === undefined || !entry) { toast.add({ title: "Nothing to undo", type: "info" }); return; }
     undoable.current = undoable.current.filter((other) => other !== id);
     setNotice(undefined);
     try {
-      await takeBack(id, entry);
+      await takeBack(id, entry, () => setUnknown(true)).finally(() => setUnknown(false));
       // The new feed can already show the review again. When it does not load, the next refresh brings the review back.
       setLeft((before) => new Map(before).set(id, { ...entry, at: performance.now() }));
       try { await reload(); } catch { toast.add({ title: "Undone. The review is back once you are online again.", type: "info" }); return; }
       setLeft((before) => { const next = new Map(before); next.delete(id); return next; });
       if (folder !== "inbox") openFolder("inbox");
       goTo(id);
-    } catch (error) { toast.add({ title: "This was not undone", description: safeErrorMessage(error, "Check your connection and try again."), type: "error" }); }
+    } catch (error) {
+      const last = error instanceof NotUndone ? error.last : undefined;
+      if (error instanceof Unclear) reload().catch(() => undefined);
+      if (last) {
+        setLeft((before) => new Map(before).set(id, { ...entry, id: last }));
+        undoable.current.push(id);
+        if (performance.now() - entry.at + entry.agoMs < NOTICE_MS) setNotice(id);
+      }
+      toast.add({ title: failedOr("This was not undone", error), description: safeErrorMessage(error, "Check your connection and try again."), type: "error" });
+    }
+  }
+
+  /** The review before or after the current one. */
+  function goBy(by: -1 | 1): boolean {
+    const next = current && open[open.indexOf(current) + by];
+    if (next) goTo(next);
+    return Boolean(next);
   }
 
   useKeys((key) => {
     if (key === "j" || key === "k") {
-      if (folder !== "inbox" || !current) return false;
-      const next = open[open.indexOf(current) + (key === "j" ? 1 : -1)];
-      if (next) goTo(next); else if (key === "k") goTo("");
+      if (folder !== "inbox") {
+        const rows = [...document.querySelectorAll<HTMLElement>("[data-review-row]")].filter((row) => row.checkVisibility?.() ?? true);
+        const from = rows.indexOf(document.activeElement as HTMLElement);
+        rows[from < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, from + (key === "j" ? 1 : -1)))]?.focus();
+        return rows.length > 0;
+      }
+      if (!current) return false;
+      if (!goBy(key === "j" ? 1 : -1) && key === "k" && !steps) goTo("");
     }
     else if (key === "u") void undo();
     else if (key === "f") { const names = Object.keys(FOLDERS) as Folder[]; openFolder(names[(names.indexOf(asked.current) + 1) % names.length]!); }
-    else if (key === "h" || key === "escape") { if (folder === "inbox") goTo(""); else openFolder("inbox"); }
+    else if (key === "h" || key === "escape") { if (folder !== "inbox") openFolder("inbox"); else if (key === "h" || !steps) goTo(""); }
+    else if (key === "l" && folder === "inbox") { jump.current = steps ? current : ""; setAnswerMode(steps ? "list" : "steps"); }
     else if (key === "?") setHelp(true);
     else return false;
     return true;
   });
 
-  return <div className="mx-auto max-w-5xl">
+  const filters = projects.length > 1 || (folder === "inbox" && (kind !== ALL || (waiting.size >= FILTER_FROM && kinds.length > 1))) ? <div className={cn("flex flex-wrap gap-2", steps ? "min-w-0 max-sm:max-w-36 max-sm:flex-1" : "mx-auto max-w-3xl pt-4")}>
+      {projects.length > 1 ? <NativeSelect aria-label="Project" className="w-40 max-sm:min-w-0 max-sm:flex-1" value={project} onPointerDown={() => { byPointer.current = true; }} onKeyDown={() => { byPointer.current = false; }} onChange={(event) => { setProject(event.currentTarget.value); release(event.currentTarget); }}>
+        <option value={ALL}>All projects</option>
+        {projects.map((value) => <option key={value} value={value}>{value === WITHOUT_PROJECT ? NO_PROJECT : value}</option>)}
+      </NativeSelect> : null}
+      {folder === "inbox" && (kind !== ALL || (waiting.size >= FILTER_FROM && kinds.length > 1)) ? <NativeSelect aria-label="Kind of request" className="w-40 max-sm:min-w-0 max-sm:flex-1" value={kind} onPointerDown={() => { byPointer.current = true; }} onKeyDown={() => { byPointer.current = false; }} onChange={(event) => { setKind(event.currentTarget.value as ReviewCategory | typeof ALL); release(event.currentTarget); }}>
+        <option value={ALL}>All kinds</option>
+        {kinds.map((name) => <option key={name} value={name}>{REVIEW_CATEGORIES[name]} ({[...waiting.values()].filter(({ round }) => round.category === name).length})</option>)}
+      </NativeSelect> : null}
+    </div> : null;
+
+  return <div className="mx-auto max-w-[90rem]">
     <header className="sticky top-13 z-20 -mx-3 border-b bg-background px-3 py-2 md:top-0">
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-1">
+      <div className={cn("mx-auto flex flex-wrap items-center gap-x-4 gap-y-1", !steps && "max-w-3xl")}>
         <h1 className="text-lg max-sm:mr-auto font-semibold tracking-[-0.01em]">{folder !== "inbox" ? FOLDERS[folder] : waiting.size ? `${waiting.size} to go` : "Reviews"}</h1>
-        <div role="status" className="flex min-h-9 min-w-0 items-center text-sm sm:mr-auto">{notice && left.has(notice) ? <><span className="truncate text-muted-foreground">{describe(left.get(notice)!)}</span>
+        <div role="status" className="flex min-h-9 min-w-0 items-center text-sm sm:mr-auto">{unknown ? <span className="text-muted-foreground">Not known yet whether this was undone. Checking…</span> : notice && left.has(notice) ? <><span className="truncate text-muted-foreground">{describe(left.get(notice)!)}</span>
           <Button type="button" variant="ghost" size="sm" className="font-semibold max-sm:h-11" onClick={() => void undo(notice)}>Undo<Key>U</Key></Button></> : null}</div>
+        {steps ? filters : null}
         <nav aria-label="Review folders" className="-mx-2 flex max-sm:order-last max-sm:w-full">
           {(Object.keys(FOLDERS) as Folder[]).map((name) => <Link key={name} to="/reviews" search={name === "inbox" ? {} : { folder: name }} activeOptions={{ exact: true, includeSearch: true }}
             className="flex min-h-11 items-center gap-1 rounded-md px-2 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground sm:min-h-9">
@@ -168,20 +213,12 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
               : counts[name] ? <span className="font-normal tabular-nums opacity-70">{counts[name]}</span> : null}
           </Link>)}
         </nav>
+        {folder === "inbox" && open.length ? <ModeButton mode={mode} /> : null}
         <Button type="button" variant="ghost" size="icon-sm" className="hidden text-muted-foreground lg:inline-flex" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setHelp(true)}><KeyboardIcon aria-hidden="true" /></Button>
       </div>
     </header>
 
-    {projects.length > 1 || (folder === "inbox" && (kind !== ALL || (waiting.size >= FILTER_FROM && kinds.length > 1))) ? <div className="mx-auto flex max-w-3xl flex-wrap gap-2 pt-4">
-      {projects.length > 1 ? <NativeSelect aria-label="Project" className="w-44 max-sm:min-w-0 max-sm:flex-1" value={project} onChange={(event) => setProject(event.currentTarget.value)}>
-        <option value={ALL}>All projects</option>
-        {projects.map((value) => <option key={value} value={value}>{value === WITHOUT_PROJECT ? NO_PROJECT : value}</option>)}
-      </NativeSelect> : null}
-      {folder === "inbox" && (kind !== ALL || (waiting.size >= FILTER_FROM && kinds.length > 1)) ? <NativeSelect aria-label="Kind of request" className="w-44 max-sm:min-w-0 max-sm:flex-1" value={kind} onChange={(event) => setKind(event.currentTarget.value as ReviewCategory | typeof ALL)}>
-        <option value={ALL}>All kinds</option>
-        {kinds.map((name) => <option key={name} value={name}>{REVIEW_CATEGORIES[name]} ({[...waiting.values()].filter(({ round }) => round.category === name).length})</option>)}
-      </NativeSelect> : null}
-    </div> : null}
+    {steps ? null : filters}
 
     {folder !== "inbox" ? <div className="mx-auto max-w-3xl pt-4">{counts[folder] ? <RoundList rounds={inFolder(folder)} /> : <p className="py-16 text-center text-muted-foreground">Nothing here.</p>}</div> : null}
     <div hidden={folder !== "inbox"}>
@@ -189,27 +226,30 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
       <ol hidden={!open.length} className="[&>li:not([hidden])~li:not([hidden])]:border-t">
         {ids.map((id) => {
           const entry = unanswered.get(id), done = left.get(id);
-          if (done) return <li key={id} className="mx-auto flex max-w-3xl items-center gap-3 py-3 text-sm text-muted-foreground"><CheckIcon className="size-4 shrink-0 text-positive" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{done.title}</span>{LEFT[done.kind]}</li>;
+          if (done) return <li key={id} hidden={steps} className="mx-auto flex max-w-3xl items-center gap-3 py-3 text-sm text-muted-foreground"><CheckIcon className="size-4 shrink-0 text-positive" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{done.title}</span>{LEFT[done.kind]}</li>;
           if (!entry) return null;
           const { round, history } = entry;
-          return <li key={id} hidden={!open.includes(id)}>
+          const heading = <div className={cn(steps && "flex min-w-0 flex-wrap items-baseline gap-x-3")}>
+            <p className={cn("text-sm text-muted-foreground", steps && "order-last max-sm:hidden")}><RoundFacts round={round} /></p>
+            <h2 id={`review-title-${id}`} className={cn("font-semibold", steps ? "text-base" : "mt-1 mb-2 text-xl leading-snug tracking-[-0.012em]")}>{round.title}</h2>
+          </div>;
+          return <li key={id} hidden={!open.includes(id) || (steps && id !== current)}>
             <article id={`review-${id}`} data-review={id} tabIndex={-1} aria-labelledby={`review-title-${id}`} aria-current={id === current || undefined} onPointerDownCapture={() => setChosen(id)} onFocusCapture={() => setChosen(id)}
-              className={cn("mx-auto scroll-mt-35 pt-8 pb-4 outline-none transition-opacity duration-150 motion-reduce:transition-none sm:scroll-mt-26 md:scroll-mt-13", isWide(round) ? "max-w-5xl" : "max-w-3xl", id !== current && "opacity-55 hover:opacity-80")}>
-              <p className="text-sm text-muted-foreground"><RoundFacts round={round} /></p>
-              <h2 id={`review-title-${id}`} className="mt-1 mb-2 text-xl leading-snug font-semibold tracking-[-0.012em]">{round.title}</h2>
-              <RoundView round={round} history={history} current={folder === "inbox" && id === current} onDone={(handled) => finished(round, handled)} />
+              className={cn("mx-auto scroll-mt-35 outline-none transition-opacity duration-150 motion-reduce:transition-none sm:scroll-mt-26 md:scroll-mt-13", steps ? "pt-2" : cn("pt-8 pb-4", widthOf(round)), id !== current && "opacity-55 hover:opacity-80")}>
+              {steps ? null : heading}
+              <RoundView round={round} history={history} current={folder === "inbox" && id === current} steps={steps} heading={heading} soon={steps && open[open.indexOf(current ?? "") + 1] === id} onEdge={goBy} onDone={(handled) => finished(round, handled)} reload={reload} />
             </article>
           </li>;
         })}
       </ol>
       {open.length ? null : <AllDone feed={feed} now={now} filtered={feed.waiting.some(({ round }) => !left.has(round.id))} onAll={() => { setProject(ALL); setKind(ALL); }} />}
       <div className="mx-auto max-w-3xl">
-        {stuck.length ? <Section title="No report for a day" count={stuck.length}><RoundList rounds={stuck} /></Section> : null}
+        {stuck.length && (!steps || !open.length) ? <Section title="No report for a day" count={stuck.length}><RoundList rounds={stuck} /></Section> : null}
       </div>
       {/* Room below, so the last review can also reach the top. */}
-      {open.length ? <div aria-hidden="true" className="h-[45vh]" /> : null}
+      {open.length && !steps ? <div aria-hidden="true" className="h-[45vh]" /> : null}
     </div>
-    <ShortcutsDialog open={help} onOpenChange={setHelp} />
+    <ShortcutsDialog mode={mode} open={help} onOpenChange={setHelp} />
   </div>;
 }
 

@@ -8,7 +8,7 @@ import type { MoneyMarketDataRepository, MoneyMarketValuationEvent } from "./mon
 export type MoneyMarketPosition = Readonly<{
   canonicalKey: string;
   name: string;
-  assetClass: "equity" | "etf" | "crypto";
+  assetClass: "equity" | "etf" | "crypto" | "unknown";
   quantity: string;
   costBasisMinor: number;
   marketValueMinor?: number;
@@ -16,9 +16,11 @@ export type MoneyMarketPosition = Readonly<{
   close?: string;
   currency?: "EUR" | "USD";
   quotePerEuro?: string;
+  fxRateDate?: string;
   priceDate?: string;
   providerKey?: string;
   state: "fresh" | "stale" | "unpriced";
+  staleReason?: "price" | "fx" | "both";
 }>;
 
 export type MoneyMarketSnapshot = Readonly<{
@@ -28,6 +30,7 @@ export type MoneyMarketSnapshot = Readonly<{
     date: string;
     costBasisMinor: number;
     knownMarketValueMinor: number;
+    cumulativeRealizedGainMinor?: number;
     knownUnrealizedGainMinor: number;
     inflationBenchmarkMinor?: number;
     target7PercentMinor: number;
@@ -89,6 +92,15 @@ export class MoneyMarketDataService {
     const analytics = fifoInvestmentLots(inputs.events.map(lotEvent));
     const prices = new Map(inputs.prices.map((price) => [price.canonicalKey, price]));
     const definitions = new Map(MONEY_MARKET_INSTRUMENTS.map((definition) => [definition.canonicalKey, definition]));
+    const eventMeta = new Map<string, { name: string; assetClass: MoneyMarketPosition["assetClass"] }>();
+    for (const event of inputs.events) {
+      if (!eventMeta.has(event.canonicalKey)) {
+        eventMeta.set(event.canonicalKey, {
+          name: event.name,
+          assetClass: normalizePositionAssetClass(event.assetClass)
+        });
+      }
+    }
     const aggregated = new Map<string, { quantity: string; costBasisMinor: number }>();
     for (const position of analytics.openPositions) {
       const current = aggregated.get(position.symbol);
@@ -100,24 +112,30 @@ export class MoneyMarketDataService {
 
     const positions = [...aggregated.entries()].map(([canonicalKey, lot]): MoneyMarketPosition => {
       const definition = definitions.get(canonicalKey);
-      if (!definition) throw new Error(`No market-data definition exists for ${canonicalKey}.`);
-      const price = prices.get(canonicalKey);
+      const fallback = eventMeta.get(canonicalKey);
+      const name = definition?.name ?? fallback?.name ?? canonicalKey;
+      const assetClass = definition?.assetClass ?? fallback?.assetClass ?? "unknown";
+      const price = definition ? prices.get(canonicalKey) : undefined;
       if (!price || (price.currency === "USD" && !price.quotePerEuro)) {
         return {
           canonicalKey,
-          name: definition.name,
-          assetClass: definition.assetClass,
+          name,
+          assetClass,
           quantity: lot.quantity,
           costBasisMinor: lot.costBasisMinor,
           state: "unpriced"
         };
       }
       const value = marketValueMinor(lot.quantity, price.close, price.quotePerEuro);
-      const maxAgeDays = definition.assetClass === "crypto" ? 2 : 4;
+      const maxAgeDays = assetClass === "crypto" ? 2 : 4;
+      const priceStale = ageDays(price.priceDate, now) > maxAgeDays;
+      // ECB publishes FX on TARGET business days; 6 calendar days covers weekends and 4-day holidays.
+      const fxStale = price.currency !== "EUR" && (!price.fxRateDate || ageDays(price.fxRateDate, now) > 6);
+      const staleReason = priceStale && fxStale ? "both" : fxStale ? "fx" : priceStale ? "price" : undefined;
       return {
         canonicalKey,
-        name: definition.name,
-        assetClass: definition.assetClass,
+        name,
+        assetClass,
         quantity: lot.quantity,
         costBasisMinor: lot.costBasisMinor,
         marketValueMinor: value,
@@ -125,9 +143,11 @@ export class MoneyMarketDataService {
         close: price.close,
         currency: price.currency,
         ...(price.quotePerEuro ? { quotePerEuro: price.quotePerEuro } : {}),
+        ...(price.fxRateDate ? { fxRateDate: price.fxRateDate } : {}),
         priceDate: price.priceDate,
         providerKey: price.providerKey,
-        state: ageDays(price.priceDate, now) <= maxAgeDays ? "fresh" : "stale"
+        state: staleReason ? "stale" : "fresh",
+        ...(staleReason ? { staleReason } : {})
       };
     }).sort((left, right) => (right.marketValueMinor ?? -1) - (left.marketValueMinor ?? -1) || left.name.localeCompare(right.name));
 
@@ -211,9 +231,10 @@ export class MoneyMarketDataService {
 }
 
 function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["readHistoryInputs"]>> & { events: readonly MoneyMarketValuationEvent[] }) {
-  if (!inputs.events.length || !inputs.prices.length) return [];
+  if (!inputs.events.length) return [];
   const firstEventDate = inputs.events.map((event) => event.localDate).sort()[0]!;
-  const dates = [...new Set(inputs.prices.map((price) => price.date).filter((date) => date >= firstEventDate))].sort();
+  const quoteDates = new Set(inputs.prices.map((price) => price.date).filter((date) => date >= firstEventDate));
+  const dates = [...new Set([...quoteDates, ...inputs.events.map((event) => event.localDate)])].sort();
   const events = [...inputs.events].sort((left, right) => left.localDate.localeCompare(right.localDate) || left.occurredAt.localeCompare(right.occurredAt) || left.sourceOrder.localeCompare(right.sourceOrder));
   const prices = [...inputs.prices].sort((left, right) => left.date.localeCompare(right.date) || left.canonicalKey.localeCompare(right.canonicalKey));
   const rates = [...inputs.usdRates].sort((left, right) => left.date.localeCompare(right.date));
@@ -231,13 +252,18 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
   let target7PercentMinor: number | undefined;
   let previousCostBasisMinor: number | undefined;
   let previousDate: string | undefined;
+  let cumulativeRealizedGainMinor = 0;
   let openPositions: ReturnType<typeof fifoInvestmentLots>["openPositions"] = [];
 
   return dates.flatMap((date) => {
     const eventCount = eventIndex;
     while (eventIndex < events.length && events[eventIndex]!.localDate <= date) activeEvents.push(events[eventIndex++]!);
     // Lots change only on days with events; most price days reuse the previous result.
-    if (eventIndex !== eventCount) openPositions = fifoInvestmentLots(activeEvents.map(lotEvent)).openPositions;
+    if (eventIndex !== eventCount) {
+      const lots = fifoInvestmentLots(activeEvents.map(lotEvent));
+      openPositions = lots.openPositions;
+      cumulativeRealizedGainMinor = lots.realized.totals.gainMinor;
+    }
     while (priceIndex < prices.length && prices[priceIndex]!.date <= date) {
       const price = prices[priceIndex++]!;
       latestPrices.set(price.canonicalKey, price);
@@ -252,9 +278,11 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
       previousInflation = latestInflation;
       inflationBenchmarkMinor = undefined;
       target7PercentMinor = undefined;
-      return [];
+      return [{ date, costBasisMinor: 0, knownMarketValueMinor: 0, knownUnrealizedGainMinor: 0, target7PercentMinor: 0, complete: true }];
     }
+    if (!quoteDates.has(date)) return [];
     let costBasisMinor = 0;
+    let pricedCostBasisMinor = 0;
     let knownMarketValueMinor = 0;
     let complete = true;
     for (const position of openPositions) {
@@ -264,6 +292,7 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
         complete = false;
         continue;
       }
+      pricedCostBasisMinor += position.costBasisMinor;
       knownMarketValueMinor += marketValueMinor(position.quantity, price.close, price.currency === "USD" ? latestUsdRate : undefined);
     }
     const basisChange = costBasisMinor - (previousCostBasisMinor ?? costBasisMinor);
@@ -280,7 +309,8 @@ function historyPoints(inputs: Awaited<ReturnType<MoneyMarketDataRepository["rea
       date,
       costBasisMinor,
       knownMarketValueMinor,
-      knownUnrealizedGainMinor: knownMarketValueMinor - costBasisMinor,
+      cumulativeRealizedGainMinor,
+      knownUnrealizedGainMinor: knownMarketValueMinor - pricedCostBasisMinor,
       ...(inflationBenchmarkMinor === undefined ? {} : { inflationBenchmarkMinor }),
       target7PercentMinor,
       complete
@@ -315,6 +345,10 @@ function decimalString(value: bigint) {
 
 function maxDate(left: string, right: string) {
   return left > right ? left : right;
+}
+
+function normalizePositionAssetClass(value: string): MoneyMarketPosition["assetClass"] {
+  return value === "equity" || value === "etf" || value === "crypto" ? value : "unknown";
 }
 
 function ageDays(date: string, now: Date) {

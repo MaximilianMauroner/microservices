@@ -1,4 +1,4 @@
-import { today, type KitchenSync } from "@tools-platform/service/kitchen-contract";
+import { today, weekStart, type KitchenSync } from "@tools-platform/service/kitchen-contract";
 import type { LocalVault } from "../storage/vault";
 import { INITIAL, type SyncEngine, type SyncState, withCreateId } from "./engine";
 import type { OutboxItem } from "./model";
@@ -6,7 +6,7 @@ import { project } from "./project";
 
 export function freshLocalKitchen(newId: () => string, day = today()): KitchenSync {
   return {
-    today: day, planFrom: day,
+    today: day, planFrom: weekStart(day),
     kitchens: [{
       kitchen: { id: newId(), name: "My kitchen", mcpEnabled: false, hidden: false, members: [], groups: [] },
       ingredients: [], recipes: [], plan: [], stock: [], leftovers: [], extras: [],
@@ -37,7 +37,7 @@ export function createLocalEngine({ vault, newId }: { vault: Pick<LocalVault, "s
     async load() {
       const mine = ++epoch;
       const saved = await vault.snapshot();
-      const fresh = saved ?? freshLocalKitchen(newId);
+      const fresh = saved ? { ...saved, planFrom: weekStart(saved.planFrom) } : freshLocalKitchen(newId);
       if (!saved) await vault.saveSnapshot(fresh);
       if (mine !== epoch) return;
       snapshot = fresh;

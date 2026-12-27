@@ -174,6 +174,12 @@ async function getJson(url: URL, signal: AbortSignal, fetcher: typeof fetch): Pr
   return fetcher(url, { headers: { Accept: "application/json", "User-Agent": USER_AGENT }, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
 }
 
+/** A page with fewer products than the source says it has there is a mistake of the source. The next run asks for it again, and nothing is removed. */
+function isLastPage(source: string, page: number, received: number, size: number, total: number): boolean {
+  if (received < Math.min(size, total - (page - 1) * size)) throw new Error(`${source} sent only ${received} products on page ${page}, but has ${total}.`);
+  return page * size >= total;
+}
+
 const OFF_PAGE_SIZE = 100;
 const OFF_FIELDS = "code,product_name,product_name_de,brands,quantity,product_quantity_unit,nutriments";
 
@@ -206,7 +212,7 @@ export function parseOpenFoodFactsPage(body: unknown, page: number): CatalogPage
     const product = parseOpenFoodFactsProduct(item);
     return product ? [product] : [];
   });
-  return { products, last: raw.length < OFF_PAGE_SIZE || page * OFF_PAGE_SIZE >= count };
+  return { products, last: isLastPage("Open Food Facts", page, raw.length, OFF_PAGE_SIZE, count) };
 }
 
 function parseOpenFoodFactsProduct(item: unknown): CatalogProduct | undefined {
@@ -238,7 +244,7 @@ export async function fetchBillaPage(page: number, signal: AbortSignal, pauseMs:
   const list = parseBillaList(await response.json(), page);
   const products: CatalogProduct[] = [];
   for (const [index, sku] of list.skus.entries()) {
-    if (index > 0 && !(await pause(pauseMs, signal))) throw new Error(`Billa page ${page} stopped before its end.`);
+    if (index > 0 && !(await pause(pauseMs, signal))) throw signal.reason;
     const detail = await getJson(new URL(`https://shop.billa.at/api/product-discovery/products/${encodeURIComponent(sku)}`), signal, fetcher);
     if (detail.status === 404) continue;
     if (!detail.ok) throw new Error(`Billa answered ${detail.status} for product ${sku}.`);
@@ -259,7 +265,7 @@ export function parseBillaList(body: unknown, page: number): { skus: readonly st
     const top = Array.isArray(product?.parentCategories) && Array.isArray(product.parentCategories[0]) ? text(object(product.parentCategories[0][0])?.name) : "";
     return sku && !BILLA_NON_FOOD.has(top) ? [sku] : [];
   });
-  return { skus, last: results.length < BILLA_PAGE_SIZE || page * BILLA_PAGE_SIZE >= total };
+  return { skus, last: isLastPage("Billa", page, results.length, BILLA_PAGE_SIZE, total) };
 }
 
 /** Reads a Billa product. Its nutrition is the newest table for 100 g or 100 ml, unprepared when there is a choice. */
