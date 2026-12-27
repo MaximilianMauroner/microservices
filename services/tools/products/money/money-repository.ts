@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import { type Sql, type TransactionSql } from "postgres";
@@ -91,12 +91,16 @@ export type MoneyCategoryRulePreview = Readonly<{
   changeCount: number;
   /** Matching rows with a manual category. They keep it. */
   manualCount: number;
+  /** Fingerprint of every row touched by this preview, verified before saving. */
+  previewToken: string;
   /** The newest touched rows. */
   examples: readonly MoneyCategoryRuleChange[];
 }>;
 export type MoneyTransferRuleInput = Omit<MoneyTransferRule, "id" | "priority">;
 export type MoneyTransferRulePreview = Readonly<{
   matchCount: number;
+  /** Fingerprint of every unresolved transfer matched by this preview, verified before saving. */
+  previewToken: string;
   examples: readonly Readonly<{ id: string; date: string; accountName: string; description: string; amountMinor: number; currency: string }>[];
 }>;
 /** A provider and statement type seen on transfer rows, offered as rule conditions. */
@@ -219,12 +223,12 @@ export interface MoneyOwnerRepository {
   /** Previews the rule first in match order. Pass ruleId to preview an edit of that rule. */
   previewCategoryRule(input: MoneyCategoryRuleInput & Readonly<{ ruleId?: string }>): Promise<MoneyCategoryRulePreview>;
   /** Creates or edits a rule, moves it first in match order, and applies all rules again. */
-  saveCategoryRule(input: MoneyCategoryRuleInput & Readonly<{ ruleId?: string; actor: string; expectedMatchCount: number }>): Promise<Readonly<{ ruleId: string; affectedCount: number }>>;
+  saveCategoryRule(input: MoneyCategoryRuleInput & Readonly<{ ruleId?: string; actor: string; expectedMatchCount: number; previewToken: string }>): Promise<Readonly<{ ruleId: string; affectedCount: number }>>;
   /** Removes the rule and applies the remaining rules again. */
   deleteCategoryRule(ruleId: string): Promise<Readonly<{ affectedCount: number }> | undefined>;
   previewTransferRule(input: MoneyTransferRuleInput): Promise<MoneyTransferRulePreview>;
   /** Stores the rule first in match order and applies the rule set to unresolved transfers only. */
-  createTransferRule(input: MoneyTransferRuleInput & Readonly<{ actor: string; expectedMatchCount: number }>): Promise<Readonly<{ affectedCount: number }>>;
+  createTransferRule(input: MoneyTransferRuleInput & Readonly<{ actor: string; expectedMatchCount: number; previewToken: string }>): Promise<Readonly<{ affectedCount: number }>>;
   /** Removes the rule. Transfers it already classified keep their disposition until the next reimport. */
   deleteTransferRule(ruleId: string): Promise<boolean>;
   setTransferDisposition(input: Readonly<{ transactionId: string; disposition: MoneyTransferDisposition }>): Promise<void>;
@@ -603,7 +607,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         const rules = await readCategoryRules(tx, own);
         if (input.ruleId && !rules.some((rule) => rule.id === input.ruleId)) throw new MoneyImportValidationError('rule_not_found', 'The rule no longer exists. Reload the rules.');
         const preview = categoryRulePreview(rules, await readCategoryRuleTargets(tx, own), input);
-        if (preview.matchCount !== input.expectedMatchCount) throw new MoneyImportValidationError('rule_preview_stale', 'The matching transactions changed. Preview the rule again.');
+        if (preview.matchCount !== input.expectedMatchCount || preview.previewToken !== input.previewToken) throw new MoneyImportValidationError('rule_preview_stale', 'The matching transactions changed. Preview the rule again.');
         const ruleId = await saveCategoryRuleRow(tx, own, input, input.actor, input.ruleId);
         return { ruleId, affectedCount: await applyCategoryRules(tx, own) };
       });
@@ -622,6 +626,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
       const rows = await unresolvedTransferRuleMatches(pool, own, input);
       return {
         matchCount: rows.length,
+        previewToken: transferRulePreviewToken(rows),
         examples: rows.slice(0, 20).map((row) => ({ id: row.id, date: row.local_date, accountName: row.account_name, description: row.description, amountMinor: integer(row.amount_minor), currency: row.currency }))
       };
     },
@@ -630,7 +635,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
       return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const matches = await unresolvedTransferRuleMatches(tx, own, input);
-        if (matches.length !== input.expectedMatchCount) throw new MoneyImportValidationError("rule_preview_stale", "The unresolved transfers changed. Preview the rule again.");
+        if (matches.length !== input.expectedMatchCount || transferRulePreviewToken(matches) !== input.previewToken) throw new MoneyImportValidationError("rule_preview_stale", "The unresolved transfers changed. Preview the rule again.");
         const [priority] = await tx<{ next_priority: number }[]>`select coalesce(max(priority), 90) + 10 next_priority from ${own.transferRules} owned_transferRules`;
         await tx`insert into tools.money_transfer_rules (id, owner_subject, priority, provider, source_type, description_match, match_value, amount_sign, disposition, note, active, created_at, updated_at, created_by)
           values (${randomUUID()}, ${own.subject}, ${priority!.next_priority}, ${input.provider ?? null}, ${input.sourceType ?? null}, ${input.descriptionMatch},
@@ -1163,8 +1168,25 @@ function categoryRulePreview(rules: readonly (MoneyCategoryRuleDefinition & Read
     matchCount,
     changeCount: changed.length,
     manualCount,
+    previewToken: categoryRulePreviewToken(changes),
     examples: [...changed, ...changes.filter((change) => change.nextCategory === change.category)].slice(0, 25)
   };
+}
+
+function categoryRulePreviewToken(changes: readonly MoneyCategoryRuleChange[]) {
+  const hash = createHash("sha256");
+  for (const change of [...changes].sort((left, right) => left.id.localeCompare(right.id))) {
+    hash.update(`${change.id}\0${change.category}\0${change.categoryOrigin}\0${change.nextCategory}\0${change.matches ? "1" : "0"}\n`);
+  }
+  return hash.digest("hex");
+}
+
+function transferRulePreviewToken(rows: readonly Pick<TransferRulePreviewRow, "id" | "local_date" | "amount_minor">[]) {
+  const hash = createHash("sha256");
+  for (const row of [...rows].sort((left, right) => left.id.localeCompare(right.id))) {
+    hash.update(`${row.id}\0${row.local_date}\0${row.amount_minor}\n`);
+  }
+  return hash.digest("hex");
 }
 
 /** Stores a rule first in match order. It replaces another rule with the same condition. */

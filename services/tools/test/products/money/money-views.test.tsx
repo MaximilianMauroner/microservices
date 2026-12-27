@@ -7,8 +7,10 @@ import * as Router from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
 import type { MoneyTrackerPageData } from "../../../platform/protected-data.js";
 import { MoneyTrackerPage } from "../../../products/money/money-tracker-page.js";
+import { MoneyInvestmentsView } from "../../../products/money/money-ledger-views.js";
 import { MoneySpendingView } from "../../../products/money/money-spending-view.js";
 import { MoneyReviewView } from "../../../products/money/money-review-view.js";
+import { MoneyRulesView } from "../../../products/money/money-rules-view.js";
 import { formatMonth } from "../../../products/money/money-ui.js";
 
 vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => false }));
@@ -232,5 +234,266 @@ describe("Money redesign views", () => {
   it("writes short months with an apostrophe year, so Dec 2026 does not read as 26 December", () => {
     expect(formatMonth("2026-12", true)).toBe("Dec ’26");
     expect(formatMonth("2026-12")).toBe("Dec 2026");
+  });
+
+  it("shows unpriced holdings with a No price badge and an incomplete-total banner", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-08-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "unmapped:revolut:AMZN",
+          name: "AMZN",
+          assetClass: "unknown",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          state: "unpriced"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 0, knownUnrealizedGainMinor: 0, complete: false }
+      }
+    });
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(investmentsHtml).toContain("AMZN");
+    expect(investmentsHtml).toContain("No price");
+    expect(investmentsHtml).toContain("Portfolio total is incomplete");
+    expect(investmentsHtml).toContain("1 position has no price, so market value leaves it out.");
+
+    const overviewHtml = renderToStaticMarkup(<MoneyTrackerPage {...data} view="overview" />);
+    expect(overviewHtml).toContain("some positions have no price");
+    expect(overviewHtml).toContain("1 position without a price");
+  });
+
+  it("shows FX date badge when a USD position is stale due to an older exchange rate", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-06-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "listing:XNAS:AAPL",
+          name: "Apple Inc.",
+          assetClass: "equity",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          marketValueMinor: 12_000,
+          unrealizedGainMinor: 2_000,
+          close: "120",
+          currency: "USD",
+          quotePerEuro: "1",
+          fxRateDate: "2026-01-15",
+          priceDate: "2026-06-10",
+          providerKey: "AAPL",
+          state: "stale"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 12_000, knownUnrealizedGainMinor: 2_000, complete: true }
+      }
+    });
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(investmentsHtml).toContain("FX from 15 Jan");
+    expect(investmentsHtml).not.toContain("Price from 10 Jun");
+  });
+
+  it("clears a stale transfer-rule preview after a save conflict", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        matchCount: 1,
+        previewToken: "a".repeat(64),
+        examples: [{ id: "tx-1", date: "2026-06-01", accountName: "Revolut", description: "REVOLUT TOPUP", amountMinor: -1000, currency: "EUR" }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: "rule_preview_stale",
+        message: "The unresolved transfers changed. Preview the rule again."
+      }), { status: 400, headers: { "Content-Type": "application/json" } }));
+    const data = pageData({
+      transferRuleOptions: [{ provider: "revolut", sourceType: "Transfer", count: 1, unresolvedCount: 1 }],
+      transferReview: { linkedPairs: 0, unlinkedCount: 1, unresolvedPositiveCount: 0, unresolvedNegativeCount: 1 }
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <MoneyRulesView
+            accounts={data.accounts}
+            accountLabels={data.accountLabels}
+            accountRoles={data.accountRoles}
+            categoryRules={data.categoryRules}
+            transferRules={data.transferRules}
+            transferPairRules={data.transferPairRules}
+            transferRuleOptions={data.transferRuleOptions}
+            transferReview={data.transferReview}
+          />
+        );
+      });
+      const providerSelect = [...host.querySelectorAll("select")].find((select) => [...select.options].some((o) => o.value === "revolut"))!;
+      await act(async () => {
+        providerSelect.value = "revolut";
+        providerSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const previewButton = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Preview matches"))!;
+      await act(async () => { previewButton.click(); });
+      const saveButton = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Save rule and classify 1"))!;
+      expect(saveButton).toBeDefined();
+      await act(async () => { saveButton.click(); });
+      expect(host.textContent).toContain("The unresolved transfers changed. Preview the rule again.");
+      expect(host.textContent).not.toContain("Save rule and classify 1");
+    } finally {
+      await act(async () => { root.unmount(); });
+      host.remove();
+      fetchMock.mockRestore();
+    }
+  });
+
+  it("computes the portfolio unrealized percentage from priced positions only", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-08-10T12:00:00.000Z",
+        positions: [
+          {
+            canonicalKey: "listing:XNAS:AAPL",
+            name: "Apple Inc.",
+            assetClass: "equity",
+            quantity: "1",
+            costBasisMinor: 10_000,
+            marketValueMinor: 13_000,
+            unrealizedGainMinor: 3_000,
+            close: "130",
+            currency: "EUR",
+            priceDate: "2026-08-10",
+            providerKey: "AAPL",
+            state: "fresh"
+          },
+          {
+            canonicalKey: "unmapped:revolut:AMZN",
+            name: "AMZN",
+            assetClass: "unknown",
+            quantity: "1",
+            costBasisMinor: 90_000,
+            state: "unpriced"
+          }
+        ],
+        history: [],
+        totals: { costBasisMinor: 100_000, knownMarketValueMinor: 13_000, knownUnrealizedGainMinor: 3_000, complete: false }
+      }
+    });
+    const html = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(html).toContain("+30.0%");
+    expect(html).not.toContain("+3.0%");
+  });
+
+  it("labels stale price vs stale FX accurately on Investments and Review", () => {
+    const data = pageData({
+      marketData: {
+        asOf: "2026-05-06T10:00:00.000Z",
+        positions: [
+          {
+            canonicalKey: "listing:XNAS:AAPL",
+            name: "Apple Inc.",
+            assetClass: "equity",
+            quantity: "1",
+            costBasisMinor: 10_000,
+            marketValueMinor: 12_000,
+            unrealizedGainMinor: 2_000,
+            close: "120",
+            currency: "USD",
+            quotePerEuro: "1.2",
+            fxRateDate: "2026-04-30",
+            priceDate: "2026-05-01",
+            providerKey: "AAPL",
+            state: "stale",
+            staleReason: "price"
+          },
+          {
+            canonicalKey: "listing:XNAS:MSFT",
+            name: "Microsoft Corporation",
+            assetClass: "equity",
+            quantity: "1",
+            costBasisMinor: 10_000,
+            marketValueMinor: 12_000,
+            unrealizedGainMinor: 2_000,
+            close: "120",
+            currency: "USD",
+            quotePerEuro: "1.2",
+            fxRateDate: "2026-01-15",
+            priceDate: "2026-05-06",
+            providerKey: "MSFT",
+            state: "stale",
+            staleReason: "fx"
+          }
+        ],
+        history: [],
+        totals: { costBasisMinor: 20_000, knownMarketValueMinor: 24_000, knownUnrealizedGainMinor: 4_000, complete: true }
+      }
+    });
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
+    expect(investmentsHtml).toContain("Price from 1 May");
+    expect(investmentsHtml).not.toContain("FX from 30 Apr");
+    expect(investmentsHtml).toContain("FX from 15 Jan");
+
+    const reviewHtml = renderToStaticMarkup(<MoneyReviewView {...data} tab="queue" />);
+    expect(reviewHtml).toContain("Price from 1 May");
+    expect(reviewHtml).not.toContain("FX from 30 Apr");
+    expect(reviewHtml).toContain("FX from 15 Jan");
+  });
+
+  it("uses accurate Overview/Review price wording and offers Other in the Investments asset filter", () => {
+    const staleOnly = pageData({
+      marketData: {
+        asOf: "2026-06-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "listing:XNAS:AAPL",
+          name: "Apple Inc.",
+          assetClass: "equity",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          marketValueMinor: 12_000,
+          unrealizedGainMinor: 2_000,
+          close: "120",
+          currency: "USD",
+          quotePerEuro: "1",
+          fxRateDate: "2026-01-15",
+          priceDate: "2026-06-10",
+          providerKey: "AAPL",
+          state: "stale",
+          staleReason: "fx"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 12_000, knownUnrealizedGainMinor: 2_000, complete: true }
+      }
+    });
+    const staleOverview = renderToStaticMarkup(<MoneyTrackerPage {...staleOnly} view="overview" />);
+    expect(staleOverview).not.toContain("totals leave");
+    expect(staleOverview).toContain("1 old exchange rate");
+    expect(staleOverview).not.toContain("1 old price");
+    const staleInvestments = renderToStaticMarkup(<MoneyInvestmentsView marketData={staleOnly.marketData} investments={staleOnly.investments} />);
+    expect(staleInvestments).toContain("1 needs review");
+    expect(staleInvestments).not.toContain("without a current price");
+    expect(staleOverview).toContain("review to keep totals up to date.");
+    const staleReview = renderToStaticMarkup(<MoneyReviewView {...staleOnly} tab="queue" />);
+    expect(staleReview).toContain("Portfolio value uses the last known price for these positions.");
+
+    const unpricedOnly = pageData({
+      marketData: {
+        asOf: "2026-06-10T12:00:00.000Z",
+        positions: [{
+          canonicalKey: "unmapped:revolut:AMZN",
+          name: "AMZN",
+          assetClass: "unknown",
+          quantity: "1",
+          costBasisMinor: 10_000,
+          state: "unpriced"
+        }],
+        history: [],
+        totals: { costBasisMinor: 10_000, knownMarketValueMinor: 0, knownUnrealizedGainMinor: 0, complete: false }
+      }
+    });
+    const unpricedOverview = renderToStaticMarkup(<MoneyTrackerPage {...unpricedOnly} view="overview" />);
+    expect(unpricedOverview).toContain("totals leave unpriced positions out until you review them.");
+    const unpricedReview = renderToStaticMarkup(<MoneyReviewView {...unpricedOnly} tab="queue" />);
+    expect(unpricedReview).toContain("Positions without a price are left out of portfolio value.");
+    expect(unpricedReview).not.toContain("last known price");
+
+    const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={unpricedOnly.marketData} investments={unpricedOnly.investments} />);
+    expect(investmentsHtml).toMatch(/<option[^>]*value="unknown"[^>]*>Other<\/option>/);
   });
 });

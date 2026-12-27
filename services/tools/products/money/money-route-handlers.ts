@@ -72,7 +72,8 @@ export async function updateMoneyCategory(input: PlatformRouteInput) {
       };
       if (body.action === "previewRule") return json(await ledger(input).previewCategoryRule(rule));
       if (typeof body.expectedMatchCount !== "number") throw new MoneyImportValidationError("invalid_rule_preview", "Preview the rule before saving it.");
-      return json({ ok: true, ...await ledger(input).saveCategoryRule({ ...rule, actor: input.context.principal!.email, expectedMatchCount: body.expectedMatchCount }) });
+      if (typeof body.previewToken !== "string") throw new MoneyImportValidationError("invalid_rule_preview", "This page is out of date. Reload the page and preview the rule again.");
+      return json({ ok: true, ...await ledger(input).saveCategoryRule({ ...rule, actor: input.context.principal!.email, expectedMatchCount: body.expectedMatchCount, previewToken: body.previewToken }) });
     }
     const result = await ledger(input).setTransactionCategory({
       transactionId: stringField(body, "transactionId"),
@@ -115,7 +116,8 @@ export async function saveMoneyTransferRule(input: PlatformRouteInput) {
     if (body.action === "previewRule") return json(await ledger(input).previewTransferRule(rule));
     if (body.action !== "createRule") throw new MoneyImportValidationError("invalid_request", "Expected a preview or create action.");
     if (typeof body.expectedMatchCount !== "number") throw new MoneyImportValidationError("invalid_rule_preview", "Preview the rule before saving it.");
-    return json({ ok: true, ...await ledger(input).createTransferRule({ ...rule, actor: input.context.principal!.email, expectedMatchCount: body.expectedMatchCount }) });
+    if (typeof body.previewToken !== "string") throw new MoneyImportValidationError("invalid_rule_preview", "This page is out of date. Reload the page and preview the rule again.");
+    return json({ ok: true, ...await ledger(input).createTransferRule({ ...rule, actor: input.context.principal!.email, expectedMatchCount: body.expectedMatchCount, previewToken: body.previewToken }) });
   } catch (error) {
     return importError(error);
   }
