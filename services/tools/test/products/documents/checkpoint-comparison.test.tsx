@@ -103,7 +103,8 @@ it("drops a half-shown comparison when another checkpoint is chosen", async () =
   select.value = "a";
   select.dispatchEvent(new Event("change", { bubbles: true }));
   await until(() => rowCount() === 2);
-  expect(frames.size, "the pending render was cancelled").toBe(0);
+  // React runs the effect cleanup that cancels the frame after the new rows are already in the page.
+  await vi.waitFor(() => { expect(frames.size, "the pending render was cancelled").toBe(0); }, { interval: 5 });
   expect([...host.querySelectorAll(".diff-row code")].map((node) => node.textContent)).toEqual(["second", "other"]);
   expect(host.querySelector(".diff-summary")!.textContent).toBe("+1 line−1 line");
 });
