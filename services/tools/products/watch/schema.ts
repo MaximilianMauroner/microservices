@@ -1,8 +1,10 @@
 import type { Sql } from "postgres";
 
-/** Creates the Watch Together table. A second run changes nothing. */
+/** Creates the Watch Together tables. A second run changes nothing. */
 export async function applyWatchSchema(sql: Sql): Promise<void> {
-  await sql.unsafe(`
+  await sql.begin(async transaction => {
+    await transaction`SELECT pg_advisory_xact_lock(hashtextextended('tools.watch_schema', 0))`;
+    await transaction.unsafe(`
     CREATE SCHEMA IF NOT EXISTS tools;
     CREATE TABLE IF NOT EXISTS tools.watch_rooms (
       token text PRIMARY KEY,
@@ -50,4 +52,5 @@ export async function applyWatchSchema(sql: Sql): Promise<void> {
       END IF;
     END $$;
   `);
+  });
 }
