@@ -6,6 +6,7 @@ import { useRender } from "@base-ui/react/use-render"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { useIsMobile } from "@/components/ui/use-mobile"
+import { useSidebarSwipe } from "@/components/ui/use-sidebar-swipe"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
@@ -179,6 +180,11 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const swipe = useSidebarSwipe({
+    enabled: isMobile && side === "left" && collapsible !== "none",
+    open: openMobile,
+    setOpen: setOpenMobile,
+  })
 
   if (collapsible === "none") {
     return (
@@ -199,11 +205,14 @@ function Sidebar({
     return (
       <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
         <SheetContent
+          ref={swipe.panelRef}
+          overlayRef={swipe.overlayRef}
           dir={dir}
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          // Slides the whole way instead of fading, so letting go of a swipe continues the same movement.
+          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground data-ending-style:opacity-100 data-starting-style:opacity-100 data-[side=left]:data-ending-style:translate-x-[-100%] data-[side=left]:data-starting-style:translate-x-[-100%] [&>button]:hidden"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
