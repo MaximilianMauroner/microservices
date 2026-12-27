@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { IceLookup } from "../../../products/watch/relay.js";
 import { applyAction, emptyRoom, WatchError, type RoomAction } from "../../../products/watch/domain.js";
-import { createWatchHandler, type PlaylistLookup, type RoomChanges, type TitleLookup } from "../../../products/watch/http.js";
+import { createWatchHandler, SESSION_CHECK_TIMEOUT_MS, type PlaylistLookup, type RoomChanges, type TitleLookup } from "../../../products/watch/http.js";
 import type { ViewerStatus } from "../../../products/watch/repository.js";
 import { signalKey, viewerId, type CallSignal, type CallState, type ChatMessage, type RoomSnapshot, type WatchRepository } from "../../../products/watch/repository.js";
 import type { CommentLookup } from "../../../products/watch/comments.js";
@@ -349,6 +349,44 @@ describe("watch room handler", () => {
     const fallbackIce = await get(`/${fallbackToken}/ice`);
     expect(fallbackIce.status).toBe(200);
     expect(iceCalls).toBe(0);
+  });
+
+  it("creates a room without relay when the sign-in check takes too long", async () => {
+    vi.useFakeTimers();
+    try {
+      const servers = [{ urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
+      let iceCalls = 0;
+      let rejectSlow!: (reason?: unknown) => void;
+      const slow = new Promise<boolean>((_resolve, reject) => { rejectSlow = reject; });
+      const { get, post } = setup(
+        undefined,
+        undefined,
+        async () => { iceCalls += 1; return servers; },
+        undefined,
+        () => slow
+      );
+
+      expect(SESSION_CHECK_TIMEOUT_MS).toBeGreaterThanOrEqual(2000);
+      expect(SESSION_CHECK_TIMEOUT_MS).toBeLessThanOrEqual(5000);
+
+      const pending = post("", {});
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_TIMEOUT_MS);
+      const created = await pending;
+      expect(created.status).toBe(200);
+      const { token } = await created.json() as { token: string };
+
+      const ice = await get(`/${token}/ice`);
+      expect(ice.status).toBe(200);
+      const body = await ice.json() as { iceServers: Array<{ urls: string[]; username?: string; credential?: string }> };
+      expect(body.iceServers.every((server) => server.urls.every((url) => url.startsWith("stun:")) && !server.username && !server.credential)).toBe(true);
+      expect(iceCalls).toBe(0);
+
+      // Late rejection after timeout must not cause an unhandled rejection.
+      rejectSlow(new Error("late failure"));
+      await Promise.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers with no comments when YouTube cannot be read", async () => {

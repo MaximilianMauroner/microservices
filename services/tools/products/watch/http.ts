@@ -52,6 +52,21 @@ export type TitleLookup = (url: string) => Promise<string | VideoFacts | undefin
 export type PlaylistLookup = (listId: string) => Promise<Playlist | null>;
 /** Checks whether the caller has an active signed-in session. */
 export type SessionCheck = (request: Request) => Promise<boolean>;
+/** Room creation falls back to STUN-only if the session check takes longer than this. */
+export const SESSION_CHECK_TIMEOUT_MS = 3000;
+
+async function checkSession(hasSession: SessionCheck, request: Request): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SESSION_CHECK_TIMEOUT_MS); });
+    return await Promise.race([
+      Promise.resolve().then(() => hasSession(request)).then(Boolean, () => false),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Every room operation needs only the capability link. Changes must come from this site. */
 export function createWatchHandler(repository: WatchRepository, changes: RoomChanges, publicOrigin: string, lookupTitle: TitleLookup = async () => undefined, lookupComments: CommentLookup = async () => null, lookupIce: IceLookup = async () => [], lookupPlaylist: PlaylistLookup = async () => null, hasSession: SessionCheck = async () => false) {
@@ -79,7 +94,7 @@ export function createWatchHandler(repository: WatchRepository, changes: RoomCha
       if (!token) {
         if (request.method !== "POST") return methodNotAllowed();
         if (!allowCreate(clientAddress(request))) throw new WatchError("RATE_LIMITED", "Too many new rooms from this network. Try again in an hour.");
-        const relayAllowed = await hasSession(request).catch(() => false);
+        const relayAllowed = await checkSession(hasSession, request);
         return room(await repository.create({ relayAllowed }));
       }
       if (!ROOM_TOKEN.test(token)) return unavailable();
