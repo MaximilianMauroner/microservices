@@ -117,6 +117,7 @@ function TransferRuleBuilder({ options, unresolved }: { options: MoneyTrackerPag
       setSuccess(`Rule saved. ${countLabel(result.affectedCount, "unresolved row")} ${result.affectedCount === 1 ? "was" : "were"} classified.`);
       await router.invalidate();
     } catch (caught) {
+      if (action === "createRule") setPreview(undefined);
       setError(ruleErrorMessage(caught));
     } finally {
       setBusy(false);

@@ -10,6 +10,7 @@ import { MoneyTrackerPage } from "../../../products/money/money-tracker-page.js"
 import { MoneyInvestmentsView } from "../../../products/money/money-ledger-views.js";
 import { MoneySpendingView } from "../../../products/money/money-spending-view.js";
 import { MoneyReviewView } from "../../../products/money/money-review-view.js";
+import { MoneyRulesView } from "../../../products/money/money-rules-view.js";
 import { formatMonth } from "../../../products/money/money-ui.js";
 
 vi.mock("../../../platform/ui/components/ui/use-mobile.js", () => ({ useIsMobile: () => false }));
@@ -289,5 +290,57 @@ describe("Money redesign views", () => {
     const investmentsHtml = renderToStaticMarkup(<MoneyInvestmentsView marketData={data.marketData} investments={data.investments} />);
     expect(investmentsHtml).toContain("FX from 15 Jan");
     expect(investmentsHtml).not.toContain("Price from 10 Jun");
+  });
+
+  it("clears a stale transfer-rule preview after a save conflict", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        matchCount: 1,
+        previewToken: "a".repeat(64),
+        examples: [{ id: "tx-1", date: "2026-06-01", accountName: "Revolut", description: "REVOLUT TOPUP", amountMinor: -1000, currency: "EUR" }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: "rule_preview_stale",
+        message: "The unresolved transfers changed. Preview the rule again."
+      }), { status: 400, headers: { "Content-Type": "application/json" } }));
+    const data = pageData({
+      transferRuleOptions: [{ provider: "revolut", sourceType: "Transfer", unresolvedCount: 1 }],
+      transferReview: { linkedPairs: 0, unlinkedCount: 1, unresolvedPositiveCount: 0, unresolvedNegativeCount: 1 }
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <MoneyRulesView
+            accounts={data.accounts}
+            accountLabels={data.accountLabels}
+            accountRoles={data.accountRoles}
+            categoryRules={data.categoryRules}
+            transferRules={data.transferRules}
+            transferPairRules={data.transferPairRules}
+            transferRuleOptions={data.transferRuleOptions}
+            transferReview={data.transferReview}
+          />
+        );
+      });
+      const providerSelect = [...host.querySelectorAll("select")].find((select) => [...select.options].some((o) => o.value === "revolut"))!;
+      await act(async () => {
+        providerSelect.value = "revolut";
+        providerSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const previewButton = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Preview matches"))!;
+      await act(async () => { previewButton.click(); });
+      const saveButton = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Save rule and classify 1"))!;
+      expect(saveButton).toBeDefined();
+      await act(async () => { saveButton.click(); });
+      expect(host.textContent).toContain("The unresolved transfers changed. Preview the rule again.");
+      expect(host.textContent).not.toContain("Save rule and classify 1");
+    } finally {
+      await act(async () => { root.unmount(); });
+      host.remove();
+      fetchMock.mockRestore();
+    }
   });
 });

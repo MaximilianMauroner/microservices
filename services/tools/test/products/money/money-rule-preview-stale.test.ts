@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Sql } from "postgres";
 import { postgresMoneyRepository } from "../../../products/money/money-repository.js";
+import { saveMoneyTransferRule, updateMoneyCategory } from "../../../products/money/money-route-handlers.js";
 
 function fakeSql(handlers: Readonly<{
   categoryTargets?: () => unknown[];
@@ -156,5 +157,49 @@ describe("money rule preview staleness (MR9)", () => {
       previewToken: refreshed.previewToken
     });
     expect(inserted).toBe(true);
+  });
+
+  it("tells an older open page without previewToken to reload the page and preview again", async () => {
+    const requestInput = (url: string, body: unknown) => ({
+      request: new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://tools.example" },
+        body: JSON.stringify(body)
+      }),
+      params: {},
+      context: {
+        principal: { subject: "owner", email: "operator@example.test" },
+        runtime: { publicOrigin: "https://tools.example", moneyImports: { owner: () => ({}) } }
+      }
+    }) as never;
+
+    const categoryResponse = await updateMoneyCategory(requestInput("https://tools.example/api/money/categories", {
+      action: "saveRule",
+      matchField: "description",
+      matchOperator: "equals",
+      matchValue: "cafe",
+      category: "dining",
+      expectedMatchCount: 1
+    }));
+    expect(categoryResponse.status).toBe(400);
+    expect(await categoryResponse.json()).toEqual({
+      error: "invalid_rule_preview",
+      message: "This page is out of date. Reload the page and preview the rule again."
+    });
+
+    const transferResponse = await saveMoneyTransferRule(requestInput("https://tools.example/api/money/transfer-rules", {
+      action: "createRule",
+      provider: "revolut",
+      descriptionMatch: "equals",
+      matchValue: "revolut topup",
+      amountSign: "negative",
+      disposition: "internal_transfer",
+      expectedMatchCount: 1
+    }));
+    expect(transferResponse.status).toBe(400);
+    expect(await transferResponse.json()).toEqual({
+      error: "invalid_rule_preview",
+      message: "This page is out of date. Reload the page and preview the rule again."
+    });
   });
 });
