@@ -24,11 +24,11 @@ export type CallSignal = { id: number; from: string; body: string };
 export const SIGNAL_TTL_MS = 60_000;
 export const MAX_SIGNAL_LENGTH = 12_000;
 export type ChatMessage = { id: number; at: number; name: string; text: string; reply?: { id: number; name: string; text: string } };
-export type RoomSnapshot = { token: string; version: number; expiresAt: number; state: RoomState; viewers: Viewer[]; messages: ChatMessage[] };
+export type RoomSnapshot = { token: string; version: number; expiresAt: number; state: RoomState; viewers: Viewer[]; messages: ChatMessage[]; relayAllowed?: boolean };
 /** Messages shown to a viewer who joins. Older ones are deleted. */
 export const KEPT_MESSAGES = 200;
 export const MAX_MESSAGE_LENGTH = 500;
-type Row = { token: string; version: number; expires_at: string | number; state: RoomState };
+type Row = { token: string; version: number; expires_at: string | number; state: RoomState; relay_allowed?: boolean };
 /**
  * A room counts as left when nobody was seen for this long. It is longer than the once-a-minute
  * heartbeat a browser allows a background tab, so someone watching in picture in picture still counts.
@@ -36,7 +36,7 @@ type Row = { token: string; version: number; expires_at: string | number; state:
 export const ABANDONED_MS = 3 * 60_000;
 
 export type WatchRepository = {
-  create(): Promise<RoomSnapshot>;
+  create(options?: { relayAllowed?: boolean }): Promise<RoomSnapshot>;
   open(token: string): Promise<RoomSnapshot | null>;
   act(token: string, action: RoomAction, by?: string | null): Promise<RoomSnapshot>;
   /** Records a heartbeat. Wakes the room only when someone joins or renames. */
@@ -60,7 +60,7 @@ export type WatchRepository = {
 export function roomChangeKey(token: string): string { return createHash("sha256").update(token).digest("hex"); }
 
 function snapshot(row: Row, extra: { viewers: Viewer[]; messages: ChatMessage[] }): RoomSnapshot {
-  return { token: row.token, version: Number(row.version), expiresAt: Number(row.expires_at), state: row.state, ...extra };
+  return { token: row.token, version: Number(row.version), expiresAt: Number(row.expires_at), state: row.state, ...(row.relay_allowed ? { relayAllowed: true } : {}), ...extra };
 }
 /** Other viewers see a hash, so nobody can end someone else's session. */
 export function viewerId(sessionId: string) { return createHash("sha256").update(sessionId).digest("hex").slice(0, 16); }
@@ -104,18 +104,19 @@ export function createWatchRepository(databaseUrl: string): WatchRepository {
     await notify(tx, token);
   };
   return {
-    async create() {
+    async create(options) {
       const now = Date.now();
       const token = randomBytes(24).toString("hex");
+      const relayAllowed = options?.relayAllowed === true;
       // Opportunistic cleanup keeps expired rooms from piling up without a scheduled job.
       await sql`DELETE FROM tools.watch_rooms WHERE token IN (SELECT token FROM tools.watch_rooms WHERE expires_at <= ${now} LIMIT 100)`;
       await sql`DELETE FROM tools.watch_presence WHERE ctid IN (SELECT ctid FROM tools.watch_presence WHERE seen_at <= ${now - ROOM_LIFETIME_MS} LIMIT 1000)`;
-      const [row] = await sql<Row[]>`INSERT INTO tools.watch_rooms (token, created_at, updated_at, expires_at, version, state)
-        VALUES (${token}, ${now}, ${now}, ${now + ROOM_LIFETIME_MS}, 0, ${sql.json(emptyRoom(now) as never)}) RETURNING token, version, expires_at, state`;
+      const [row] = await sql<Row[]>`INSERT INTO tools.watch_rooms (token, created_at, updated_at, expires_at, version, state, relay_allowed)
+        VALUES (${token}, ${now}, ${now}, ${now + ROOM_LIFETIME_MS}, 0, ${sql.json(emptyRoom(now) as never)}, ${relayAllowed}) RETURNING token, version, expires_at, state, relay_allowed`;
       return snapshot(row!, { viewers: [], messages: [] });
     },
     async open(token) {
-      const [row] = await sql<Row[]>`SELECT token, version, expires_at, state FROM tools.watch_rooms WHERE token=${token} AND expires_at > ${Date.now()}`;
+      const [row] = await sql<Row[]>`SELECT token, version, expires_at, state, relay_allowed FROM tools.watch_rooms WHERE token=${token} AND expires_at > ${Date.now()}`;
       return row ? snapshot(row, await extras(sql, token)) : null;
     },
     async act(token, action, by = null) {

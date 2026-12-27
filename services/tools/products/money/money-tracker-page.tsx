@@ -196,7 +196,10 @@ function Overview(props: MoneyTrackerPageData) {
   const trends = useMemo(() => moneyTrackerTrendStats(months, allMonths), [allMonths, months]);
   const flow = props.spending.months.filter((month) => month.observed);
   const lastMonth = flow.at(-1);
-  const stalePrices = props.marketData.positions.filter((item) => item.state !== "fresh").length;
+  const missingPrices = props.marketData.positions.filter((item) => item.state === "unpriced").length;
+  const stale = props.marketData.positions.filter((item) => item.state === "stale");
+  const stalePrices = stale.filter((item) => item.staleReason !== "fx").length;
+  const staleRates = stale.filter((item) => item.staleReason === "fx" || item.staleReason === "both").length;
   const latestMonth = props.months.at(-1);
   const activeCashAccounts = cashAccounts.filter((account) => !props.deprecatedAccountIds.includes(account));
   const coverage = cashCoverage(latestMonth, activeCashAccounts);
@@ -205,7 +208,9 @@ function Overview(props: MoneyTrackerPageData) {
   const review = [
     [props.reviewCounts.uncategorized, "uncategorized row", "uncategorized rows"],
     [props.reviewCounts.transfers, "transfer to classify", "transfers to classify"],
+    [missingPrices, "position without a price", "positions without a price"],
     [stalePrices, "old price", "old prices"],
+    [staleRates, "old exchange rate", "old exchange rates"],
     [oldBalances, "old balance", "old balances"],
   ] as const;
   const open = review.filter(([count]) => count > 0);
@@ -282,7 +287,7 @@ function Overview(props: MoneyTrackerPageData) {
           <CircleAlert className="money-callout__icon" aria-hidden="true" />
           <span className="min-w-52 flex-1">
             <strong className="font-semibold">{open.map(([count, one, many]) => countLabel(count, one, many)).join(", ")}</strong>
-            <span className="text-muted-foreground"> · totals leave these out until you review them.</span>
+            <span className="text-muted-foreground"> · {missingPrices ? "totals leave unpriced positions out until you review them." : "review to keep totals up to date."}</span>
           </span>
           <Link to="/money" search={{ view: "review" }} className={buttonVariants({ variant: "outline", size: "sm" })}>
             Review

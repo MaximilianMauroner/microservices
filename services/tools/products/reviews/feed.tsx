@@ -230,12 +230,12 @@ export function ReviewFeed({ feed, folder, reload }: { feed: Feed; folder: Folde
           if (!entry) return null;
           const { round, history } = entry;
           const heading = <div className={cn(steps && "flex min-w-0 flex-wrap items-baseline gap-x-3")}>
-            <p className={cn("text-sm text-muted-foreground", steps && "order-last")}><RoundFacts round={round} /></p>
+            <p className={cn("text-sm text-muted-foreground", steps && "order-last max-sm:hidden")}><RoundFacts round={round} /></p>
             <h2 id={`review-title-${id}`} className={cn("font-semibold", steps ? "text-base" : "mt-1 mb-2 text-xl leading-snug tracking-[-0.012em]")}>{round.title}</h2>
           </div>;
           return <li key={id} hidden={!open.includes(id) || (steps && id !== current)}>
             <article id={`review-${id}`} data-review={id} tabIndex={-1} aria-labelledby={`review-title-${id}`} aria-current={id === current || undefined} onPointerDownCapture={() => setChosen(id)} onFocusCapture={() => setChosen(id)}
-              className={cn("mx-auto scroll-mt-35 pb-4 outline-none transition-opacity duration-150 motion-reduce:transition-none sm:scroll-mt-26 md:scroll-mt-13", steps ? "pt-3" : cn("pt-8", widthOf(round)), id !== current && "opacity-55 hover:opacity-80")}>
+              className={cn("mx-auto scroll-mt-35 outline-none transition-opacity duration-150 motion-reduce:transition-none sm:scroll-mt-26 md:scroll-mt-13", steps ? "pt-2" : cn("pt-8 pb-4", widthOf(round)), id !== current && "opacity-55 hover:opacity-80")}>
               {steps ? null : heading}
               <RoundView round={round} history={history} current={folder === "inbox" && id === current} steps={steps} heading={heading} soon={steps && open[open.indexOf(current ?? "") + 1] === id} onEdge={goBy} onDone={(handled) => finished(round, handled)} reload={reload} />
             </article>

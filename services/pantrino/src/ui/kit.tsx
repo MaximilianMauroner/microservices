@@ -307,7 +307,7 @@ const SNACKBAR_MS = 6000;
 const seenResults = new Set<string>();
 
 /**
- * The last notice of a page, above its floating button. A notice with Undo stays until the user acts, swipes it away,
+ * The last notice of a page, above its floating button. A notice with Undo stays until the user acts, dismisses it,
  * makes the next change, or leaves the page (Material 3: snackbars with actions do not close by themselves). A notice
  * without an action closes after a few seconds, or later when the phone's accessibility settings ask for more time.
  * A change that did not happen (the server refused it, or the phone could not store it) shows here once, on the open
@@ -362,13 +362,18 @@ export function Snackbar({ notice, onUndo, onDone }: { notice: Notice | null; on
   return (
     <GestureDetector gesture={away}>
       <Animated.View accessibilityLiveRegion="polite" style={[styles.snackbar, { backgroundColor: result ? tint(colors.destructive, 14, colors.card) : colors.muted, borderColor: result ? colors.destructive : colors.border }, slide]}>
-        <T style={{ flexGrow: 1, flexBasis: 180, fontSize: 14, paddingVertical: 10 }}>{shown.message}</T>
+        <T style={{ flexGrow: 1, flexBasis: 140, fontSize: 14, paddingVertical: 10 }}>{shown.message}</T>
         {shown.undo ? (
           <Press accessibilityRole="button" onPress={() => { shown.undo!.forEach(onUndo); onDone(); }} style={styles.snackAction}>
             <T weight="semibold" style={{ color: pageInk }}>{text.undo}</T>
           </Press>
         ) : null}
         {shown.action ? <Press accessibilityRole="button" onPress={() => { onDone(); shown.action!.run(); }} style={styles.snackAction}><T weight="semibold" style={{ color: pageInk }}>{shown.action.label}</T></Press> : null}
+        {shown.undo || shown.action ? (
+          <Press accessibilityRole="button" accessibilityLabel={text.close} onPress={closeNow} style={{ alignItems: "center", justifyContent: "center" }}>
+            <X size={18} color={colors.mutedForeground} />
+          </Press>
+        ) : null}
       </Animated.View>
     </GestureDetector>
   );
@@ -633,9 +638,9 @@ function ModalSheet({ open, preventDismiss = false, onClose, onDismiss, title, d
         <KeyboardAvoidingView behavior="padding"
           style={{ flex: 1, justifyContent: "flex-end", paddingTop: insets.top + 12 }}>
           <Animated.View style={[StyleSheet.absoluteFill, dim]}>
-            <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)" }} onPress={dismiss} accessibilityLabel={text.close} />
+            <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)" }} onPress={dismiss} accessible={false} importantForAccessibility="no" aria-hidden tabIndex={-1} />
           </Animated.View>
-          <Animated.View onLayout={(event) => { height.value = event.nativeEvent.layout.height; }}
+          <Animated.View accessibilityViewIsModal onLayout={(event) => { height.value = event.nativeEvent.layout.height; }}
             style={[styles.sheet, {
               backgroundColor: colors.card, borderColor: colors.border, width: layout.sheetWidth, height: layout.usableWidth < 360 ? "100%" : undefined,
               alignSelf: "center", marginLeft: insets.left, marginRight: insets.right,

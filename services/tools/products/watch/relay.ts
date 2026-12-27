@@ -7,7 +7,8 @@ import { createHmac } from "node:crypto";
  * that only allow web traffic.
  */
 export type IceServer = { urls: string[]; username?: string; credential?: string };
-export type IceLookup = () => Promise<IceServer[]>;
+export type IceResponse = { iceServers: IceServer[]; relayUnavailable?: true };
+export type IceLookup = () => Promise<IceServer[] | IceResponse>;
 
 export type RelayConfig = {
   /** Cloudflare Realtime TURN: reachable over UDP, TCP and TLS on 443 from almost any network. */
@@ -18,9 +19,9 @@ export type RelayConfig = {
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-const PUBLIC_STUN: IceServer = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] };
-/** Relay logins last this long; a call that started keeps its relay for its whole length. */
-const CREDENTIAL_TTL_SECONDS = 12 * 60 * 60;
+export const PUBLIC_STUN: IceServer = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] };
+/** Relay logins last this long; active calls refresh them before they expire. */
+const CREDENTIAL_TTL_SECONDS = 2 * 60 * 60;
 /** Fresh logins are fetched at most this often and shared by everyone, so a full room asks once. */
 const REUSE_MS = 30 * 60 * 1000;
 const CLOUDFLARE_TIMEOUT_MS = 4000;
@@ -48,10 +49,11 @@ export function loadRelayConfig(env: Environment): RelayConfig {
   return config;
 }
 
-/** The ICE servers handed to callers: public STUN, plus every configured relay that answers. */
-export function createIceServers(config: RelayConfig, fetcher: typeof fetch = fetch, now: () => number = Date.now): IceLookup {
-  let cached: { servers: IceServer[]; at: number } | null = null;
-  let pending: Promise<IceServer[]> | null = null;
+/** The ICE servers handed to callers, noting when a configured relay could not be reached. */
+export function createIceLookup(config: RelayConfig, fetcher: typeof fetch = fetch, now: () => number = Date.now): () => Promise<IceResponse> {
+  let cached: { response: IceResponse; at: number } | null = null;
+  let pending: Promise<IceResponse> | null = null;
+  const relayConfigured = Boolean(config.cloudflare || config.coturn);
 
   const cloudflare = async (): Promise<IceServer[]> => {
     if (!config.cloudflare) return [];
@@ -78,19 +80,27 @@ export function createIceServers(config: RelayConfig, fetcher: typeof fetch = fe
     return [{ urls: config.coturn.urls, username, credential }];
   };
 
-  const build = async (): Promise<IceServer[]> => {
+  const build = async (): Promise<IceResponse> => {
     const relays = [...await cloudflare(), ...coturn()];
+    const iceServers = [PUBLIC_STUN, ...relays];
+    const relayUnavailable = relayConfigured && relays.length === 0;
+    const response: IceResponse = relayUnavailable ? { iceServers, relayUnavailable: true } : { iceServers };
     // Only remember a full answer; a failed relay is asked again on the next call.
-    const servers = [PUBLIC_STUN, ...relays];
-    if (relays.length || (!config.cloudflare && !config.coturn)) cached = { servers, at: now() };
-    return servers;
+    if (!relayUnavailable) cached = { response, at: now() };
+    return response;
   };
 
   return async () => {
-    if (cached && now() - cached.at < REUSE_MS) return cached.servers;
+    if (cached && now() - cached.at < REUSE_MS) return cached.response;
     pending ??= build().finally(() => { pending = null; });
     return pending;
   };
+}
+
+/** The ICE servers handed to callers: public STUN, plus every configured relay that answers. */
+export function createIceServers(config: RelayConfig, fetcher: typeof fetch = fetch, now: () => number = Date.now): () => Promise<IceServer[]> {
+  const lookup = createIceLookup(config, fetcher, now);
+  return async () => (await lookup()).iceServers;
 }
 
 /**

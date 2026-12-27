@@ -376,6 +376,48 @@ it("only looks with numbers and arrows in a step, and decides with Enter", async
   expect(savedDrafts()).toHaveLength(1);
 });
 
+it("gives the picture of a step the height that is left, also after the window changes", async () => {
+  // The page has no layout here: the bar is 52 high, every part of a question 40, and each starts at 140.
+  const size = (name: "offsetHeight" | "offsetTop", value: (element: HTMLElement) => number) => vi.spyOn(HTMLElement.prototype, name, "get").mockImplementation(function (this: HTMLElement) { return value(this); });
+  const spies = [size("offsetHeight", (element) => element.hasAttribute("data-review-actions") ? 52 : 40), size("offsetTop", (element) => element.hasAttribute("data-shot") ? 140 : 0)];
+  const shot = (id: string) => document.querySelector<HTMLElement>(`[id$="-${id}"][data-question]`)!.style.getPropertyValue("--shot");
+  try {
+    vi.stubGlobal("innerHeight", 900);
+    await show(round([compared("a"), { ...item("b"), pictures: [{ id: "before", label: "Before", own: false }, { id: "after", label: "After", own: false }], brief: { changes: ["Search"], risk: "None.", undo: "Revert." } }]), true);
+    // The answers stay in sight below it.
+    expect(shot("a")).toBe("648px");
+    vi.stubGlobal("innerHeight", 300);
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    expect(shot("a")).toBe("120px");
+    vi.stubGlobal("innerHeight", 440);
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    expect(shot("a")).toBe("188px");
+    vi.stubGlobal("innerHeight", 900);
+    await press("ArrowDown");
+    expect(shot("b")).toBe("648px");
+  } finally { for (const spy of spies) spy.mockRestore(); }
+});
+
+it("has every answer of a comparison below its picture, and picks only a version that is on the screen", async () => {
+  await show(round([compared("a"), item("b")]), true);
+  const picks = answers("Merge a?");
+  expect(picks.querySelectorAll("button")).toHaveLength(4);
+  await click(three[1]!.label, picks);
+  expect(savedDrafts()).toEqual([]);
+  expect(stepTitle()).toBe("Merge a?");
+  await click("Comment", document.querySelector("[data-review-actions]")!);
+  expect(document.activeElement).toBe(field("Comment for Merge a?"));
+  await click(three[1]!.label, picks);
+  expect(savedDrafts()).toEqual([["a", three[1]!.id]]);
+  expect(stepTitle()).toBe("Merge b?");
+});
+
+it("picks None of these with one click", async () => {
+  await show(round([compared("a"), item("b")]), true);
+  await click("None of these", answers("Merge a?"));
+  expect(savedDrafts()).toEqual([["a", "none"]]);
+});
+
 it("goes through a review with the keys alone, and sends it as the last step", async () => {
   await show(round([item("a"), item("b"), item("c")]), true);
   await enter();

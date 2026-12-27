@@ -190,7 +190,7 @@ export function positionMovesSince(input: Readonly<{
     });
   }
   moves.sort((left, right) => right.moveMinor - left.moveMinor || left.name.localeCompare(right.name));
-  return { baseline: input.baseline, moves, unpricedNames: unpricedNames.sort() };
+  return { baseline: input.baseline, moves, unpricedNames: [...new Set(unpricedNames)].sort() };
 }
 
 /** Explains each cash account's balance change between its last snapshot at the baseline and its latest snapshot. */

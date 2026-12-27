@@ -717,3 +717,21 @@ export function LegendItem({ color, shape = "square", children }: { color: strin
 export function Legend({ children }: { children: ReactNode }) {
   return <div className="money-legend">{children}</div>;
 }
+
+export function positionStatusLabel(position: Readonly<{
+  state: "fresh" | "stale" | "unpriced";
+  staleReason?: "price" | "fx" | "both";
+  priceDate?: string;
+  fxRateDate?: string;
+}>) {
+  if (position.state === "unpriced") return "No price";
+  if (position.staleReason === "both") {
+    const price = position.priceDate ? `Price from ${formatDay(position.priceDate)}` : "Old price";
+    const fx = position.fxRateDate ? `FX from ${formatDay(position.fxRateDate)}` : "old exchange rate";
+    return `${price} · ${fx}`;
+  }
+  if (position.staleReason === "fx" || (!position.staleReason && position.fxRateDate && (!position.priceDate || position.fxRateDate < position.priceDate))) {
+    return position.fxRateDate ? `FX from ${formatDay(position.fxRateDate)}` : "Old exchange rate";
+  }
+  return position.priceDate ? `Price from ${formatDay(position.priceDate)}` : "Old price";
+}
