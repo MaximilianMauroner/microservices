@@ -114,7 +114,11 @@ delivers answers.
   `delivered` for the round. `GET /api/reviews?dismissal=pending` finds these. A
   round that the agent cancelled has no `dismissal`.
 - An agent can give a round a `callback`, a secret https address that starts its
-  thread. Reviews only stores it: Fleet's delivery timer calls it. The agent API
+  thread. The server calls it when Send or Dismiss can no longer be taken back
+  (`delivery.ts`). The call holds no answer. Only T3's relay is called, and it
+  can hold a call for a machine that is offline. Short failures are tried again
+  for about 13 minutes, and a server start calls every round that its thread has
+  not read. T3 ignores a repeat. A read-only server calls nothing. The agent API
   returns it, the pages never do, and it is erased once the round is delivered,
   closed or cancelled.
 - No answer, a dismissed round, and a comment without a pick are not approval.

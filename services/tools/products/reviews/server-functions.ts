@@ -10,6 +10,12 @@ function reviews() {
   return runtime.reviews;
 }
 
+/** An answer or a dismissal starts the asking thread, once it can no longer be taken back. */
+async function answer(run: () => Promise<void>): Promise<void> {
+  await run();
+  getGlobalStartContext()?.runtime?.reviewDelivery?.check();
+}
+
 /**
  * The page shows a conflict with both versions, so it gets the saved one as a result. An error would only carry its message.
  * A refusal is a result too: after an error, the page has to assume that it may have happened.
@@ -77,7 +83,7 @@ export const addReviewPicture = createServerFn({ method: "POST" })
 export const sendReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string; note: string; answers: Readonly<Record<string, ReviewAnswer>>; action: RoundAction }) => ({ roundId: String(input.roundId), note: input.note, answers: input.answers, action: parseAction(input.action) }))
-  .handler(({ data }) => act(() => reviews().send(data.roundId, data.note, data.answers ?? {}, data.action)));
+  .handler(({ data }) => act(() => answer(() => reviews().send(data.roundId, data.note, data.answers ?? {}, data.action))));
 
 /** `until` is when a snoozed round comes back. */
 export const postponeReview = createServerFn({ method: "POST" })
@@ -112,7 +118,7 @@ export const markReviewRead = createServerFn({ method: "POST" })
 export const dismissReview = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: { roundId: string; note: string; action: RoundAction }) => ({ roundId: String(input.roundId), note: input.note, action: parseAction(input.action) }))
-  .handler(({ data }) => act(() => reviews().dismiss(data.roundId, data.note, data.action)));
+  .handler(({ data }) => act(() => answer(() => reviews().dismiss(data.roundId, data.note, data.action))));
 
 /** Ends a sent round that no agent will finish. */
 export const settleReview = createServerFn({ method: "POST" })

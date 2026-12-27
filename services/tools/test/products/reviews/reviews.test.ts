@@ -710,6 +710,23 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect((await call("?dismissal=other")).status).toBe(400);
   });
 
+  it("lists the rounds whose thread to call, and how long each can still be taken back", async () => {
+    const held = reviewRepository(sql!, 60_000), callback = "https://relay.t3.codes/v1/hooks/id/secret";
+    const ask = async (key: string, changes = {}) => (await held.ask(parseReviewRound(round({ key, callback, ...changes })))).id;
+    const sent = await ask("a:sent"), dismissed = await ask("a:dismissed"), silent = await ask("a:silent", { callback: undefined });
+    await ask("a:open");
+    expect(await held.awaitingCall()).toEqual([]);
+    await held.send(sent, "Yes"); await held.dismiss(dismissed, ""); await held.send(silent, "Yes");
+    const waiting = await held.awaitingCall();
+    expect(waiting.map((item) => item.id).sort()).toEqual([sent, dismissed].sort());
+    for (const { waitMs } of waiting) { expect(waitMs).toBeGreaterThan(50_000); expect(waitMs).toBeLessThanOrEqual(60_000); }
+    await held.undo(sent);
+    const now = reviewRepository(sql!, 0);
+    expect(await now.awaitingCall()).toEqual([{ id: dismissed, key: "a:dismissed", callback, waitMs: 0 }]);
+    await now.markDelivered(dismissed);
+    expect(await now.awaitingCall()).toEqual([]);
+  });
+
   it("keeps the callback from the pages, and forgets it once the thread knows", async () => {
     const callback = "https://relay.example/hooks/secret", ask = async (key: string) => (await call("", round({ key, callback }))).body.id as string;
     const stored = async () => (await sql!<{ callback: string | null }[]>`select callback from tools.review_rounds`).map((row) => row.callback);
