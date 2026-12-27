@@ -24,6 +24,17 @@ class RulesTest {
     }
 
     @Test
+    fun onlyToolsFilesAreSavedByTheApp() {
+        assertTrue(Rules.isFileUrl("https://tools.mauroner.net/files/abc/notes.txt?download=1"))
+        assertTrue(Rules.isFileUrl("https://tools.mauroner.net/f/abc/notes.txt"))
+        assertFalse(Rules.isFileUrl("https://tools.mauroner.net/publisher"))
+        assertFalse(Rules.isFileUrl("https://evil.test/files/abc/notes.txt"))
+        assertTrue(Rules.isAppBlob("blob:https://tools.mauroner.net/1234"))
+        assertFalse(Rules.isAppBlob("blob:https://tools.mauroner.net.evil.test/1234"))
+        assertFalse(Rules.isAppBlob("blob:null/1234"))
+    }
+
+    @Test
     fun returnPathsAndShortcutsStayLocal() {
         assertTrue(Rules.isLocalPath("/links?url=x"))
         assertFalse(Rules.isLocalPath("//evil.test"))

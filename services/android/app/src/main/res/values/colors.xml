@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page colors of the site, so the system bars and native screens match it. -->
+    <color name="page">#FFFAFAFA</color>
+    <color name="on_page">#FF171717</color>
+</resources>

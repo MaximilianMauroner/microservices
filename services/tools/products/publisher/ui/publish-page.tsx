@@ -370,8 +370,8 @@ export function PublishPage() {
 
         {message ? <Alert className="mb-4" variant={message.tone === "error" ? "destructive" : "default"}>{message.text}</Alert> : null}
 
-        <section className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(16rem,.7fr)]" aria-label="Upload workspace">
-          <div className="grid gap-3">
+        <section className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(16rem,.7fr)]" aria-label="Upload workspace">
+          <div className="grid grid-cols-1 gap-3">
           <Card className={`text-center transition-colors ${dragging ? "border-foreground bg-secondary" : ""} ${hasItems ? "place-items-stretch p-6 text-left" : "grid min-h-72 place-items-center border border-dashed"}`} onDragEnter={(event) => { event.preventDefault(); if (!busy) setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={dropFile}>
             {!hasItems ? (
               <div className="max-w-md p-6">

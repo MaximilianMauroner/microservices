@@ -73,9 +73,9 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
             </Link>
             {product.pages?.some((page) => page.to !== product.to) || product.id === "money" ? <nav aria-label={`${product.label} pages`} className="flex flex-wrap gap-x-3 px-1 pb-2 text-xs text-muted-foreground">
               {product.pages?.filter((page) => page.to !== product.to).map((page) => page.external
-                ? <a key={page.to} className="py-1 hover:text-foreground hover:underline" href={page.to} target="_blank" rel="noreferrer">{page.label} <span className="sr-only">(opens in a new tab)</span></a>
-                : <Link key={page.to} className="py-1 hover:text-foreground hover:underline" to={page.to} preload="intent">{page.label}</Link>)}
-              {product.id === "money" ? MONEY_VIEWS.filter((view) => view !== "overview").map((view) => <Link key={view} className="py-1 hover:text-foreground hover:underline" to="/money" search={{ view }} preload="intent">{moneyViewTitle(view)}</Link>) : null}
+                ? <a key={page.to} className="py-1 hover:text-foreground hover:underline pointer-coarse:py-4" href={page.to} target="_blank" rel="noreferrer">{page.label} <span className="sr-only">(opens in a new tab)</span></a>
+                : <Link key={page.to} className="py-1 hover:text-foreground hover:underline pointer-coarse:py-4" to={page.to} preload="intent">{page.label}</Link>)}
+              {product.id === "money" ? MONEY_VIEWS.filter((view) => view !== "overview").map((view) => <Link key={view} className="py-1 hover:text-foreground hover:underline pointer-coarse:py-4" to="/money" search={{ view }} preload="intent">{moneyViewTitle(view)}</Link>) : null}
             </nav> : null}
             </div>;
           })}

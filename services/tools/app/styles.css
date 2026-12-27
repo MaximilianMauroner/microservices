@@ -565,7 +565,7 @@ html[data-theme="light"]:has([data-suite-accent]) {
   .money-category-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 5.5rem; align-items: center; gap: .75rem; min-height: 1.75rem; margin-inline: -.5rem; padding-inline: .5rem; border-radius: var(--radius-sm); font-size: .875rem; transition: background-color 150ms ease; }
   .money-category-row:hover { background: color-mix(in oklab, var(--muted) 70%, transparent); }
   .segmented { display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--muted); }
-  .segmented button { display: inline-flex; align-items: center; gap: .35rem; height: 1.75rem; padding: 0 .7rem; border-radius: var(--radius-md); color: var(--muted-foreground); font-size: .8rem; font-weight: 500; white-space: nowrap; transition: color 150ms ease, background-color 150ms ease; }
+  .segmented button { flex-shrink: 0; display: inline-flex; align-items: center; gap: .35rem; height: 1.75rem; padding: 0 .7rem; border-radius: var(--radius-md); color: var(--muted-foreground); font-size: .8rem; font-weight: 500; white-space: nowrap; transition: color 150ms ease, background-color 150ms ease; }
   .segmented button:hover { color: var(--foreground); }
   .segmented button[data-checked] { background: var(--control); color: var(--foreground); box-shadow: 0 0 0 1px var(--control-border); }
   .segmented button[data-disabled] { opacity: .5; cursor: not-allowed; }
@@ -808,6 +808,35 @@ html[data-theme="light"]:has([data-suite-accent]) {
     .status-hero { padding-bottom: 1.5rem; }
     .status-card__header { align-items: start; flex-direction: column; }
     .downtime-history li { grid-template-columns: 4.25rem 1fr auto; gap: .5rem; }
+  }
+  /* Fingers need 48px. Raised here, on the shared controls; a mouse keeps the compact sizes. */
+  @media (pointer: coarse) {
+    [data-slot="button"],
+    [data-slot="alert-dialog-trigger"],
+    [data-slot="alert-dialog-action"],
+    [data-slot="alert-dialog-cancel"],
+    [data-slot="input"],
+    [data-slot="native-select"],
+    [data-slot="select-trigger"],
+    [data-slot="select-item"],
+    [data-slot="dropdown-menu-item"],
+    [data-slot="tabs-trigger"],
+    [data-slot="sidebar-trigger"],
+    [data-slot="sidebar-menu-button"],
+    button[role="tab"],
+    .segmented button,
+    button[aria-pressed],
+    .money-nav__item,
+    .money-inline-link,
+    .money-twin > summary,
+    .status-service__toggle { min-height: 3rem; }
+    [data-slot="native-select"], [data-slot="sidebar-trigger"], .segmented button, button[aria-pressed],
+    :is([data-slot="button"], [data-slot="alert-dialog-trigger"], [data-slot="alert-dialog-action"], [data-slot="alert-dialog-cancel"])[data-size^="icon"] { min-width: 3rem; }
+  }
+  /* A phone on its side is too short for a fixed sidebar footer, so it scrolls with the list. */
+  @media (pointer: coarse) and (max-height: 32rem) {
+    [data-sidebar="sidebar"] { overflow-y: auto; }
+    [data-sidebar="sidebar"] > [data-slot="sidebar-content"] { flex: none; overflow: visible; }
   }
 }
 

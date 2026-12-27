@@ -20,6 +20,12 @@ object Rules {
     fun pathOf(url: String): String? =
         if (isAppUrl(url)) url.removePrefix(ORIGIN).substringBefore('?').substringBefore('#').ifEmpty { "/" } else null
 
+    /** A published file on the Tools site, at its long or short address. */
+    fun isFileUrl(url: String): Boolean = pathOf(url)?.let { it.startsWith("/files/") || it.startsWith("/f/") } == true
+
+    /** A file a Tools page made itself. */
+    fun isAppBlob(url: String): Boolean = url.startsWith("blob:$ORIGIN/")
+
     fun isLocalPath(path: String): Boolean = path.startsWith("/") && !path.startsWith("//") && !path.contains('\\')
 
     fun shortcutPath(path: String?): String? = path?.takeIf { it in SHORTCUT_PATHS }

@@ -6,7 +6,7 @@ plugins {
 }
 
 // The release tag is `android-v<appVersion>`. Raise this before each release.
-val appVersion = "1.0.0"
+val appVersion = "1.0.1"
 
 // The signing key lives outside the repository. Without it the release APK stays unsigned.
 val signingFile = File(System.getenv("TOOLS_SIGNING_PROPERTIES") ?: "${System.getProperty("user.home")}/.config/tools-app/signing.properties")
