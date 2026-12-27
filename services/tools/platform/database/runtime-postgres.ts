@@ -27,7 +27,8 @@ export function connectPostgres(url: string, options: RuntimeOptions = {}) {
   const socket = async ({ host, port, user, database, connect_timeout }: SocketOptions) => {
     const target = { host: host[0]!, port: port[0]!, user, database };
     await waitUntilReady(target, connect_timeout * 1000).catch(() => undefined);
-    return Object.assign(net.connect({ host: target.host, port: target.port }), { host: target.host, port: target.port });
+    // postgres.js turns Nagle's algorithm off only on sockets it opens itself.
+    return Object.assign(net.connect({ host: target.host, port: target.port }).setNoDelay(true), { host: target.host, port: target.port });
   };
   return postgres(url, { infer: true, ...options, idle_timeout: idleTimeout, socket } as postgres.Options<{}>);
 }
