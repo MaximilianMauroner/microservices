@@ -100,7 +100,7 @@ class MainActivity : Activity() {
     private fun restore(state: Bundle): Boolean {
         val history = web.restoreState(state) ?: return false
         val url = history.currentItem?.url ?: return false
-        if (!Rules.isAppUrl(url) || Rules.pathOf(url) == "/sign-in") return false
+        if (!Rules.isAppUrl(url) || Rules.isPublishedPage(url) || Rules.pathOf(url) == "/sign-in") return false
         @Suppress("DEPRECATION")
         setSharedFiles(state.getParcelableArrayList<Uri>(STATE_SHARED).orEmpty())
         return true
@@ -227,7 +227,10 @@ class MainActivity : Activity() {
     private fun open(path: String) {
         returnPath = path
         hideCover()
-        web.loadUrl(Rules.ORIGIN + path)
+        // loadUrl does not ask shouldOverrideUrlLoading, so a published page is turned away here too.
+        val url = Rules.ORIGIN + path
+        if (Rules.isPublishedPage(url)) openOutside(Uri.parse(url))
+        web.loadUrl(if (Rules.isPublishedPage(url)) Rules.ORIGIN + "/" else url)
     }
 
     private fun openOutside(url: Uri) {
@@ -260,7 +263,8 @@ class MainActivity : Activity() {
                     download(url, URLUtil.guessFileName(url, null, null), null)
                     return true
                 }
-                if (Rules.isAppUrl(url)) return interceptSignIn(url)
+                // Also reached when a short link redirects to a published page.
+                if (Rules.isAppUrl(url) && !Rules.isPublishedPage(url)) return interceptSignIn(url)
                 openOutside(request.url)
                 return true
             }
@@ -310,7 +314,8 @@ class MainActivity : Activity() {
 
         view.setDownloadListener { url, _, disposition, mimeType, _ ->
             when {
-                url.startsWith("https://") -> download(url, URLUtil.guessFileName(url, disposition, mimeType), mimeType)
+                // Only the Tools site: any other host here was chosen by a page's script.
+                Rules.isAppUrl(url) -> download(url, URLUtil.guessFileName(url, disposition, mimeType), mimeType)
                 Rules.isAppBlob(url) -> downloadBlob(url)
                 else -> toast("Open this page in the browser to save the file.")
             }
@@ -347,12 +352,15 @@ class MainActivity : Activity() {
             return { name: link.download, data: btoa(bytes) };
         })()"""
         web.evaluateJavascript(script) { result ->
-            val file = runCatching { JSONObject(result) }.getOrNull()
+            val file = runCatching {
+                val json = JSONObject(result)
+                json.getString("name") to Base64.decode(json.getString("data"), Base64.DEFAULT)
+            }.getOrNull()
             if (file == null) {
                 toast("The download failed.")
             } else {
-                val data = Base64.decode(file.getString("data"), Base64.DEFAULT)
-                save(Rules.safeFileName(file.getString("name"))) { context, name -> saveBytes(context, data, name) }
+                val (suggested, data) = file
+                save(Rules.safeFileName(suggested)) { context, name -> saveBytes(context, data, name) }
             }
         }
     }
@@ -374,7 +382,11 @@ class MainActivity : Activity() {
 
     /** Closes an open dialog of the page first, so that Back does not leave the page and lose what was typed. */
     private fun goBack() {
-        if (cover.visibility == View.VISIBLE) return leaveOrGoBack()
+        // Going back would move the hidden page and leave the cover over it.
+        if (cover.visibility == View.VISIBLE) {
+            moveTaskToBack(true)
+            return
+        }
         web.evaluateJavascript("!!document.querySelector('dialog[open],[role=dialog][data-open],[role=alertdialog][data-open]')") { open ->
             if (open == "true") {
                 web.requestFocus()

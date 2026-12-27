@@ -23,6 +23,12 @@ object Rules {
     /** A published file on the Tools site, at its long or short address. */
     fun isFileUrl(url: String): Boolean = pathOf(url)?.let { it.startsWith("/files/") || it.startsWith("/f/") } == true
 
+    /**
+     * HTML someone published. It is served from the Tools origin, so its script would act as the app: it opens in the
+     * browser instead.
+     */
+    fun isPublishedPage(url: String): Boolean = pathOf(url)?.let { it.startsWith("/artifacts/") || it.startsWith("/p/") } == true
+
     /** A file a Tools page made itself. */
     fun isAppBlob(url: String): Boolean = url.startsWith("blob:$ORIGIN/")
 

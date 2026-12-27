@@ -35,6 +35,15 @@ class RulesTest {
     }
 
     @Test
+    fun publishedPagesAreNotShownInTheApp() {
+        assertTrue(Rules.isPublishedPage("https://tools.mauroner.net/artifacts/abc"))
+        assertTrue(Rules.isPublishedPage("https://tools.mauroner.net/p/abc?x=1#y"))
+        assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/publisher"))
+        assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/links?url=/p/abc"))
+        assertFalse(Rules.isPublishedPage("https://evil.test/p/abc"))
+    }
+
+    @Test
     fun returnPathsAndShortcutsStayLocal() {
         assertTrue(Rules.isLocalPath("/links?url=x"))
         assertFalse(Rules.isLocalPath("//evil.test"))
