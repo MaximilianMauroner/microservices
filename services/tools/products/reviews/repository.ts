@@ -274,6 +274,14 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
       });
     },
 
+    /** Answered or dismissed rounds whose thread has not read them, and how long Max can still take each back. */
+    async awaitingCall(): Promise<{ id: string; key: string; callback: string; waitMs: number }[]> {
+      const rows = await sql<{ id: string; key: string; callback: string; wait: number }[]>`select r.id, r.key, r.callback,
+        greatest(0, ${holdMs}::float8 - extract(epoch from statement_timestamp() - coalesce(r.closed_at, r.sent_at)) * 1000)::float8 as wait
+        from tools.review_rounds r where r.callback is not null and (r.state = 'sent' or r.dismissal = 'pending')`;
+      return rows.map(({ id, key, callback, wait }) => ({ id, key, callback, waitMs: Math.ceil(wait) }));
+    },
+
     /** Records that the answers, or the dismissal, reached the thread. Repeating it changes nothing, so a retry is safe. */
     async markDelivered(roundId: string): Promise<void> {
       await sql.begin(async (tx) => {
