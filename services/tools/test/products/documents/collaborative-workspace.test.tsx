@@ -9,7 +9,7 @@ import { applySteps } from "../../../products/documents/protocol.js";
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.unmock("@tanstack/react-router");
 
@@ -70,6 +70,27 @@ describe("collaborative workspace", () => {
     const router = createRouter({ routeTree: parent.addChildren([route, home]), history });
     await router.load();
     await act(async () => { root.render(<RouterProvider router={router} />); });
+  });
+
+  describe("a LaTeX source download", () => {
+    beforeAll(() => { Object.assign(publicDocument, { format: "latex" }); });
+    afterAll(() => { Object.assign(publicDocument, { format: "markdown" }); });
+
+    it("keeps the link and its file long enough for the Android app to read them", async () => {
+      const revoke = vi.fn();
+      vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL: revoke }));
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      vi.useFakeTimers();
+      const button = [...container.querySelectorAll("button")].find((item) => item.textContent?.includes("Download .tex"))!;
+      await act(async () => button.click());
+      expect(document.querySelector('a[href="blob:test"][download="sync-errors.md"]')).not.toBeNull();
+      expect(revoke).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      expect(revoke).toHaveBeenCalledWith("blob:test");
+      expect(document.querySelector('a[href="blob:test"]')).toBeNull();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
   });
 
   it("offers the document URL when clipboard access fails", async () => {

@@ -12,7 +12,8 @@ export function documentContentSecurityPolicy(
     : `'self' 'nonce-${nonce}'`;
 
   // Watch rooms sign in to Jellyfin, browse it and fetch its stream playlists from the page itself.
-  const connectSources = ["'self'", ...connectOrigins, ...(allowVideoEmbeds ? ["https:"] : [])].join(" ");
+  // Document Share (the policy with HTTPS images) lets the Android app read back a file the page made, to save it.
+  const connectSources = ["'self'", ...connectOrigins, ...(allowVideoEmbeds ? ["https:"] : []), ...(allowHttpsImages ? ["blob:"] : [])].join(" ");
   const imageSources = ["'self'", "data:", ...(allowHttpsImages || allowVideoEmbeds ? ["https:"] : [])].join(" ");
   // The room can be added to a home screen as an app, which needs its manifest. Jellyfin streams
   // that need converting play through Media Source Extensions, which hands the video a blob: URL.

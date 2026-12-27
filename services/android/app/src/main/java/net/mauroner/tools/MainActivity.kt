@@ -5,8 +5,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
@@ -15,10 +17,13 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -27,6 +32,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -35,11 +41,15 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import org.json.JSONObject
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 private const val FILE_REQUEST = 1
+private const val MAX_BLOB_BYTES = 20 * 1024 * 1024
+private const val STATE_SHARED = "shared"
+private const val STATE_PERMISSION = "permission"
 private const val RELOCK_AFTER_MS = 30_000L
 private const val AUTHENTICATORS = Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL
 
@@ -60,9 +70,13 @@ class MainActivity : Activity() {
     private var unlocked = false
     private var prompting = false
     private var stoppedAt = 0L
-    private var backRegistered = false
-    private var backCallback: OnBackInvokedCallback? = null
     private val afterUnlock = mutableListOf<() -> Unit>()
+    private val lockQuestion: () -> Unit = { showLockQuestion() }
+
+    /** Set while the person is on Android's permission screen, so the update is offered again on return. */
+    private var awaitingPermission = false
+    private var pendingUpdate: Rules.Update? = null
+    private var updateDialog: AlertDialog? = null
 
     private val lockEnabled get() = preferences.getBoolean("lock", false)
 
@@ -71,10 +85,46 @@ class MainActivity : Activity() {
         signIn = SignIn(this)
         buildViews()
         applySecureFlag()
-        // Reopening from Recents repeats the old intent, which must not share or sign in again.
-        val replay = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (replay || !handle(intent)) open("/")
-        if (savedInstanceState == null) checkForUpdate()
+        applyColors()
+        // A recreated activity gets its page back and must not handle the old intent a second time.
+        if (savedInstanceState == null || !restore(savedInstanceState)) {
+            // Reopening from Recents repeats the old intent, which must not share or sign in again.
+            val replay = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            if (replay || !handle(intent)) open("/")
+        }
+        if (savedInstanceState == null || savedInstanceState.getBoolean(STATE_PERMISSION)) checkForUpdate()
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
+        }
+    }
+
+    private fun restore(state: Bundle): Boolean {
+        val history = web.restoreState(state) ?: return false
+        val url = history.currentItem?.url ?: return false
+        if (!Rules.isAppUrl(url) || Rules.isPublishedPage(url) || Rules.pathOf(url) == "/sign-in") return false
+        @Suppress("DEPRECATION")
+        setSharedFiles(state.getParcelableArrayList<Uri>(STATE_SHARED).orEmpty())
+        return true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        web.saveState(outState)
+        outState.putParcelableArrayList(STATE_SHARED, ArrayList(sharedFiles))
+        outState.putBoolean(STATE_PERMISSION, awaitingPermission)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        web.settings.textZoom = (newConfig.fontScale * 100).roundToInt()
+        applyColors()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!awaitingPermission) return
+        awaitingPermission = false
+        pendingUpdate?.let { offerUpdate(it) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -167,7 +217,7 @@ class MainActivity : Activity() {
     /** The site's sign-in page never shows in the WebView, because Google refuses to sign in there. */
     private fun interceptSignIn(url: String): Boolean {
         if (Rules.pathOf(url) != "/sign-in") return false
-        Uri.parse(url).getQueryParameter("returnTo")?.takeIf { Rules.isLocalPath(it) && !it.startsWith("/api/") }?.let { returnPath = it }
+        Uri.parse(url).getQueryParameter("returnTo")?.takeIf { Rules.isLocalPath(it) && Rules.firstSegment(Rules.ORIGIN + it) != "api" }?.let { returnPath = it }
         web.stopLoading()
         showSignIn()
         return true
@@ -177,8 +227,11 @@ class MainActivity : Activity() {
 
     private fun open(path: String) {
         returnPath = path
-        cover.visibility = View.GONE
-        web.loadUrl(Rules.ORIGIN + path)
+        hideCover()
+        // loadUrl does not ask shouldOverrideUrlLoading, so a published page is turned away here too.
+        val url = Rules.ORIGIN + path
+        if (Rules.isPublishedPage(url)) openOutside(Uri.parse(url))
+        web.loadUrl(if (Rules.isPublishedPage(url)) Rules.ORIGIN + "/" else url)
     }
 
     private fun openOutside(url: Uri) {
@@ -205,22 +258,34 @@ class MainActivity : Activity() {
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
-                if (!request.isForMainFrame) return request.url.scheme != "https"
-                if (Rules.isAppUrl(url)) return interceptSignIn(url)
+                if (!request.isForMainFrame) return request.url.scheme != "https" || Rules.isPublishedPage(url)
+                // A published file is saved, never shown here. The server sends it to the storage host.
+                if (Rules.isFileUrl(url)) {
+                    download(url, URLUtil.guessFileName(url, null, null), null)
+                    return true
+                }
+                // Also reached when a short link redirects to a published page.
+                if (Rules.isAppUrl(url) && !Rules.isPublishedPage(url)) return interceptSignIn(url)
                 openOutside(request.url)
                 return true
             }
 
+            // The one place every load passes, including history, restored pages, Retry and frames.
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!Rules.isPublishedPage(request.url.toString())) return null
+                val message = "Published pages open in the browser. Go back to continue."
+                return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), message.byteInputStream())
+            }
+
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 interceptSignIn(url)
-                updateBack()
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame) return
                 val failed = request.url.toString()
                 showCover("Tools cannot be reached. Check your connection.", "Retry") {
-                    cover.visibility = View.GONE
+                    hideCover()
                     if (Rules.isAppUrl(failed)) view.loadUrl(failed) else open("/")
                 }
             }
@@ -256,16 +321,54 @@ class MainActivity : Activity() {
         }
 
         view.setDownloadListener { url, _, disposition, mimeType, _ ->
-            if (!url.startsWith("https://")) {
-                toast("Open this page in the browser to save the file.")
-                return@setDownloadListener
+            when {
+                // Only the Tools site: any other host here was chosen by a page's script.
+                Rules.isAppUrl(url) -> download(url, URLUtil.guessFileName(url, disposition, mimeType), mimeType)
+                Rules.isAppBlob(url) -> downloadBlob(url)
+                else -> toast("Open this page in the browser to save the file.")
             }
-            val name = Rules.safeFileName(URLUtil.guessFileName(url, disposition, mimeType))
-            toast("Downloading $name…")
-            val application = applicationContext
-            thread {
-                val saved = saveDownload(application, url, name, mimeType)
-                runOnUiThread { toast(if (saved) "Saved to Downloads: $name" else "The download failed.") }
+        }
+    }
+
+    private fun download(url: String, suggested: String, mimeType: String?) =
+        save(Rules.safeFileName(suggested)) { context, name -> saveDownload(context, url, name, mimeType) }
+
+    private fun save(name: String, write: (Context, String) -> Boolean) {
+        toast("Downloading $name…")
+        val application = applicationContext
+        thread {
+            val saved = write(application, name)
+            runOnUiThread { toast(if (saved) "Saved to Downloads: $name" else "The download failed.") }
+        }
+    }
+
+    /**
+     * A file the page made itself exists only inside the page, so the app asks the page for it. This gives the page
+     * no way to call the app.
+     */
+    private fun downloadBlob(url: String) {
+        val script = """(() => {
+            const link = [...document.querySelectorAll('a[download]')].find(a => a.href === ${JSONObject.quote(url)});
+            if (!link) return null;
+            const request = new XMLHttpRequest();
+            request.open('GET', link.href, false);
+            request.overrideMimeType('text/plain; charset=x-user-defined');
+            request.send();
+            if (request.responseText.length > $MAX_BLOB_BYTES) return null;
+            let bytes = '';
+            for (let i = 0; i < request.responseText.length; i++) bytes += String.fromCharCode(request.responseText.charCodeAt(i) & 255);
+            return { name: link.download, data: btoa(bytes) };
+        })()"""
+        web.evaluateJavascript(script) { result ->
+            val file = runCatching {
+                val json = JSONObject(result)
+                json.getString("name") to Base64.decode(json.getString("data"), Base64.DEFAULT)
+            }.getOrNull()
+            if (file == null) {
+                toast("The download failed.")
+            } else {
+                val (suggested, data) = file
+                save(Rules.safeFileName(suggested)) { context, name -> saveBytes(context, data, name) }
             }
         }
     }
@@ -285,23 +388,32 @@ class MainActivity : Activity() {
 
     // Back
 
-    private fun updateBack() {
-        if (Build.VERSION.SDK_INT < 33) return
-        val wanted = web.canGoBack()
-        if (wanted == backRegistered) return
-        val callback = backCallback ?: OnBackInvokedCallback { web.goBack() }.also { backCallback = it }
-        if (wanted) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-        else onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
-        backRegistered = wanted
+    /** Closes an open dialog of the page first, so that Back does not leave the page and lose what was typed. */
+    private fun goBack() {
+        // Going back would move the hidden page and leave the cover over it.
+        if (cover.visibility == View.VISIBLE) {
+            moveTaskToBack(true)
+            return
+        }
+        web.evaluateJavascript("!!document.querySelector('dialog[open],[role=dialog][data-open],[role=alertdialog][data-open]')") { open ->
+            if (open == "true") {
+                web.requestFocus()
+                web.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE))
+                web.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+            } else {
+                leaveOrGoBack()
+            }
+        }
     }
 
-    // Android 12 and older only. Newer versions use the callback above.
+    private fun leaveOrGoBack() {
+        if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
+    }
+
+    // Android 12 and older only. Newer versions use the callback from onCreate.
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        @Suppress("DEPRECATION")
-        if (web.canGoBack()) web.goBack() else super.onBackPressed()
-    }
+    override fun onBackPressed() = goBack()
 
     // Lock
 
@@ -343,7 +455,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun unlock() = authenticate("Unlock Tools", onRefused = { moveTaskToBack(true) }) {
+    private fun unlock() = authenticate("Unlock Tools", onRefused = {
+        // Asked for while locked and then given up, so it must not come up after a later unlock.
+        afterUnlock.remove(lockQuestion)
+        moveTaskToBack(true)
+    }) {
         unlocked = true
         lockScreen(false)
         val waiting = afterUnlock.toList()
@@ -369,7 +485,9 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun offerLock() = whenUnlocked {
+    private fun offerLock() = whenUnlocked(lockQuestion)
+
+    private fun showLockQuestion() {
         val enabled = lockEnabled
         AlertDialog.Builder(this)
             .setTitle(if (enabled) "Turn off the app lock?" else "Lock Tools?")
@@ -391,21 +509,26 @@ class MainActivity : Activity() {
     private fun checkForUpdate() {
         thread {
             val update = Updater.check() ?: return@thread
-            runOnUiThread { whenUnlocked {
-                if (isFinishing || isDestroyed) return@whenUnlocked
-                AlertDialog.Builder(this)
-                    .setTitle("Update to ${update.version}?")
-                    .setMessage("You have ${BuildConfig.VERSION_NAME}. The new version is downloaded from GitHub.")
-                    .setPositiveButton("Update") { _, _ -> installUpdate(update) }
-                    .setNegativeButton("Later", null)
-                    .show()
-            } }
+            runOnUiThread { offerUpdate(update) }
         }
+    }
+
+    private fun offerUpdate(update: Rules.Update) = whenUnlocked {
+        if (isFinishing || isDestroyed) return@whenUnlocked
+        pendingUpdate = update
+        updateDialog?.dismiss()
+        updateDialog = AlertDialog.Builder(this)
+            .setTitle("Update to ${update.version}?")
+            .setMessage("You have ${BuildConfig.VERSION_NAME}. The new version is downloaded from GitHub.")
+            .setPositiveButton("Update") { _, _ -> installUpdate(update) }
+            .setNegativeButton("Later", null)
+            .show()
     }
 
     private fun installUpdate(update: Rules.Update) {
         if (!packageManager.canRequestPackageInstalls()) {
-            toast("Allow Tools to install updates, then open Tools again.")
+            toast("Allow Tools to install updates, then come back.")
+            awaitingPermission = true
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
@@ -419,7 +542,6 @@ class MainActivity : Activity() {
     // Views
 
     private fun buildViews() {
-        val background = TypedValue().also { theme.resolveAttribute(android.R.attr.colorBackground, it, true) }.data
         web = WebView(this)
         configure(web)
 
@@ -442,7 +564,6 @@ class MainActivity : Activity() {
         cover = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(if (background == 0) Color.BLACK else background)
             setPadding(dp(32), dp(32), dp(32), dp(32))
             isClickable = true
             visibility = View.GONE
@@ -467,12 +588,40 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    /** The theme changes without a new activity, so the colors and text sizes are set again here. */
+    private fun applyColors() {
+        val page = getColor(R.color.page)
+        window.setBackgroundDrawable(ColorDrawable(page))
+        cover.setBackgroundColor(page)
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = page
+            window.navigationBarColor = page
+        }
+        val light = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (light) bars else 0, bars)
+        // The theme's secondary text color is too faint on the page color.
+        val text = getColor(R.color.on_page)
+        listOf(coverText, shareText).forEach {
+            it.setTextColor(text)
+            it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }
+    }
+
+    private fun hideCover() {
+        cover.visibility = View.GONE
+        web.visibility = View.VISIBLE
+    }
+
     private fun showCover(message: String, action: String?, onAction: () -> Unit) {
         coverText.text = message
         coverButton.text = action.orEmpty()
         coverButton.visibility = if (action == null) View.GONE else View.VISIBLE
         coverButton.setOnClickListener { onAction() }
         cover.visibility = View.VISIBLE
+        // Also takes the hidden page out of what screen readers see.
+        web.visibility = View.INVISIBLE
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

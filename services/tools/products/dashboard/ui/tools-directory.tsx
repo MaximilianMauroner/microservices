@@ -73,9 +73,9 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
             </Link>
             {product.pages?.some((page) => page.to !== product.to) || product.id === "money" ? <nav aria-label={`${product.label} pages`} className="flex flex-wrap gap-x-3 px-1 pb-2 text-xs text-muted-foreground">
               {product.pages?.filter((page) => page.to !== product.to).map((page) => page.external
-                ? <a key={page.to} className="py-1 hover:text-foreground hover:underline" href={page.to} target="_blank" rel="noreferrer">{page.label} <span className="sr-only">(opens in a new tab)</span></a>
-                : <Link key={page.to} className="py-1 hover:text-foreground hover:underline" to={page.to} preload="intent">{page.label}</Link>)}
-              {product.id === "money" ? MONEY_VIEWS.filter((view) => view !== "overview").map((view) => <Link key={view} className="py-1 hover:text-foreground hover:underline" to="/money" search={{ view }} preload="intent">{moneyViewTitle(view)}</Link>) : null}
+                ? <a key={page.to} className="py-1 hover:text-foreground hover:underline pointer-coarse:min-w-12 pointer-coarse:py-4" href={page.to} target="_blank" rel="noreferrer">{page.label} <span className="sr-only">(opens in a new tab)</span></a>
+                : <Link key={page.to} className="py-1 hover:text-foreground hover:underline pointer-coarse:min-w-12 pointer-coarse:py-4" to={page.to} preload="intent">{page.label}</Link>)}
+              {product.id === "money" ? MONEY_VIEWS.filter((view) => view !== "overview").map((view) => <Link key={view} className="py-1 hover:text-foreground hover:underline pointer-coarse:min-w-12 pointer-coarse:py-4" to="/money" search={{ view }} preload="intent">{moneyViewTitle(view)}</Link>) : null}
             </nav> : null}
             </div>;
           })}
@@ -93,12 +93,12 @@ export function ToolsDirectory({ snapshot, attention = {}, facts = {}, unavailab
 
         {infrastructure.length > 0 ? (
           <details className="rounded-xl bg-card ring-1 ring-[color:var(--surface-border)]" aria-labelledby="infrastructure-title">
-            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{checksPassing(operational, checks.length)}</span></summary>
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 marker:hidden pointer-coarse:min-h-12"><ChevronRight className="size-4 transition-transform [[open]>&]:rotate-90" aria-hidden="true" /><h2 id="infrastructure-title" className="text-sm font-semibold">Infrastructure</h2><span className="text-xs text-muted-foreground">{checksPassing(operational, checks.length)}</span></summary>
             <ul className="grid grid-cols-1 gap-x-6 px-4 pb-2 pt-1 md:grid-cols-2" role="list">
               {infrastructure.map((product) => {
                 const status = product.monitorId ? statuses[product.monitorId] : undefined;
                 return <li key={product.id} className="border-t border-border/60">
-                  <a className="group flex min-w-0 items-center gap-3 py-2.5" href={product.href} target="_blank" rel="noreferrer">
+                  <a className="group flex min-w-0 items-center gap-3 py-2.5 pointer-coarse:py-3" href={product.href} target="_blank" rel="noreferrer">
                     <span className={`size-2 shrink-0 rounded-full ${status?.status === "up" ? "bg-positive" : status?.status === "down" ? "bg-negative" : "bg-muted-foreground"}`} aria-hidden="true" />
                     <span className="min-w-0 flex-1"><strong className="block truncate text-sm font-medium">{product.name}</strong><span className="block truncate text-xs text-muted-foreground">{product.description}</span></span>
                     <span className={`shrink-0 text-xs ${status?.status === "down" ? "text-negative" : "text-muted-foreground"}`}>{infrastructureStatus(status)}{status?.latencyMs ? ` · ${status.latencyMs} ms` : ""}</span>

@@ -24,6 +24,30 @@ class RulesTest {
     }
 
     @Test
+    fun onlyToolsFilesAreSavedByTheApp() {
+        assertTrue(Rules.isFileUrl("https://tools.mauroner.net/files/abc/notes.txt?download=1"))
+        assertTrue(Rules.isFileUrl("https://tools.mauroner.net/f/abc/notes.txt"))
+        assertFalse(Rules.isFileUrl("https://tools.mauroner.net/publisher"))
+        assertFalse(Rules.isFileUrl("https://evil.test/files/abc/notes.txt"))
+        assertTrue(Rules.isAppBlob("blob:https://tools.mauroner.net/1234"))
+        assertFalse(Rules.isAppBlob("blob:https://tools.mauroner.net.evil.test/1234"))
+        assertFalse(Rules.isAppBlob("blob:null/1234"))
+    }
+
+    @Test
+    fun publishedPagesAreNotShownInTheApp() {
+        assertTrue(Rules.isPublishedPage("https://tools.mauroner.net/artifacts/abc"))
+        assertTrue(Rules.isPublishedPage("https://tools.mauroner.net/p/abc?x=1#y"))
+        assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/publisher"))
+        assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/links?url=/p/abc"))
+        assertFalse(Rules.isPublishedPage("https://evil.test/p/abc"))
+        listOf("/./artifacts/abc", "/x/../p/abc", "/%2e/artifacts/abc", "/%61rtifacts/abc", "//p/abc", "/artifacts%2Fabc", "/x\\..\\p/abc")
+            .forEach { assertTrue(it, Rules.isPublishedPage(Rules.ORIGIN + it)) }
+        assertFalse(Rules.isPublishedPage("https://tools.mauroner.net/p/../publisher"))
+        assertEquals("api", Rules.firstSegment("https://tools.mauroner.net/./api/reports"))
+    }
+
+    @Test
     fun returnPathsAndShortcutsStayLocal() {
         assertTrue(Rules.isLocalPath("/links?url=x"))
         assertFalse(Rules.isLocalPath("//evil.test"))

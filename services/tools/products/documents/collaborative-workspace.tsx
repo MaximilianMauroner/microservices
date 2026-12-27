@@ -260,8 +260,14 @@ function EditorWorkspace({
     const link = window.document.createElement("a");
     link.href = url;
     link.download = document.filename;
+    link.hidden = true;
+    window.document.body.append(link);
     link.click();
-    URL.revokeObjectURL(url);
+    // The Android app reads the file from this link after the click, so both stay for a moment.
+    window.setTimeout(() => {
+      link.remove();
+      URL.revokeObjectURL(url);
+    }, 60_000);
   };
 
   const exportDocument = () => {

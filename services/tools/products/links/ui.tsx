@@ -92,7 +92,7 @@ export function ShortLinksManager({ links, publicOrigin, sharedUrl }: { links: r
       return <li key={link.slug} className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:gap-3">
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-2 text-sm">
-            <a className={`font-mono font-medium hover:underline ${link.enabled ? "" : "text-muted-foreground line-through"}`} href={url} target="_blank" rel="noreferrer">/s/{link.slug}</a>
+            <a className={`font-mono font-medium hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-8 pointer-coarse:items-center ${link.enabled ? "" : "text-muted-foreground line-through"}`} href={url} target="_blank" rel="noreferrer">/s/{link.slug}</a>
             {link.enabled ? null : <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">Paused</span>}
             {scheduled ? <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">Scheduled</span> : null}
           </p>
