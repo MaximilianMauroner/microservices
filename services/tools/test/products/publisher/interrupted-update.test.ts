@@ -207,7 +207,8 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
               and application_name = 'interrupted-update-test'
               and cardinality(pg_blocking_pids(pid)) > 0`;
           if (waiting.length) break;
-          if (finished) throw new Error("The revoke finished without waiting for the import");
+          // Recorded in `looks`, not thrown: the storage client retries a dropped response and would hide the error.
+          if (finished) { looks.push("the revoke did not wait for the import"); break; }
           await delay(10, undefined, { signal });
         }
       }

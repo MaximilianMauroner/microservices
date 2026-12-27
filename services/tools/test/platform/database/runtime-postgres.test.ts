@@ -18,8 +18,8 @@ function errorResponse(code: string) {
 
 const authenticationRequest = Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 3]);
 
-// TCP port zero cannot have a listener. Binding to zero assigns a different port.
-const refusedPort = 0;
+// Nothing listens on port 1, and binding to port 0 never hands it out. (Port 0 itself fails differently on macOS.)
+const refusedPort = 1;
 
 describe("waitUntilReady", () => {
   it("waits through a refused port and a starting-up reply until Postgres accepts startup", async () => {
