@@ -29,6 +29,7 @@ import { createPostgresKitchenCatalog, type KitchenCatalog } from "../products/k
 import { createPostgresKitchenStore, type KitchenStore } from "../products/kitchen/repository.js";
 import { type BodyshopStore, createPostgresBodyshopStore } from "../products/bodyshop/repository.js";
 import { createPostgresShortLinkRepository, type ShortLinkRepository } from "../products/links/repository.js";
+import { startReviewDelivery, type ReviewDelivery } from "../products/reviews/delivery.js";
 import { createPostgresReviewRepository, type ReviewRepository } from "../products/reviews/repository.js";
 import { createPlatformIdentity, type PlatformIdentity } from "../platform/auth/auth.js";
 
@@ -56,6 +57,8 @@ export type PlatformRuntime = {
   watch: ReturnType<typeof createWatchTogether>;
   shortLinks: ShortLinkRepository;
   reviews: ReviewRepository;
+  /** Undefined on a read-only server, which must not start anything. */
+  reviewDelivery: ReviewDelivery | undefined;
   reviewsAgentToken: string | undefined;
   stop: () => Promise<void>;
 };
@@ -136,6 +139,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     });
 
     const jobs = process.env.TOOLS_EXTERNAL_JOBS === "true" ? undefined : startJobs(config);
+    const reviewDelivery = config.readOnly ? undefined : startReviewDelivery(reviews);
     let stopped = false;
     const services: PlatformServices = {
       manage: {
@@ -161,6 +165,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       stopped = true;
       await Promise.all([
         jobs?.close(),
+        reviewDelivery?.close(),
         activityTracker.waitForIdle()
       ]);
       await Promise.all([
@@ -211,6 +216,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       watch,
       shortLinks,
       reviews,
+      reviewDelivery,
       reviewsAgentToken: config.reviewsAgentToken,
       health: async () => {
         await checkReadiness(services.publisher.readiness, [
