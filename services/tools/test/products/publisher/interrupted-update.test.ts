@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
@@ -15,7 +16,7 @@ import { htmlKey, type UploadBodyStorage } from "../../../products/publisher/sto
 /** Runs only against a confirmed, disposable loopback PostgreSQL. */
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl && !["127.0.0.1", "localhost", "[::1]"].includes(new URL(databaseUrl).hostname)) throw new Error("TEST_DATABASE_URL must point at a loopback PostgreSQL.");
-const sql = databaseUrl && process.env.TOOLS_TEST_DATABASE_CONFIRM === "tools-platform-test" ? postgres(databaseUrl, { max: 4 }) : undefined;
+const sql = databaseUrl && process.env.TOOLS_TEST_DATABASE_CONFIRM === "tools-platform-test" ? postgres(databaseUrl, { max: 4, connection: { application_name: "interrupted-update-test" } }) : undefined;
 
 /** The bucket. `down` counts the calls that still fail. */
 const stored = new Map<string, Buffer>();
@@ -183,7 +184,7 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
     expect([await visible(), await pending(), stored.size]).toEqual([[], [], 0]);
   });
 
-  it("lists no file that is deleted or still uploaded while a deployment imports the metadata", async () => {
+  it("lists no file that is deleted or still uploaded while a deployment imports the metadata", async ({ signal }) => {
     const [gone, going, busy, kept] = ["g", "h", "b", "k"].map((letter) => letter.repeat(32)) as [string, string, string, string], looks: string[] = [];
     let revoked: Promise<unknown> | undefined;
     await interrupt("first", busy);
@@ -196,7 +197,19 @@ describe.skipIf(!sql)("a page whose update was interrupted", () => {
       looks.push(page);
       if (page === going && !revoked) {
         revoked = storage.owner("admin").deleteUpload(going);
-        await vi.waitFor(async () => expect((await sql!`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`).length).toBeGreaterThan(0));
+        // Keep the HEAD response pending until the revoke actually waits on the import.
+        // An unrelated blocked query must not release the response.
+        let finished = false;
+        void revoked.then(() => { finished = true; }, () => { finished = true; });
+        while (true) {
+          const waiting = await sql!`select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and application_name = 'interrupted-update-test'
+              and cardinality(pg_blocking_pids(pid)) > 0`;
+          if (waiting.length) break;
+          if (finished) throw new Error("The revoke finished without waiting for the import");
+          await delay(10, undefined, { signal });
+        }
       }
       if (page === gone) response.statusCode = 404; else response.setHeader("content-length", "5");
       response.end();
