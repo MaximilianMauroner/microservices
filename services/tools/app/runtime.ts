@@ -100,7 +100,8 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
   });
   const documentShare = createDocumentShare(config.databaseUrl, config.publicOrigin,
     async (request) => (await identity.resolvePrincipal(request))?.subject ?? ANONYMOUS_DOCUMENT_OWNER);
-  const watch = createWatchTogether(config.databaseUrl, config.publicOrigin, config.watchRelay);
+  const watch = createWatchTogether(config.databaseUrl, config.publicOrigin, config.watchRelay,
+    async (request) => Boolean(await identity.resolvePrincipal(request)));
   const artifactStorage = createPostgresUploadStorage(config.artifact.s3, config.databaseUrl);
   const uploadLinks = createPostgresUploadLinkRepository(config.databaseUrl);
   const activityTracker = new ActivityTracker();

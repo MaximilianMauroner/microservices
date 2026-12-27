@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { IceLookup } from "../../../products/watch/relay.js";
 import { applyAction, emptyRoom, WatchError, type RoomAction } from "../../../products/watch/domain.js";
-import { createWatchHandler, type PlaylistLookup, type RoomChanges, type TitleLookup } from "../../../products/watch/http.js";
+import { createWatchHandler, SESSION_CHECK_TIMEOUT_MS, type PlaylistLookup, type RoomChanges, type TitleLookup } from "../../../products/watch/http.js";
 import type { ViewerStatus } from "../../../products/watch/repository.js";
 import { signalKey, viewerId, type CallSignal, type CallState, type ChatMessage, type RoomSnapshot, type WatchRepository } from "../../../products/watch/repository.js";
 import type { CommentLookup } from "../../../products/watch/comments.js";
@@ -9,7 +9,7 @@ import type { CommentLookup } from "../../../products/watch/comments.js";
 const ORIGIN = "https://tools.example.test";
 const TOKEN = "a".repeat(48);
 
-function setup(lookup?: TitleLookup, comments?: CommentLookup, ice?: IceLookup, playlists?: PlaylistLookup) {
+function setup(lookup?: TitleLookup, comments?: CommentLookup, ice?: IceLookup, playlists?: PlaylistLookup, hasSession?: (request: Request) => Promise<boolean>) {
   const statuses = new Map<string, ViewerStatus | undefined>();
   const replies: (number | null)[] = [];
   const rooms = new Map<string, RoomSnapshot>();
@@ -21,9 +21,12 @@ function setup(lookup?: TitleLookup, comments?: CommentLookup, ice?: IceLookup, 
   const acted: (string | null)[] = [];
   const waiters = new Map<string, Set<() => void>>();
   let counter = 0;
+  let roomNumber = 0;
   const repository: WatchRepository = {
-    async create() {
-      const room = { token: TOKEN, version: 0, expiresAt: 1, state: emptyRoom(0), viewers: [], messages: [] };
+    async create(options?: { relayAllowed?: boolean }) {
+      const token = roomNumber === 0 ? TOKEN : `${roomNumber}`.padStart(48, "0");
+      roomNumber += 1;
+      const room = { token, version: 0, expiresAt: 1, state: emptyRoom(0), viewers: [], messages: [], ...(options?.relayAllowed ? { relayAllowed: true } : {}) } as RoomSnapshot;
       rooms.set(room.token, room);
       return room;
     },
@@ -79,7 +82,7 @@ function setup(lookup?: TitleLookup, comments?: CommentLookup, ice?: IceLookup, 
       return { ready: Promise.resolve(), promise, cancel: () => { set.delete(finish); finish(); } };
     },
   };
-  const handle = createWatchHandler(repository, changes, ORIGIN, lookup, comments, ice, playlists);
+  const handle = createWatchHandler(repository, changes, ORIGIN, lookup, comments, ice, playlists, hasSession);
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => handle(new Request(`${ORIGIN}/api/watch/rooms${path}`, {
     method: "POST", body: JSON.stringify(body), headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
   }));
@@ -264,14 +267,121 @@ describe("watch room handler", () => {
     expect((await post(`/${TOKEN}/comments`, { video: "dQw4w9WgXcQ", page: "A" }, { Origin: "https://evil.example" })).status).toBe(403);
   });
 
-  it("hands callers the room's ICE servers, only for existing rooms", async () => {
+  it("issues relay access only for rooms created by a signed-in user, and guests in those rooms keep it", async () => {
     const servers = [{ urls: ["stun:stun.example.test:3478"] }, { urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
-    const { get, post } = setup(undefined, undefined, async () => servers);
+    let iceCalls = 0;
+    const { get, post } = setup(
+      undefined,
+      undefined,
+      async () => { iceCalls += 1; return servers; },
+      undefined,
+      async (request) => request.headers.get("Cookie") === "session=signed-in"
+    );
     expect((await get(`/${TOKEN}/ice`)).status).toBe(404);
-    await post("", {});
-    const response = await get(`/${TOKEN}/ice`);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ iceServers: servers });
+
+    // Anonymous room receives public STUN only and never fetches relay credentials.
+    const anonRoom = await (await post("", {})).json();
+    expect(anonRoom.relayAllowed).toBeUndefined();
+    const anonIce = await get(`/${anonRoom.token}/ice`);
+    expect(anonIce.status).toBe(200);
+    const anonBody = await anonIce.json() as { iceServers: Array<{ urls: string[]; username?: string; credential?: string }> };
+    expect(anonBody.iceServers.length).toBeGreaterThan(0);
+    expect(anonBody.iceServers.every((server) => server.urls.every((url) => url.startsWith("stun:")) && !server.username && !server.credential)).toBe(true);
+    expect(iceCalls).toBe(0);
+
+    // Room created by a signed-in user grants relay access to both host and unsigned-in guests.
+    const signedInRoom = await (await post("", {}, { Cookie: "session=signed-in" })).json();
+    expect(signedInRoom.relayAllowed).toBeUndefined();
+    const guestIce = await get(`/${signedInRoom.token}/ice`);
+    expect(guestIce.status).toBe(200);
+    expect(await guestIce.json()).toEqual({ iceServers: servers });
+    expect(iceCalls).toBe(1);
+  });
+
+  it("distinguishes temporary relay unavailability from rooms without relay access", async () => {
+    const stun = [{ urls: ["stun:stun.example.test:3478"] }];
+    const { get, post } = setup(
+      undefined,
+      undefined,
+      async () => ({ iceServers: stun, relayUnavailable: true }),
+      undefined,
+      async (request) => request.headers.get("Cookie") === "session=signed-in"
+    );
+
+    const anonRoom = await (await post("", {})).json();
+    const anonIce = await (await get(`/${anonRoom.token}/ice`)).json();
+    expect(anonIce.relayUnavailable).toBeUndefined();
+    expect(Array.isArray(anonIce.iceServers)).toBe(true);
+
+    const signedInRoom = await (await post("", {}, { Cookie: "session=signed-in" })).json();
+    const signedInIce = await (await get(`/${signedInRoom.token}/ice`)).json();
+    expect(signedInIce).toEqual({ iceServers: stun, relayUnavailable: true });
+  });
+
+  it("keeps existing rooms without relay metadata working with public STUN", async () => {
+    const servers = [{ urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
+    let iceCalls = 0;
+    const { get, post, rooms } = setup(
+      undefined,
+      undefined,
+      async () => { iceCalls += 1; return servers; },
+      undefined,
+      async () => { throw new Error("session lookup unavailable"); }
+    );
+    const legacyToken = "d".repeat(48);
+    rooms.set(legacyToken, { token: legacyToken, version: 3, expiresAt: 1, state: emptyRoom(0), viewers: [], messages: [] });
+
+    const opened = await get(`/${legacyToken}`);
+    expect(opened.status).toBe(200);
+    expect((await opened.json()).version).toBe(3);
+
+    const legacyIce = await get(`/${legacyToken}/ice`);
+    expect(legacyIce.status).toBe(200);
+    const legacyBody = await legacyIce.json() as { iceServers: Array<{ urls: string[]; username?: string; credential?: string }> };
+    expect(legacyBody.iceServers.length).toBeGreaterThan(0);
+    expect(legacyBody.iceServers.every((server) => server.urls.every((url) => url.startsWith("stun:")) && !server.username && !server.credential)).toBe(true);
+    expect(iceCalls).toBe(0);
+
+    // Room creation fails cleanly with 503 and creates no room when session lookup rejects.
+    const countBefore = rooms.size;
+    const failedRoom = await post("", {});
+    expect(failedRoom.status).toBe(503);
+    expect(await failedRoom.json()).toEqual({ error: { code: "SERVICE_UNAVAILABLE", message: "The room could not be created." } });
+    expect(rooms.size).toBe(countBefore);
+    expect(iceCalls).toBe(0);
+  });
+
+  it("returns a retryable error without creating a room when the sign-in check times out", async () => {
+    vi.useFakeTimers();
+    try {
+      const servers = [{ urls: ["turns:turn.example.test:443?transport=tcp"], username: "u", credential: "c" }];
+      let resolveSlow!: (value: boolean) => void;
+      const slow = new Promise<boolean>((resolve) => { resolveSlow = resolve; });
+      const { post, rooms } = setup(
+        undefined,
+        undefined,
+        async () => servers,
+        undefined,
+        () => slow
+      );
+
+      expect(SESSION_CHECK_TIMEOUT_MS).toBe(8000);
+
+      const pending = post("", {});
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_TIMEOUT_MS);
+      const response = await pending;
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: { code: "SERVICE_UNAVAILABLE", message: "The room could not be created." } });
+      expect(rooms.size).toBe(0);
+
+      // A late positive result must not create any room afterwards.
+      resolveSlow(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(rooms.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers with no comments when YouTube cannot be read", async () => {

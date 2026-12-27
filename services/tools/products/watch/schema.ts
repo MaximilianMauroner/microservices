@@ -1,8 +1,10 @@
 import type { Sql } from "postgres";
 
-/** Creates the Watch Together table. A second run changes nothing. */
+/** Creates the Watch Together tables. A second run changes nothing. */
 export async function applyWatchSchema(sql: Sql): Promise<void> {
-  await sql.unsafe(`
+  await sql.begin(async transaction => {
+    await transaction`SELECT pg_advisory_xact_lock(hashtextextended('tools.watch_schema', 0))`;
+    await transaction.unsafe(`
     CREATE SCHEMA IF NOT EXISTS tools;
     CREATE TABLE IF NOT EXISTS tools.watch_rooms (
       token text PRIMARY KEY,
@@ -37,5 +39,18 @@ export async function applyWatchSchema(sql: Sql): Promise<void> {
     ALTER TABLE tools.watch_presence ADD COLUMN IF NOT EXISTS status smallint NOT NULL DEFAULT 0;
     -- The message a chat message answers, if any.
     ALTER TABLE tools.watch_messages ADD COLUMN IF NOT EXISTS reply_to bigint;
+    -- Whether this room issues relay access for WebRTC calls.
+    -- Existing rooms keep relay access; new rooms default to false.
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'tools' AND table_name = 'watch_rooms' AND column_name = 'relay_allowed'
+      ) THEN
+        ALTER TABLE tools.watch_rooms ADD COLUMN relay_allowed boolean NOT NULL DEFAULT true;
+        ALTER TABLE tools.watch_rooms ALTER COLUMN relay_allowed SET DEFAULT false;
+      END IF;
+    END $$;
   `);
+  });
 }
