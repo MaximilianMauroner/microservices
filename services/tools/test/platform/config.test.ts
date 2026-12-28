@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { loadPlatformAuthConfig } from "../../platform/config.ts";
+import { describe, expect, it, vi } from "vitest";
+import { loadFeedCopyTokens, loadPlatformAuthConfig } from "../../platform/config.ts";
 
 const valid = {
   GOOGLE_CLIENT_ID: "google-client-id.apps.googleusercontent.com",
@@ -54,4 +54,18 @@ describe("platform authentication configuration", () => {
       )
     ).toThrow("AUTH_ALLOWED_GOOGLE_SUBJECT must be a valid Google subject identifier");
   });
+});
+
+it("turns only the feed copy off when its tokens are missing or wrong", () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const write = "w".repeat(32), read = "r".repeat(32);
+  expect(loadFeedCopyTokens({})).toBeUndefined();
+  expect(log).not.toHaveBeenCalled();
+  expect(loadFeedCopyTokens({ FEED_COPY_WRITE_TOKEN: write, FEED_COPY_READ_TOKEN: read })).toEqual({ write, read });
+  for (const bad of ["", "short", `${"r".repeat(20)} ${"r".repeat(20)}`, write]) {
+    expect(loadFeedCopyTokens({ FEED_COPY_WRITE_TOKEN: write, FEED_COPY_READ_TOKEN: bad })).toBeUndefined();
+  }
+  expect(log).toHaveBeenCalledTimes(4);
+  expect(JSON.stringify(log.mock.calls)).not.toContain(write);
+  log.mockRestore();
 });

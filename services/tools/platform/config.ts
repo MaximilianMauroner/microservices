@@ -39,6 +39,7 @@ export function loadPlatformConfig(env: Environment = process.env) {
     watchRelay: loadRelayConfig(env),
     /** Without it the agent API answers 503 and the pages still work. */
     reviewsAgentToken: env.REVIEWS_AGENT_TOKEN?.trim() ? secret(env.REVIEWS_AGENT_TOKEN.trim(), "REVIEWS_AGENT_TOKEN") : undefined,
+    feedCopyTokens: loadFeedCopyTokens(env),
     tools,
     artifact,
     towerHeartbeatToken: secret(
@@ -51,6 +52,15 @@ export function loadPlatformConfig(env: Environment = process.env) {
       "TOWER_HEARTBEAT_STALE_AFTER_MS"
     )
   };
+}
+
+/** Without two good tokens only the feed copy is off and answers 503. A mistake here must not stop all of Tools. */
+export function loadFeedCopyTokens(env: Environment) {
+  const write = env.FEED_COPY_WRITE_TOKEN?.trim() ?? "", read = env.FEED_COPY_READ_TOKEN?.trim() ?? "";
+  if (!write && !read) return undefined;
+  if (write !== read && [write, read].every((one) => one.length >= 32 && !/\s/.test(one))) return { write, read };
+  console.error(JSON.stringify({ event: "feed_copy.off", reason: "FEED_COPY_WRITE_TOKEN and FEED_COPY_READ_TOKEN must differ and each have at least 32 non-whitespace characters" }));
+  return undefined;
 }
 
 export type PlatformAuthConfig = Omit<ReturnType<typeof loadPlatformAuthConfig>, "reviewAccount"> & { reviewAccount?: ReviewAccount };

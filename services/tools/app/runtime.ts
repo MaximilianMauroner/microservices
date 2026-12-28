@@ -31,6 +31,8 @@ import { type BodyshopStore, createPostgresBodyshopStore } from "../products/bod
 import { createPostgresShortLinkRepository, type ShortLinkRepository } from "../products/links/repository.js";
 import { startReviewDelivery, type ReviewDelivery } from "../products/reviews/delivery.js";
 import { createPostgresReviewRepository, type ReviewRepository } from "../products/reviews/repository.js";
+import { createFeedCopyBucket } from "../products/feed-copy/bucket.js";
+import type { FeedCopyApi } from "../products/feed-copy/http.js";
 import { createPlatformIdentity, type PlatformIdentity } from "../platform/auth/auth.js";
 
 export type PlatformRuntime = {
@@ -60,6 +62,7 @@ export type PlatformRuntime = {
   /** Undefined on a read-only server, which must not start anything. */
   reviewDelivery: ReviewDelivery | undefined;
   reviewsAgentToken: string | undefined;
+  feedCopy: FeedCopyApi;
   stop: () => Promise<void>;
 };
 
@@ -94,6 +97,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
   const config = loadPlatformConfig();
   const identity = createPlatformIdentity(config.auth, config.databaseUrl);
   const toolsBucket = createS3JsonBucket(config.tools.bucket);
+  const feedCopyBucket = createFeedCopyBucket(config.tools.bucket);
   const toolsStorage = new WebStorage(toolsBucket);
   const heartbeatRepository = createPostgresHeartbeatRepository(config.databaseUrl);
   const heartbeats = createHeartbeats({
@@ -163,6 +167,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
     const stop = async () => {
       if (stopped) return;
       stopped = true;
+      feedCopyBucket.close();
       await Promise.all([
         jobs?.close(),
         reviewDelivery?.close(),
@@ -218,6 +223,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       reviews,
       reviewDelivery,
       reviewsAgentToken: config.reviewsAgentToken,
+      feedCopy: { bucket: feedCopyBucket, tokens: config.feedCopyTokens, readOnly: config.readOnly },
       health: async () => {
         await checkReadiness(services.publisher.readiness, [
           identity.readiness(),
@@ -237,6 +243,7 @@ async function createPlatformRuntime(): Promise<PlatformRuntime> {
       stop
     };
   } catch (error) {
+    feedCopyBucket.close();
     artifactStorage.close?.();
     uploadLinks.close?.();
     await heartbeatRepository.close();

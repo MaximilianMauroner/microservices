@@ -67,6 +67,7 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiBodyshopImportRouteImport } from './routes/api/bodyshop/import'
 import { Route as ApiDropSplatRouteImport } from './routes/api/drop/$'
 import { Route as ApiExternalUploadsSplatRouteImport } from './routes/api/external-uploads/$'
+import { Route as ApiFeedCopySplatRouteImport } from './routes/api/feed-copy/$'
 import { Route as ApiKitchenActionsRouteImport } from './routes/api/kitchen/actions'
 import { Route as ApiKitchenProductsRouteImport } from './routes/api/kitchen/products'
 import { Route as ApiKitchenSyncRouteImport } from './routes/api/kitchen/sync'
@@ -404,6 +405,11 @@ const ApiExternalUploadsSplatRoute = ApiExternalUploadsSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => ApiExternalUploadsRoute,
 } as any)
+const ApiFeedCopySplatRoute = ApiFeedCopySplatRouteImport.update({
+  id: '/api/feed-copy/$',
+  path: '/api/feed-copy/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiKitchenActionsRoute = ApiKitchenActionsRouteImport.update({
   id: '/api/kitchen/actions',
   path: '/api/kitchen/actions',
@@ -698,6 +704,7 @@ export interface FileRoutesByFullPath {
   '/api/bodyshop/import': typeof ApiBodyshopImportRouteWithChildren
   '/api/drop/$': typeof ApiDropSplatRoute
   '/api/external-uploads/$': typeof ApiExternalUploadsSplatRoute
+  '/api/feed-copy/$': typeof ApiFeedCopySplatRoute
   '/api/kitchen/actions': typeof ApiKitchenActionsRoute
   '/api/kitchen/products': typeof ApiKitchenProductsRoute
   '/api/kitchen/sync': typeof ApiKitchenSyncRoute
@@ -795,6 +802,7 @@ export interface FileRoutesByTo {
   '/api/bodyshop/import': typeof ApiBodyshopImportRouteWithChildren
   '/api/drop/$': typeof ApiDropSplatRoute
   '/api/external-uploads/$': typeof ApiExternalUploadsSplatRoute
+  '/api/feed-copy/$': typeof ApiFeedCopySplatRoute
   '/api/kitchen/actions': typeof ApiKitchenActionsRoute
   '/api/kitchen/products': typeof ApiKitchenProductsRoute
   '/api/kitchen/sync': typeof ApiKitchenSyncRoute
@@ -901,6 +909,7 @@ export interface FileRoutesById {
   '/api/bodyshop/import': typeof ApiBodyshopImportRouteWithChildren
   '/api/drop/$': typeof ApiDropSplatRoute
   '/api/external-uploads/$': typeof ApiExternalUploadsSplatRoute
+  '/api/feed-copy/$': typeof ApiFeedCopySplatRoute
   '/api/kitchen/actions': typeof ApiKitchenActionsRoute
   '/api/kitchen/products': typeof ApiKitchenProductsRoute
   '/api/kitchen/sync': typeof ApiKitchenSyncRoute
@@ -1008,6 +1017,7 @@ export interface FileRouteTypes {
     | '/api/bodyshop/import'
     | '/api/drop/$'
     | '/api/external-uploads/$'
+    | '/api/feed-copy/$'
     | '/api/kitchen/actions'
     | '/api/kitchen/products'
     | '/api/kitchen/sync'
@@ -1105,6 +1115,7 @@ export interface FileRouteTypes {
     | '/api/bodyshop/import'
     | '/api/drop/$'
     | '/api/external-uploads/$'
+    | '/api/feed-copy/$'
     | '/api/kitchen/actions'
     | '/api/kitchen/products'
     | '/api/kitchen/sync'
@@ -1210,6 +1221,7 @@ export interface FileRouteTypes {
     | '/api/bodyshop/import'
     | '/api/drop/$'
     | '/api/external-uploads/$'
+    | '/api/feed-copy/$'
     | '/api/kitchen/actions'
     | '/api/kitchen/products'
     | '/api/kitchen/sync'
@@ -1298,6 +1310,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBodyshopImportRoute: typeof ApiBodyshopImportRouteWithChildren
   ApiDropSplatRoute: typeof ApiDropSplatRoute
+  ApiFeedCopySplatRoute: typeof ApiFeedCopySplatRoute
   ApiKitchenActionsRoute: typeof ApiKitchenActionsRoute
   ApiKitchenProductsRoute: typeof ApiKitchenProductsRoute
   ApiKitchenSyncRoute: typeof ApiKitchenSyncRoute
@@ -1728,6 +1741,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/external-uploads/$'
       preLoaderRoute: typeof ApiExternalUploadsSplatRouteImport
       parentRoute: typeof ApiExternalUploadsRoute
+    }
+    '/api/feed-copy/$': {
+      id: '/api/feed-copy/$'
+      path: '/api/feed-copy/$'
+      fullPath: '/api/feed-copy/$'
+      preLoaderRoute: typeof ApiFeedCopySplatRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/kitchen/actions': {
       id: '/api/kitchen/actions'
@@ -2343,6 +2363,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBodyshopImportRoute: ApiBodyshopImportRouteWithChildren,
   ApiDropSplatRoute: ApiDropSplatRoute,
+  ApiFeedCopySplatRoute: ApiFeedCopySplatRoute,
   ApiKitchenActionsRoute: ApiKitchenActionsRoute,
   ApiKitchenProductsRoute: ApiKitchenProductsRoute,
   ApiKitchenSyncRoute: ApiKitchenSyncRoute,
