@@ -39,6 +39,7 @@ export function loadPlatformConfig(env: Environment = process.env) {
     watchRelay: loadRelayConfig(env),
     /** Without it the agent API answers 503 and the pages still work. */
     reviewsAgentToken: env.REVIEWS_AGENT_TOKEN?.trim() ? secret(env.REVIEWS_AGENT_TOKEN.trim(), "REVIEWS_AGENT_TOKEN") : undefined,
+    feedCopyTokens: loadFeedCopyTokens(env),
     tools,
     artifact,
     towerHeartbeatToken: secret(
@@ -51,6 +52,15 @@ export function loadPlatformConfig(env: Environment = process.env) {
       "TOWER_HEARTBEAT_STALE_AFTER_MS"
     )
   };
+}
+
+/** Without both tokens the feed copy answers 503 and the rest still works. */
+function loadFeedCopyTokens(env: Environment) {
+  const write = env.FEED_COPY_WRITE_TOKEN?.trim(), read = env.FEED_COPY_READ_TOKEN?.trim();
+  if (!write && !read) return undefined;
+  const tokens = { write: secret(write ?? "", "FEED_COPY_WRITE_TOKEN"), read: secret(read ?? "", "FEED_COPY_READ_TOKEN") };
+  if (write === read) throw new Error("FEED_COPY_WRITE_TOKEN and FEED_COPY_READ_TOKEN must differ");
+  return tokens;
 }
 
 export type PlatformAuthConfig = Omit<ReturnType<typeof loadPlatformAuthConfig>, "reviewAccount"> & { reviewAccount?: ReviewAccount };

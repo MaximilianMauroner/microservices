@@ -88,6 +88,8 @@ describe("central platform route policy", () => {
     expect(classifyRoute("/api/reports", "POST"), "Apps send reports with or without a token").toEqual({ kind: "public" });
     expect(classifyRoute("/api/reports", "GET"), "Only the admin reads reports").not.toEqual({ kind: "public" });
     expect(classifyRoute("/api/kitchenette", "GET")).toEqual({ kind: "human-session" });
+    expect(classifyRoute("/api/feed-copy/state", "PUT")).toEqual({ kind: "machine", service: "feed-copy" });
+    expect(classifyRoute("/api/feed-copyx", "GET")).toEqual({ kind: "human-session" });
     expect(classifyRoute("/api/reviewsx", "GET")).toEqual({ kind: "human-session" });
     expect(classifyRoute("/api/money/imports", "POST")).toEqual({ kind: "human-session" });
     expect(classifyRoute("/api/money/activity", "GET")).toEqual({ kind: "human-session" });
