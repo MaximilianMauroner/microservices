@@ -36,6 +36,8 @@ export function createFeedCopyBucket(config: ToolsWebConfig["bucket"]): FeedCopy
       return keys;
     },
     async remove(keys) {
+      // The bucket also holds files of other Tools products.
+      if (!keys.every((key) => key.startsWith("arnulf-feed/m/"))) throw new Error("Only feed media may be deleted");
       for (let at = 0; at < keys.length; at += 1000) {
         const { Errors } = await client.send(new DeleteObjectsCommand({ Bucket, Delete: { Quiet: true, Objects: keys.slice(at, at + 1000).map((Key) => ({ Key })) } }));
         if (Errors?.length) throw new Error("Unable to delete old feed media");
