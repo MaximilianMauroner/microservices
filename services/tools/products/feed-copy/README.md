@@ -15,4 +15,5 @@ table. Each new state deletes the media that it no longer names.
 | `GET /api/<name>`, `GET /m/...` | read | The same paths as on the VM. `X-Feed-Saved` holds the time of the copy |
 
 Set `FEED_COPY_WRITE_TOKEN` (VM) and `FEED_COPY_READ_TOKEN` (phone). They must
-differ. Without both, every request answers 503 and the rest of Tools works.
+differ and have at least 32 characters each. Otherwise every request here answers
+503, the log says why, and the rest of Tools works.

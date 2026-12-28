@@ -54,13 +54,13 @@ export function loadPlatformConfig(env: Environment = process.env) {
   };
 }
 
-/** Without both tokens the feed copy answers 503 and the rest still works. */
-function loadFeedCopyTokens(env: Environment) {
-  const write = env.FEED_COPY_WRITE_TOKEN?.trim(), read = env.FEED_COPY_READ_TOKEN?.trim();
+/** Without two good tokens only the feed copy is off and answers 503. A mistake here must not stop all of Tools. */
+export function loadFeedCopyTokens(env: Environment) {
+  const write = env.FEED_COPY_WRITE_TOKEN?.trim() ?? "", read = env.FEED_COPY_READ_TOKEN?.trim() ?? "";
   if (!write && !read) return undefined;
-  const tokens = { write: secret(write ?? "", "FEED_COPY_WRITE_TOKEN"), read: secret(read ?? "", "FEED_COPY_READ_TOKEN") };
-  if (write === read) throw new Error("FEED_COPY_WRITE_TOKEN and FEED_COPY_READ_TOKEN must differ");
-  return tokens;
+  if (write !== read && [write, read].every((one) => one.length >= 32 && !/\s/.test(one))) return { write, read };
+  console.error(JSON.stringify({ event: "feed_copy.off", reason: "FEED_COPY_WRITE_TOKEN and FEED_COPY_READ_TOKEN must differ and each have at least 32 non-whitespace characters" }));
+  return undefined;
 }
 
 export type PlatformAuthConfig = Omit<ReturnType<typeof loadPlatformAuthConfig>, "reviewAccount"> & { reviewAccount?: ReviewAccount };
