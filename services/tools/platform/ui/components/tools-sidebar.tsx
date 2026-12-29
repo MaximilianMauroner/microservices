@@ -75,12 +75,13 @@ export function ToolsSidebar() {
     setOpenMobile(false);
   }, [pathname, searchStr]);
 
-  const counts: Partial<Record<ToolsProduct["id"], ReactNode>> = {
-    money: countBadge(moneyRouteReview ? moneyReviewCount(moneyRouteReview) : attention?.moneyReview, "transaction rows to review"),
-    feedback: countBadge(attention?.feedbackUnread, "unread responses"),
-    markdown: countBadge(attention?.expiringCount, "documents expiring soon"),
-    status: attention?.servicesDown?.length ? <span className="size-2 rounded-full bg-negative" aria-hidden="true" /> : null
+  const waiting: Partial<Record<ToolsProduct["id"], Waiting>> = {
+    money: { count: moneyRouteReview ? moneyReviewCount(moneyRouteReview) : attention?.moneyReview, description: "to review" },
+    feedback: { count: attention?.feedbackUnread, description: "unread" },
+    markdown: { count: attention?.expiringCount, description: "expiring soon" }
   };
+  const reviews: Waiting = { count: reviewsOpen, description: "to answer" };
+  const reports: Waiting = { count: attention?.reportsOpen, description: "open" };
 
   return (
     <Sidebar className="suite-sidebar" collapsible="icon">
@@ -100,20 +101,23 @@ export function ToolsSidebar() {
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
               {TOOLS_PRODUCTS.filter((product) => principalSeesProduct(principal, product.id)).map((product) => {
+                const work = waiting[product.id];
                 const active = product.match(pathname) || Boolean(product.pages?.some((page) => page.match(pathname)));
                 const down = product.id === "status" ? attention?.servicesDown?.length : 0;
                 const label = down ? `${product.label}, ${down} ${down === 1 ? "service" : "services"} down` : product.label;
+                const badge = down ? <span className="size-2 rounded-full bg-negative" aria-hidden="true" /> : countBadge(work);
                 return (
                   <SidebarMenuItem key={product.id}>
-                    <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip={label} isActive={active && !product.pages} render={<Link to={product.to} preload="intent" title={down ? label : undefined} />}>
+                    <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip={withWaiting(label, work)} isActive={active && !product.pages} render={<Link to={product.to} preload="intent" title={down ? label : undefined} />}>
                       <img className="size-5 rounded" src={product.icon} alt="" width={20} height={20} />
                       <span>{product.label}</span>
                       {down ? <span className="sr-only">{`, ${down} ${down === 1 ? "service" : "services"} down`}</span> : null}
                     </SidebarMenuButton>
-                    {counts[product.id] && !(active && product.pages) ? <SidebarMenuBadge className="top-2 right-2">{counts[product.id]}</SidebarMenuBadge> : null}
+                    {badge && !(active && product.pages) ? <SidebarMenuBadge className="top-2 right-2">{badge}</SidebarMenuBadge> : null}
+                    {down ? <AttentionDot className="bg-negative" /> : work?.count ? <AttentionDot label={waitingLabel(work)} /> : null}
                     {active && product.pages ? (
                       <SidebarMenuSub>
-                        {product.pages.map((page, index) => <PageLink key={page.to} page={page} active={page.match(pathname)} badge={index === 0 ? counts[product.id] : null} />)}
+                        {product.pages.map((page, index) => <PageLink key={page.to} page={page} active={page.match(pathname)} badge={index === 0 ? badge : null} />)}
                       </SidebarMenuSub>
                     ) : null}
                     {product.id === "money" && active ? (
@@ -125,7 +129,7 @@ export function ToolsSidebar() {
                               render={<Link to="/money" search={{ view: view === "overview" ? undefined : view }} preload="render" />}
                             >
                               <span>{moneyViewTitle(view)}</span>
-                              {view === "review" && moneyRouteReview && moneyReviewCount(moneyRouteReview) ? countBadge(moneyReviewCount(moneyRouteReview), "transaction rows to review") : null}
+                              {view === "review" && moneyRouteReview && moneyReviewCount(moneyRouteReview) ? countBadge(work) : null}
                             </SidebarMenuSubButton>
                           </SidebarMenuSubItem>
                         ))}
@@ -157,18 +161,24 @@ export function ToolsSidebar() {
       <SidebarFooter className="border-t border-sidebar-border p-2">
         {isAdmin ? <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip="Reviews" isActive={pathname === "/reviews" || pathname.startsWith("/reviews/")} render={<Link to="/reviews" preload="intent" />}>
+            <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip={withWaiting("Reviews", reviews)} isActive={pathname === "/reviews" || pathname.startsWith("/reviews/")} render={<Link to="/reviews" preload="intent" />}>
               <ListChecksIcon />
               <span>Reviews</span>
             </SidebarMenuButton>
-            {reviewsOpen ? <SidebarMenuBadge className="top-2 right-2">{countBadge(reviewsOpen, "reviews to answer")}</SidebarMenuBadge> : null}
+            {reviews.count ? <>
+              <SidebarMenuBadge className="top-2 right-2">{countBadge(reviews)}</SidebarMenuBadge>
+              <AttentionDot label={waitingLabel(reviews)} />
+            </> : null}
           </SidebarMenuItem>
           <SidebarMenuItem>
-            <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip="Reports" isActive={pathname === "/reports"} render={<Link to="/reports" preload="intent" />}>
+            <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip={withWaiting("Reports", reports)} isActive={pathname === "/reports"} render={<Link to="/reports" preload="intent" />}>
               <InboxIcon />
               <span>Reports</span>
             </SidebarMenuButton>
-            {attention?.reportsOpen ? <SidebarMenuBadge className="top-2 right-2">{countBadge(attention.reportsOpen, "open reports")}</SidebarMenuBadge> : null}
+            {reports.count ? <>
+              <SidebarMenuBadge className="top-2 right-2">{countBadge(reports)}</SidebarMenuBadge>
+              <AttentionDot label={waitingLabel(reports)} />
+            </> : null}
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton className="h-9 px-2.5 text-sm" tooltip="Short links" isActive={pathname === "/links"} render={<Link to="/links" preload="intent" />}>
@@ -196,8 +206,28 @@ function PageLink({ page, active, badge }: { page: ToolsPage; active: boolean; b
   );
 }
 
-function countBadge(count: number | undefined, description: string) {
-  return count ? <MoneyReviewBadge count={count} label={`${count} ${description}`} /> : null;
+type Waiting = Readonly<{ count: number | undefined; description: string }>;
+
+function waitingLabel({ count, description }: Waiting) {
+  return `${count} ${description}`;
+}
+
+function withWaiting(name: string, work: Waiting | undefined) {
+  return work?.count ? `${name}, ${waitingLabel(work)}` : name;
+}
+
+function countBadge(work: Waiting | undefined) {
+  return work?.count ? <MoneyReviewBadge count={work.count} label={waitingLabel(work)} /> : null;
+}
+
+/** Stands in for the count badge on the collapsed sidebar, where a number does not fit. */
+function AttentionDot({ label, className = "bg-warning" }: { label?: string; className?: string }) {
+  return (
+    <span
+      className={`pointer-events-none absolute top-0.5 left-[1.375rem] hidden size-2 rounded-full ring-2 ring-sidebar group-data-[collapsible=icon]:block ${className}`}
+      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
+    />
+  );
 }
 
 /** Loads the attention counts after hydration, after each navigation, and every minute while the tab is shown. */
