@@ -57,7 +57,14 @@ delivers answers.
   side by side. The list starts side by side, and `X` switches there.
 - `V` or "Compare large" shows the pictures over the whole window (`viewer.tsx`):
   one at a time on the same spot, or side by side with the same scroll position.
-  Narrow screenshots start side by side.
+  Narrow screenshots start side by side. When it closes, the page goes on with
+  the version that was on the screen.
+- On a phone a tap on a picture opens it there, over the whole screen, with the
+  controls at the bottom. Two fingers or two taps zoom, a swipe goes to the next
+  version, and Comment puts a comment on a spot.
+- Pictures come in every size, and `zoom.ts` decides how large each one starts.
+  All of it is in sight, except for a long page (over 3 times as high as wide).
+  That one fills the width and scrolls. On the page of a phone only its top shows.
 - A round has a category: `go`, `decide`, `read`, `look` or `do`. It follows
   from the item types unless the agent sets it. The inbox filters by it.
 - A round names its project, the repository in lowercase, or `null` for no

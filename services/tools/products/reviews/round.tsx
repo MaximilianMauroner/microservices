@@ -401,6 +401,12 @@ export function RoundView({ round, history, current, steps = false, soon = false
     setViewing({ item: item.id, picture: picture ?? (version === undefined ? "" : item.type === "compare" ? `option-${item.options[version]?.id}` : version ? "after" : "before") });
   }
 
+  /** The page goes on with the version that was on the screen in the large view, so a pick is never for another one. */
+  function keepVersion(item: ReviewItem, seen: string | undefined) {
+    const version = item.type === "compare" ? item.options.findIndex((option) => seen === `option-${option.id}`) : seen === "before" ? 0 : seen === "after" ? 1 : -1, shown = versionOf(item);
+    if (version >= 0 && shown !== undefined && shown !== version) showVersion(item, version);
+  }
+
   useKeys((key) => {
     if (!current || !editable) return false;
     if (busy) { if (steps && key !== "escape") setSaid("Wait until this is done."); return false; }
@@ -572,7 +578,8 @@ export function RoundView({ round, history, current, steps = false, soon = false
       </div> : null}
       {round.state === "sent" || round.state === "delivered" ? <Button type="button" variant="outline" className="mt-6" disabled={busy} onClick={() => setFinishing(lastAction(round))}>Mark finished</Button> : null}
 
-    {viewed && viewing ? <PictureViewer title={viewed.title} shots={shotsOf(round, viewed, editable ? answers[viewed.id] ?? EMPTY : undefined)} first={viewing.picture} onClose={() => setViewing(undefined)}
+    {viewed && viewing ? <PictureViewer title={viewed.title} shots={shotsOf(round, viewed, editable ? answers[viewed.id] ?? EMPTY : undefined, viewing.picture)} first={viewing.picture} answer={(editable ? answers[viewed.id] : viewed.answer) ?? EMPTY} editable={editable && !busy}
+      onChange={(next, delay) => answer(viewed, next, delay)} onBlur={drafts.saveNow} onClose={(seen) => { setViewing(undefined); keepVersion(viewed, seen); }}
       onPick={(option) => answer(viewed, { ...togglePick(viewed, EMPTY, option), ...withoutPicks(answers[viewed.id] ?? EMPTY) })} /> : null}
     <SnoozeDialog open={snoozing} onOpenChange={setSnoozing} onSnooze={(until) => void snooze(until)} />
     <AlertDialog open={confirming} onOpenChange={setConfirming}>
@@ -643,8 +650,10 @@ function holdWhileLoading(card: HTMLElement) {
   setTimeout(() => stop.abort(), JUMP_MS);
 }
 
-/** The agent's pictures of an item, in the order on screen. With an `answer`, versions can be picked. */
-function shotsOf(round: Pick<ReviewRound, "id">, item: ReviewItem, answer: ReviewAnswer | undefined): readonly Shot[] {
+/** The agent's pictures of an item, in the order on screen, or Max's own when `from` is one of them. With an `answer`, versions can be picked. */
+function shotsOf(round: Pick<ReviewRound, "id">, item: ReviewItem, answer: ReviewAnswer | undefined, from = ""): readonly Shot[] {
+  const own = (answer ?? item.answer)?.pictures ?? [];
+  if (own.includes(from)) return own.map((id, index) => ({ id, label: `Screenshot ${index + 1}`, src: pictureAddress(round.id, item.id, id) }));
   return item.pictures.filter((picture) => !picture.own).map((picture) => {
     const index = item.options.findIndex((option) => picture.id === `option-${option.id}`), option = item.options[index];
     return { id: picture.id, label: option?.label ?? picture.label, src: pictureAddress(round.id, item.id, picture.id), ...(option && answer ? { pick: { number: index + 1, option: option.id, on: answer.picks.includes(option.id) } } : {}) };
@@ -742,14 +751,14 @@ function ItemCard({ roundId, item, number, active, eager, answer, previous, edit
           aria-label={`${item.type === "text" ? "Answer" : "Comment"} for ${item.title}`} aria-invalid={Boolean(problem) || undefined} placeholder={item.type === "text" ? "Your answer" : answer.picks.includes("change") ? "What should change?" : answer.picks.includes("cannot") ? "What is in the way?" : needsContext ? "What do you need to know?" : item.document ? "Anything about the whole text" : "Comment"} />
         {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
       </div>
-      <OwnPictures {...answering} roundId={roundId} item={item} uploading={uploading} onAdd={onAddPictures}>
+      <OwnPictures {...answering} onView={onView} roundId={roundId} item={item} uploading={uploading} onAdd={onAddPictures}>
         <button type="button" aria-pressed={needsContext} className="flex min-h-11 w-fit items-center gap-1.5 sm:min-h-9 text-sm text-muted-foreground hover:text-foreground aria-pressed:font-medium aria-pressed:text-foreground" onClick={() => pick(NEEDS_CONTEXT)}>
           {needsContext ? <CheckIcon className="size-3.5" aria-hidden="true" /> : null}I need more context{active ? <Key>C</Key> : null}
         </button>
         {onNext && (item.multiple || item.type === "text" || item.type === "order" || needsWords) ? <Button type="button" variant="outline" size="sm" className="ml-auto max-sm:h-11" onClick={onNext}>Next question<Key>{item.type === "text" || needsWords ? "Ctrl ↵" : "→"}</Key></Button> : null}
       </OwnPictures>
     </> : <div className="grid gap-1 text-sm">
-      {item.answer?.pictures ? <OwnPictures {...answering} roundId={roundId} item={item} uploading={false} onAdd={onAddPictures} /> : null}
+      {item.answer?.pictures ? <OwnPictures {...answering} onView={onView} roundId={roundId} item={item} uploading={false} onAdd={onAddPictures} /> : null}
       <p className="font-medium">{isAnswered(item.answer) ? answerLabel(item, item.answer!) || "Comment only" : "Not answered"}</p>
       {item.answer?.comment ? <p className="whitespace-pre-wrap">{item.answer.comment}</p> : null}
       {item.outcome ? <p className="mt-1 border-l-2 border-positive pl-3"><span className="text-muted-foreground">Agent: </span>{item.outcome}</p> : null}
