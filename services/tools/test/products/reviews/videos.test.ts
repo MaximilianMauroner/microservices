@@ -21,6 +21,7 @@ beforeEach(() => { document.body.innerHTML = "<div data-together></div>"; });
 
 it("starts a video that loads after the other one has started", async () => {
   const before = video(), after = video({ readyState: 0, duration: NaN });
+  join(before);
   before.currentTime = 3;
   await before.play();
   keepTogether(before, "play");
@@ -28,6 +29,15 @@ it("starts a video that loads after the other one has started", async () => {
   Object.assign(after, { readyState: 4, duration: 10 });
   join(after);
   expect([after.currentTime, after.paused]).toEqual([3, false]);
+});
+
+it("asks a partner for its place only when that one is there", () => {
+  const first = video({ currentTime: 4 }), again = video({ currentTime: 0 });
+  join(first);
+  first.currentTime = 4;
+  const other = video({ currentTime: 0 });
+  join(other);
+  expect([again.currentTime, other.currentTime]).toEqual([0, 4]);
 });
 
 it("does not go back when several jumps end one after the other", () => {

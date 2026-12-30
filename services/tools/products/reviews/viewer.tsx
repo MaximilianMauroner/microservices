@@ -40,12 +40,14 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
     const size = sizes[shot.id];
     return size && area ? by === "real" ? size.width : startWidth(size, area) * by : undefined;
   }
+  /** A video that goes out of sight would take the keys with it. */
+  function keepKeys() { if (document.activeElement instanceof HTMLVideoElement) popup.current?.focus({ preventScroll: true }); }
+  function switchBeside() { keepKeys(); setBeside(!beside); }
   function show(next: number) {
     const to = shots[(next + shots.length) % shots.length]!, before = widthOf(shown, 1), after = widthOf(to, 1);
     // The same zoom and place only help to compare pictures of about the same width.
     if (zoom !== "real" && before && after && Math.abs(before - after) > before * .05) { setZoom(1); popup.current?.querySelector("[data-pane]")?.scrollTo({ left: 0, top: 0, behavior: "instant" }); }
-    // A video that goes out of sight would take the keys with it.
-    if (document.activeElement instanceof HTMLVideoElement) popup.current?.focus({ preventScroll: true });
+    keepKeys();
     setBeside(false);
     setNote(undefined);
     setAt(shots.indexOf(to));
@@ -69,7 +71,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
     else if (/^[1-9]$/.test(key)) { if (!shots[Number(key) - 1]) return; show(Number(key) - 1); }
     else if (key === "enter" && !onControl && !beside) { if (!pick(shown)) return; }
     else if (key === "z") setZoom(full ? 1 : "real");
-    else if (key === "b" && shots.length > 1) setBeside(!beside);
+    else if (key === "b" && shots.length > 1) switchBeside();
     else if (key === "v") close();
     else return;
     event.preventDefault();
@@ -155,7 +157,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
         <DialogTitle className="mr-auto min-w-0 truncate text-sm">{title}</DialogTitle>
         {shots.length > 1 && !beside ? <div role="group" aria-label="Version" className="flex items-center gap-1"><Key>←</Key>{tabs("min-h-9 max-w-48")}<Key>→</Key></div> : null}
         {beside ? null : pickButton(shown)}
-        {shots.length > 1 ? <Button type="button" variant="ghost" size="sm" onClick={() => setBeside(!beside)}>{besideIcon}{besideLabel}<Key>B</Key></Button> : null}
+        {shots.length > 1 ? <Button type="button" variant="ghost" size="sm" onClick={switchBeside}>{besideIcon}{besideLabel}<Key>B</Key></Button> : null}
         <Button type="button" variant="ghost" size="sm" onClick={() => setZoom(full ? 1 : "real")}>{zoomIcon}{zoomLabel}<Key>Z</Key></Button>
       </header>}
       {beside ? <div className="grid min-h-0 grid-cols-(--columns) grid-rows-[auto_minmax(0,1fr)] gap-x-3 overflow-x-auto bg-muted p-3 max-sm:gap-x-1 max-sm:p-1" style={{ "--columns": `repeat(${shots.length}, minmax(${phone ? "44vw" : "0"}, 1fr))` } as object}>
@@ -173,7 +175,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
           {commenting && !shown.video ? <p role="status" className="min-w-0 flex-1 px-2 text-sm">Tap the spot you mean.</p> : null}
           {editable && !beside && !shown.video ? <Button type="button" variant="ghost" className={cn("h-11 px-3", commenting && "bg-accent")} aria-pressed={commenting} onClick={() => setCommenting(!commenting)}>{commenting ? "Cancel" : <><MessageCirclePlusIcon aria-hidden="true" />Comment</>}</Button> : null}
           {commenting && !shown.video ? null : <>
-            {shots.length > 1 ? <Button type="button" variant="ghost" className="size-11 shrink-0" aria-label={besideLabel} onClick={() => setBeside(!beside)}>{besideIcon}</Button> : null}
+            {shots.length > 1 ? <Button type="button" variant="ghost" className="size-11 shrink-0" aria-label={besideLabel} onClick={switchBeside}>{besideIcon}</Button> : null}
             <Button type="button" variant="ghost" className="size-11 shrink-0" aria-label={full ? "Fit" : "Zoom in"} onClick={zoomIn}>{zoomIcon}</Button>
             {beside ? null : pickButton(shown, true)}
           </>}

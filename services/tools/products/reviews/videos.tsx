@@ -11,6 +11,9 @@ const moved = new WeakMap<HTMLVideoElement, number>();
 /** Where each video was last, by address, so it goes on there when it is shown in another place. */
 const places = new Map<string, number>();
 
+/** Videos that are at their place. One that has loaded but not gone there yet says 0. */
+const joined = new WeakSet<HTMLVideoElement>();
+
 const move = (video: HTMLVideoElement, to: number) => { moved.set(video, to); video.currentTime = to; };
 const isReady = (video: HTMLVideoElement) => video.readyState >= 1;
 /** Before and after, or the versions of a comparison. Other videos go their own way. */
@@ -35,19 +38,20 @@ export function keepTogether(video: HTMLVideoElement, what: "play" | "pause" | "
     return;
   }
   // Several moves in a row can end with several events, also while the last one still runs.
-  if (what === "seeked" && (video.seeking || (to !== undefined && Math.abs(video.currentTime - to) <= SAME))) return;
+  if (what === "seeked" && (video.seeking || (to !== undefined && Math.abs(video.currentTime - to) <= FRAME))) return;
   for (const other of others) {
     // A video also stops at its end, and the longer one goes on then.
     if (what === "pause") { if (!video.ended) { other.pause(); follow(video, other, FRAME); } }
     else if (what === "ratechange") { if (other.playbackRate !== video.playbackRate) other.playbackRate = video.playbackRate; }
-    else follow(video, other);
+    else follow(video, other, video.paused ? FRAME : SAME);
   }
 }
 
 /** A video that has just loaded goes to where its pair is, or to where it was in another place on the page. */
 export function join(video: HTMLVideoElement) {
-  const ready = pairOf(video).filter((other) => other !== video && isReady(other)), first = ready.find((other) => !other.paused) ?? ready[0];
+  const ready = pairOf(video).filter((other) => other !== video && joined.has(other)), first = ready.find((other) => !other.paused) ?? ready[0];
   move(video, Math.min((first ? first.currentTime : places.get(video.dataset.src!)) || FIRST, video.duration || FIRST));
+  joined.add(video);
   if (!first) return;
   video.playbackRate = first.playbackRate;
   follow(first, video);
@@ -59,10 +63,16 @@ export function Video({ src, label, version = false, className, style, hidden = 
   useLayoutEffect(() => {
     const own = video.current!;
     for (const other of document.querySelectorAll("video")) if (other !== own && other.dataset.src === src && !other.paused) { places.set(src, other.currentTime); other.pause(); }
-    return () => { if (isReady(own)) places.set(src, own.currentTime); };
+    return () => {
+      if (!joined.has(own)) return;
+      const at = own.currentTime;
+      places.set(src, at);
+      // The one on the page goes on where the large one was closed.
+      for (const other of document.querySelectorAll("video")) if (other !== own && other.dataset.src === src && isReady(other)) move(other, at);
+    };
   }, [src]);
   return <video ref={video} data-src={src} data-version={version ? "" : undefined} src={src} aria-label={label} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} controls muted playsInline preload="metadata" className={className} style={style}
     onLoadedMetadata={({ currentTarget }) => { join(currentTarget); onSize?.({ width: currentTarget.videoWidth, height: currentTarget.videoHeight }); }}
-    onPlay={({ currentTarget }) => keepTogether(currentTarget, "play")} onPause={({ currentTarget }) => keepTogether(currentTarget, "pause")} onSeeked={({ currentTarget }) => { places.set(src, currentTarget.currentTime); keepTogether(currentTarget, "seeked"); }}
+    onPlay={({ currentTarget }) => keepTogether(currentTarget, "play")} onPause={({ currentTarget }) => { places.set(src, currentTarget.currentTime); keepTogether(currentTarget, "pause"); }} onSeeked={({ currentTarget }) => { places.set(src, currentTarget.currentTime); keepTogether(currentTarget, "seeked"); }}
     onRateChange={({ currentTarget }) => keepTogether(currentTarget, "ratechange")} onTimeUpdate={({ currentTarget }) => keepTogether(currentTarget, "timeupdate")} />;
 }

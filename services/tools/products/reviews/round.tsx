@@ -318,6 +318,8 @@ export function RoundView({ round, history, current, steps = false, soon = false
     return versionAt[item.id] ?? Math.max(0, item.type === "compare" ? item.options.findIndex((option) => answers[item.id]?.picks.includes(option.id)) : 0);
   }
   function showVersion(item: ReviewItem, version: number | undefined) {
+    // A video that goes out of sight must not keep the keys.
+    if (document.activeElement instanceof HTMLVideoElement) cardOf(item)?.focus({ preventScroll: true });
     if (!steps) { setVersionAt((before) => ({ ...before, [item.id]: version })); return; }
     setSaid("");
     setBesides((before) => ({ ...before, [item.id]: version === undefined }));
@@ -426,7 +428,7 @@ export function RoundView({ round, history, current, steps = false, soon = false
     else if (key === "x") {
       const count = active ? versionsOf(active) : 0;
       if (!active || count < 2) return false;
-      setVersionAt((before) => ({ ...before, [active.id]: ((before[active.id] ?? -1) + 1) % count }));
+      showVersion(active, ((versionAt[active.id] ?? -1) + 1) % count);
     }
     else if (key === "v") { if (!active || !shotsOf(round, active, undefined).length) return false; view(active); }
     else if (key === "r") { if (active) writeComment(active); }
