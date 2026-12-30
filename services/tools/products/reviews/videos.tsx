@@ -31,7 +31,7 @@ function follow(video: HTMLVideoElement, other: HTMLVideoElement, near = SAME) {
 export function keepTogether(video: HTMLVideoElement, what: "play" | "pause" | "seeked" | "ratechange" | "timeupdate") {
   const others = pairOf(video).filter((other) => other !== video), to = moved.get(video);
   if (what === "timeupdate") {
-    if (to !== undefined && !video.seeking && Math.abs(video.currentTime - to) > SAME) moved.delete(video);
+    if (to !== undefined && !video.seeking && Math.abs(video.currentTime - to) > FRAME) moved.delete(video);
     // The first one on the screen leads. One that still loads catches up when it can play.
     if (video.paused || pairOf(video).find((one) => getComputedStyle(one).visibility !== "hidden") !== video) return;
     for (const other of others) if (!other.seeking && other.readyState >= 3) follow(video, other);
@@ -39,6 +39,8 @@ export function keepTogether(video: HTMLVideoElement, what: "play" | "pause" | "
   }
   // Several moves in a row can end with several events, also while the last one still runs.
   if (what === "seeked" && (video.seeking || (to !== undefined && Math.abs(video.currentTime - to) <= FRAME))) return;
+  // Max moved it himself, so a later jump back to the old place is his too.
+  if (what === "seeked") moved.delete(video);
   for (const other of others) {
     // A video also stops at its end, and the longer one goes on then.
     if (what === "pause") { if (!video.ended) { other.pause(); follow(video, other, FRAME); } }
@@ -50,9 +52,11 @@ export function keepTogether(video: HTMLVideoElement, what: "play" | "pause" | "
 /** A video that has just loaded goes to where its pair is, or to where it was in another place on the page. */
 export function join(video: HTMLVideoElement) {
   const ready = pairOf(video).filter((other) => other !== video && joined.has(other)), first = ready.find((other) => !other.paused) ?? ready[0];
-  move(video, Math.min((first ? first.currentTime : places.get(video.dataset.src!)) || FIRST, video.duration || FIRST));
+  // A shorter one that waits at its end does not know how far this one was.
+  const own = places.get(video.dataset.src!) ?? 0, further = first !== undefined && first.paused && first.currentTime >= first.duration - FRAME && own > first.currentTime;
+  move(video, Math.min((first && !further ? first.currentTime : own) || FIRST, video.duration || FIRST));
   joined.add(video);
-  if (!first) return;
+  if (!first || further) return;
   video.playbackRate = first.playbackRate;
   follow(first, video);
 }
