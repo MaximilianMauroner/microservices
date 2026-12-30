@@ -75,10 +75,10 @@ export const getDashboardData = createServerFn({ method: "GET" })
   });
 
 export function attentionFrom(
-  sources: { money?: { uncategorized: number; transfers: number }; forms?: readonly FeedbackForm[]; documents?: DocumentSummary; snapshot?: PrivateSnapshotDocument }
+  sources: { money?: { uncategorized: number; transfers: number; duplicates?: number }; forms?: readonly FeedbackForm[]; documents?: DocumentSummary; snapshot?: PrivateSnapshotDocument }
 ): AttentionSummary {
   return {
-    ...(sources.money ? { moneyReview: sources.money.uncategorized + sources.money.transfers } : {}),
+    ...(sources.money ? { moneyReview: sources.money.uncategorized + sources.money.transfers + (sources.money.duplicates ?? 0) } : {}),
     ...(sources.forms ? { feedbackUnread: sources.forms.reduce((sum, form) => sum + form.unreadCount, 0) } : {}),
     ...(sources.documents ? { documentsExpiring: sources.documents.examples, expiringCount: sources.documents.due } : {}),
     ...(sources.snapshot ? { servicesDown: servicesDown(sources.snapshot) } : {})

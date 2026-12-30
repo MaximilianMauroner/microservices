@@ -19,6 +19,7 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 export const toolsSchema = pgSchema("tools");
@@ -272,6 +273,8 @@ export const moneyTransactions = toolsSchema.table("money_transactions", {
   transferGroupId: uuid("transfer_group_id"),
   transferDisposition: text("transfer_disposition"),
   transferOrigin: text("transfer_origin").$type<"automatic" | "manual">(),
+  /** The row that stands for this one, after the person confirmed that both are the same movement. Such a row stays, but counts nowhere. */
+  duplicateOf: uuid("duplicate_of").references((): AnyPgColumn => moneyTransactions.id, { onDelete: "set null" }),
 }, (table) => [
   check("money_transactions_source_row_check", sql`${table.sourceRow} > 1`),
   check("money_transactions_currency_check", sql`${table.currency} ~ '^[A-Z]{3}$'`),
@@ -289,11 +292,33 @@ export const moneyTransactions = toolsSchema.table("money_transactions", {
   index("money_transactions_category_date_idx").on(table.category, table.localDate),
   index("money_transactions_transfer_group_idx").on(table.transferGroupId),
   index("money_transactions_category_rule_idx").on(table.categoryRuleId),
+  index("money_transactions_duplicate_idx").on(table.duplicateOf),
+]);
+
+/**
+ * Rows that may be one movement, exported twice. The decision is open until the person makes it. It refers to source keys,
+ * not rows, so that it still holds after a statement was deleted and imported again.
+ */
+export const moneyDuplicatePairs = toolsSchema.table("money_duplicate_pairs", {
+  id: uuid("id").primaryKey(),
+  ownerSubject: text("owner_subject").notNull(),
+  copyKey: text("copy_key").notNull(),
+  originalKey: text("original_key").notNull(),
+  /** The most likely pairs of an import come first. The others are only asked when an answer rules those out. */
+  priority: integer("priority").notNull(),
+  decision: text("decision").$type<"same" | "different">(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+}, (table) => [
+  check("money_duplicate_pairs_decision_check", sql`${table.decision} is null or ${table.decision} in ('same', 'different')`),
+  uniqueIndex("money_duplicate_pairs_keys_idx").on(table.ownerSubject, table.copyKey, table.originalKey),
 ]);
 
 export const moneyImportTransactions = toolsSchema.table("money_import_transactions", {
   importId: uuid("import_id").notNull().references(() => moneyImports.id, { onDelete: "cascade" }),
   transactionId: uuid("transaction_id").notNull().references(() => moneyTransactions.id, { onDelete: "cascade" }),
+  /** The row number in this statement. Older imports did not record it. */
+  sourceRow: integer("source_row"),
 }, (table) => [
   primaryKey({ columns: [table.importId, table.transactionId] }),
   index("money_import_transactions_transaction_idx").on(table.transactionId),

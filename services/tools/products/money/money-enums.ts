@@ -2,6 +2,9 @@
 export const MONEY_CATEGORIES = ["housing", "groceries", "dining", "transport", "shopping", "health", "personal_care", "travel", "subscriptions", "software", "education", "entertainment", "recreation", "gifts", "taxes", "fees", "cash", "investments", "income", "transfer", "adjustment", "other", "uncategorized"] as const;
 export type MoneyCategory = typeof MONEY_CATEGORIES[number];
 
+/** The most pairs in one decision. A request body has room for about 420. */
+export const MAX_DUPLICATE_DECISIONS = 400;
+
 export const MONEY_TRANSFER_DISPOSITIONS = ["internal_transfer", "income", "spend", "refund", "excluded"] as const;
 export type MoneyTransferDisposition = typeof MONEY_TRANSFER_DISPOSITIONS[number];
 

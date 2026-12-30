@@ -75,6 +75,7 @@ import { Route as ApiMoneyAccountsRouteImport } from './routes/api/money/account
 import { Route as ApiMoneyActivityRouteImport } from './routes/api/money/activity'
 import { Route as ApiMoneyBalancesRouteImport } from './routes/api/money/balances'
 import { Route as ApiMoneyCategoriesRouteImport } from './routes/api/money/categories'
+import { Route as ApiMoneyDuplicatesRouteImport } from './routes/api/money/duplicates'
 import { Route as ApiMoneyImportsRouteImport } from './routes/api/money/imports'
 import { Route as ApiMoneyMarketDataRouteImport } from './routes/api/money/market-data'
 import { Route as ApiMoneyTransferRulesRouteImport } from './routes/api/money/transfer-rules'
@@ -445,6 +446,11 @@ const ApiMoneyCategoriesRoute = ApiMoneyCategoriesRouteImport.update({
   path: '/api/money/categories',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMoneyDuplicatesRoute = ApiMoneyDuplicatesRouteImport.update({
+  id: '/api/money/duplicates',
+  path: '/api/money/duplicates',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMoneyImportsRoute = ApiMoneyImportsRouteImport.update({
   id: '/api/money/imports',
   path: '/api/money/imports',
@@ -712,6 +718,7 @@ export interface FileRoutesByFullPath {
   '/api/money/activity': typeof ApiMoneyActivityRoute
   '/api/money/balances': typeof ApiMoneyBalancesRoute
   '/api/money/categories': typeof ApiMoneyCategoriesRoute
+  '/api/money/duplicates': typeof ApiMoneyDuplicatesRoute
   '/api/money/imports': typeof ApiMoneyImportsRouteWithChildren
   '/api/money/market-data': typeof ApiMoneyMarketDataRoute
   '/api/money/transfer-rules': typeof ApiMoneyTransferRulesRoute
@@ -810,6 +817,7 @@ export interface FileRoutesByTo {
   '/api/money/activity': typeof ApiMoneyActivityRoute
   '/api/money/balances': typeof ApiMoneyBalancesRoute
   '/api/money/categories': typeof ApiMoneyCategoriesRoute
+  '/api/money/duplicates': typeof ApiMoneyDuplicatesRoute
   '/api/money/imports': typeof ApiMoneyImportsRouteWithChildren
   '/api/money/market-data': typeof ApiMoneyMarketDataRoute
   '/api/money/transfer-rules': typeof ApiMoneyTransferRulesRoute
@@ -917,6 +925,7 @@ export interface FileRoutesById {
   '/api/money/activity': typeof ApiMoneyActivityRoute
   '/api/money/balances': typeof ApiMoneyBalancesRoute
   '/api/money/categories': typeof ApiMoneyCategoriesRoute
+  '/api/money/duplicates': typeof ApiMoneyDuplicatesRoute
   '/api/money/imports': typeof ApiMoneyImportsRouteWithChildren
   '/api/money/market-data': typeof ApiMoneyMarketDataRoute
   '/api/money/transfer-rules': typeof ApiMoneyTransferRulesRoute
@@ -1025,6 +1034,7 @@ export interface FileRouteTypes {
     | '/api/money/activity'
     | '/api/money/balances'
     | '/api/money/categories'
+    | '/api/money/duplicates'
     | '/api/money/imports'
     | '/api/money/market-data'
     | '/api/money/transfer-rules'
@@ -1123,6 +1133,7 @@ export interface FileRouteTypes {
     | '/api/money/activity'
     | '/api/money/balances'
     | '/api/money/categories'
+    | '/api/money/duplicates'
     | '/api/money/imports'
     | '/api/money/market-data'
     | '/api/money/transfer-rules'
@@ -1229,6 +1240,7 @@ export interface FileRouteTypes {
     | '/api/money/activity'
     | '/api/money/balances'
     | '/api/money/categories'
+    | '/api/money/duplicates'
     | '/api/money/imports'
     | '/api/money/market-data'
     | '/api/money/transfer-rules'
@@ -1318,6 +1330,7 @@ export interface RootRouteChildren {
   ApiMoneyActivityRoute: typeof ApiMoneyActivityRoute
   ApiMoneyBalancesRoute: typeof ApiMoneyBalancesRoute
   ApiMoneyCategoriesRoute: typeof ApiMoneyCategoriesRoute
+  ApiMoneyDuplicatesRoute: typeof ApiMoneyDuplicatesRoute
   ApiMoneyImportsRoute: typeof ApiMoneyImportsRouteWithChildren
   ApiMoneyMarketDataRoute: typeof ApiMoneyMarketDataRoute
   ApiMoneyTransferRulesRoute: typeof ApiMoneyTransferRulesRoute
@@ -1796,6 +1809,13 @@ declare module '@tanstack/react-router' {
       path: '/api/money/categories'
       fullPath: '/api/money/categories'
       preLoaderRoute: typeof ApiMoneyCategoriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/money/duplicates': {
+      id: '/api/money/duplicates'
+      path: '/api/money/duplicates'
+      fullPath: '/api/money/duplicates'
+      preLoaderRoute: typeof ApiMoneyDuplicatesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/money/imports': {
@@ -2371,6 +2391,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMoneyActivityRoute: ApiMoneyActivityRoute,
   ApiMoneyBalancesRoute: ApiMoneyBalancesRoute,
   ApiMoneyCategoriesRoute: ApiMoneyCategoriesRoute,
+  ApiMoneyDuplicatesRoute: ApiMoneyDuplicatesRoute,
   ApiMoneyImportsRoute: ApiMoneyImportsRouteWithChildren,
   ApiMoneyMarketDataRoute: ApiMoneyMarketDataRoute,
   ApiMoneyTransferRulesRoute: ApiMoneyTransferRulesRoute,

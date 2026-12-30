@@ -253,12 +253,12 @@ describe("money import service", () => {
     expect(preview.digest).toBe(parsed.digest);
   });
 
-  it("reports duplicate source rows within the selected statement", async () => {
+  it("keeps equal rows within a cash statement, because it lists each payment once", async () => {
     const row = "Transfer\tCurrent\t2026-08-09 5:08:51\t2026-08-09 5:08:51\tTop up\t10\t0\tEUR\tCOMPLETED\t10";
     const preview = await new MoneyLedger(new MemoryMoneyRepository()).preview("account.tsv", fixture([row, row]));
 
     expect(preview.rowCount).toBe(2);
-    expect(preview.duplicateCount).toBe(1);
+    expect(preview.duplicateCount).toBe(0);
   });
 
   it("allows Sparkasse XLSX filenames before detecting the file contents", async () => {
@@ -492,7 +492,7 @@ class MemoryMoneyRepository implements MoneyOwnerRepository {
   lastActivityInput?: MoneyActivityPageInput;
   lastTransferRule?: MoneyTransferRuleInput;
 
-  async existingSourceKeys(transactions: readonly MoneyLedgerTransaction[]) {
+  async existingSourceKeys({ transactions }: { transactions: readonly MoneyLedgerTransaction[] }) {
     return new Set(transactions.map((item) => item.sourceKey).filter((key) => this.sourceKeys.has(key)));
   }
 
@@ -502,6 +502,8 @@ class MemoryMoneyRepository implements MoneyOwnerRepository {
 
   async deleteImport() { return undefined; }
   async reimportAll() { return { importCount: 0, transactionCount: 0, linkedPairCount: 0 }; }
+
+  async decideDuplicates() { return { affectedCount: 0, skippedCount: 0 }; }
 
   async readReviewCounts() {
     return { uncategorized: 0, transfers: 0 };
@@ -515,7 +517,7 @@ class MemoryMoneyRepository implements MoneyOwnerRepository {
       planning: { ready: true, unresolvedTransferCount: 0, medianMonthlyNetMinor: 0, observedMonthCount: 6, projections: [{ months: 6, changeMinor: 0 }, { months: 12, changeMinor: 0 }, { months: 60, changeMinor: 0 }] },
       accountLastObserved: {},
       deprecatedAccountIds: [],
-      reviewCounts: { uncategorized: 0, transfers: 0 }, reviewQueue: { items: [], commonCategories: [] }
+      reviewCounts: { uncategorized: 0, transfers: 0 }, reviewQueue: { items: [], commonCategories: [] }, duplicatePairs: []
     };
   }
 

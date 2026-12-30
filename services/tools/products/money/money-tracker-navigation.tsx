@@ -20,9 +20,9 @@ export function moneyViewTitle(view: MoneyTrackerView) {
   return TITLES[view];
 }
 
-/** Rows that keep data out of the totals until someone reviews them. */
-export function moneyReviewCount(counts: { uncategorized: number; transfers: number } | undefined) {
-  return counts ? counts.uncategorized + counts.transfers : 0;
+/** Rows that need a decision before the totals are right. */
+export function moneyReviewCount(counts: { uncategorized: number; transfers: number; duplicates?: number } | undefined) {
+  return counts ? counts.uncategorized + counts.transfers + (counts.duplicates ?? 0) : 0;
 }
 
 export function staleMoneyCashAccounts(props: Pick<MoneyTrackerPageData, "accounts" | "accountRoles" | "accountLastObserved" | "deprecatedAccountIds">) {
@@ -36,7 +36,7 @@ export function moneyReviewCounts(loaderData: unknown) {
   const counts = loaderData.reviewCounts;
   return typeof counts === "object" && counts !== null && "uncategorized" in counts && "transfers" in counts
     && typeof counts.uncategorized === "number" && typeof counts.transfers === "number"
-    ? { uncategorized: counts.uncategorized, transfers: counts.transfers }
+    ? { uncategorized: counts.uncategorized, transfers: counts.transfers, ...("duplicates" in counts && typeof counts.duplicates === "number" ? { duplicates: counts.duplicates } : {}) }
     : undefined;
 }
 

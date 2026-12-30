@@ -45,6 +45,7 @@ function pageData(overrides: Partial<MoneyTrackerPageData> = {}): MoneyTrackerPa
     planning: { ready: false, unresolvedTransferCount: 0, medianMonthlyNetMinor: 0, observedMonthCount: 0, projections: [] },
     reviewCounts: { uncategorized: 0, transfers: 0 },
     reviewQueue: { items: [], commonCategories: [] },
+    duplicatePairs: [],
     marketData: { asOf: "2026-08-10T12:00:00.000Z", positions: [], history: [], totals: { costBasisMinor: 0, knownMarketValueMinor: 0, knownUnrealizedGainMinor: 0, complete: true } },
     ...overrides,
   };
