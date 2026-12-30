@@ -46,9 +46,11 @@ export function keepTogether(video: HTMLVideoElement, what: "play" | "pause" | "
 
 /** A video that has just loaded goes to where its pair is, or to where it was in another place on the page. */
 export function join(video: HTMLVideoElement) {
-  const playing = pairOf(video).find((other) => other !== video && !other.paused);
-  if (playing) { video.playbackRate = playing.playbackRate; move(video, FIRST); follow(playing, video); }
-  else move(video, Math.min(places.get(video.dataset.src!) || FIRST, video.duration || FIRST));
+  const ready = pairOf(video).filter((other) => other !== video && isReady(other)), first = ready.find((other) => !other.paused) ?? ready[0];
+  move(video, Math.min((first ? first.currentTime : places.get(video.dataset.src!)) || FIRST, video.duration || FIRST));
+  if (!first) return;
+  video.playbackRate = first.playbackRate;
+  follow(first, video);
 }
 
 /** A video with the browser's controls. `version` makes it one of several that play together. */
