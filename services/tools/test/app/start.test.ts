@@ -245,7 +245,7 @@ describe("TanStack Start request boundaries", () => {
     expect(policy).toContain("img-src 'self' data:;");
     expect(policy).not.toContain("img-src 'self' data: https:;");
     expect(policy).not.toContain("frame-src");
-    expect(policy).not.toContain("media-src");
+    expect(policy).toContain("media-src 'self';");
   });
 
   it("lets Watch Together frame only YouTube and play https video files", () => {

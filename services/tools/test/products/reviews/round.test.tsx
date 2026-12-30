@@ -453,6 +453,32 @@ it("gives the picture of a step the height that is left, also after the window c
   } finally { for (const spy of spies) spy.mockRestore(); }
 });
 
+it("switches between before and after without touching the answer", async () => {
+  const paired: ReviewItem = { ...item("a"), pictures: [{ id: "before", label: "Before", own: false }, { id: "after", label: "After", own: false }] };
+  const shown = () => [...document.querySelectorAll("figure")].filter((figure) => !figure.classList.contains("invisible")).map((figure) => figure.querySelector("figcaption")!.textContent);
+  await show(round([paired, item("b")]), true);
+  expect(shown()).toEqual(["Before"]);
+  await press("ArrowRight");
+  expect(shown()).toEqual(["After"]);
+  await press("b");
+  expect(shown()).toEqual(["Before", "After"]);
+  expect(savedDrafts()).toEqual([]);
+  await click("Approve", answers("Merge a?"));
+  expect(savedDrafts()).toEqual([["a", "approve"]]);
+});
+
+it("changes a score with the keyboard while the arrows switch between before and after", async () => {
+  const rated: ReviewItem = { ...item("a"), type: "rate", options: [{ id: "keep", label: "Keep" }], pictures: [{ id: "before", label: "Before", own: false }, { id: "after", label: "After", own: false }] };
+  await show(round([rated, item("b")]), true);
+  await press("ArrowRight");
+  expect(server.saveReviewDraft).not.toHaveBeenCalled();
+  await press("+");
+  await press("+");
+  await press("-");
+  await settle();
+  expect(server.saveReviewDraft.mock.calls.at(-1)![0].data.answer.score).toBe(5);
+});
+
 it("has every answer of a comparison below its picture, and picks only a version that is on the screen", async () => {
   await show(round([compared("a"), item("b")]), true);
   const picks = answers("Merge a?");

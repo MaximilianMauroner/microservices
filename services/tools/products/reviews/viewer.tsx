@@ -4,12 +4,13 @@ import { Button } from "../../platform/ui/components/ui/button.js";
 import { Dialog, DialogContent, DialogTitle } from "../../platform/ui/components/ui/dialog.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { focusEditor, NoteEditor, pinNotes, withNote, withoutNote, type Change } from "./comments.js";
-import type { PinNote, ReviewAnswer } from "./domain.js";
+import { isVersion, type PinNote, type ReviewAnswer } from "./domain.js";
 import { Key } from "./keys.js";
 import { Pin, spotOf, usePhone } from "./pictures.js";
+import { Video } from "./videos.js";
 import { readingZoom, startWidth, zoomLimits, type Size } from "./zoom.js";
 
-export type Shot = Readonly<{ id: string; label: string; src: string; /** The number key that shows it, and whether it is picked. */ pick?: Readonly<{ number: number; option: string; on: boolean }> }>;
+export type Shot = Readonly<{ id: string; label: string; src: string; video?: boolean; /** The number key that shows it, and whether it is picked. */ pick?: Readonly<{ number: number; option: string; on: boolean }> }>;
 
 /** `real` shows each picture with its own pixels. A number is relative to the size that a picture starts with. */
 type Zoom = number | "real";
@@ -30,7 +31,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
   const [area, setArea] = useState<Size>();
   const [commenting, setCommenting] = useState(false);
   const [note, setNote] = useState<PinNote>();
-  const [sizes, setSizes] = useState<Readonly<Record<string, Size>>>(() => Object.fromEntries(shots.flatMap((shot) => { const image = onPage(shot.src); return image ? [[shot.id, { width: image.naturalWidth, height: image.naturalHeight }]] : []; })));
+  const [sizes, setSizes] = useState<Readonly<Record<string, Size>>>(() => Object.fromEntries(shots.flatMap((shot) => { const image = onPage(shot.src), video = [...document.querySelectorAll("video")].find((one) => one.dataset.src === shot.src && one.videoWidth > 0); return video ? [[shot.id, { width: video.videoWidth, height: video.videoHeight }]] : image ? [[shot.id, { width: image.naturalWidth, height: image.naturalHeight }]] : []; })));
   // Phone screenshots fit beside each other at their full height. Wide ones would shrink, so they start one at a time. On a phone nothing has room beside another one.
   const beside = shots.length > 1 && (chosenBeside ?? (!phone && shots.every((shot) => sizes[shot.id]) && shots.reduce((sum, shot) => sum + sizes[shot.id]!.width / sizes[shot.id]!.height, 0) < window.innerWidth / window.innerHeight));
   const shown = shots[at]!, full = zoom !== 1;
@@ -39,10 +40,14 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
     const size = sizes[shot.id];
     return size && area ? by === "real" ? size.width : startWidth(size, area) * by : undefined;
   }
+  /** A video that goes out of sight would take the keys with it. */
+  function keepKeys() { if (document.activeElement instanceof HTMLVideoElement) popup.current?.focus({ preventScroll: true }); }
+  function switchBeside() { keepKeys(); setBeside(!beside); }
   function show(next: number) {
     const to = shots[(next + shots.length) % shots.length]!, before = widthOf(shown, 1), after = widthOf(to, 1);
     // The same zoom and place only help to compare pictures of about the same width.
     if (zoom !== "real" && before && after && Math.abs(before - after) > before * .05) { setZoom(1); popup.current?.querySelector("[data-pane]")?.scrollTo({ left: 0, top: 0, behavior: "instant" }); }
+    keepKeys();
     setBeside(false);
     setNote(undefined);
     setAt(shots.indexOf(to));
@@ -58,13 +63,15 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
   const close = () => onClose(beside ? undefined : shown.id);
   function press(event: KeyboardEvent) {
     if (event.ctrlKey || event.metaKey || event.altKey || (event.target instanceof HTMLElement && event.target.closest("[data-note-editor]"))) return;
-    const key = event.key.toLowerCase(), onControl = event.target instanceof HTMLElement && event.target.matches("button, a");
+    const key = event.key.toLowerCase(), onControl = event.target instanceof HTMLElement && event.target.matches("button, a, video");
+    // With nothing to switch to, a video has these keys for itself.
+    if (shots.length < 2 && key.startsWith("arrow")) return;
     if (key === "arrowleft" || key === "arrowright" || (key === "x" && !event.repeat)) show(at + (key === "arrowleft" ? -1 : 1));
     else if (event.repeat) return;
     else if (/^[1-9]$/.test(key)) { if (!shots[Number(key) - 1]) return; show(Number(key) - 1); }
     else if (key === "enter" && !onControl && !beside) { if (!pick(shown)) return; }
     else if (key === "z") setZoom(full ? 1 : "real");
-    else if (key === "b" && shots.length > 1) setBeside(!beside);
+    else if (key === "b" && shots.length > 1) switchBeside();
     else if (key === "v") close();
     else return;
     event.preventDefault();
@@ -103,8 +110,8 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
     return {
       zoom: width / start,
       onZoom: (next, place) => zoomTo(Math.min(most, Math.max(least, next)), place),
-      ...(commenting ? {} : { onDoubleTap: (place) => zoomTo(Math.abs(width / start - 1) < .05 ? readingZoom(size, area) : 1, place) }),
-      ...(shots.length > 1 && !beside && !note ? { onSwipe: (by) => show(at + by) } : {})
+      ...(commenting || shot.video ? {} : { onDoubleTap: (place) => zoomTo(Math.abs(width / start - 1) < .05 ? readingZoom(size, area) : 1, place) }),
+      ...(shots.length > 1 && !beside && !note && !shot.video ? { onSwipe: (by) => show(at + by) } : {})
     };
   };
 
@@ -120,13 +127,14 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
   const saved = pinNotes(answer), pins = (shot: Shot) => { const own = saved.filter((entry) => entry.picture === shot.id); return note?.picture === shot.id && !own.some((entry) => entry.id === note.id) ? [...own, note] : own; };
   const image = (shot: Shot, hidden = false, top = false) => {
     const width = widthOf(shot);
-    const picture = <Picture src={shot.src} alt={shot.label || title} hidden={hidden} width={width} onSize={(size) => setSizes((before) => ({ ...before, [shot.id]: size }))}
-      className={cn("rounded-sm max-sm:rounded-none", !width && (full ? "max-w-none" : "max-h-full max-w-full object-contain"))} />;
+    const look = cn("rounded-sm max-sm:rounded-none", !width && (full ? "max-w-none" : "max-h-full max-w-full object-contain")), onSize = (size: Size) => setSizes((before) => ({ ...before, [shot.id]: size }));
+    const picture = shot.video ? <Video src={shot.src} version={isVersion(shot.id)} label={shot.label || title} hidden={hidden} className={cn("block", look)} style={width ? { width, maxWidth: "none", height: "auto" } : undefined} onSize={onSize} />
+      : <Picture src={shot.src} alt={shot.label || title} hidden={hidden} width={width} onSize={onSize} className={look} />;
     // A hidden one keeps its size, but it must not make the others scroll further than they are.
     return <div key={shot.id} data-shown={hidden ? undefined : ""} className={hidden ? "invisible absolute size-0 overflow-hidden" : cn("relative m-auto [grid-area:1/1]", top && "mt-0", !width && !full && "grid size-full place-items-center")}>
       {picture}
       {hidden || !width ? null : <>
-        {commenting && editable ? <button type="button" className="absolute inset-0 cursor-crosshair" aria-label={`Comment on a spot of ${shot.label || title}`} onClick={(event) => setNote({ id: crypto.randomUUID(), comment: "", picture: shot.id, ...spotOf(event) })} /> : null}
+        {commenting && editable && !shot.video ? <button type="button" className="absolute inset-0 cursor-crosshair" aria-label={`Comment on a spot of ${shot.label || title}`} onClick={(event) => setNote({ id: crypto.randomUUID(), comment: "", picture: shot.id, ...spotOf(event) })} /> : null}
         {pins(shot).map((entry, index) => <Pin key={entry.id} note={entry} number={index + 1} active={note?.id === entry.id} disabled={!editable || !phone} onOpen={() => setNote(entry)} />)}
       </>}
     </div>;
@@ -140,7 +148,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
   const pane = { hold: Boolean(note), onArea: setArea };
 
   return <Dialog open onOpenChange={(open, { reason }) => { if (open) return; if (note && reason === "escape-key") closeNote(); else close(); }}>
-    <DialogContent ref={popup} initialFocus={popup} finalFocus={() => !picked.current} onKeyDown={press} showCloseButton={!phone}
+    <DialogContent ref={popup} data-together="" initialFocus={popup} finalFocus={() => !picked.current} onKeyDown={press} showCloseButton={!phone}
       className={cn("max-h-none max-w-none gap-0 overflow-hidden p-0 sm:max-w-none", phone ? "top-0 left-0 h-dvh w-full translate-x-0 translate-y-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] rounded-none ring-0" : "h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] grid-rows-[auto_minmax(0,1fr)]")}>
       {phone ? <header className="flex items-center gap-2 border-b pt-[env(safe-area-inset-top)] pl-4">
         <DialogTitle className="mr-auto min-w-0 truncate text-sm">{title}</DialogTitle>
@@ -149,7 +157,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
         <DialogTitle className="mr-auto min-w-0 truncate text-sm">{title}</DialogTitle>
         {shots.length > 1 && !beside ? <div role="group" aria-label="Version" className="flex items-center gap-1"><Key>←</Key>{tabs("min-h-9 max-w-48")}<Key>→</Key></div> : null}
         {beside ? null : pickButton(shown)}
-        {shots.length > 1 ? <Button type="button" variant="ghost" size="sm" onClick={() => setBeside(!beside)}>{besideIcon}{besideLabel}<Key>B</Key></Button> : null}
+        {shots.length > 1 ? <Button type="button" variant="ghost" size="sm" onClick={switchBeside}>{besideIcon}{besideLabel}<Key>B</Key></Button> : null}
         <Button type="button" variant="ghost" size="sm" onClick={() => setZoom(full ? 1 : "real")}>{zoomIcon}{zoomLabel}<Key>Z</Key></Button>
       </header>}
       {beside ? <div className="grid min-h-0 grid-cols-(--columns) grid-rows-[auto_minmax(0,1fr)] gap-x-3 overflow-x-auto bg-muted p-3 max-sm:gap-x-1 max-sm:p-1" style={{ "--columns": `repeat(${shots.length}, minmax(${phone ? "44vw" : "0"}, 1fr))` } as object}>
@@ -164,10 +172,10 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
       </div> : <footer className="flex flex-wrap items-center gap-1 border-t px-2 pt-1.5 pb-[max(.375rem,env(safe-area-inset-bottom))]">
         {shots.length > 1 ? <div role="group" aria-label="Version" className="flex min-w-0 flex-1 basis-72 gap-1 overflow-x-auto">{tabs("min-h-11 min-w-20 flex-1 justify-center")}</div> : null}
         <div className="flex min-w-0 flex-1 basis-72 items-center gap-1">
-          {commenting ? <p role="status" className="min-w-0 flex-1 px-2 text-sm">Tap the spot you mean.</p> : null}
-          {editable && !beside ? <Button type="button" variant="ghost" className={cn("h-11 px-3", commenting && "bg-accent")} aria-pressed={commenting} onClick={() => setCommenting(!commenting)}>{commenting ? "Cancel" : <><MessageCirclePlusIcon aria-hidden="true" />Comment</>}</Button> : null}
-          {commenting ? null : <>
-            {shots.length > 1 ? <Button type="button" variant="ghost" className="size-11 shrink-0" aria-label={besideLabel} onClick={() => setBeside(!beside)}>{besideIcon}</Button> : null}
+          {commenting && !shown.video ? <p role="status" className="min-w-0 flex-1 px-2 text-sm">Tap the spot you mean.</p> : null}
+          {editable && !beside && !shown.video ? <Button type="button" variant="ghost" className={cn("h-11 px-3", commenting && "bg-accent")} aria-pressed={commenting} onClick={() => setCommenting(!commenting)}>{commenting ? "Cancel" : <><MessageCirclePlusIcon aria-hidden="true" />Comment</>}</Button> : null}
+          {commenting && !shown.video ? null : <>
+            {shots.length > 1 ? <Button type="button" variant="ghost" className="size-11 shrink-0" aria-label={besideLabel} onClick={switchBeside}>{besideIcon}</Button> : null}
             <Button type="button" variant="ghost" className="size-11 shrink-0" aria-label={full ? "Fit" : "Zoom in"} onClick={zoomIn}>{zoomIcon}</Button>
             {beside ? null : pickButton(shown, true)}
           </>}

@@ -4,11 +4,12 @@ import { Button } from "../../platform/ui/components/ui/button.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { Comment, focusEditor, NoteEditor, OldComment, pinNotes, withNote, withoutNote, type Annotated } from "./comments.js";
 import { Key } from "./keys.js";
-import { type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
+import { isOwnVideo, isVersion, pairOf, type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
+import { Video } from "./videos.js";
 import { isLongPage } from "./zoom.js";
 
 export const pictureAddress = (roundId: string, itemId: string, pictureId: string) => `/reviews/images/${roundId}/${itemId}/${pictureId}`;
-export const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+export const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/webm"];
 
 /** A phone, upright or on its side. There is no room for a picture between everything else on the page. */
 const PHONE = "(max-width: 639px), (pointer: coarse) and (max-height: 500px)";
@@ -27,11 +28,17 @@ export function Pin({ note, number, active, disabled, onOpen }: { note: PinNote;
     className={cn("absolute flex size-7 -translate-1/2 items-center justify-center rounded-full border-2 border-background bg-primary text-xs font-semibold text-primary-foreground shadow max-sm:after:absolute max-sm:after:-inset-2", active && "ring-2 ring-primary")}>{number}</button>;
 }
 
+type PictureProps = Annotated & { src: string; id: string; /** The line below the picture is left out, because the page offers the same above it. */ bare?: boolean; eager?: boolean; large?: boolean; onView?: ((id: string) => void) | undefined; hint?: boolean };
+
 /**
  * A picture with numbered comments on spots. Clicking it puts a comment there. With `onView` it opens large on this page.
  * On a phone a tap opens it large, and comments are made there. A long page shows only its top here.
  */
-export function PictureReview({ title, src, id, answer, previous, replies, editable, onChange, onBlur, onView, eager = false, large = false, hint = true, bare = false }: Annotated & { src: string; id: string; /** The line below the picture is left out, because the page offers the same above it. */ bare?: boolean; eager?: boolean; large?: boolean; onView?: ((id: string) => void) | undefined; hint?: boolean }) {
+export function PictureReview({ video = false, ...props }: PictureProps & { video?: boolean | undefined }) {
+  return video ? <VideoReview title={props.title} src={props.src} id={props.id} onView={props.onView} large={props.large ?? false} bare={props.bare ?? false} /> : <ImageReview {...props} />;
+}
+
+function ImageReview({ title, src, id, answer, previous, replies, editable, onChange, onBlur, onView, eager = false, large = false, hint = true, bare = false }: PictureProps) {
   const area = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<PinNote>();
   const notes = pinNotes(answer).filter((note) => note.picture === id), before = pinNotes(previous?.answer).filter((note) => note.picture === id);
@@ -112,7 +119,7 @@ export function Comparison({ roundId, item, onPick, ...answering }: Pictured & {
   </> : null;
   return <div className={cn("grid", steps ? "gap-2" : "gap-4")}>
     {steps ? <StepBar heading={heading}>{tools}</StepBar> : tools ? <div className="flex flex-wrap items-center justify-between gap-2">{tools}</div> : null}
-    <ul className={cn("grid gap-4", at === undefined && "sm:grid-cols-2", at === undefined && item.options.length > 2 && item.options.length !== 4 && "lg:grid-cols-3")}>
+    <ul data-together="" className={cn("grid gap-4", at === undefined && "sm:grid-cols-2", at === undefined && item.options.length > 2 && item.options.length !== 4 && "lg:grid-cols-3")}>
       {item.options.map((option, index) => {
         const picture = item.pictures.find((entry) => entry.id === `option-${option.id}`);
         return <li key={option.id} className={cn("grid content-start gap-2 rounded-lg border p-3", stacked(at, index), answer.picks.includes(option.id) && "border-primary", steps && at !== undefined && "border-0 p-0", steps && at === undefined && marked === option.id && "border-foreground ring-1 ring-foreground")}>
@@ -120,7 +127,7 @@ export function Comparison({ roundId, item, onPick, ...answering }: Pictured & {
             <h3 className="text-sm font-semibold">{option.label}{option.id === item.recommended ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">Agent's pick</span> : null}</h3>
             {editable && !answers ? <Button type="button" size="sm" variant={answer.picks.includes(option.id) ? "default" : "outline"} aria-pressed={answer.picks.includes(option.id)} aria-label={`Pick ${option.label}`} onClick={() => onPick(option.id)}>{answer.picks.includes(option.id) ? "Picked" : "Pick"}<Key>{index + 1}</Key></Button> : null}
           </div>
-          {picture ? <PictureReview {...answering} large={at !== undefined} hint={index === (at ?? 0)} bare={Boolean(steps)} title={option.label} id={picture.id} src={pictureAddress(roundId, item.id, picture.id)} /> : null}
+          {picture ? <PictureReview {...answering} large={at !== undefined} hint={index === (at ?? 0)} bare={Boolean(steps)} title={option.label} video={picture.video} id={picture.id} src={pictureAddress(roundId, item.id, picture.id)} /> : null}
           {option.effect ? <p data-below="version" className={cn("text-sm whitespace-pre-wrap", answers && "sm:hidden")}>{option.effect}</p> : null}
         </li>;
       })}
@@ -140,30 +147,55 @@ function PartRow({ part, options, picked, onPick }: { part: ReviewOption; option
   </div>;
 }
 
-/** What to know before a merge, a release or another step that is hard to undo. */
-export function GoAhead({ roundId, item, ...answering }: Pictured) {
-  const { at, onSwitch, steps, heading } = answering;
-  const brief = item.brief!, shots = item.pictures.filter((picture) => picture.id === "before" || picture.id === "after"), wide = steps && shots.length > 0;
-  const changes = <section aria-label="What changes"><h3 className="mb-1 font-semibold">What changes</h3><ul className="list-disc space-y-1 pl-5">{brief.changes.map((change, index) => <li key={index}>{change}</li>)}</ul></section>;
-  const versions = shots.length > 1 && onSwitch ? <VersionSwitch labels={shots.map((shot) => shot.label)} at={at} onSwitch={onSwitch} steps={steps} /> : null;
-  const pictures = <>
-    {steps ? null : versions}
-    {shots.length ? <div className={cn("grid gap-3", shots.length > 1 && at === undefined && "sm:grid-cols-2")}>{shots.map((shot, index) => <figure key={shot.id} className={cn("grid content-start gap-1", stacked(at, index))}><figcaption className={cn("text-xs font-medium text-muted-foreground", steps && at !== undefined && "sr-only")}>{shot.label}</figcaption>
-      <PictureReview {...answering} large={at !== undefined} bare={Boolean(steps)} title={shot.label} id={shot.id} src={pictureAddress(roundId, item.id, shot.id)} /></figure>)}</div> : null}
+/** A video beside the pictures. It has its own controls, so a click on it is not a comment. */
+function VideoReview({ title, src, id, onView, large, bare }: { title: string; src: string; id: string; onView: ((id: string) => void) | undefined; large: boolean; bare: boolean }) {
+  return <div className="grid gap-2">
+    <div data-shot="" className="relative mx-auto w-fit max-w-full"><Video src={src} version={isVersion(id)} label={`Video for ${title}`} className={cn("max-w-full rounded-lg bg-muted", large ? "max-h-[var(--shot,70vh)]" : "max-h-[var(--shot,32rem)]")} /></div>
+    {bare || !onView ? null : <p className="flex justify-end text-xs text-muted-foreground"><button type="button" className="-my-2 flex items-center gap-1.5 py-2 hover:text-foreground" onClick={() => onView(id)}><Maximize2Icon className="size-3.5" aria-hidden="true" />View large</button></p>}
+  </div>;
+}
+
+/** The buttons that go between before and after, and the one for the large view. */
+function PairTools({ item, at, onSwitch, onView, steps }: Pictured) {
+  const shots = pairOf(item);
+  return <>
+    {shots.length > 1 && onSwitch ? <VersionSwitch labels={shots.map((shot) => shot.label)} at={at} onSwitch={onSwitch} steps={steps} /> : null}
+    {onView ? <LargeButton label={shots.length > 1 ? "Compare large" : "View large"} onClick={() => onView("")} /> : null}
   </>;
+}
+
+function PairPictures({ roundId, item, ...answering }: Pictured) {
+  const { at, steps } = answering, shots = pairOf(item);
+  return <div data-together="" className={cn("grid gap-3", shots.length > 1 && at === undefined && "sm:grid-cols-2")}>{shots.map((shot, index) => <figure key={shot.id} className={cn("grid content-start gap-1", stacked(at, index))}><figcaption className={cn("text-xs font-medium text-muted-foreground", steps && at !== undefined && "sr-only")}>{shot.label}</figcaption>
+    <PictureReview {...answering} large={at !== undefined} hint={index === (at ?? 0)} bare={Boolean(steps)} title={shot.label} video={shot.video} id={shot.id} src={pictureAddress(roundId, item.id, shot.id)} /></figure>)}</div>;
+}
+
+/** What a change looked like before and after it, on the same spot or side by side. */
+export function BeforeAfter(props: Pictured) {
+  const { steps, heading } = props, tools = <PairTools {...props} />;
+  return <div className={cn("grid", steps ? "gap-2" : "gap-4")}>
+    {steps ? <StepBar heading={heading}>{tools}</StepBar> : <div className="flex flex-wrap items-center justify-between gap-2">{tools}</div>}
+    <PairPictures {...props} />
+  </div>;
+}
+
+/** What to know before a merge, a release or another step that is hard to undo. */
+export function GoAhead(props: Pictured) {
+  const { item, steps, heading } = props, brief = item.brief!, pictured = pairOf(item).length > 0, wide = steps && pictured;
+  const changes = <section aria-label="What changes"><h3 className="mb-1 font-semibold">What changes</h3><ul className="list-disc space-y-1 pl-5">{brief.changes.map((change, index) => <li key={index}>{change}</li>)}</ul></section>;
   const risks = <dl className={cn("grid gap-3", !wide && "sm:grid-cols-2")}>
     <div><dt className="font-semibold">What can go wrong</dt><dd className="mt-1 whitespace-pre-wrap">{brief.risk}</dd></div>
     <div><dt className="font-semibold">How to undo it</dt><dd className="mt-1 whitespace-pre-wrap">{brief.undo}</dd></div>
   </dl>;
   // With pictures there is room for the words beside them, so all of it is on the screen with the answers.
   if (wide) return <div className="grid gap-2 text-sm">
-    <StepBar heading={heading}>{versions}{answering.onView ? <LargeButton label="View large" onClick={() => answering.onView!("")} /> : null}</StepBar>
-    <div className="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]"><div className="grid min-w-0 content-start gap-3">{pictures}</div><div className="grid content-start gap-4">{changes}{risks}</div></div>
+    <StepBar heading={heading}><PairTools {...props} /></StepBar>
+    <div className="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]"><div className="grid min-w-0 content-start gap-3"><PairPictures {...props} /></div><div className="grid content-start gap-4">{changes}{risks}</div></div>
   </div>;
-  return <div className="grid gap-3 text-sm">{heading}{changes}{pictures}{risks}</div>;
+  return <div className="grid gap-3 text-sm">{heading}{changes}{pictured ? <BeforeAfter {...props} /> : null}{risks}</div>;
 }
 
-/** Screenshots Max adds to an answer. Each one takes comments on a spot, like the agent's pictures. */
+/** Screenshots and videos Max adds to an answer. Each one takes comments on a spot, like the agent's pictures. */
 export function OwnPictures({ roundId, item, uploading, onAdd, children, ...answering }: Pictured & { uploading: boolean; onAdd: (files: readonly File[]) => void; children?: ReactNode }) {
   const input = useRef<HTMLInputElement>(null);
   const { answer, editable, onChange } = answering, pictures = answer.pictures ?? [];
@@ -172,14 +204,14 @@ export function OwnPictures({ roundId, item, uploading, onAdd, children, ...answ
   }
   return <div className="grid gap-3">
     {pictures.map((id, index) => <figure key={id} className="grid gap-1.5 rounded-lg border p-3">
-      <figcaption className="flex items-center justify-between text-xs font-medium text-muted-foreground">Your screenshot {pictures.length > 1 ? index + 1 : ""}
-        {editable ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove screenshot ${index + 1}`} onClick={() => remove(id)}><XIcon aria-hidden="true" /></Button> : null}</figcaption>
-      <PictureReview {...answering} title={`your screenshot ${index + 1}`} id={id} src={pictureAddress(roundId, item.id, id)} />
+      <figcaption className="flex items-center justify-between text-xs font-medium text-muted-foreground">Your {isOwnVideo(id) ? "video" : "screenshot"} {pictures.length > 1 ? index + 1 : ""}
+        {editable ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${isOwnVideo(id) ? "video" : "screenshot"} ${index + 1}`} onClick={() => remove(id)}><XIcon aria-hidden="true" /></Button> : null}</figcaption>
+      <PictureReview {...answering} title={`your ${isOwnVideo(id) ? "video" : "screenshot"} ${index + 1}`} video={isOwnVideo(id)} id={id} src={pictureAddress(roundId, item.id, id)} />
     </figure>)}
     {editable ? <div className="-mt-2 flex flex-wrap items-center gap-x-5 text-sm text-muted-foreground">
       {children}
       <input ref={input} type="file" accept={PICTURE_TYPES.join(",")} multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(event) => { onAdd([...event.currentTarget.files ?? []]); event.currentTarget.value = ""; }} />
-      <button type="button" title="You can also paste one" className="flex min-h-11 items-center gap-1.5 hover:text-foreground disabled:opacity-50 sm:min-h-9" disabled={uploading} onClick={() => input.current?.click()}><ImagePlusIcon className="size-4" aria-hidden="true" />{uploading ? "Adding…" : "Add a screenshot"}</button>
+      <button type="button" title="You can also paste one" className="flex min-h-11 items-center gap-1.5 hover:text-foreground disabled:opacity-50 sm:min-h-9" disabled={uploading} onClick={() => input.current?.click()}><ImagePlusIcon className="size-4" aria-hidden="true" />{uploading ? "Adding…" : "Add a screenshot or video"}</button>
     </div> : null}
   </div>;
 }
