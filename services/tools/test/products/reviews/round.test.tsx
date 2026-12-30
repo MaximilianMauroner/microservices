@@ -329,6 +329,61 @@ it("picks a version in the large view and goes on", async () => {
   expect(document.querySelector("[data-slot=dialog-content][data-open]")).toBeNull();
 });
 
+/** A phone, with pictures that are 1170 by 2532 in a window of 390 by 640. */
+function onPhone() {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const size = (type: { prototype: object }, name: string, value: number) => vi.spyOn(type.prototype as Record<string, number>, name as never, "get" as never).mockReturnValue(value as never);
+  const spies = [size(HTMLElement, "offsetWidth", 390), size(HTMLElement, "offsetHeight", 640), size(HTMLImageElement, "naturalWidth", 1170), size(HTMLImageElement, "naturalHeight", 2532), size(HTMLImageElement, "complete", 1)];
+  return () => { for (const spy of spies) spy.mockRestore(); };
+}
+const seenLarge = () => document.querySelector("[data-slot=dialog-content] [data-shown] img");
+async function touch(type: string, ...fingers: readonly (readonly [number, number])[]) {
+  const list = fingers.map(([clientX, clientY]) => ({ clientX, clientY })), event = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, { touches: type === "touchend" ? [] : list, changedTouches: list });
+  await act(async () => { seenLarge()!.dispatchEvent(event); });
+}
+
+it("opens a picture large with a tap on a phone, and a comment is made there", async () => {
+  const restore = onPhone();
+  try {
+    await show(round([{ ...item("a"), pictures: [{ id: "main", label: "", own: false }] }]));
+    await click("View the picture");
+    expect(savedDrafts()).toEqual([]);
+    await click("Comment", document.querySelector("[data-slot=dialog-content] footer")!);
+    await click("Comment on a spot");
+    expect(document.activeElement).toBe(field("Comment"));
+    // These are shortcuts of the large view.
+    await press("z");
+    await write("Comment", "Too small.");
+    await click("Done");
+    await settle();
+    expect(seenLarge()).not.toBeNull();
+    expect(server.saveReviewDraft.mock.calls.at(-1)![0].data.answer.notes).toEqual([expect.objectContaining({ comment: "Too small.", picture: "main", x: .5, y: .5 })]);
+  } finally { restore(); }
+});
+
+it("goes between versions with a swipe, zooms with two fingers and two taps, and keeps the version that was seen", async () => {
+  const restore = onPhone();
+  try {
+    await show(round([compared("a"), item("b")]), true);
+    await click("View the picture");
+    await act(async () => { for (const image of document.querySelectorAll("[data-slot=dialog-content] img")) image.dispatchEvent(new Event("load")); });
+    const width = () => parseFloat((seenLarge() as HTMLElement).style.width), start = width();
+    expect(start).toBeCloseTo(295.7, 1);
+    await touch("touchstart", [300, 300]); await touch("touchend", [200, 310]);
+    expect(seenLarge()!.getAttribute("alt")).toBe(three[1]!.label);
+    await touch("touchstart", [200, 300]); await touch("touchend", [205, 200]);
+    expect(seenLarge()!.getAttribute("alt")).toBe(three[1]!.label);
+    await touch("touchstart", [100, 300], [200, 300]); await touch("touchmove", [50, 300], [250, 300]); await touch("touchend", [50, 300]);
+    expect(width()).toBeCloseTo(start * 2, 0);
+    for (let taps = 0; taps < 2; taps++) { await touch("touchstart", [100, 100]); await touch("touchend", [100, 100]); }
+    expect(width()).toBeCloseTo(start, 0);
+    await click("Close");
+    expect(savedDrafts()).toEqual([]);
+    expect(button(`Pick ${three[1]!.label}`)).toBeTruthy();
+  } finally { restore(); }
+});
+
 it("switches between three versions on the page with X, and still picks with a number", async () => {
   const versions = ["One", "Two", "Three"].map((label) => ({ id: label.toLowerCase(), label }));
   await show(round([{ ...item("a"), type: "compare", options: versions, pictures: versions.map(({ id, label }) => ({ id: `option-${id}`, label, own: false })) }]));

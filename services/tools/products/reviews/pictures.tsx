@@ -1,27 +1,51 @@
 import { ImagePlusIcon, Maximize2Icon, XIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { Comment, focusEditor, NoteEditor, OldComment, pinNotes, withNote, withoutNote, type Annotated } from "./comments.js";
 import { Key } from "./keys.js";
 import { type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
+import { isLongPage } from "./zoom.js";
 
 export const pictureAddress = (roundId: string, itemId: string, pictureId: string) => `/reviews/images/${roundId}/${itemId}/${pictureId}`;
 export const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
-/** A picture with numbered comments on spots. Tapping it puts a comment there. With `onView` it opens large on this page. */
+/** A phone, upright or on its side. There is no room for a picture between everything else on the page. */
+const PHONE = "(max-width: 639px), (pointer: coarse) and (max-height: 500px)";
+const watchPhone = (changed: () => void) => { const query = window.matchMedia(PHONE); query.addEventListener("change", changed); return () => query.removeEventListener("change", changed); };
+export const usePhone = () => useSyncExternalStore(watchPhone, () => window.matchMedia(PHONE).matches, () => false);
+
+/** Where a click is on its picture. A keyboard press has no position, so its comment starts in the middle. */
+export function spotOf(event: MouseEvent<HTMLElement>) {
+  const box = event.currentTarget.getBoundingClientRect(), share = (value: number) => Math.min(1, Math.max(0, Math.round(value * 1000) / 1000));
+  return event.detail ? { x: share((event.clientX - box.left) / box.width), y: share((event.clientY - box.top) / box.height) } : { x: .5, y: .5 };
+}
+
+/** The number of a comment on its spot. */
+export function Pin({ note, number, active, disabled, onOpen }: { note: PinNote; number: number; active: boolean; disabled: boolean; onOpen: () => void }) {
+  return <button type="button" data-pin={note.id} disabled={disabled} aria-label={`Comment ${number}`} onClick={onOpen} style={{ left: `${note.x * 100}%`, top: `${note.y * 100}%` }}
+    className={cn("absolute flex size-7 -translate-1/2 items-center justify-center rounded-full border-2 border-background bg-primary text-xs font-semibold text-primary-foreground shadow max-sm:after:absolute max-sm:after:-inset-2", active && "ring-2 ring-primary")}>{number}</button>;
+}
+
+/**
+ * A picture with numbered comments on spots. Clicking it puts a comment there. With `onView` it opens large on this page.
+ * On a phone a tap opens it large, and comments are made there. A long page shows only its top here.
+ */
 export function PictureReview({ title, src, id, answer, previous, replies, editable, onChange, onBlur, onView, eager = false, large = false, hint = true, bare = false }: Annotated & { src: string; id: string; /** The line below the picture is left out, because the page offers the same above it. */ bare?: boolean; eager?: boolean; large?: boolean; onView?: ((id: string) => void) | undefined; hint?: boolean }) {
   const area = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<PinNote>();
   const notes = pinNotes(answer).filter((note) => note.picture === id), before = pinNotes(previous?.answer).filter((note) => note.picture === id);
   const shown = active && !notes.some((note) => note.id === active.id) ? [...notes, active] : notes;
-  const picture = <img src={src} alt={`Picture for ${title}`} loading={eager ? "eager" : "lazy"} className={cn("max-w-full rounded-lg bg-muted", large ? "max-h-[var(--shot,70vh)]" : "max-h-[var(--shot,32rem)]")} />;
+  const phone = usePhone(), opens = phone && onView ? () => onView(id) : undefined;
+  const image = useRef<HTMLImageElement>(null), [long, setLong] = useState(false), cut = Boolean(opens) && long;
+  const height = large ? "max-h-[var(--shot,70vh)]" : "max-h-[var(--shot,32rem)]";
+  const look = () => { const { naturalWidth = 0, naturalHeight = 0 } = image.current ?? {}; if (naturalWidth) setLong(isLongPage({ width: naturalWidth, height: naturalHeight })); };
+  // It can be there before this page listens to it.
+  useLayoutEffect(look, []);
+  const picture = <img ref={image} onLoad={look} src={src} alt={`Picture for ${title}`} loading={eager ? "eager" : "lazy"} className={cn("max-w-full rounded-lg bg-muted", !cut && height)} />;
 
   function place(event: MouseEvent<HTMLButtonElement>) {
-    const box = event.currentTarget.getBoundingClientRect(), share = (value: number) => Math.min(1, Math.max(0, Math.round(value * 1000) / 1000));
-    // A keyboard press has no position, so its comment starts in the middle.
-    const spot = event.detail ? { x: share((event.clientX - box.left) / box.width), y: share((event.clientY - box.top) / box.height) } : { x: .5, y: .5 };
-    setActive({ id: crypto.randomUUID(), comment: "", picture: id, ...spot });
+    setActive({ id: crypto.randomUUID(), comment: "", picture: id, ...spotOf(event) });
   }
   function remove(note: string) { if (active?.id === note) setActive(undefined); onChange(withoutNote(answer, note)); }
 
@@ -34,12 +58,13 @@ export function PictureReview({ title, src, id, answer, previous, replies, edita
   function close() { setActive(undefined); onBlur(); area.current?.closest<HTMLElement>("[data-question]")?.focus({ preventScroll: true }); }
 
   return <div ref={area} className="grid gap-2">
-    <div data-shot="" className="relative mx-auto w-fit max-w-full">
-      {editable ? <button type="button" className="block cursor-crosshair" aria-label={`Comment on the picture for ${title}`} title={bare ? "Click to comment on this spot" : undefined} onClick={place}>{picture}</button> : picture}
-      {shown.map((note, index) => <button key={note.id} type="button" disabled={!editable} aria-label={`Comment ${index + 1}`} onClick={() => setActive(note)} style={{ left: `${note.x * 100}%`, top: `${note.y * 100}%` }}
-        className={cn("absolute flex size-7 -translate-1/2 items-center justify-center rounded-full border-2 border-background bg-primary text-xs font-semibold text-primary-foreground shadow", active?.id === note.id && "ring-2 ring-primary")}>{index + 1}</button>)}
+    <div data-shot="" className={cn("relative mx-auto w-fit max-w-full", cut && cn("overflow-hidden rounded-lg", height))}>
+      {opens ? <button type="button" className="block" aria-label={`View the picture for ${title} large`} onClick={opens}>{picture}</button>
+        : editable ? <button type="button" className="block cursor-crosshair" aria-label={`Comment on the picture for ${title}`} title={bare ? "Click to comment on this spot" : undefined} onClick={place}>{picture}</button> : picture}
+      {shown.map((note, index) => <Pin key={note.id} note={note} number={index + 1} active={active?.id === note.id} disabled={!editable} onOpen={() => setActive(note)} />)}
+      {cut ? <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-linear-to-t from-background to-transparent pt-12 pb-2"><span className="flex items-center gap-1.5 rounded-full border bg-background px-3 py-1.5 text-xs font-medium"><Maximize2Icon className="size-3.5" />See the whole page</span></span> : null}
     </div>
-    {bare ? null : <p className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">{editable && hint ? <span>Tap the picture to comment on that spot.</span> : null}
+    {bare ? null : <p className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">{editable && hint ? <span>{opens ? "Tap the picture to see it large and comment." : "Tap the picture to comment on that spot."}</span> : null}
       {onView ? <button type="button" className="-my-2 flex items-center gap-1.5 py-2 hover:text-foreground" onClick={() => onView(id)}><Maximize2Icon className="size-3.5" aria-hidden="true" />View large</button>
         : <a href={src} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">Open full size</a>}</p>}
     {shown.map((note, index) => note.id === active?.id
