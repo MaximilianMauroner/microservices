@@ -40,6 +40,15 @@ it("asks a partner for its place only when that one is there", () => {
   expect([again.currentTime, other.currentTime]).toEqual([0, 4]);
 });
 
+it("follows a small jump and the way back while both stand still", () => {
+  const before = video(), after = video();
+  join(before); join(after);
+  before.currentTime = .15; keepTogether(before, "seeked");
+  expect(after.currentTime).toBe(.15);
+  before.currentTime = 0; keepTogether(before, "seeked");
+  expect(after.currentTime).toBe(0);
+});
+
 it("does not go back when several jumps end one after the other", () => {
   const before = video(), after = video();
   before.currentTime = 2; keepTogether(before, "seeked");
