@@ -2,7 +2,7 @@ import type { Fragment, Sql, TransactionSql } from "postgres";
 import { REVOLUT_CASH_FORMAT, REVOLUT_SAVINGS_FORMAT } from "./money-import-domain.js";
 
 /** The Money tables a query may read. Each person reads only their own rows. Market data sync alone reads every row. */
-export type MoneyTables = Readonly<Record<"accounts" | "imports" | "transactions" | "events" | "snapshots" | "categoryRules" | "transferRules" | "pairRules", Fragment>>;
+export type MoneyTables = Readonly<Record<"accounts" | "imports" | "transactions" | "events" | "snapshots" | "categoryRules" | "transferRules" | "pairRules" | "duplicatePairs", Fragment>>;
 export type MoneyOwner = MoneyTables & Readonly<{ subject: string }>;
 
 const TABLES = {
@@ -13,7 +13,8 @@ const TABLES = {
   snapshots: "money_balance_snapshots",
   categoryRules: "money_category_rules",
   transferRules: "money_transfer_rules",
-  pairRules: "money_transfer_pair_rules"
+  pairRules: "money_transfer_pair_rules",
+  duplicatePairs: "money_duplicate_pairs"
 } as const satisfies Record<keyof MoneyTables, string>;
 
 export function ownedMoneyTables(sql: Sql, subject: string): MoneyOwner {
@@ -30,6 +31,7 @@ export function everyonesMoneyTables(sql: Sql | TransactionSql): MoneyTables {
 // moved money. A later charge with the same start time is a separate completed row,
 // so reverted rows are only left out and never cancel a completed row.
 // A Revolut savings export row is hidden when the cash export has the same movement.
+// A confirmed copy of another row is left out too.
 // The check builds a small id set, so callers' filters still reach the table scan.
 export function effectiveTransactions(sql: Sql | TransactionSql, tables: MoneyTables) {
   return sql`with savings_duplicates as (
@@ -41,10 +43,10 @@ export function effectiveTransactions(sql: Sql | TransactionSql, tables: MoneyTa
       and cash.amount_minor - cash.fee_minor - cash.tax_minor = savings.amount_minor - savings.fee_minor - savings.tax_minor
       and cash.source_type = case when savings.source_type = 'Interest' then 'Interest' else 'Transfer' end
     join ${tables.imports} cash_import on cash_import.id = cash.import_id and cash_import.format = ${REVOLUT_CASH_FORMAT}
-    where savings.status = 'completed' and cash.status = 'completed'
+    where savings.status = 'completed' and cash.status = 'completed' and cash.duplicate_of is null
   )
   select ledger.* from ${tables.transactions} ledger
-  where ledger.status = 'completed'
+  where ledger.status = 'completed' and ledger.duplicate_of is null
     and ledger.id not in (select id from savings_duplicates)`;
 }
 

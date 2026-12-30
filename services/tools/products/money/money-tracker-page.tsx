@@ -208,6 +208,7 @@ function Overview(props: MoneyTrackerPageData) {
   const review = [
     [props.reviewCounts.uncategorized, "uncategorized row", "uncategorized rows"],
     [props.reviewCounts.transfers, "transfer to classify", "transfers to classify"],
+    [props.reviewCounts.duplicates ?? 0, "possible duplicate", "possible duplicates"],
     [missingPrices, "position without a price", "positions without a price"],
     [stalePrices, "old price", "old prices"],
     [staleRates, "old exchange rate", "old exchange rates"],

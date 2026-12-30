@@ -1,3 +1,4 @@
+import { MAX_DUPLICATE_DECISIONS } from "./money-enums.js";
 import { cashMovesSince, spendingSince } from "./money-checkin-domain.js";
 import {
   MONEY_IMPORT_MAX_BYTES,
@@ -40,7 +41,7 @@ export class MoneyLedger {
     const safeFilename = validateFilename(filename);
     const parsed = parseMoneyImport(bytes);
     const uniqueSourceKeys = [...new Set(parsed.transactions.map((transaction) => transaction.sourceKey))];
-    const existing = await this.repository.existingSourceKeys(parsed.transactions);
+    const existing = await this.repository.existingSourceKeys(parsed);
     return {
       format: parsed.format,
       digest: parsed.digest,
@@ -198,6 +199,14 @@ export class MoneyLedger {
       throw new MoneyImportValidationError("invalid_transfer_disposition", "Select a valid transfer disposition.");
     }
     return this.repository.setTransferDispositions({ transactionIds, disposition: input.disposition as MoneyTransferDisposition });
+  }
+
+  decideDuplicates(input: Readonly<{ pairIds: readonly string[]; decision: string }>) {
+    const pairIds = [...new Set(input.pairIds)];
+    if (!pairIds.length || pairIds.length > MAX_DUPLICATE_DECISIONS) throw new MoneyImportValidationError("invalid_duplicate_selection", `Select between 1 and ${MAX_DUPLICATE_DECISIONS} possible duplicates.`);
+    for (const pairId of pairIds) assertUuid(pairId, "invalid_duplicate_selection", "A selected pair is invalid. Reload the page.");
+    if (input.decision !== "same" && input.decision !== "different" && input.decision !== "open") throw new MoneyImportValidationError("invalid_duplicate_decision", "Choose whether the payments are the same or different.");
+    return this.repository.decideDuplicates({ pairIds, decision: input.decision === "open" ? undefined : input.decision });
   }
 
   setAccountDeprecated(input: Readonly<{ accountId: string; deprecated: boolean }>) {

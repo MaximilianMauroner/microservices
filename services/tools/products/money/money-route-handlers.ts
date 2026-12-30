@@ -160,6 +160,18 @@ export async function updateMoneyTransfer(input: PlatformRouteInput) {
   }
 }
 
+export async function decideMoneyDuplicates(input: PlatformRouteInput) {
+  const rejected = validateMutationRequest(input);
+  if (rejected) return rejected;
+  try {
+    const body = await jsonBody(input.request);
+    const pairIds = Array.isArray(body.pairIds) ? body.pairIds.filter((value): value is string => typeof value === "string") : [];
+    return json({ ok: true, ...await ledger(input).decideDuplicates({ pairIds, decision: stringField(body, "decision") }) });
+  } catch (error) {
+    return importError(error);
+  }
+}
+
 export async function updateMoneyAccount(input: PlatformRouteInput) {
   const rejected = validateMutationRequest(input);
   if (rejected) return rejected;

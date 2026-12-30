@@ -6,6 +6,7 @@ export const OWNED_TABLES = [
   "tools.money_accounts",
   "tools.money_imports",
   "tools.money_transactions",
+  "tools.money_duplicate_pairs",
   "tools.money_investment_events",
   "tools.money_balance_snapshots",
   "tools.money_category_rules",

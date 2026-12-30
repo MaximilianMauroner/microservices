@@ -258,12 +258,17 @@ function parseSparkasse(rows: string[][], digest: string): ParsedMoneyImport {
 
 function parseCash(dataRows: string[][], digest: string): ParsedMoneyImport {
   const transactions: MoneyLedgerTransaction[] = [];
+  const occurrences = new Map<string, number>();
   let pending = 0;
   for (const [index, row] of dataRows.entries()) {
     const sourceRow = index + 2;
     assertColumns(row, CASH_HEADERS.length, sourceRow);
     if (row[8] === "PENDING") { pending += 1; continue; }
-    transactions.push(cashRow(row, sourceRow));
+    const transaction = cashRow(row, sourceRow);
+    // A statement lists each movement once, so an equal line is another movement.
+    const occurrence = (occurrences.get(transaction.sourceKey) ?? 0) + 1;
+    occurrences.set(transaction.sourceKey, occurrence);
+    transactions.push(occurrence === 1 ? transaction : { ...transaction, sourceKey: fingerprint([transaction.sourceKey, String(occurrence)]) });
   }
   if (!transactions.length) throw invalid("empty_statement", "The statement has no completed or reverted transactions. Pending transactions are not imported.");
   const accounts = accountPreviews(transactions);
@@ -651,6 +656,8 @@ function berlinInstant(localMillis: number) {
   const local = new Date(localMillis).toISOString().slice(0, 19).replace("T", " ");
   return [localMillis - 2 * 3_600_000, localMillis - 3_600_000].find((millis) => berlinParts(new Date(millis)) === local);
 }
+/** The Berlin wall-clock time of an instant, given as if it were UTC. */
+export function berlinClock(value: Date) { return Date.parse(`${berlinParts(value).replace(" ", "T")}Z`); }
 const BERLIN_DAY_CACHE_LIMIT = 4_096;
 const berlinDayOffsets = new Map<number, number | undefined>();
 /** The offset shared by every time of a Berlin day, or undefined when the clocks change that day and each time needs its own check. */

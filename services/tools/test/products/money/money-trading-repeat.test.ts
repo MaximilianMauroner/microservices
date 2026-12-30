@@ -41,9 +41,9 @@ describe.skipIf(!enabled)("overlapping trading statements", () => {
     const owner = postgresMoneyRepository(sql).owner(subject);
     await owner.commitImport(trade(quantity));
     const next = trade(quantity === "1" ? "1.00" : "1");
-    expect(await owner.existingSourceKeys(next.transactions)).toContain(next.transactions[0]!.sourceKey);
+    expect(await owner.existingSourceKeys(next)).toContain(next.transactions[0]!.sourceKey);
     expect((await owner.commitImport(next)).insertedCount).toBe(0);
-    expect((await owner.existingSourceKeys([...trade(quantity).transactions, ...next.transactions])).size).toBe(1);
+    expect((await owner.existingSourceKeys({ ...next, transactions: [...trade(quantity).transactions, ...next.transactions] })).size).toBe(1);
     expect((await sql`select e.quantity::int as shares, t.base_amount_minor::int as debit
       from tools.money_transactions t join tools.money_investment_events e on e.transaction_id = t.id
       where t.owner_subject = ${subject}`).map((row) => ({ ...row }))).toEqual([{ shares: 1, debit: -10000 }]);

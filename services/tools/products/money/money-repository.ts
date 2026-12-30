@@ -8,6 +8,7 @@ import { fifoRealizedGains, type MoneyRealizedGainAnalytics } from "./money-inve
 import { moneyDisplayDescription, moneyMerchantName, moneyTransferReviewDescription } from "./money-description.js";
 import { moneyMarketInstrumentName } from "./money-market-data-catalog.js";
 import {
+  berlinClock,
   MONEY_CATEGORIES,
   SPARKASSE_TRANSFER_TYPES,
   MoneyImportValidationError,
@@ -33,7 +34,8 @@ import {
   type MoneyTransferPairRule,
   type MoneyTransferRule
 } from "./money-transfer-inference.js";
-import { survivingBalances, type SurvivingBalanceRow } from "./money-surviving-balances.js";
+import { survivingBalances, type SurvivingBalance, type SurvivingBalanceRow } from "./money-surviving-balances.js";
+import { closingRow, compareStatement, groupBy, joinPairs, MAX_CLOCK_SHIFT, type DuplicatePair, type Period } from "./money-cash-statements.js";
 import type { MoneyCashFlowDay, MoneyCashItemDay, MoneyCashSnapshotPoint, MoneySpendingRow } from "./money-checkin-domain.js";
 import { categoryRuleMatcher, isRuleCategorized, normalizeCategoryRuleText, type MoneyCategoryRuleDefinition, type MoneyCategoryRuleField, type MoneyCategoryRuleOperator, type MoneyCategoryRuleSubject } from "./money-category-rules.js";
 
@@ -142,8 +144,11 @@ export type MoneyReviewQueue = Readonly<{
   /** The most used spending categories, offered when a row has no history. */
   commonCategories: readonly MoneyCategory[];
 }>;
+export type MoneyDuplicateDecision = "same" | "different";
+/** Two stored rows that may be one movement. Both count until the person confirms that they are the same. */
+export type MoneyDuplicatePair = Readonly<{ id: string; copy: MoneyActivityItem; original: MoneyActivityItem; decision?: MoneyDuplicateDecision }>;
 /** otherRows counts spending and refund rows that a rule, not a manual choice, put in Other. */
-export type MoneyReviewCounts = Readonly<{ uncategorized: number; transfers: number; spendingRows?: number; otherRows?: number }>;
+export type MoneyReviewCounts = Readonly<{ uncategorized: number; transfers: number; duplicates?: number; spendingRows?: number; otherRows?: number }>;
 export type MoneyLedgerSnapshot = MoneyTrackerSnapshot & Readonly<{
   imports: readonly MoneyImportSummary[]; activity: readonly MoneyActivityItem[]; transactionCount: number; revertedCount: number;
   currentMonthTransactionAccounts: readonly string[];
@@ -155,7 +160,7 @@ export type MoneyLedgerSnapshot = MoneyTrackerSnapshot & Readonly<{
   transferPairRules: readonly MoneyTransferPairRule[];
   transferRuleOptions: readonly MoneyTransferRuleOption[];
   spending: MoneySpendingAnalytics; investments: MoneyInvestmentAnalytics; planning: MoneyPlanningAnalytics;
-  reviewCounts: MoneyReviewCounts; reviewQueue: MoneyReviewQueue;
+  reviewCounts: MoneyReviewCounts; reviewQueue: MoneyReviewQueue; duplicatePairs: readonly MoneyDuplicatePair[];
 }>;
 export type MoneyActivityPage = Readonly<{ items: readonly MoneyActivityItem[]; total: number; hasMore: boolean }>;
 export type MoneyActivitySortKey = "date" | "description" | "account" | "flow" | "category" | "costs" | "amount";
@@ -174,6 +179,7 @@ const MONEY_LEDGER_QUERY_SCOPES = {
   counts: ["transactions", "review"],
   reviewCounts: ["overview", "spending", "transactions", "accounts", "investments", "plan", "review"],
   reviewQueue: ["review"],
+  duplicatePairs: ["review"],
   transferSummary: ["overview", "spending", "plan", "review"],
   transferReview: ["review"],
   monthlyCashFlow: ["overview", "spending", "plan"],
@@ -212,7 +218,8 @@ export interface MoneyRepository {
 
 /** One person's Money data. Every read and write is limited to rows that person owns. */
 export interface MoneyOwnerRepository {
-  existingSourceKeys(transactions: readonly MoneyLedgerTransaction[]): Promise<ReadonlySet<string>>;
+  /** The keys of the rows that an import of this file would skip. */
+  existingSourceKeys(file: Pick<MoneyImportCommitInput, "transactions" | "format" | "digest">): Promise<ReadonlySet<string>>;
   commitImport(input: MoneyImportCommitInput): Promise<MoneyImportReceipt>;
   reimportAll(): Promise<MoneyReimportResult>;
   deleteImport(importId: string): Promise<MoneyImportDeletion | undefined>;
@@ -233,6 +240,8 @@ export interface MoneyOwnerRepository {
   deleteTransferRule(ruleId: string): Promise<boolean>;
   setTransferDisposition(input: Readonly<{ transactionId: string; disposition: MoneyTransferDisposition }>): Promise<void>;
   setTransferDispositions(input: Readonly<{ transactionIds: readonly string[]; disposition: MoneyTransferDisposition }>): Promise<Readonly<{ affectedCount: number }>>;
+  /** Decides pairs, or opens them again. Skips a pair if "same" would join two rows that one statement lists, because those are different movements. */
+  decideDuplicates(input: Readonly<{ pairIds: readonly string[]; decision: MoneyDuplicateDecision | undefined }>): Promise<Readonly<{ affectedCount: number; skippedCount: number }>>;
   setAccountDeprecated(input: Readonly<{ accountId: string; deprecated: boolean }>): Promise<void>;
   addManualBalance(input: Readonly<({ accountId: string } | { accountName: string }) & { date: string; valueMinor: number; currency: string }>): Promise<void>;
   /** Europe/Berlin days with at least one committed import, oldest first. */
@@ -259,8 +268,11 @@ const SNAPSHOT_READ = "isolation level repeatable read read only";
 
 function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
   return {
-    existingSourceKeys: (transactions) => pool.begin(SNAPSHOT_READ, async (sql) => {
-      return new Set((await existingTransactionIds(sql, own, transactions)).keys());
+    existingSourceKeys: ({ transactions, format, digest }) => pool.begin(SNAPSHOT_READ, async (sql) => {
+      if (format !== REVOLUT_CASH_FORMAT) return new Set((await existingTransactionIds(sql, own, transactions)).keys());
+      if ((await sql`select 1 from ${own.imports} owned_imports where digest = ${digest}`).length) return new Set(transactions.map((item) => item.sourceKey));
+      const cash = await compareCashStatement(sql, own, transactions, digest);
+      return new Set(transactions.flatMap((item) => cash.known.has(cash.keys.get(item.sourceKey)!) ? [item.sourceKey] : []));
     }),
 
     commitImport(input) {
@@ -288,10 +300,14 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
           for (const account of saved) accountIds.set(account.external_ref, account.id);
         }
 
-        const existingKeys = await existingTransactionIds(tx, own, input.transactions);
+        // A cash statement that is stored adds nothing. In another one, only a certain match is skipped.
+        const isCash = input.format === REVOLUT_CASH_FORMAT;
+        const cash = await compareCashStatement(tx, own, isCash && !replay ? input.transactions : [], input.digest);
+        const transactions = isCash && replay ? [] : input.transactions.map((item) => ({ ...item, sourceKey: cash.keys.get(item.sourceKey) ?? item.sourceKey }));
+        const existingKeys = isCash ? cash.known : await existingTransactionIds(tx, own, transactions);
         const transactionIds = new Map<string, string>();
         let insertedCount = 0;
-        for (const batch of chunks(input.transactions.filter((item) => !existingKeys.has(item.sourceKey)), TRANSACTION_INSERT_CHUNK_SIZE)) {
+        for (const batch of chunks(transactions.filter((item) => !existingKeys.has(item.sourceKey)), TRANSACTION_INSERT_CHUNK_SIZE)) {
           const values = batch.map((item) => ({
             id: randomUUID(), owner_subject: own.subject, account_id: requiredAccountId(accountIds, item.accountExternalRef), import_id: importId,
             source_key: item.sourceKey, source_row: item.sourceRow, occurred_at: item.occurredAt, completed_at: item.completedAt ?? null,
@@ -306,6 +322,8 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
           for (const row of inserted) transactionIds.set(row.source_key, row.id);
           insertedCount += inserted.length;
         }
+        if (isCash && insertedCount + existingKeys.size !== transactions.length) throw new Error("A row of the cash statement was not stored.");
+        await addDuplicatePairs(tx, own, cash.pairs, committedAt);
 
         const eventValues = input.investmentEvents.flatMap((event) => {
           const transactionId = transactionIds.get(event.transactionSourceKey);
@@ -315,30 +333,35 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         });
         for (const batch of chunks(eventValues, RELATED_INSERT_CHUNK_SIZE)) if (batch.length) await tx`insert into tools.money_investment_events ${tx(batch)} on conflict (transaction_id) do nothing`;
 
-        for (const batch of chunks(replay ? [] : input.balanceSnapshots, RELATED_INSERT_CHUNK_SIZE)) {
+        for (const batch of chunks(replay || isCash ? [] : input.balanceSnapshots, RELATED_INSERT_CHUNK_SIZE)) {
           const values = batch.map((item) => ({ owner_subject: own.subject, account_id: requiredAccountId(accountIds, item.accountExternalRef), snapshot_date: item.date,
             observed_at: item.observedAt, value_minor: item.valueMinor, currency: item.currency, origin: "import", import_id: importId }));
           if (values.length) await tx`insert into tools.money_balance_snapshots ${tx(values)} on conflict (account_id, snapshot_date, origin) do update set observed_at = excluded.observed_at, value_minor = excluded.value_minor, currency = excluded.currency, import_id = excluded.import_id
             where excluded.observed_at > tools.money_balance_snapshots.observed_at
               or (excluded.observed_at = tools.money_balance_snapshots.observed_at and excluded.value_minor <> tools.money_balance_snapshots.value_minor)`;
         }
-        const memberIds = [...new Set([...existingKeys.values(), ...transactionIds.values()])];
-        for (const batch of chunks(memberIds, RELATED_INSERT_CHUNK_SIZE)) {
-          if (batch.length) await tx`insert into tools.money_import_transactions (import_id, transaction_id)
-            select import_id, id from ${own.transactions} owned_transactions where id in ${tx(batch)}
-            union select ${importId}::uuid, id from ${own.transactions} owned_transactions where id in ${tx(batch)}
+        const members = transactions.flatMap(({ sourceKey, sourceRow }) => { const id = transactionIds.get(sourceKey) ?? existingKeys.get(sourceKey); return id ? [{ id, sourceRow }] : []; });
+        for (const batch of chunks(members, RELATED_INSERT_CHUNK_SIZE)) {
+          const ids = batch.map((member) => member.id);
+          await tx`insert into tools.money_import_transactions (import_id, transaction_id, source_row)
+            select import_id, id, null::integer from ${own.transactions} owned_transactions where id in ${tx(ids)} and import_id <> ${importId}
+            union all select ${importId}::uuid, id, source_row from unnest(${ids}::uuid[], ${batch.map((member) => member.sourceRow)}::integer[]) as members(id, source_row)
             on conflict do nothing`;
         }
-        await refreshInferredTransactions(tx, own, input.transactions.filter((transaction) => !transactionIds.has(transaction.sourceKey)));
+        await refreshInferredTransactions(tx, own, isCash
+          ? input.transactions.flatMap((item) => [item, { ...item, sourceKey: cashRowKey(item, input.digest) }])
+          : input.transactions.filter((transaction) => !transactionIds.has(transaction.sourceKey)));
+        const [saved] = replay ? [] : await tx<ImportRow[]>`
+          update tools.money_imports set source_row_count = ${input.rowCount}, inserted_row_count = ${insertedCount}, duplicate_row_count = ${input.rowCount - insertedCount}
+          where owner_subject = ${own.subject} and id = ${importId} returning id, digest, format, filename, bytes, source_row_count, inserted_row_count, duplicate_row_count, committed_at, created_by`;
+        if (isCash && !replay) {
+          const days = await applyDuplicateDecisions(tx, own, members.map((member) => member.id));
+          await storeCashBalances(tx, own, await readCashClosings(tx, own, [...days, ...await cashDaysOf(tx, own, importId)]));
+        }
         await linkUnambiguousTransfers(tx, own);
         await applyCategoryRules(tx, own);
         await restoreChangedDeprecatedAccounts(tx, own);
-        if (replay) return receipt(moneyImport, true);
-        const duplicateCount = input.rowCount - insertedCount;
-        const [saved] = await tx<ImportRow[]>`
-          update tools.money_imports set source_row_count = ${input.rowCount}, inserted_row_count = ${insertedCount}, duplicate_row_count = ${duplicateCount}
-          where owner_subject = ${own.subject} and id = ${importId} returning id, digest, format, filename, bytes, source_row_count, inserted_row_count, duplicate_row_count, committed_at, created_by`;
-        return receipt(saved!, false);
+        return saved ? receipt(saved, false) : receipt(moneyImport, true);
       });
     },
 
@@ -378,11 +401,9 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         await tx`update tools.money_transactions set transfer_group_id = null, transfer_disposition = null, transfer_origin = null
           where owner_subject = ${own.subject} and transfer_group_id in (select transfer_group_id from ${own.transactions} owned_transactions where id in (${onlyHere}) and transfer_group_id is not null)`;
 
+        const cashDays = await cashDaysOf(tx, own, importId);
         const deletedEvents = await tx<{ id: string }[]>`delete from tools.money_investment_events
           where owner_subject = ${own.subject} and transaction_id in (${onlyHere}) returning id`;
-        await rebuildBalancesWithout(tx, own, importId);
-        const deletedSnapshots = await tx<{ account_id: string }[]>`delete from tools.money_balance_snapshots
-          where owner_subject = ${own.subject} and import_id = ${importId} returning account_id`;
         const deletedTransactions = await tx<{ id: string }[]>`delete from tools.money_transactions
           where owner_subject = ${own.subject} and id in (${onlyHere}) returning id`;
         await tx`update tools.money_transactions kept set import_id = (
@@ -391,6 +412,12 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
             where member.transaction_id = kept.id and member.import_id <> ${importId}
             order by remaining.committed_at, remaining.id limit 1)
           where kept.owner_subject = ${own.subject} and kept.import_id = ${importId}`;
+        await tx`delete from tools.money_import_transactions where import_id = ${importId}`;
+        const closings = await readCashClosings(tx, own, [...cashDays, ...await applyDuplicateDecisions(tx, own, [])]);
+        await rebuildBalancesWithout(tx, own, importId, closings);
+        await storeCashBalances(tx, own, closings);
+        const deletedSnapshots = await tx<{ account_id: string }[]>`delete from tools.money_balance_snapshots
+          where owner_subject = ${own.subject} and import_id = ${importId} returning account_id`;
         await tx`delete from tools.money_imports where owner_subject = ${own.subject} and id = ${importId}`;
         await linkUnambiguousTransfers(tx, own);
         await applyCategoryRules(tx, own);
@@ -407,7 +434,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
     readLedgerSnapshot: (scope) => pool.begin(SNAPSHOT_READ, async (sql) => {
       const queries = new Set(moneyLedgerQueriesFor(scope));
       const needs = (query: MoneyLedgerQuery) => queries.has(query);
-      const [transferRuleSet, imports, currentMonthTransactions, categoryRules, activity, count, transfers, transferReviewItems, monthly, categories, categoryMonths, merchantMonths, categoryActivity, events, investmentTotals, tradeMarkers, realizedEvents, snapshotRows, transferRuleOptions, reviewCounts, reviewQueue] = await Promise.all([
+      const [transferRuleSet, imports, currentMonthTransactions, categoryRules, activity, count, transfers, transferReviewItems, monthly, categories, categoryMonths, merchantMonths, categoryActivity, events, investmentTotals, tradeMarkers, realizedEvents, snapshotRows, transferRuleOptions, reviewCounts, reviewQueue, duplicatePairs, openDuplicates] = await Promise.all([
         needs("transferRules") ? readTransferRules(sql, own) : { rules: [], pairRules: [] },
         needs("imports") ? sql<ImportRow[]>`select id, digest, format, filename, bytes, source_row_count, inserted_row_count, duplicate_row_count, committed_at, created_by from ${own.imports} owned_imports order by committed_at desc limit 50` : emptyRows<ImportRow>(),
         needs("currentMonthTransactions") ? sql<{ account_id: string; month: string }[]>`select distinct account_id::text account_id, to_char(local_date, 'YYYY-MM') as month from ${own.transactions} owned_transactions
@@ -533,7 +560,9 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
           from (${effectiveTransactions(sql, own)}) t join ${own.accounts} a on a.id = t.account_id
           where t.flow_kind = 'transfer' group by a.provider, t.source_type order by a.provider, t.source_type` : emptyRows<TransferRuleOptionRow>(),
         needs("reviewCounts") ? reviewCountRows(sql, own) : emptyRows<ReviewCountRow>(),
-        needs("reviewQueue") ? readReviewQueue(sql, own) : { items: [], commonCategories: [] }
+        needs("reviewQueue") ? readReviewQueue(sql, own) : { items: [], commonCategories: [] },
+        needs("duplicatePairs") ? readDuplicatePairs(sql, own) : [],
+        needs("reviewCounts") ? countOpenDuplicates(sql, own) : Promise.resolve(0)
       ]);
       const spending = spendingAnalytics(monthly, categories, categoryMonths, merchantMonths, categoryActivity);
       return {
@@ -541,12 +570,13 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         transferRuleOptions: transferRuleOptions.map((row) => ({ provider: row.provider, sourceType: row.source_type, count: integer(row.count), unresolvedCount: integer(row.unresolved_count) })), activity: activity.map(activityItem), transactionCount: Number(count[0]?.count ?? 0), revertedCount: Number(count[0]?.reverted_count ?? 0),
         transferReview: transferReview(transfers[0]), transferReviewGroups: transferReviewGroups(transferReviewItems),
         spending, investments: investmentAnalytics(events, investmentTotals[0], tradeMarkers, realizedEvents), planning: planningAnalytics(spending.months, transferReview(transfers[0])), ...balanceSnapshot(snapshotRows),
-        reviewCounts: reviewCountsFrom(reviewCounts), reviewQueue
+        reviewCounts: reviewCountsFrom(reviewCounts, openDuplicates), reviewQueue, duplicatePairs
       };
     }),
 
     async readReviewCounts() {
-      return reviewCountsFrom(await reviewCountRows(pool, own));
+      const [rows, duplicates] = await Promise.all([reviewCountRows(pool, own), countOpenDuplicates(pool, own)]);
+      return reviewCountsFrom(rows, duplicates);
     },
     readActivityPage: (input) => pool.begin(SNAPSHOT_READ, async (sql) => {
       const pattern = `%${input.query.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
@@ -586,7 +616,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         await lockCategoryRules(tx);
         const [row] = await tx<{ description: string; account_id: string; flow_kind: MoneyLedgerTransaction["flowKind"]; transfer_group_id: string | null; transfer_disposition: MoneyTransferDisposition | null }[]>`update tools.money_transactions
           set category = ${input.category}, category_origin = 'manual', category_rule_id = null
-          where owner_subject = ${own.subject} and id = ${input.transactionId} returning description, account_id::text account_id, flow_kind, transfer_group_id::text transfer_group_id, transfer_disposition`;
+          where owner_subject = ${own.subject} and id = ${input.transactionId} and duplicate_of is null returning description, account_id::text account_id, flow_kind, transfer_group_id::text transfer_group_id, transfer_disposition`;
         if (!row) throw new Error("Money transaction not found.");
         if (input.createRule && !isRuleCategorized({ flowKind: row.flow_kind, transferGroupId: row.transfer_group_id, transferDisposition: row.transfer_disposition })) throw new Error('Category rules can only be created for spending and refund rows.');
         const matchValue = normalizeCategoryRuleText(row.description);
@@ -668,12 +698,24 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
       return pool.begin(async (tx) => {
         await lockCategoryRules(tx);
         const updated = await tx<{ id: string }[]>`update tools.money_transactions set transfer_disposition = ${input.disposition}, transfer_origin = 'manual'
-          where owner_subject = ${own.subject} and id in ${tx(input.transactionIds)} and status = 'completed' and flow_kind = 'transfer'
+          where owner_subject = ${own.subject} and id in ${tx(input.transactionIds)} and duplicate_of is null and status = 'completed' and flow_kind = 'transfer'
             and transfer_group_id is null and transfer_disposition is null returning id`;
         await applyCategoryRules(tx, own);
         return { affectedCount: updated.length };
       });
     },
+
+    decideDuplicates: ({ pairIds, decision }) => pool.begin(async (tx) => {
+      await lockCategoryRules(tx);
+      await lockMoneyBalances(tx, own);
+      const decided = await recordDuplicateDecisions(tx, own, pairIds, decision);
+      const days = await applyDuplicateDecisions(tx, own, decided.flatMap((pair) => [pair.copyId, pair.originalId]));
+      await storeCashBalances(tx, own, await readCashClosings(tx, own, days));
+      await linkUnambiguousTransfers(tx, own);
+      await applyCategoryRules(tx, own);
+      await restoreChangedDeprecatedAccounts(tx, own);
+      return { affectedCount: decided.length, skippedCount: pairIds.length - decided.length };
+    }),
 
     setAccountDeprecated(input) {
       return pool.begin(async (tx) => {
@@ -987,8 +1029,9 @@ function latestCashBalances(rows: readonly SnapshotRow[]) {
 /**
  * Gives each day balance of the statement to the statements that stay. A day that they do not cover keeps its row, and the
  * deletion then removes it. Throws when they cover a day but do not prove its closing balance, so nothing is lost or guessed.
+ * Cash statements have their own rule. A closing balance from them also settles a day here.
  */
-async function rebuildBalancesWithout(tx: TransactionSql, own: MoneyOwner, importId: string) {
+async function rebuildBalancesWithout(tx: TransactionSql, own: MoneyOwner, importId: string, cash: ReadonlyMap<string, CashClosing>) {
   const read = async (earlierDays: boolean) => (await tx<{
     account_id: string; date: string; observed_at: Date; source_row: number; opening_minor: string; balance_minor: string; currency: string;
     import_id: string; format: MoneyImportFormat; own_row_numbers: boolean;
@@ -1001,7 +1044,7 @@ async function rebuildBalancesWithout(tx: TransactionSql, own: MoneyOwner, impor
     from ${own.transactions} t
     join tools.money_import_transactions m on m.transaction_id = t.id
     join ${own.imports} i on i.id = m.import_id and i.id <> ${importId}
-    where t.status = 'completed' and t.balance_after_minor is not null
+    where t.status = 'completed' and t.balance_after_minor is not null and i.format <> ${REVOLUT_CASH_FORMAT}
       and ${earlierDays
         ? tx`t.local_date <= (select max(a.snapshot_date) from affected a where a.account_id = t.account_id)`
         : tx`exists (select 1 from affected a where a.account_id = t.account_id and a.snapshot_date = t.local_date)`}
@@ -1009,12 +1052,11 @@ async function rebuildBalancesWithout(tx: TransactionSql, own: MoneyOwner, impor
       importId: row.import_id, format: row.format, ownRowNumbers: row.own_row_numbers, accountId: row.account_id, date: row.date,
       observedAt: row.observed_at, sourceRow: row.source_row, openingMinor: integer(row.opening_minor), balanceMinor: integer(row.balance_minor), currency: row.currency
     }));
-  const day = (item: { accountId: string; date: string }) => `${item.accountId}:${item.date}`;
   const rows = await read(false);
-  const affected = new Set(rows.map(day));
+  const affected = new Set(rows.map(dayKey));
   let days = survivingBalances(rows);
-  if (days.some((item) => !item.balance)) days = survivingBalances(await read(true)).filter((item) => affected.has(day(item)));
-  const undecided = days.find((item) => !item.balance);
+  if (days.some((item) => !item.balance)) days = survivingBalances(await read(true)).filter((item) => affected.has(dayKey(item)));
+  const undecided = days.find((item) => !item.balance && !cash.get(dayKey(item))?.balance);
   if (undecided) {
     const [account] = await tx<{ display_name: string }[]>`select display_name from ${own.accounts} owned_accounts where id = ${undecided.accountId}`;
     throw new MoneyImportValidationError("balance_undecided", `Nothing was deleted. The other statements do not show which balance of ${account?.display_name ?? "the account"} was the last on ${undecided.date}. `
@@ -1294,7 +1336,7 @@ async function relinkAutomaticTransfers(tx: postgres.TransactionSql, own: MoneyO
 
 async function linkUnambiguousTransfers(tx: postgres.TransactionSql, own: MoneyOwner) {
   await tx`update tools.money_transactions set transfer_disposition = 'excluded', transfer_origin = 'automatic'
-    where owner_subject = ${own.subject} and status = 'completed' and flow_kind = 'transfer' and source_type = 'Exchange'
+    where owner_subject = ${own.subject} and status = 'completed' and duplicate_of is null and flow_kind = 'transfer' and source_type = 'Exchange'
       and transfer_group_id is null and transfer_disposition is null`;
   const { rules, pairRules } = await readTransferRules(tx, own);
   const unresolved = await tx<TransferRow[]>`select t.id, t.account_id, a.provider, t.source_type, t.occurred_at, t.local_date::text, lower(trim(t.description)) description, t.amount_minor::text, t.currency
@@ -1387,7 +1429,7 @@ async function readTransferRules(sql: Sql | TransactionSql, own: MoneyOwner) {
 async function recordManualTransferDisposition(tx: TransactionSql, own: MoneyOwner, input: Readonly<{ transactionId: string; disposition: MoneyTransferDisposition }>) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const [snapshot] = await tx<{ transfer_group_id: string | null }[]>`select transfer_group_id from ${own.transactions} owned_transactions
-      where id = ${input.transactionId} and status = 'completed' and flow_kind = 'transfer'`;
+      where id = ${input.transactionId} and duplicate_of is null and status = 'completed' and flow_kind = 'transfer'`;
     if (!snapshot) throw new Error("Reviewable money transfer not found.");
     if (snapshot.transfer_group_id) {
       const locked = await tx<{ id: string }[]>`select id from tools.money_transactions
@@ -1416,7 +1458,7 @@ async function unresolvedTransferRuleMatches(sql: Sql | TransactionSql, own: Mon
   const rows = await sql<TransferRulePreviewRow[]>`select t.id, a.provider, a.display_name account_name, t.source_type, t.description,
       t.amount_minor::text, t.currency, t.local_date::text
     from ${own.transactions} t join ${own.accounts} a on a.id = t.account_id
-    where t.status = 'completed' and t.flow_kind = 'transfer'
+    where t.status = 'completed' and t.duplicate_of is null and t.flow_kind = 'transfer'
       and t.transfer_group_id is null and t.transfer_disposition is null
     order by t.local_date desc, t.id`;
   return rows.filter((row) => transferRuleMatches(rule, { provider: row.provider, sourceType: row.source_type, description: row.description, amountMinor: integer(row.amount_minor) }));
@@ -1424,7 +1466,7 @@ async function unresolvedTransferRuleMatches(sql: Sql | TransactionSql, own: Mon
 
 async function unresolvedTransferCount(tx: TransactionSql, own: MoneyOwner) {
   const [row] = await tx<{ count: string }[]>`select count(*)::text count from ${own.transactions} owned_transactions
-    where status = 'completed' and flow_kind = 'transfer' and transfer_group_id is null and transfer_disposition is null`;
+    where status = 'completed' and duplicate_of is null and flow_kind = 'transfer' and transfer_group_id is null and transfer_disposition is null`;
   return integer(row?.count ?? "0");
 }
 
@@ -1432,7 +1474,7 @@ async function inferUnlinkedTransferDispositions(tx: postgres.TransactionSql, ow
   const rows = await tx<TransferInferenceRow[]>`select t.id, a.provider,
       t.source_type, t.description, t.amount_minor::text
     from ${own.transactions} t join ${own.accounts} a on a.id = t.account_id
-    where t.status = 'completed' and t.flow_kind = 'transfer'
+    where t.status = 'completed' and t.duplicate_of is null and t.flow_kind = 'transfer'
       and t.transfer_group_id is null and t.transfer_disposition is null`;
   const dispositions = new Map<MoneyTransferDisposition, string[]>();
   for (const row of rows) {
@@ -1539,30 +1581,217 @@ async function existingTransactionIds(sql: Sql | TransactionSql, own: MoneyOwner
       if (id) existing.set(trade.sourceKey, id);
     }
   }
-  const cash = transactions.filter((item) => item.provider === "revolut" && item.accountRole === "cash"
-    && !existing.has(item.sourceKey) && item.sourceKey === revolutCashSourceKey(item));
-  if (!cash.length) return existing;
+  return existing;
+}
 
-  // Older imports hashed the file's raw cells. Match their parsed values until those rows are removed.
-  const dates = cash.map((item) => item.localDate).sort();
+type CashDay = Readonly<{ accountId: string; date: string }>;
+type CashClosing = CashDay & Pick<SurvivingBalance, "balance">;
+const dayKey = (day: CashDay) => `${day.accountId}:${day.date}`;
+const movedDate = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Finds the stored rows that the rows of a cash statement certainly repeat, a key for each row, and the pairs
+ * that the person must decide. Reverted rows never moved money, so an equal line is enough for them.
+ */
+async function compareCashStatement(sql: Sql | TransactionSql, own: MoneyOwner, transactions: readonly MoneyLedgerTransaction[], digest: string) {
+  const result = { keys: new Map<string, string>(), known: new Map<string, string>(), pairs: [] as DuplicatePair[] };
+  if (!transactions.length) return result;
+  const startedAt = (item: MoneyLedgerTransaction) => berlinClock(new Date(item.occurredAt));
+  const at = (item: MoneyLedgerTransaction) => berlinClock(new Date(item.completedAt ?? item.occurredAt));
+  const period = periodOf(transactions.map((item) => ({ startedAt: startedAt(item), at: at(item) })));
+  // Wide enough for the clock shift and for the difference between Berlin and UTC.
+  const [from, to] = [new Date(period.from - 3 * MAX_CLOCK_SHIFT), new Date(period.to + 3 * MAX_CLOCK_SHIFT)];
   const rows = await sql<{
-    id: string; external_ref: string; source_type: string; occurred_at: Date; completed_at: Date | null; description: string;
-    amount_minor: string; fee_minor: string; currency: string; status: MoneyLedgerTransaction["status"]; balance_after_minor: string | null;
-  }[]>`select t.id, a.external_ref, t.source_type, t.occurred_at, t.completed_at, t.description,
-      t.amount_minor::text, t.fee_minor::text, t.currency, t.status, t.balance_after_minor::text
+    id: string; movement: string; source_key: string; external_ref: string; source_type: string; occurred_at: Date; completed_at: Date | null; description: string;
+    amount_minor: string; fee_minor: string; currency: string; status: MoneyLedgerTransaction["status"]; balance_after_minor: string | null; statements: string[];
+  }[]>`select t.id, coalesce(t.duplicate_of, t.id) movement, t.source_key, a.external_ref, t.source_type, t.occurred_at, t.completed_at, t.description, t.amount_minor::text, t.fee_minor::text,
+      t.currency, t.status, t.balance_after_minor::text, array(select m.import_id::text from tools.money_import_transactions m where m.transaction_id = t.id) statements
     from ${own.transactions} t join ${own.accounts} a on a.id = t.account_id
     join ${own.imports} i on i.id = t.import_id
     where a.provider = 'revolut' and a.role = 'cash' and i.format = ${REVOLUT_CASH_FORMAT}
-      and t.local_date between ${dates[0]!} and ${dates.at(-1)!}`;
-  for (const row of rows) {
-    const key = revolutCashSourceKey({ accountExternalRef: row.external_ref, sourceType: row.source_type,
-      occurredAt: row.occurred_at.toISOString(), ...(row.completed_at ? { completedAt: row.completed_at.toISOString() } : {}),
-      description: row.description, amountMinor: integer(row.amount_minor), feeMinor: integer(row.fee_minor),
-      currency: row.currency, status: row.status,
-      ...(row.balance_after_minor === null ? {} : { balanceAfterMinor: integer(row.balance_after_minor) }) });
-    if (sourceKeys.has(key)) existing.set(key, row.id);
+      and coalesce(t.completed_at, t.occurred_at) between ${from} and ${to}
+    order by t.duplicate_of nulls first, i.committed_at, t.source_row, t.id`;
+  const periods = new Map((await sql<{ id: string; complete: boolean; startFrom: Date; startTo: Date; first: Date; last: Date }[]>`select m.import_id::text id, count(*) >= i.source_row_count complete, min(t.occurred_at) "startFrom", max(t.occurred_at) "startTo",
+      min(coalesce(t.completed_at, t.occurred_at)) "first", max(coalesce(t.completed_at, t.occurred_at)) "last"
+    from tools.money_import_transactions m join ${own.transactions} t on t.id = m.transaction_id join ${own.imports} i on i.id = m.import_id group by m.import_id, i.source_row_count`).map((row) => [row.id, { complete: row.complete, startFrom: berlinClock(row.startFrom), startTo: berlinClock(row.startTo), from: berlinClock(row.first), to: berlinClock(row.last) }]));
+  const used = new Set(rows.map((row) => row.source_key));
+  const freeKey = (item: MoneyLedgerTransaction) => {
+    for (let attempt = 1; ; attempt += 1) if (!used.has(cashRowKey(item, digest, attempt))) return cashRowKey(item, digest, attempt);
+  };
+  const identity = (row: Pick<MoneyLedgerTransaction, "sourceType" | "amountMinor" | "feeMinor" | "currency" | "status" | "balanceAfterMinor">) =>
+    JSON.stringify([row.sourceType, row.amountMinor, row.feeMinor, row.currency, row.status, row.balanceAfterMinor ?? null]);
+  const stored = groupBy(rows.map((row) => {
+    const item = { accountExternalRef: row.external_ref, sourceType: row.source_type, occurredAt: row.occurred_at.toISOString(), ...(row.completed_at ? { completedAt: row.completed_at.toISOString() } : {}),
+      description: row.description, amountMinor: integer(row.amount_minor), feeMinor: integer(row.fee_minor), currency: row.currency, status: row.status,
+      ...(row.balance_after_minor === null ? {} : { balanceAfterMinor: integer(row.balance_after_minor) }) };
+    // Older imports hashed the raw cells of the file, so lines are compared by their parsed values.
+    return { account: row.external_ref, id: row.id, movement: row.movement, key: row.source_key, statements: row.statements, line: revolutCashSourceKey(item), identity: identity(item),
+      startedAt: berlinClock(row.occurred_at), at: berlinClock(row.completed_at ?? row.occurred_at) };
+  }), (row) => row.account);
+  for (const [account, group] of groupBy(transactions, (item) => item.accountExternalRef)) {
+    const compared = compareStatement(group.map((item) => ({ key: freeKey(item), line: revolutCashSourceKey(item), identity: identity(item),
+      startedAt: startedAt(item), at: at(item), completed: item.status === "completed", unclear: [item.occurredAt, item.completedAt ?? item.occurredAt].some((time) => isNearClockChange(time, 5)) })), period, stored.get(account) ?? [], periods);
+    for (const item of group) {
+      const key = freeKey(item);
+      const same = compared.known.get(key);
+      result.keys.set(item.sourceKey, key);
+      if (same) result.known.set(key, same.id);
+    }
+    result.pairs.push(...compared.pairs);
   }
-  return existing;
+  return result;
+}
+
+/**
+ * The stored key of a cash row belongs to its statement. In another statement, a different movement can print an equal
+ * line, and it must not take over the key and with it the decisions about this row.
+ */
+function cashRowKey(item: MoneyLedgerTransaction, digest: string, attempt = 1) {
+  return createHash("sha256").update(`${item.sourceKey}:${digest}:${attempt}`).digest("hex");
+}
+
+/** Whether summer time ends within some hours of a time. That night prints one hour twice. */
+function isNearClockChange(time: Date | string, hours: number) {
+  const [before, after] = [-hours, hours].map((offset) => berlinClock(new Date(new Date(time).getTime() + offset * 3_600_000)));
+  return after! - before! < 2 * hours * 3_600_000;
+}
+
+function periodOf(rows: readonly Readonly<{ startedAt: number; at: number }>[]): Period {
+  return rows.reduce((period, { startedAt, at }) => ({ startFrom: Math.min(period.startFrom, startedAt), startTo: Math.max(period.startTo, startedAt),
+    from: Math.min(period.from, at), to: Math.max(period.to, at), complete: true }), { complete: true, startFrom: Infinity, startTo: -Infinity, from: Infinity, to: -Infinity });
+}
+
+async function addDuplicatePairs(tx: TransactionSql, own: MoneyOwner, pairs: readonly DuplicatePair[], createdAt: Date) {
+  const values = pairs.map((pair, priority) => ({ id: randomUUID(), owner_subject: own.subject, copy_key: pair.copyKey, original_key: pair.originalKey, priority, created_at: createdAt }));
+  for (const batch of chunks(values, RELATED_INSERT_CHUNK_SIZE)) await tx`insert into tools.money_duplicate_pairs ${tx(batch)} on conflict do nothing`;
+}
+
+type StoredPair = DuplicatePair & Readonly<{ id: string; decision: MoneyDuplicateDecision | null; copyId: string; originalId: string }>;
+
+/**
+ * The pairs whose two rows are both stored: those with a decision, and the open ones that can all be true together.
+ * `groupOf` names the movement of a row. A row that is imported again can bring back an answer that contradicts a later
+ * one. "Different" then wins over "same", and an older "same" over a newer one.
+ */
+async function storedDuplicatePairs(sql: Sql | TransactionSql, own: MoneyOwner) {
+  const pairs = await sql<StoredPair[]>`select pair.id, pair.copy_key "copyKey", pair.original_key "originalKey", pair.decision, copy_row.id "copyId", original_row.id "originalId"
+    from ${own.duplicatePairs} pair
+    join tools.money_transactions copy_row on copy_row.owner_subject = pair.owner_subject and copy_row.source_key = pair.copy_key
+    join tools.money_transactions original_row on original_row.owner_subject = pair.owner_subject and original_row.source_key = pair.original_key
+    order by pair.decided_at, pair.created_at, pair.priority, pair.id`;
+  const same = pairs.filter((pair) => pair.decision === "same");
+  const statements = new Map((await sql<{ key: string; statements: string[] }[]>`select t.source_key "key", array(select m.import_id::text from tools.money_import_transactions m where m.transaction_id = t.id) statements
+    from ${own.transactions} t where t.source_key in (select copy_key from ${own.duplicatePairs} copies union select original_key from ${own.duplicatePairs} originals)`).map((row) => [row.key, row.statements]));
+  // Two payments that the person called different can never be joined, also not through a confirmed copy. That is the same rule as for two rows of one statement.
+  for (const pair of pairs.filter((item) => item.decision === "different")) for (const key of [pair.copyKey, pair.originalKey]) statements.set(key, [...(statements.get(key) ?? []), pair.id]);
+  const join = (wanted: readonly StoredPair[]) => joinPairs(same, wanted, statements).joined;
+  const { groupOf } = joinPairs(same, [], statements);
+  const decided = pairs.filter((pair) => pair.decision === "different" || (pair.decision === "same" && groupOf(pair.copyKey) === groupOf(pair.originalKey)));
+  return { decided, open: join(pairs.filter((pair) => !pair.decision)), join, groupOf };
+}
+
+async function countOpenDuplicates(sql: Sql | TransactionSql, own: MoneyOwner) { return (await storedDuplicatePairs(sql, own)).open.length; }
+
+async function readDuplicatePairs(sql: TransactionSql, own: MoneyOwner): Promise<MoneyDuplicatePair[]> {
+  const { decided, open } = await storedDuplicatePairs(sql, own);
+  const pairs = [...decided, ...open];
+  const items = new Map<string, MoneyActivityItem>();
+  for (const batch of chunks([...new Set(pairs.flatMap((pair) => [pair.copyId, pair.originalId]))], RELATED_INSERT_CHUNK_SIZE)) {
+    for (const row of await sql<ActivityRow[]>`select t.id, t.occurred_at, t.account_id::text account_id, a.display_name account_name, t.description, t.amount_minor, t.fee_minor, t.tax_minor, t.currency, t.status, t.source_type, t.flow_kind, t.category, t.category_origin, t.transfer_group_id, t.transfer_disposition
+      from ${own.transactions} t join ${own.accounts} a on a.id = t.account_id where t.id in ${sql(batch)}`) items.set(row.id, activityItem(row));
+  }
+  return pairs.map((pair) => ({ id: pair.id, copy: items.get(pair.copyId)!, original: items.get(pair.originalId)!, ...(pair.decision ? { decision: pair.decision } : {}) }))
+    .sort((left, right) => right.copy.occurredAt.localeCompare(left.copy.occurredAt) || left.id.localeCompare(right.id));
+}
+
+/** Stores the decision for each pair that allows it. */
+async function recordDuplicateDecisions(tx: TransactionSql, own: MoneyOwner, pairIds: readonly string[], decision: MoneyDuplicateDecision | undefined) {
+  const { decided, open, join } = await storedDuplicatePairs(tx, own);
+  const wanted = [...open, ...decided].filter((pair) => pairIds.includes(pair.id));
+  const allowed = decision === "same" ? [...wanted.filter((pair) => pair.decision === "same"), ...join(wanted)] : wanted;
+  for (const batch of chunks(allowed.map((pair) => pair.id), RELATED_INSERT_CHUNK_SIZE)) await tx`update tools.money_duplicate_pairs
+    set decision = ${decision ?? null}, decided_at = ${decision ? new Date() : null} where owner_subject = ${own.subject} and id in ${tx(batch)}`;
+  return allowed;
+}
+
+/**
+ * Hides each confirmed copy behind one row of its group, and shows a row again when nothing stands for it any more. The
+ * visible row is the one with the most manual choices, then the oldest. Returns the days whose balance can depend on
+ * a changed group or on a group of the given rows.
+ */
+async function applyDuplicateDecisions(tx: TransactionSql, own: MoneyOwner, touched: readonly string[]): Promise<CashDay[]> {
+  const rows = await tx<{ id: string; key: string; duplicateOf: string | null; transferGroup: string | null; accountId: string; date: string }[]>`select t.id, t.source_key "key", t.duplicate_of "duplicateOf",
+      t.transfer_group_id "transferGroup", t.account_id "accountId", t.local_date::text date
+    from ${own.transactions} t join ${own.imports} i on i.id = t.import_id
+    where t.duplicate_of is not null or exists (select 1 from ${own.duplicatePairs} pair where t.source_key in (pair.copy_key, pair.original_key))
+    order by (t.category_origin = 'manual')::int + (t.transfer_origin is not distinct from 'manual')::int desc, i.committed_at, t.source_row, t.id`;
+  const affected = new Set(touched);
+  const changes: { id: string; duplicateOf: string | null; transferGroup: string | null }[] = [];
+  const days: CashDay[] = [];
+  const { groupOf } = await storedDuplicatePairs(tx, own);
+  for (const group of groupBy(rows, (row) => groupOf(row.key)).values()) {
+    const wanted = group.flatMap((row, index) => { const duplicateOf = index ? group[0]!.id : null; return row.duplicateOf === duplicateOf ? [] : [{ id: row.id, duplicateOf, transferGroup: row.transferGroup }]; });
+    changes.push(...wanted);
+    if (wanted.length || group.some((row) => affected.has(row.id))) days.push(...group.map(({ accountId, date }) => ({ accountId, date })));
+  }
+  // The other side of a hidden transfer can then find the row that stays. A manual choice keeps its meaning without the link.
+  const transferGroups = [...new Set(changes.flatMap((change) => change.duplicateOf && change.transferGroup ? [change.transferGroup] : []))];
+  for (const batch of chunks(transferGroups, RELATED_INSERT_CHUNK_SIZE)) await tx`update tools.money_transactions set transfer_group_id = null,
+    transfer_disposition = case when transfer_origin = 'manual' then transfer_disposition end, transfer_origin = case when transfer_origin = 'manual' then transfer_origin end
+    where owner_subject = ${own.subject} and transfer_group_id in ${tx(batch)}`;
+  for (const batch of chunks(changes, RELATED_INSERT_CHUNK_SIZE)) await tx`update tools.money_transactions t set duplicate_of = changes.duplicate_of
+    from unnest(${batch.map((change) => change.id)}::uuid[], ${batch.map((change) => change.duplicateOf)}::uuid[]) as changes(id, duplicate_of) where t.owner_subject = ${own.subject} and t.id = changes.id`;
+  return days;
+}
+
+/** The days of the rows that a cash statement lists, and the days whose balance came from the import. */
+async function cashDaysOf(tx: TransactionSql, own: MoneyOwner, importId: string): Promise<CashDay[]> {
+  return tx<{ accountId: string; date: string }[]>`select t.account_id "accountId", t.local_date::text date from ${own.transactions} t
+      join tools.money_import_transactions m on m.transaction_id = t.id and m.import_id = ${importId} join ${own.imports} i on i.id = m.import_id and i.format = ${REVOLUT_CASH_FORMAT}
+    union select s.account_id, s.snapshot_date::text from ${own.snapshots} s where s.import_id = ${importId} and s.origin = 'import'`;
+}
+
+/** The closing balance, from the cash statements, of each changed day and of the days next to it. A day has none when they do not show it. */
+async function readCashClosings(tx: TransactionSql, own: MoneyOwner, changed: readonly CashDay[]): Promise<Map<string, CashClosing>> {
+  const days = changed.flatMap(({ accountId, date }) => [-1, 0, 1].map((offset) => ({ accountId, date: movedDate(date, offset) })));
+  const closings = new Map<string, CashClosing>(days.map((day) => [dayKey(day), day]));
+  if (!closings.size) return closings;
+  for (const [accountId, wanted] of groupBy([...closings.values()], (day) => day.accountId)) {
+    const dates = wanted.map((day) => day.date).sort();
+    const rows = (await tx<{
+      id: string; movement: string; hidden: boolean; date: string; at: Date; balance_minor: string | null; currency: string; import_id: string; positions: Record<string, number | null>;
+    }[]>`select t.id, coalesce(t.duplicate_of, t.id) movement, t.duplicate_of is not null hidden, t.local_date::text date, coalesce(t.completed_at, t.occurred_at) at, t.currency,
+        t.balance_after_minor::text balance_minor, t.import_id::text import_id, member.positions
+      from ${own.transactions} t join (select m.transaction_id, jsonb_object_agg(m.import_id,
+          -- An older import only recorded the row numbers of the rows that it stored first.
+          coalesce(m.source_row, case when i.duplicate_row_count = 0 and i.id = first.import_id then first.source_row end)) positions
+        from tools.money_import_transactions m join ${own.transactions} first on first.id = m.transaction_id
+        join ${own.imports} i on i.id = m.import_id and i.format = ${REVOLUT_CASH_FORMAT} group by m.transaction_id) member on member.transaction_id = t.id
+      where t.account_id = ${accountId} and t.status = 'completed' and t.local_date between ${movedDate(dates[0]!, -1)} and ${movedDate(dates.at(-1)!, 1)}
+      order by t.source_row, t.id`).map((row) => ({ id: row.id, movement: row.movement, hidden: row.hidden, date: row.date, at: berlinClock(row.at), observedAt: row.at, currency: row.currency, unclear: isNearClockChange(row.at, 3),
+        balanceMinor: row.balance_minor === null ? undefined : integer(row.balance_minor), importId: row.import_id, positions: row.positions }));
+    const byDate = groupBy(rows, (row) => row.date);
+    for (const date of dates) {
+      const row = closingRow([movedDate(date, -1), date, movedDate(date, 1)].flatMap((other) => byDate.get(other) ?? []), date);
+      if (row?.balanceMinor !== undefined) closings.set(dayKey({ accountId, date }), { accountId, date, balance: { importId: row.importId, observedAt: row.observedAt, valueMinor: row.balanceMinor, currency: row.currency } });
+    }
+  }
+  return closings;
+}
+
+/** Stores the closing balances of the cash statements, and removes a stored one that they do not show any more. */
+async function storeCashBalances(tx: TransactionSql, own: MoneyOwner, closings: ReadonlyMap<string, CashClosing>) {
+  const unknown = [...closings.values()].filter((day) => !day.balance);
+  for (const batch of chunks(unknown, RELATED_INSERT_CHUNK_SIZE)) await tx`delete from tools.money_balance_snapshots s
+    using unnest(${batch.map((day) => day.accountId)}::uuid[], ${batch.map((day) => day.date)}::date[]) as days(account_id, date), ${own.imports} i
+    where s.owner_subject = ${own.subject} and s.origin = 'import' and s.account_id = days.account_id and s.snapshot_date = days.date and i.id = s.import_id and i.format = ${REVOLUT_CASH_FORMAT}`;
+  const values = [...closings.values()].flatMap(({ accountId, date, balance }) => balance ? [{ owner_subject: own.subject, account_id: accountId, snapshot_date: date,
+    observed_at: balance.observedAt, value_minor: balance.valueMinor, currency: balance.currency, origin: "import", import_id: balance.importId }] : []);
+  // Another statement format of the same account only gives way to a later balance.
+  for (const batch of chunks(values, RELATED_INSERT_CHUNK_SIZE)) await tx`insert into tools.money_balance_snapshots ${tx(batch)} on conflict (account_id, snapshot_date, origin) do update set
+    observed_at = excluded.observed_at, value_minor = excluded.value_minor, currency = excluded.currency, import_id = excluded.import_id
+    where excluded.observed_at >= tools.money_balance_snapshots.observed_at
+      or exists (select 1 from tools.money_imports i where i.id = tools.money_balance_snapshots.import_id and i.format = ${REVOLUT_CASH_FORMAT})`;
 }
 
 function uniqueAccounts(transactions: readonly MoneyLedgerTransaction[]) { return [...new Map(transactions.map((item) => [item.accountExternalRef, { externalRef: item.accountExternalRef, name: item.accountName, currency: item.accountRole === "investment" ? "EUR" : item.currency, provider: item.provider, role: item.accountRole }])).values()]; }
@@ -1582,6 +1811,6 @@ function reviewCountRows(sql: Sql | TransactionSql, own: MoneyOwner) {
     from (${effectiveTransactions(sql, own)}) effective`;
 }
 
-function reviewCountsFrom(rows: readonly ReviewCountRow[]): MoneyReviewCounts {
-  return { uncategorized: integer(rows[0]?.uncategorized ?? "0"), transfers: integer(rows[0]?.transfers ?? "0"), spendingRows: integer(rows[0]?.spending_rows ?? "0"), otherRows: integer(rows[0]?.other_rows ?? "0") };
+function reviewCountsFrom(rows: readonly ReviewCountRow[], duplicates: number): MoneyReviewCounts {
+  return { uncategorized: integer(rows[0]?.uncategorized ?? "0"), transfers: integer(rows[0]?.transfers ?? "0"), duplicates, spendingRows: integer(rows[0]?.spending_rows ?? "0"), otherRows: integer(rows[0]?.other_rows ?? "0") };
 }

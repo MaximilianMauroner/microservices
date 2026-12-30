@@ -86,7 +86,7 @@ describe.skipIf(!enabled)("overlapping balance statements", () => {
 
   it.each([[[2, 1, 0], [120, 100]], [[1, 2, 0], [150, 100]], [[0, 2, 1], [150, 120]]])("steps back through three statements of one day, deleted in order %j", async (order, expected) => {
     const { owner, add, balances } = ledger();
-    const ids = [await add(CASH, cash("10:00:00", 100, 100)), await add(CASH, cash("12:00:00", 20, 120)), await add(CASH, cash("15:00:00", 30, 150))];
+    const ids = [await add(CASH, cash("10:00:00", 100, 100)), await add(CASH, cash("12:01:00", 20, 120)), await add(CASH, cash("15:00:00", 30, 150))];
     const seen: unknown[] = [];
     for (const index of order) { await owner.deleteImport(ids[index]!); seen.push((await balances())[0]?.[2]); }
     expect(seen).toEqual([...expected, undefined]);
