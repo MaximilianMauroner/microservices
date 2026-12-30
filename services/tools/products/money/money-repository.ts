@@ -405,6 +405,16 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         await tx`update tools.money_transactions kept set transfer_disposition = shown.transfer_disposition, transfer_origin = 'manual'
           from tools.money_transactions shown where kept.owner_subject = ${own.subject} and shown.id = kept.duplicate_of and kept.flow_kind = 'transfer'
             and shown.transfer_origin = 'manual' and shown.transfer_group_id is null and shown.id in (${onlyHere}) and kept.id not in (${onlyHere})`;
+        // One copy takes over the link to the other side of a transfer. It is the copy that applyDuplicateDecisions shows next.
+        const heirs = await tx<{ id: string; shown: string }[]>`select distinct on (shown.id) kept.id, shown.id shown
+          from ${own.transactions} kept join ${own.transactions} shown on shown.id = kept.duplicate_of join ${own.imports} i on i.id = kept.import_id
+          where shown.transfer_group_id is not null and kept.flow_kind = 'transfer' and shown.id in (${onlyHere}) and kept.id not in (${onlyHere})
+          order by shown.id, (kept.category_origin = 'manual')::int + (kept.transfer_origin is not distinct from 'manual')::int desc, i.committed_at, kept.source_row, kept.id`;
+        for (const heir of heirs) {
+          await tx`update tools.money_transactions kept set transfer_group_id = shown.transfer_group_id, transfer_disposition = shown.transfer_disposition, transfer_origin = shown.transfer_origin
+            from tools.money_transactions shown where kept.owner_subject = ${own.subject} and kept.id = ${heir.id} and shown.id = ${heir.shown}`;
+          await tx`update tools.money_transactions set transfer_group_id = null where owner_subject = ${own.subject} and id = ${heir.shown}`;
+        }
         await tx`update tools.money_transactions set transfer_group_id = null, transfer_disposition = null, transfer_origin = null
           where owner_subject = ${own.subject} and transfer_group_id in (select transfer_group_id from ${own.transactions} owned_transactions where id in (${onlyHere}) and transfer_group_id is not null)`;
 
@@ -1638,8 +1648,7 @@ async function compareCashStatement(sql: Sql | TransactionSql, own: MoneyOwner, 
   }), (row) => row.account);
   for (const [account, group] of groupBy(transactions, (item) => item.accountExternalRef)) {
     const compared = compareStatement(group.map((item) => ({ key: freeKey(item), line: revolutCashSourceKey(item), identity: identity(item),
-      startedAt: startedAt(item), at: at(item), completed: item.status === "completed", unclear: [item.occurredAt, item.completedAt ?? item.occurredAt].some((time) => isNearClockChange(time, 5)),
-      slow: at(item) - startedAt(item) !== Date.parse(item.completedAt ?? item.occurredAt) - Date.parse(item.occurredAt) })), period, stored.get(account) ?? [], periods);
+      startedAt: startedAt(item), at: at(item), completed: item.status === "completed", unclear: [item.occurredAt, item.completedAt ?? item.occurredAt].some((time) => isNearClockChange(time, 5)) })), period, stored.get(account) ?? [], periods);
     for (const item of group) {
       const key = freeKey(item);
       const same = compared.known.get(key);
@@ -1659,10 +1668,10 @@ function cashRowKey(item: MoneyLedgerTransaction, digest: string, attempt = 1) {
   return createHash("sha256").update(`${item.sourceKey}:${digest}:${attempt}`).digest("hex");
 }
 
-/** Whether summer time starts or ends within some hours of a time. Those nights skip one hour or print it twice. */
+/** Whether summer time ends within some hours of a time. That night prints one hour twice. */
 function isNearClockChange(time: Date | string, hours: number) {
   const [before, after] = [-hours, hours].map((offset) => berlinClock(new Date(new Date(time).getTime() + offset * 3_600_000)));
-  return after! - before! !== 2 * hours * 3_600_000;
+  return after! - before! < 2 * hours * 3_600_000;
 }
 
 function periodOf(rows: readonly Readonly<{ startedAt: number; at: number }>[]): Period {
@@ -1781,7 +1790,7 @@ async function readCashClosings(tx: TransactionSql, own: MoneyOwner, changed: re
         balanceMinor: row.balance_minor === null ? undefined : integer(row.balance_minor), importId: row.import_id, positions: row.positions }));
     const byDate = groupBy(rows, (row) => row.date);
     for (const date of dates) {
-      const row = closingRow([movedDate(date, -1), date, movedDate(date, 1)].flatMap((other) => byDate.get(other) ?? []), date, isNearClockChange(`${date}T12:00:00Z`, 48));
+      const row = closingRow([movedDate(date, -1), date, movedDate(date, 1)].flatMap((other) => byDate.get(other) ?? []), date);
       if (row?.balanceMinor !== undefined) closings.set(dayKey({ accountId, date }), { accountId, date, balance: { importId: row.importId, observedAt: row.observedAt, valueMinor: row.balanceMinor, currency: row.currency } });
     }
   }

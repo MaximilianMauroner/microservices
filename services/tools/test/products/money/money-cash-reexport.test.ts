@@ -162,6 +162,23 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       expect(await counting()).toBe(3);
     });
 
+    it("does not take one payment for another when a clock changes on another day than in Berlin", async () => {
+      // Jerusalem changes its clocks two days before Berlin.
+      const { imports } = await ledger(
+        cash(row("03-27 20:00:00", "-1.00", "100.00"), row("03-28 00:30:00"), row("03-28 00:45:00", "10.00", "100.00"), row("03-28 01:30:00"), row("03-28 22:30:00", "-30.00", "60.00")),
+        cash(row("03-27 21:00:00", "-1.00", "100.00"), row("03-28 01:30:00"), row("03-28 01:45:00", "10.00", "100.00"), row("03-28 03:30:00"), row("03-28 23:30:00", "-30.00", "60.00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
+    it("does not take one payment for another when only the completion differs", async () => {
+      // Cairo prints the same time as Berlin on 24 April, and one hour more on 25 April.
+      const slow = (completed: string, amount = "-10.00", balance = "90.00") => row("04-24 10:00:00", amount, balance, { completed: `04-25 ${completed}` });
+      const { imports } = await ledger(
+        cash(row("04-23 06:00:00", "-1.00", "100.00"), slow("10:00:00"), slow("10:30:00", "10.00", "100.00"), slow("11:00:00"), row("04-26 12:00:00", "-1.00", "89.00")),
+        cash(slow("11:00:00"), slow("11:30:00", "10.00", "100.00"), slow("12:00:00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
     it("does not take one payment for another when both change their names in one second", async () => {
       const file = (one: string, other: string) => cash(row("06:00:00", "-1.00", "100.00"), row("10:00:00", undefined, undefined, { name: one }), row("10:00:00", "10.00", "100.00"),
         row("10:00:00", undefined, undefined, { name: other }), row("14:00:00", "-5.00", "85.00"));
@@ -189,6 +206,20 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       await owner.deleteImport(imports[0]!.id);
       expect(await sql`select transfer_disposition, transfer_origin, duplicate_of from tools.money_transactions where owner_subject = ${subject}`)
         .toMatchObject([{ transfer_disposition: "spend", transfer_origin: "manual", duplicate_of: null }]);
+    });
+
+    it("keeps the link to the other side of a transfer", async () => {
+      const deposit = cash(row("10:00:00", "10.00", "110.00", { type: "Transfer" }).replace(",Current,", ",Deposit,"));
+      const { owner, subject, imports, decide, rows } = await ledger(transfer, later, deposit);
+      await decide("same");
+      const linked = () => sql<{ id: string; time: string; transfer_origin: string }[]>`select id, to_char(completed_at at time zone 'Europe/Berlin', 'HH24:MI') "time", transfer_origin from tools.money_transactions
+        where owner_subject = ${subject} and transfer_group_id is not null order by amount_minor`;
+      await owner.setTransferDisposition({ transactionId: (await linked())[0]!.id, disposition: "internal_transfer" });
+      // Another equal transfer of the day would make a new link ambiguous.
+      await owner.commitImport(cash(row("15:00:00", "-10.00", "80.00", { type: "Transfer" })));
+      await owner.deleteImport(imports[0]!.id);
+      expect(await linked()).toMatchObject([{ time: "11:00", transfer_origin: "manual" }, { time: "10:00", transfer_origin: "manual" }]);
+      expect(await rows()).toHaveLength(3);
     });
 
     it("keeps a savings balance that a cash statement still shows", async () => {
@@ -412,6 +443,11 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       ["does not compare UTC with London time after summer time starts", [
         cash(row("03-29 10:00:00", "-1.00", "99.00"), row("03-30 14:30:00", "-19.00", "80.00"), row("03-30 15:00:00", "-30.00", "50.00")), cash(row("03-29 10:00:00", "-1.00", "99.00"), row("03-30 15:30:00", "-19.00", "80.00"))],
         { "03-29": 9900 }, { "03-29": 9900, "03-30": 5000 }],
+      ["does not compare two clocks that agreed on the day before", [
+        cash(row("04-24 10:00:00", "-1.00", "99.00"), row("04-25 14:30:00", "-19.00", "80.00"), row("04-25 15:00:00", "-30.00", "50.00")), cash(row("04-24 10:00:00", "-1.00", "99.00"), row("04-25 15:30:00", "-19.00", "80.00"))],
+        { "04-24": 9900 }, { "04-24": 9900, "04-25": 5000 }],
+      ["closes the evening before summer time starts", [cash(row("03-29 10:00:00", "-1.00", "99.00"), row("03-29 23:30:00", "-9.00", "90.00"), row("03-31 12:00:00", "-1.00", "89.00"))],
+        { "03-29": 9000, "03-31": 8900 }, { "03-29": 9000, "03-31": 8900 }],
       ["does not compare UTC with London time before summer time ends", [
         cash(row("10-25 14:30:00", "-19.00", "80.00"), row("10-25 15:00:00", "-30.00", "50.00"), row("10-26 12:00:00", "-1.00", "49.00")), cash(row("10-25 15:30:00", "-19.00", "80.00"), row("10-26 12:00:00", "-1.00", "49.00"))],
         { "10-26": 4900 }, { "10-25": 5000, "10-26": 4900 }],

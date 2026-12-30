@@ -5,20 +5,28 @@
 const HOUR_MILLIS = 3_600_000;
 export const MAX_CLOCK_SHIFT = 2 * HOUR_MILLIS;
 const OFFSETS = [-2, -1, 0, 1, 2].map((hours) => hours * HOUR_MILLIS);
-const ALL_SHIFTS = OFFSETS.flatMap((start) => OFFSETS.map((completion) => ({ start, completion }))).filter(({ start, completion }) => start || completion);
-const EQUAL_SHIFTS = ALL_SHIFTS.filter(({ start, completion }) => start === completion);
-/** When summer time starts or ends during a movement, two clocks can differ by one hour more or less at its completion than at its start. */
-const SLOW_SHIFTS = ALL_SHIFTS.filter(({ start, completion }) => Math.abs(start - completion) <= HOUR_MILLIS);
+/** The time between two clocks, at the start and at the completion of a movement. */
+type Shift = Readonly<{ start: number; completion: number }>;
+const SHIFTS: readonly Shift[] = OFFSETS.flatMap((start) => OFFSETS.map((completion) => ({ start, completion }))).filter(({ start, completion }) => start || completion);
+/**
+ * The times between two clocks at two movements. One of the clocks can change by an hour at any moment, because nothing
+ * says which clock a statement prints. So all these times are at most an hour apart.
+ */
+const SLOW_SHIFTS = SHIFTS.flatMap((one) => SHIFTS.map((other) => [one, other] as const)).filter(([one, other]) => {
+  const times = [one.start, one.completion, other.start, other.completion];
+  return Math.max(...times) - Math.min(...times) <= HOUR_MILLIS;
+});
+/** The same for two movements that complete when they start. */
+const INSTANT_SHIFTS = SLOW_SHIFTS.filter((pair) => pair.every(({ start, completion }) => start === completion));
 
 /**
  * `line` is everything the statement prints. `identity` leaves out the times and the merchant name. `at` is the completion
  * time, or the start if there is none. All times are printed clock times, because two hours between two clocks are three
  * hours of real time in the night when summer time ends. In that night a statement prints one hour twice, so the times of
- * an `unclear` row do not show which of two rows came first. The clocks changed between the start and the completion of a
- * `slow` row.
+ * an `unclear` row do not show which of two rows came first.
  */
 type Movement = Readonly<{ line: string; identity: string; startedAt: number; at: number }>;
-export type StatementRow = Movement & Readonly<{ key: string; completed: boolean; unclear: boolean; slow: boolean }>;
+export type StatementRow = Movement & Readonly<{ key: string; completed: boolean; unclear: boolean }>;
 /** `movement` is equal for rows that the person confirmed as the same. */
 export type StoredRow = Movement & Readonly<{ id: string; movement: string; key: string; statements: readonly string[] }>;
 /** A question for the person: is the copy the same movement as the original? */
@@ -31,7 +39,6 @@ export type Period = Readonly<{ complete: boolean; startFrom: number; startTo: n
  * is certainly the same. `pairs` links the others to every stored row that they resemble, the most likely first.
  */
 export function compareStatement(rows: readonly StatementRow[], period: Period, stored: readonly StoredRow[], periods: ReadonlyMap<string, Period>) {
-  type Shift = (typeof ALL_SHIFTS)[number];
   const timesOf = (row: Movement, sign: 1 | -1 = 1, { start, completion }: Shift = { start: 0, completion: 0 }) => `${row.identity}:${row.startedAt + sign * start}:${row.at + sign * completion}`;
   const listed = groupBy(rows, (row) => timesOf(row));
   const storedLists = new Map([...groupBy(stored.flatMap((row) => row.statements.map((statement) => ({ statement, row }))), (item) => item.statement)]
@@ -41,12 +48,14 @@ export function compareStatement(rows: readonly StatementRow[], period: Period, 
     covered.startFrom < startedAt + sign * start && startedAt + sign * start < covered.startTo && covered.from < at + sign * completion && at + sign * completion < covered.to;
   /**
    * Two movements can print the same line when the clocks of their statements differ. A statement lists every movement of
-   * its period, so for each possible difference one of the two statements would then have to list the other movement too.
+   * its period. So for each possible difference, the stored statement would have to list the new movement at another time,
+   * and the new statement the stored one.
    */
   const isCertain = (row: StatementRow, candidate: StoredRow) => !row.completed || !row.unclear && candidate.statements.some((statement) => {
     const other = periods.get(statement);
-    return other?.complete && (row.slow ? SLOW_SHIFTS : EQUAL_SHIFTS).every((shift) => (inside(other, row, 1, shift) && !storedLists.get(statement)!.has(timesOf(row, 1, shift)))
-      || (inside(period, row, -1, shift) && !listed.has(timesOf(row, -1, shift))));
+    return other?.complete && (row.startedAt === row.at ? INSTANT_SHIFTS : SLOW_SHIFTS).every(([ofNew, ofStored]) =>
+      (inside(other, row, 1, ofNew) && !storedLists.get(statement)!.has(timesOf(row, 1, ofNew)))
+      || (inside(period, row, -1, ofStored) && !listed.has(timesOf(row, -1, ofStored))));
   });
 
   const byLine = groupBy(stored, (row) => row.line);
@@ -104,10 +113,10 @@ export type BalanceRow = Readonly<{
 }>;
 /**
  * The row that closes a day of one account, or undefined when the statements do not show which one it is. Pass every row
- * of the day and of the days next to it. When the clocks change on these days (`clocksChange`), two statements that agree
- * on one row can differ on another.
+ * of the day and of the days next to it. Two statements that agree on one row can
+ * still print different clocks on another day, so their times only count when they are further apart than two clocks.
  */
-export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: string, clocksChange: boolean): Row | undefined {
+export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: string): Row | undefined {
   const members = new Map<string, Row[]>();
   for (const row of rows) for (const statement of Object.keys(row.positions)) {
     const list = members.get(statement);
@@ -122,7 +131,6 @@ export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: s
     const [one, other] = [list.get(first.movement), list.get(second.movement)];
     return one && other && one.rank < other.rank;
   });
-  const sameClock = (left: string, right: string) => !clocksChange && [...lists.get(left)!.values()].some(({ row }) => right in row.positions);
 
   const candidates = [...new Set(ofDay.flatMap((row) => Object.keys(row.positions)))].map((statement) => {
     const own = [...lists.get(statement)!.values()].filter(({ row }) => row.date === date && movements.has(row.movement));
@@ -133,7 +141,7 @@ export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: s
   const ends = candidates.flatMap(({ row, ...item }) => row ? [{ ...item, row }] : []);
   const isLater = (one: (typeof ends)[number], other: (typeof ends)[number]) => {
     if (listedBefore(one.row, other.row)) return false;
-    return listedBefore(other.row, one.row) || one.row.at > other.row.at + MAX_CLOCK_SHIFT || (one.row.at > other.row.at && sameClock(one.statement, other.statement));
+    return listedBefore(other.row, one.row) || one.row.at > other.row.at + MAX_CLOCK_SHIFT;
   };
   const agree = (items: typeof ends) => new Set(items.map((item) => item.row.balanceMinor)).size === 1
     ? items.reduce((left, right) => right.row.at > left.row.at ? right : left) : undefined;
@@ -143,8 +151,7 @@ export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: s
   // In another clock, a later movement can have an earlier date. Then this day has no row for its true end.
   const mayFollow = rows.some((row) => {
     if (row.hidden || row.date >= date || listedBefore(row, closing.row)) return false;
-    return listedBefore(closing.row, row) || (row.balanceMinor !== closing.row.balanceMinor && row.at >= closing.row.at - MAX_CLOCK_SHIFT
-      && !Object.keys(row.positions).some((statement) => sameClock(statement, closing.statement)));
+    return listedBefore(closing.row, row) || (row.balanceMinor !== closing.row.balanceMinor && row.at >= closing.row.at - MAX_CLOCK_SHIFT);
   });
   return mayFollow ? undefined : closing.row;
 }
