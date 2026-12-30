@@ -75,7 +75,7 @@ export const addReviewPicture = createServerFn({ method: "POST" })
   .middleware([requirePlatformSession])
   .validator((input: FormData) => {
     const file = input instanceof FormData ? input.get("file") : undefined;
-    if (!(file instanceof File)) throw new Error("Choose a picture.");
+    if (!(file instanceof File)) throw new Error("Choose a picture or video.");
     return { roundId: String(input.get("roundId")), itemId: String(input.get("itemId")), file };
   })
   .handler(async ({ data }) => ({ id: await reviews().addPicture(data.roundId, data.itemId, parseOwnImage(new Uint8Array(await data.file.arrayBuffer()))) }));

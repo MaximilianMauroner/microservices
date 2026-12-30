@@ -16,8 +16,8 @@ import { DocumentReview } from "./document.js";
 import { draftsOf, EMPTY, type DraftServer } from "./drafts.js";
 import { ModeButton, setAnswerMode, useAnswerMode } from "./mode.js";
 import { movedInOrder, OrderReview, setAside } from "./order.js";
-import { Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
-import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, NOTE, sendProblems, type ActionReply, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound, type RoundAction } from "./domain.js";
+import { BeforeAfter, Comparison, GoAhead, OwnPictures, pictureAddress, PICTURE_TYPES, PictureReview } from "./pictures.js";
+import { answerLabel, hasAnswer as isAnswered, withChange, NEEDS_CONTEXT, NO_PROJECT, NONE_OF_THESE, NOTE, isOwnVideo, pairOf, sendProblems, type ActionReply, type ReviewAnswer, type ReviewHistory, type ReviewItem, type ReviewOption, type ReviewRound, type RoundAction } from "./domain.js";
 import { Key, ShortcutsDialog, useKeys } from "./keys.js";
 import { SnoozeDialog } from "./snooze.js";
 import { PictureViewer, type Shot } from "./viewer.js";
@@ -115,7 +115,7 @@ export function ReviewRoundPage({ round, history }: { round: ReviewRound; histor
 }
 
 /** Texts with comments beside them need room, and screenshots side by side all there is. */
-export const widthOf = (round: Pick<ReviewRound, "items">) => round.items.some((item) => item.type === "compare" && item.pictures.length) ? "max-w-[90rem]" : round.items.some((item) => item.document || item.type === "compare") ? "max-w-5xl" : "max-w-3xl";
+export const widthOf = (round: Pick<ReviewRound, "items">) => round.items.some((item) => (item.type === "compare" && item.pictures.length) || pairOf(item).length > 1) ? "max-w-[90rem]" : round.items.some((item) => item.document || item.type === "compare") ? "max-w-5xl" : "max-w-3xl";
 
 /** The line of small facts: project, age, and whether an agent waits. */
 export function RoundFacts({ round }: { round: ReviewRound }) {
@@ -444,7 +444,7 @@ export function RoundView({ round, history, current, steps = false, soon = false
   });
 
   function addPictures(item: ReviewItem, files: readonly File[]) {
-    drafts.upload(item.id, files).catch((error: unknown) => toast.add({ title: "The screenshot was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP or GIF up to 10 MB."), type: "error" }));
+    drafts.upload(item.id, files).catch((error: unknown) => toast.add({ title: "The file was not added", description: safeErrorMessage(error, "Use a PNG, JPEG, WebP, GIF, MP4 or WebM up to 10 MB."), type: "error" }));
   }
 
   function requestSend() {
@@ -653,15 +653,15 @@ function holdWhileLoading(card: HTMLElement) {
 /** The agent's pictures of an item, in the order on screen, or Max's own when `from` is one of them. With an `answer`, versions can be picked. */
 function shotsOf(round: Pick<ReviewRound, "id">, item: ReviewItem, answer: ReviewAnswer | undefined, from = ""): readonly Shot[] {
   const own = (answer ?? item.answer)?.pictures ?? [];
-  if (own.includes(from)) return own.map((id, index) => ({ id, label: `Screenshot ${index + 1}`, src: pictureAddress(round.id, item.id, id) }));
+  if (own.includes(from)) return own.map((id, index) => ({ id, video: isOwnVideo(id), label: `${isOwnVideo(id) ? "Video" : "Screenshot"} ${index + 1}`, src: pictureAddress(round.id, item.id, id) }));
   return item.pictures.filter((picture) => !picture.own).map((picture) => {
     const index = item.options.findIndex((option) => picture.id === `option-${option.id}`), option = item.options[index];
-    return { id: picture.id, label: option?.label ?? picture.label, src: pictureAddress(round.id, item.id, picture.id), ...(option && answer ? { pick: { number: index + 1, option: option.id, on: answer.picks.includes(option.id) } } : {}) };
+    return { id: picture.id, video: picture.video === true, label: option?.label ?? picture.label, src: pictureAddress(round.id, item.id, picture.id), ...(option && answer ? { pick: { number: index + 1, option: option.id, on: answer.picks.includes(option.id) } } : {}) };
   });
 }
 
 /** How many pictures Max can switch between: the versions of a comparison, or before and after. */
-const versionsOf = (item: ReviewItem) => item.type === "compare" ? item.pictures.some((picture) => picture.id.startsWith("option-")) ? item.options.length : 0 : item.pictures.filter((picture) => picture.id === "before" || picture.id === "after").length;
+const versionsOf = (item: ReviewItem) => item.type === "compare" ? item.pictures.some((picture) => picture.id.startsWith("option-")) ? item.options.length : 0 : pairOf(item).length;
 
 const withoutPicks = ({ picks: _picks, ...rest }: ReviewAnswer) => rest;
 
@@ -714,7 +714,8 @@ function ItemCard({ roundId, item, number, active, eager, answer, previous, edit
     {previous?.outcome ? <p><span className="text-muted-foreground">The agent did: </span>{previous.outcome}</p> : null}
     {item.changed ? <p><span className="text-muted-foreground">Changed since: </span>{item.changed}</p> : null}
   </div> : null;
-  const inBar = steps && (item.type === "compare" || Boolean(item.brief)), pictured = item.pictures.some((picture) => !picture.own);
+  const paired = !item.brief && pairOf(item).length > 0;
+  const inBar = steps && (item.type === "compare" || Boolean(item.brief) || paired), pictured = item.pictures.some((picture) => !picture.own);
   const bar = inBar ? <div className="grid gap-2">{heading}{before}</div> : null;
 
   // The answers of a comparison stand right below its pictures, before anything else.
@@ -731,8 +732,9 @@ function ItemCard({ roundId, item, number, active, eager, answer, previous, edit
 
     {inBar ? null : before}
 
-    {item.pictures.some((picture) => picture.id === "main") ? <PictureReview {...answering} onView={onView} title={item.title} id="main" src={pictureAddress(roundId, item.id, "main")} /> : null}
+    {item.pictures.some((picture) => picture.id === "main") ? <PictureReview {...answering} onView={onView} title={item.title} video={item.pictures.find((picture) => picture.id === "main")?.video} id="main" src={pictureAddress(roundId, item.id, "main")} /> : null}
     {item.brief ? <GoAhead {...answering} steps={steps} heading={bar} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} /> : null}
+    {paired ? <BeforeAfter {...answering} steps={steps} heading={bar} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} /> : null}
     {item.type === "compare" ? <Comparison {...answering} steps={steps} heading={item.brief ? null : bar} answers={versions ? answers : undefined} marked={marked} at={at} onSwitch={onSwitch} onView={onView} roundId={roundId} item={item} onPick={pick} /> : null}
     {item.type === "order" ? <OrderReview item={item} answer={answer} editable={editable} marked={marked} onChange={onChange} /> : null}
     {item.document ? <DocumentReview {...answering} title={item.title} document={item.document} /> : null}

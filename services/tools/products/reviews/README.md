@@ -23,7 +23,13 @@ delivers answers.
   them. The server reads the quoted words from the stored text.
 - The agent can reply to each comment when it closes the round. It must reply
   to a Question.
-- The admin can add up to 10 screenshots to an answer and comment on them.
+- Any item except `compare` can show a change with two pictures, `before` and
+  `after`. An `approve` item can have them in its `brief` instead.
+- Every picture can also be an MP4 or WebM video of up to 8 MB. The versions of a
+  comparison, and before and after, play, stop and jump together (`videos.tsx`).
+  A video takes no comment on a spot.
+- The admin can add up to 10 screenshots or videos of up to 10 MB to an answer,
+  and comment on a spot of a screenshot.
 - `/reviews` shows one question at a time, and Send is the last step of each
   round. The keys are always for what is on the screen, so nothing has to guess
   which question a key is for. Numbers and arrows only show or mark something

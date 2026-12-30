@@ -35,6 +35,8 @@ export function useKeys(onKey: (key: string) => boolean) {
     const bracket = event.key === "[" || event.key === "]";
     if (event.defaultPrevented || event.isComposing || (event.altKey && !bracket) || document.querySelector(OVER_THE_PAGE) || target.closest("[data-note-editor]")) return;
     const field = target.matches("input:not([type=checkbox], [type=radio]), textarea, select, [contenteditable]");
+    // It plays and stops a video that has the focus.
+    if (event.key === " " && target.matches("video")) return;
     const send = event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey;
     // AltGr counts as Ctrl with Alt on Windows.
     if (!send && (event.ctrlKey || event.metaKey) && !(bracket && event.altKey)) return;

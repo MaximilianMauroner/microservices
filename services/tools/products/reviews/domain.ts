@@ -38,7 +38,7 @@ export type PinNote = NoteText & Readonly<{ picture: string; x: number; y: numbe
 export type ReviewNote = LineNote | PinNote;
 
 /** `own` pictures are the ones Max added to the answer. */
-export type ReviewPicture = Readonly<{ id: string; label: string; own: boolean }>;
+export type ReviewPicture = Readonly<{ id: string; label: string; own: boolean; /** It is a video. */ video?: boolean }>;
 export type ReviewBrief = Readonly<{ changes: readonly string[]; risk: string; undo: string }>;
 
 /** What the agent said to a comment, by comment id. */
@@ -158,9 +158,16 @@ export type ActionReply = Readonly<{ done: Readonly<{ agoMs: number }> }> | Read
 
 export const MAX_ITEMS = 30;
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+/** Two of these, for before and after, still fit into one request. */
+export const MAX_VIDEO_BYTES = 8 * 1024 * 1024;
 /** A phone screenshot is often larger than a picture an agent prepared. */
 export const MAX_OWN_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_OWN_IMAGES = 10;
+export const isVideo = (contentType: string) => contentType.startsWith("video/");
+/** The page knows a file that Max has just added only by its id. */
+const OWN_VIDEO = "video-";
+export const ownPictureId = (id: string, contentType: string) => isVideo(contentType) ? OWN_VIDEO + id : id;
+export const isOwnVideo = (id: string) => id.startsWith(OWN_VIDEO);
 const MAX_LINES = 500;
 const MAX_NOTES = 200;
 /** How long Max can take back a Send or a dismissal. */
@@ -171,6 +178,10 @@ export const STUCK_AFTER_MS = 24 * 60 * 60 * 1000;
 /** Offered on every item: the question goes back to the agent and counts as unanswered. */
 export const NEEDS_CONTEXT = "context";
 export const NONE_OF_THESE = "none";
+
+const PAIR = [{ id: "before", label: "Before" }, { id: "after", label: "After" }] as const;
+/** The pictures of an item from before and after a change. */
+export const pairOf = (item: Pick<ReviewItem, "pictures">) => item.pictures.filter((picture) => PAIR.some(({ id }) => id === picture.id));
 
 const RATE_OPTIONS: readonly ReviewOption[] = [{ id: "keep", label: "Keep" }, { id: "change", label: "Change" }, { id: "drop", label: "Drop" }];
 const DOCUMENT_OPTIONS: readonly ReviewOption[] = [{ id: "good", label: "Good to go", effect: "Your comments go in, and it moves on." }, { id: "change", label: "Change", effect: "You see it again after the changes." }, { id: "restart", label: "Start over", effect: "It needs another approach." }];
@@ -218,7 +229,7 @@ function parseItem(value: unknown, index: number): ReviewItemInput {
   const parts = type === "compare" && input.parts !== undefined ? parseList(input.parts, `${where}.parts`, 1, 8, []) : undefined;
   const pictures = [
     { id: "main", label: "", image: parseImage(input.image, where) },
-    ...(brief ? (["before", "after"] as const).map((id) => ({ id, label: id === "before" ? "Before" : "After", image: parseImage((input.brief as Record<string, unknown>)[id], `${where}.brief.${id}`) })) : []),
+    ...parsePair(type, input, brief ? input.brief as Record<string, unknown> : {}, where),
     ...(type === "compare" ? options.map((option, position) => ({ id: `option-${option.id}`, label: option.label, image: parseImage((input.options as Record<string, unknown>[])[position]!.image, `${where}.options[${position}]`) })) : [])
   ].flatMap(({ image, ...picture }) => image ? [{ ...picture, image }] : []);
   const document = type === "document" ? parseDocument(input.document, `${where}.document`) : undefined;
@@ -227,6 +238,16 @@ function parseItem(value: unknown, index: number): ReviewItemInput {
     multiple: type === "choice" && input.multiple === true, changed: optionalText(input.changed, `${where}.changed`, 1000),
     ...(recommended ? { recommended } : {}), ...(link ? { link } : {}), ...(document ? { document } : {}), ...(parts ? { parts } : {}), ...(brief ? { brief } : {}), pictures
   };
+}
+
+/** What a change looked like before and after it. Any question can show both, and a brief can also hold them. */
+function parsePair(type: ReviewItemType, input: Record<string, unknown>, brief: Record<string, unknown>, where: string) {
+  const given = (from: Record<string, unknown>) => PAIR.filter(({ id }) => from[id]).length, count = given(input);
+  if (count && type === "compare") throw new ReviewInputError(`${where}: a compare item shows its options, so it cannot have before and after. Use another type, such as rate or approve.`);
+  if (count === 1) throw new ReviewInputError(`${where} needs both before and after, or neither.`);
+  if (count && given(brief)) throw new ReviewInputError(`${where} has before and after twice. Leave them out of its brief.`);
+  const [from, at] = count ? [input, where] : [brief, `${where}.brief`];
+  return PAIR.map(({ id, label }) => ({ id, label, image: parseImage(from[id], `${at}.${id}`) }));
 }
 
 function parseBrief(value: unknown, where: string): ReviewBrief {
@@ -456,7 +477,7 @@ export function answerLabel(item: Pick<ReviewItem, "options" | "parts">, answer:
   const mixed = (item.parts ?? []).flatMap((part) => answer.versions?.[part.id] ? [`${part.label}: ${label(answer.versions[part.id]!)}`] : []);
   const pictures = answer.pictures?.length ?? 0;
   const notes = answer.notes?.length ?? 0;
-  return [names.join(", "), ...mixed, answer.order?.map((id, index) => `${index + 1}. ${label(id)}`).join(", ") ?? "", answer.later ? `Not now: ${answer.later.map(label).join(", ")}` : "", answer.score === undefined ? "" : `${answer.score}/10`, notes ? `${notes} ${notes === 1 ? "comment" : "comments"}` : "", pictures ? `${pictures} ${pictures === 1 ? "picture" : "pictures"}` : ""].filter(Boolean).join(" · ");
+  return [names.join(", "), ...mixed, answer.order?.map((id, index) => `${index + 1}. ${label(id)}`).join(", ") ?? "", answer.later ? `Not now: ${answer.later.map(label).join(", ")}` : "", answer.score === undefined ? "" : `${answer.score}/10`, notes ? `${notes} ${notes === 1 ? "comment" : "comments"}` : "", pictures ? `${pictures} ${pictures === 1 ? "file" : "files"}` : ""].filter(Boolean).join(" · ");
 }
 
 /** Copies to `target` only what changed between two versions of another item's answer. A comment of its own stays. */
@@ -479,11 +500,11 @@ function threadId(value: unknown): string {
   return id;
 }
 
-/** A picture Max adds to an answer. */
+/** A picture or video Max adds to an answer. */
 export function parseOwnImage(bytes: Uint8Array): ReviewImage {
-  if (bytes.length > MAX_OWN_IMAGE_BYTES) throw new ReviewInputError("This picture is larger than 10 MB.");
+  if (bytes.length > MAX_OWN_IMAGE_BYTES) throw new ReviewInputError("This file is larger than 10 MB.");
   const contentType = imageType(bytes);
-  if (!contentType) throw new ReviewInputError("Use a PNG, JPEG, WebP or GIF picture.");
+  if (!contentType) throw new ReviewInputError("Use a PNG, JPEG, WebP or GIF picture, or an MP4 or WebM video.");
   return { contentType, bytes };
 }
 
@@ -491,19 +512,22 @@ function parseImage(value: unknown, where: string): ReviewImage | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new ReviewInputError(`${where}.image must be base64.`);
   const bytes = new Uint8Array(Buffer.from(value, "base64"));
-  if (bytes.length > MAX_IMAGE_BYTES) throw new ReviewInputError(`${where}.image is larger than 2 MB.`);
   const contentType = imageType(bytes);
-  if (!contentType) throw new ReviewInputError(`${where}.image must be a PNG, JPEG, WebP or GIF.`);
+  if (!contentType) throw new ReviewInputError(`${where}.image must be a PNG, JPEG, WebP or GIF, or an MP4 or WebM video.`);
+  if (bytes.length > (isVideo(contentType) ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) throw new ReviewInputError(`${where}.image is larger than ${isVideo(contentType) ? "8 MB" : "2 MB"}.`);
   return { contentType, bytes };
 }
 
-/** Reads the type from the bytes, so a page can never be stored and served as an image. */
+/** Reads the type from the bytes, so a page can never be stored and served as an image or video. */
 function imageType(bytes: Uint8Array): string | undefined {
   const head = Buffer.from(bytes.subarray(0, 12)).toString("latin1");
   if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
   if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";
   if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp";
   if (head.startsWith("GIF87a") || head.startsWith("GIF89a")) return "image/gif";
+  // HEIC and AVIF pictures and QuickTime files have the same start with another brand.
+  if (/^.{4}ftyp(iso[2-9m]|mp4[12]|avc1|M4V |MSNV|dash)/s.test(head)) return "video/mp4";
+  if (head.startsWith("\x1a\x45\xdf\xa3") && Buffer.from(bytes.subarray(0, 64)).includes("webm")) return "video/webm";
   return undefined;
 }
 

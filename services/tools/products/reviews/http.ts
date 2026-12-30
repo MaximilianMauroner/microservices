@@ -1,9 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readBoundedBody, RequestBodyTooLargeError } from "../../platform/request-body.js";
 import { MAX_IMAGE_BYTES, parseReviewRound, REVIEW_STATES, ReviewConflict, ReviewInputError, type ReviewRound, type ReviewState } from "./domain.js";
+import { mediaResponse } from "./media-response.js";
 import type { ReviewRepository } from "./repository.js";
 
-/** Room for about eight images at their limit, or thirty ordinary screenshots. */
+/** Room for about eight images or two videos at their limit, or thirty ordinary screenshots. */
 const MAX_BODY_BYTES = 8 * Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 1024 * 1024;
 
 export type ReviewApi = Readonly<{ reviews: ReviewRepository; agentToken: string | undefined; publicOrigin: string }>;
@@ -46,7 +47,7 @@ export function handleReview(request: Request, id: string, api: ReviewApi) {
       const [itemId = "", pictureId = ""] = picture.split("/");
       // Pictures are part of the answer, so they stay hidden like the rest of a draft.
       const image = round && round.state !== "open" && round.state !== "cancelled" ? await api.reviews.image(id, itemId, pictureId) : undefined;
-      return image ? new Response(new Uint8Array(image.bytes), { headers: { "Cache-Control": "no-store", "Content-Type": image.contentType } }) : reply(404, { error: "not_found" });
+      return image ? mediaResponse(request, image, { "Cache-Control": "no-store" }) : reply(404, { error: "not_found" });
     }
     return round ? reply(200, agentView(round, api.publicOrigin)) : reply(404, { error: "not_found" });
   });
@@ -68,7 +69,7 @@ async function asAgent(request: Request, api: ReviewApi, serve: () => Promise<Re
   } catch (error) {
     if (error instanceof ReviewInputError) return reply(400, { error: "invalid_request", message: error.message });
     if (error instanceof ReviewConflict) return reply(409, { error: "conflict", message: error.message });
-    if (error instanceof RequestBodyTooLargeError) return reply(413, { error: "request_too_large", message: "The round is too large. Use smaller images or split it." });
+    if (error instanceof RequestBodyTooLargeError) return reply(413, { error: "request_too_large", message: "The round is too large. Use smaller images or videos, or split it." });
     throw error;
   }
 }

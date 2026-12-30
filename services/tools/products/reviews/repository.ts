@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 import { connectPostgres } from "../../platform/database/runtime-postgres.js";
 import {
-  askText, hasAnswer, MAX_OWN_IMAGES, NOTE, parseNote, parseReviewAnswer, ReviewAnswersChanged, ReviewConflict, ReviewInputError, REVIEW_STATES, ROUND, sameDraft, sendProblems,
+  askText, hasAnswer, MAX_OWN_IMAGES, NOTE, ownPictureId, parseNote, parseReviewAnswer, ReviewAnswersChanged, ReviewConflict, ReviewInputError, REVIEW_STATES, ROUND, sameDraft, sendProblems,
   HOLD_MS, UNDO_MS, type Draft, type DraftWrite, type InboxRound, type ReviewAnswer, type ReviewBrief, type ReviewCategory, type ReviewDismissal, type ReviewDocument, type ReviewHistory, type ReviewReplies, type ReviewImage, type ReviewItem, type ReviewItemType, type ReviewOption, type ReviewPicture,
   type ReviewRound, type ReviewRoundInput, type ReviewRoundSummary, type ReviewState, type RoundAction, type SavedDraft, type SavedDrafts
 } from "./domain.js";
@@ -43,7 +43,7 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
   const agentColumns = sql`${sharedColumns}, r.callback, ${agentState} as state, case when ${held} then null else r.dismissal end as dismissal,
     case when ${held} then null else r.sent_at end as sent_at, case when ${held} then null else r.closed_at end as closed_at`;
   const itemColumns = sql`round_id, id, type, title, body, link, document, parts, brief, options, multiple, recommended, changed, answer, outcome, replies,
-    coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'own', p.own) order by p.own, p.position) from tools.review_images p where p.round_id = review_items.round_id and p.item_id = review_items.id), '[]'::jsonb) as pictures`;
+    coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'own', p.own) || case when p.content_type like 'video/%' then '{"video": true}'::jsonb else '{}'::jsonb end order by p.own, p.position) from tools.review_images p where p.round_id = review_items.round_id and p.item_id = review_items.id), '[]'::jsonb) as pictures`;
 
   async function withItems(rows: readonly RoundRow[], tx: Sql | TransactionSql = sql): Promise<ReviewRound[]> {
     if (!rows.length) return [];
@@ -170,8 +170,8 @@ export function reviewRepository(sql: Sql, holdMs = HOLD_MS) {
         await requireState(tx, roundId, ["open"], "This round was already sent, so its answers cannot change.");
         const [item] = await tx<{ used: string[] | null }[]>`select answer->'pictures' as used from tools.review_items where round_id = ${roundId} and id = ${itemId}`;
         if (!item) throw new ReviewInputError("This item is no longer part of the round.");
-        if ((item.used?.length ?? 0) >= MAX_OWN_IMAGES) throw new ReviewInputError(`An answer takes up to ${MAX_OWN_IMAGES} pictures.`);
-        const id = randomUUID();
+        if ((item.used?.length ?? 0) >= MAX_OWN_IMAGES) throw new ReviewInputError(`An answer takes up to ${MAX_OWN_IMAGES} pictures and videos.`);
+        const id = ownPictureId(randomUUID(), image.contentType);
         await tx`insert into tools.review_images (round_id, item_id, id, position, own, content_type, bytes)
           select ${roundId}, ${itemId}, ${id}, count(*)::int, true, ${image.contentType}, ${Buffer.from(image.bytes)} from tools.review_images where round_id = ${roundId} and item_id = ${itemId}`;
         return id;

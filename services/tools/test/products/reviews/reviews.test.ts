@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyRoute } from "#security";
+import { mediaResponse } from "../../../products/reviews/media-response.js";
 import { DISPOSABLE_DATABASE_SENTINEL, withVerifiedDisposableDatabase } from "../../../platform/database/postgres-push-guard.js";
-import { answerLabel, askText, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange, ReviewAnswersChanged } from "../../../products/reviews/domain.js";
+import { answerLabel, askText, isOwnVideo, isStuck, parseOwnImage, parseReviewAnswer, parseReviewRound, readLine, ReviewConflict, ReviewInputError, sendProblems, withChange, ReviewAnswersChanged } from "../../../products/reviews/domain.js";
 import { handleReview, handleReviews } from "../../../products/reviews/http.js";
 import { migrateReviewProjects } from "../../../products/reviews/migrate-projects.js";
 import { reviewRepository, type ReviewRepository } from "../../../products/reviews/repository.js";
@@ -145,6 +146,28 @@ describe("a text to review", () => {
   });
 });
 
+describe("videos", () => {
+  const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.from("ftypisom0000")]), WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from("\x42\x82\x84webm")]);
+  const typeOf = (file: Buffer) => parseReviewRound(round({ items: [{ ...rate, image: file.toString("base64") }] })).items[0]!.pictures[0]!.image.contentType;
+
+  it("takes MP4 and WebM by their bytes, and larger than a picture", () => {
+    expect([typeOf(MP4), typeOf(WEBM), typeOf(Buffer.concat([MP4, Buffer.alloc(3 * 1024 * 1024)]))]).toEqual(["video/mp4", "video/webm", "video/mp4"]);
+    const start = (brand: string) => Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.from(`ftyp${brand}0000`)]);
+    for (const bad of [start("heic"), start("avif"), start("qt  "), WEBM.subarray(0, 6), Buffer.concat([MP4, Buffer.alloc(8 * 1024 * 1024)])]) expect(() => typeOf(bad)).toThrow(ReviewInputError);
+  });
+
+  it("serves the part that a player asks for", async () => {
+    const get = async (range?: string) => { const response = mediaResponse(new Request("https://tools.example/", range ? { headers: { range } } : {}), { bytes: Buffer.from("0123456789"), contentType: "video/mp4" }, {}); return [response.status, response.headers.get("content-range"), await response.text()]; };
+    expect(await get()).toEqual([200, null, "0123456789"]);
+    expect(await get("bytes=0-1")).toEqual([206, "bytes 0-1/10", "01"]);
+    expect(await get("bytes=7-")).toEqual([206, "bytes 7-9/10", "789"]);
+    expect(await get("bytes=-3")).toEqual([206, "bytes 7-9/10", "789"]);
+    expect(await get("bytes=5-99")).toEqual([206, "bytes 5-9/10", "56789"]);
+    expect(await get("bytes=10-")).toEqual([416, "bytes */10", ""]);
+    expect(await get("bytes=0-1,4-5")).toEqual([200, null, "0123456789"]);
+  });
+});
+
 describe("comparisons, orders and go-aheads", () => {
   const image = PNG.toString("base64"), one = (item: Record<string, unknown>) => parseReviewRound(round({ items: [item] })).items[0]!;
   const compare = { id: "cover", type: "compare", title: "Which cover?", options: [{ id: "a", label: "A", image }, { id: "b", label: "B" }], parts: [{ id: "words", label: "Words" }] };
@@ -168,6 +191,12 @@ describe("comparisons, orders and go-aheads", () => {
     const brief = { changes: ["Merges the release."], risk: "Sign-in could break.", undo: "Deploy the last version.", before: image };
     expect(one({ ...approve, brief })).toMatchObject({ brief: { undo: "Deploy the last version." }, pictures: [{ id: "before", label: "Before" }] });
     for (const missing of ["changes", "risk", "undo"]) expect(() => one({ ...approve, brief: { ...brief, [missing]: undefined } }), missing).toThrow(ReviewInputError);
+  });
+
+  it("shows before and after on any question that has no pictures of its own to compare", () => {
+    const pair = { before: image, after: image }, brief = { changes: ["Merges."], risk: "None.", undo: "Revert." };
+    for (const item of [rate, approve, task, script, order, { ...approve, brief }]) expect(one({ ...item, ...pair }).pictures.map(({ id, label }) => [id, label]), item.type).toEqual([["before", "Before"], ["after", "After"]]);
+    for (const bad of [{ ...rate, before: image }, { ...rate, after: image }, { ...compare, ...pair }, { ...approve, ...pair, brief: { ...brief, after: image } }]) expect(() => one(bad)).toThrow(ReviewInputError);
   });
 });
 
@@ -275,6 +304,19 @@ describe.skipIf(!sql)("the life of a round", () => {
     expect((await call(`/${id}`, { action: "delivered" })).status).toBe(200);
     expect(await call(`/${id}`, { action: "close", outcomes: {} })).toMatchObject({ status: 400, body: { message: "Say what you did with: caption-1." } });
     expect((await call(`/${id}`, { action: "close", outcomes: { "caption-1": "Rewrote it." } })).body.state).toBe("done");
+  });
+
+  it("knows its videos, from the agent and from Max", async () => {
+    const video = Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.from("ftypisom0000")]), encoded = video.toString("base64");
+    const { id } = (await call("", round({ items: [{ ...rate, before: PNG.toString("base64"), after: encoded }] }))).body;
+    const own = await reviews.addPicture(id, "caption-1", parseOwnImage(video));
+    expect(isOwnVideo(own)).toBe(true);
+    await reviews.saveDraft(id, "caption-1", { picks: ["keep"], comment: "", pictures: [own] });
+    expect((await reviews.get(id))!.items[0]!.pictures).toEqual([{ id: "before", label: "Before", own: false }, { id: "after", label: "After", own: false, video: true }, { id: own, label: "", own: true, video: true }]);
+    await reviews.send(id, "");
+    const sent = await handleReview(new Request(`https://tools.example/api/reviews/${id}?picture=caption-1/${own}`, { headers: { authorization: "Bearer secret" } }), id, api);
+    expect(sent.headers.get("content-type")).toBe("video/mp4");
+    expect(Buffer.from(await sent.arrayBuffer()).equals(video)).toBe(true);
   });
 
   it("finds the rounds of a project, and those without one", async () => {
