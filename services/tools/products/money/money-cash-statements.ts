@@ -3,17 +3,22 @@
  * the file says so. These functions decide what is certain. Everything else is stored and left for the person to decide.
  */
 const HOUR_MILLIS = 3_600_000;
-const SHIFTS = [-2, -1, 1, 2].map((hours) => hours * HOUR_MILLIS);
 export const MAX_CLOCK_SHIFT = 2 * HOUR_MILLIS;
+const OFFSETS = [-2, -1, 0, 1, 2].map((hours) => hours * HOUR_MILLIS);
+const ALL_SHIFTS = OFFSETS.flatMap((start) => OFFSETS.map((completion) => ({ start, completion }))).filter(({ start, completion }) => start || completion);
+const EQUAL_SHIFTS = ALL_SHIFTS.filter(({ start, completion }) => start === completion);
+/** When summer time starts or ends during a movement, two clocks can differ by one hour more or less at its completion than at its start. */
+const SLOW_SHIFTS = ALL_SHIFTS.filter(({ start, completion }) => Math.abs(start - completion) <= HOUR_MILLIS);
 
 /**
  * `line` is everything the statement prints. `identity` leaves out the times and the merchant name. `at` is the completion
  * time, or the start if there is none. All times are printed clock times, because two hours between two clocks are three
  * hours of real time in the night when summer time ends. In that night a statement prints one hour twice, so the times of
- * an `unclear` row do not show which of two rows came first.
+ * an `unclear` row do not show which of two rows came first. The clocks changed between the start and the completion of a
+ * `slow` row.
  */
 type Movement = Readonly<{ line: string; identity: string; startedAt: number; at: number }>;
-export type StatementRow = Movement & Readonly<{ key: string; completed: boolean; unclear: boolean }>;
+export type StatementRow = Movement & Readonly<{ key: string; completed: boolean; unclear: boolean; slow: boolean }>;
 /** `movement` is equal for rows that the person confirmed as the same. */
 export type StoredRow = Movement & Readonly<{ id: string; movement: string; key: string; statements: readonly string[] }>;
 /** A question for the person: is the copy the same movement as the original? */
@@ -26,34 +31,33 @@ export type Period = Readonly<{ complete: boolean; startFrom: number; startTo: n
  * is certainly the same. `pairs` links the others to every stored row that they resemble, the most likely first.
  */
 export function compareStatement(rows: readonly StatementRow[], period: Period, stored: readonly StoredRow[], periods: ReadonlyMap<string, Period>) {
-  const listed = groupBy(rows, (row) => `${row.identity}:${row.at}`);
-  const storedLists = new Map<string, Set<string>>();
-  for (const row of stored) for (const statement of row.statements) {
-    const list = storedLists.get(statement) ?? new Set();
-    storedLists.set(statement, list.add(`${row.identity}:${row.at}`));
-  }
+  type Shift = (typeof ALL_SHIFTS)[number];
+  const timesOf = (row: Movement, sign: 1 | -1 = 1, { start, completion }: Shift = { start: 0, completion: 0 }) => `${row.identity}:${row.startedAt + sign * start}:${row.at + sign * completion}`;
+  const listed = groupBy(rows, (row) => timesOf(row));
+  const storedLists = new Map([...groupBy(stored.flatMap((row) => row.statements.map((statement) => ({ statement, row }))), (item) => item.statement)]
+    .map(([statement, items]) => [statement, groupBy(items.map((item) => item.row), (row) => timesOf(row))] as const));
   // Revolut selects the rows by their start, and a slow payment can complete after the end of the statement. So a period only covers a movement with both times inside.
-  const inside = (covered: Period, { startedAt, at }: Movement, shift: number) =>
-    covered.startFrom < startedAt + shift && startedAt + shift < covered.startTo && covered.from < at + shift && at + shift < covered.to;
+  const inside = (covered: Period, { startedAt, at }: Movement, sign: 1 | -1, { start, completion }: Shift) =>
+    covered.startFrom < startedAt + sign * start && startedAt + sign * start < covered.startTo && covered.from < at + sign * completion && at + sign * completion < covered.to;
   /**
    * Two movements can print the same line when the clocks of their statements differ. A statement lists every movement of
    * its period, so for each possible difference one of the two statements would then have to list the other movement too.
    */
   const isCertain = (row: StatementRow, candidate: StoredRow) => !row.completed || !row.unclear && candidate.statements.some((statement) => {
     const other = periods.get(statement);
-    return other?.complete && SHIFTS.every((shift) => (inside(other, row, shift) && !storedLists.get(statement)!.has(`${row.identity}:${row.at + shift}`))
-      || (inside(period, row, -shift) && !listed.has(`${row.identity}:${row.at - shift}`)));
+    return other?.complete && (row.slow ? SLOW_SHIFTS : EQUAL_SHIFTS).every((shift) => (inside(other, row, 1, shift) && !storedLists.get(statement)!.has(timesOf(row, 1, shift)))
+      || (inside(period, row, -1, shift) && !listed.has(timesOf(row, -1, shift))));
   });
 
   const byLine = groupBy(stored, (row) => row.line);
-  const lines = groupBy(rows, (row) => row.line);
+  const linesOf = (group: readonly Movement[] = []) => group.map((row) => row.line).sort().join();
   const known = new Map<string, StoredRow>();
   const taken = new Set<string>();
   for (const row of rows) {
     const equal = byLine.get(row.line) ?? [];
-    // With another number of equal lines, nothing shows which of them this one is.
+    // When the rows of one moment have another number or other names, nothing shows which of them this one is.
     const same = equal.find((candidate) => !taken.has(candidate.movement) && isCertain(row, candidate)
-      && candidate.statements.some((statement) => equal.filter((other) => other.statements.includes(statement)).length === lines.get(row.line)!.length));
+      && candidate.statements.some((statement) => linesOf(storedLists.get(statement)!.get(timesOf(row))) === linesOf(listed.get(timesOf(row)))));
     if (same) { known.set(row.key, same); taken.add(same.movement); }
   }
 
@@ -100,9 +104,10 @@ export type BalanceRow = Readonly<{
 }>;
 /**
  * The row that closes a day of one account, or undefined when the statements do not show which one it is. Pass every row
- * of the day and of the days next to it.
+ * of the day and of the days next to it. When the clocks change on these days (`clocksChange`), two statements that agree
+ * on one row can differ on another.
  */
-export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: string): Row | undefined {
+export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: string, clocksChange: boolean): Row | undefined {
   const members = new Map<string, Row[]>();
   for (const row of rows) for (const statement of Object.keys(row.positions)) {
     const list = members.get(statement);
@@ -117,7 +122,7 @@ export function closingRow<Row extends BalanceRow>(rows: readonly Row[], date: s
     const [one, other] = [list.get(first.movement), list.get(second.movement)];
     return one && other && one.rank < other.rank;
   });
-  const sameClock = (left: string, right: string) => [...lists.get(left)!.values()].some(({ row }) => right in row.positions);
+  const sameClock = (left: string, right: string) => !clocksChange && [...lists.get(left)!.values()].some(({ row }) => right in row.positions);
 
   const candidates = [...new Set(ofDay.flatMap((row) => Object.keys(row.positions)))].map((statement) => {
     const own = [...lists.get(statement)!.values()].filter(({ row }) => row.date === date && movements.has(row.movement));
