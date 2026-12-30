@@ -157,14 +157,15 @@ describe("videos", () => {
   });
 
   it("serves the part that a player asks for", async () => {
-    const get = async (range?: string) => { const response = mediaResponse(new Request("https://tools.example/", range ? { headers: { range } } : {}), { bytes: Buffer.from("0123456789"), contentType: "video/mp4" }, {}); return [response.status, response.headers.get("content-range"), await response.text()]; };
-    expect(await get()).toEqual([200, null, "0123456789"]);
-    expect(await get("bytes=0-1")).toEqual([206, "bytes 0-1/10", "01"]);
-    expect(await get("bytes=7-")).toEqual([206, "bytes 7-9/10", "789"]);
-    expect(await get("bytes=-3")).toEqual([206, "bytes 7-9/10", "789"]);
-    expect(await get("bytes=5-99")).toEqual([206, "bytes 5-9/10", "56789"]);
-    expect(await get("bytes=10-")).toEqual([416, "bytes */10", ""]);
-    expect(await get("bytes=0-1,4-5")).toEqual([200, null, "0123456789"]);
+    const get = async (range?: string) => { const response = mediaResponse(new Request("https://tools.example/", range ? { headers: { range } } : {}), { bytes: Buffer.from("0123456789"), contentType: "video/mp4" }, {}); return [response.status, response.headers.get("content-range"), response.headers.get("content-length"), await response.text()]; };
+    expect(await get()).toEqual([200, null, "10", "0123456789"]);
+    expect(await get("bytes=5-2")).toEqual([200, null, "10", "0123456789"]);
+    expect(await get("bytes=0-1")).toEqual([206, "bytes 0-1/10", "2", "01"]);
+    expect(await get("bytes=7-")).toEqual([206, "bytes 7-9/10", "3", "789"]);
+    expect(await get("bytes=-3")).toEqual([206, "bytes 7-9/10", "3", "789"]);
+    expect(await get("bytes=5-99")).toEqual([206, "bytes 5-9/10", "5", "56789"]);
+    expect(await get("bytes=10-")).toEqual([416, "bytes */10", null, ""]);
+    expect(await get("bytes=0-1,4-5")).toEqual([200, null, "10", "0123456789"]);
   });
 });
 

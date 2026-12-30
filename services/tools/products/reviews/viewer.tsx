@@ -4,7 +4,7 @@ import { Button } from "../../platform/ui/components/ui/button.js";
 import { Dialog, DialogContent, DialogTitle } from "../../platform/ui/components/ui/dialog.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { focusEditor, NoteEditor, pinNotes, withNote, withoutNote, type Change } from "./comments.js";
-import type { PinNote, ReviewAnswer } from "./domain.js";
+import { isVersion, type PinNote, type ReviewAnswer } from "./domain.js";
 import { Key } from "./keys.js";
 import { Pin, spotOf, usePhone } from "./pictures.js";
 import { Video } from "./videos.js";
@@ -31,7 +31,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
   const [area, setArea] = useState<Size>();
   const [commenting, setCommenting] = useState(false);
   const [note, setNote] = useState<PinNote>();
-  const [sizes, setSizes] = useState<Readonly<Record<string, Size>>>(() => Object.fromEntries(shots.flatMap((shot) => { const image = onPage(shot.src); return image ? [[shot.id, { width: image.naturalWidth, height: image.naturalHeight }]] : []; })));
+  const [sizes, setSizes] = useState<Readonly<Record<string, Size>>>(() => Object.fromEntries(shots.flatMap((shot) => { const image = onPage(shot.src), video = [...document.querySelectorAll("video")].find((one) => one.dataset.src === shot.src && one.videoWidth > 0); return video ? [[shot.id, { width: video.videoWidth, height: video.videoHeight }]] : image ? [[shot.id, { width: image.naturalWidth, height: image.naturalHeight }]] : []; })));
   // Phone screenshots fit beside each other at their full height. Wide ones would shrink, so they start one at a time. On a phone nothing has room beside another one.
   const beside = shots.length > 1 && (chosenBeside ?? (!phone && shots.every((shot) => sizes[shot.id]) && shots.reduce((sum, shot) => sum + sizes[shot.id]!.width / sizes[shot.id]!.height, 0) < window.innerWidth / window.innerHeight));
   const shown = shots[at]!, full = zoom !== 1;
@@ -44,6 +44,8 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
     const to = shots[(next + shots.length) % shots.length]!, before = widthOf(shown, 1), after = widthOf(to, 1);
     // The same zoom and place only help to compare pictures of about the same width.
     if (zoom !== "real" && before && after && Math.abs(before - after) > before * .05) { setZoom(1); popup.current?.querySelector("[data-pane]")?.scrollTo({ left: 0, top: 0, behavior: "instant" }); }
+    // A video that goes out of sight would take the keys with it.
+    if (document.activeElement instanceof HTMLVideoElement) popup.current?.focus({ preventScroll: true });
     setBeside(false);
     setNote(undefined);
     setAt(shots.indexOf(to));
@@ -59,7 +61,9 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
   const close = () => onClose(beside ? undefined : shown.id);
   function press(event: KeyboardEvent) {
     if (event.ctrlKey || event.metaKey || event.altKey || (event.target instanceof HTMLElement && event.target.closest("[data-note-editor]"))) return;
-    const key = event.key.toLowerCase(), onControl = event.target instanceof HTMLElement && event.target.matches("button, a");
+    const key = event.key.toLowerCase(), onControl = event.target instanceof HTMLElement && event.target.matches("button, a, video");
+    // With nothing to switch to, a video has these keys for itself.
+    if (shots.length < 2 && key.startsWith("arrow")) return;
     if (key === "arrowleft" || key === "arrowright" || (key === "x" && !event.repeat)) show(at + (key === "arrowleft" ? -1 : 1));
     else if (event.repeat) return;
     else if (/^[1-9]$/.test(key)) { if (!shots[Number(key) - 1]) return; show(Number(key) - 1); }
@@ -122,7 +126,7 @@ export function PictureViewer({ title, shots, first, answer, editable, onChange,
   const image = (shot: Shot, hidden = false, top = false) => {
     const width = widthOf(shot);
     const look = cn("rounded-sm max-sm:rounded-none", !width && (full ? "max-w-none" : "max-h-full max-w-full object-contain")), onSize = (size: Size) => setSizes((before) => ({ ...before, [shot.id]: size }));
-    const picture = shot.video ? <Video src={shot.src} label={shot.label || title} hidden={hidden} className={cn("block", look)} style={width ? { width, maxWidth: "none", height: "auto" } : undefined} onSize={onSize} />
+    const picture = shot.video ? <Video src={shot.src} version={isVersion(shot.id)} label={shot.label || title} hidden={hidden} className={cn("block", look)} style={width ? { width, maxWidth: "none", height: "auto" } : undefined} onSize={onSize} />
       : <Picture src={shot.src} alt={shot.label || title} hidden={hidden} width={width} onSize={onSize} className={look} />;
     // A hidden one keeps its size, but it must not make the others scroll further than they are.
     return <div key={shot.id} data-shown={hidden ? undefined : ""} className={hidden ? "invisible absolute size-0 overflow-hidden" : cn("relative m-auto [grid-area:1/1]", top && "mt-0", !width && !full && "grid size-full place-items-center")}>

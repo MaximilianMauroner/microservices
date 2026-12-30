@@ -342,7 +342,7 @@ export function RoundView({ round, history, current, steps = false, soon = false
     else if (isAnswered(given) || active.type === "document") goOn(active);
     else if (active.type === "order") answer(active, { ...given, order: active.options.map((option) => option.id) });
     else if (active.type === "text") writeComment(active);
-    else setSaid(besides[active.id] && versionsOf(active) > 1 ? "Show one version first, with its number." : "Choose an answer first, with its number. ↓ goes on without one.");
+    else setSaid(active.type === "compare" && besides[active.id] && versionsOf(active) > 1 ? "Show one version first, with its number." : "Choose an answer first, with its number. ↓ goes on without one.");
   }
 
   /** Goes on without an answer, also to the review before or after this one. */
@@ -373,7 +373,7 @@ export function RoundView({ round, history, current, steps = false, soon = false
     else if (key === "v" && shotsOf(round, active, undefined).length) view(active);
     else if (key === "b" && versions > 1) showVersion(active, versionOf(active) === undefined ? versionAt[active.id] ?? 0 : undefined);
     else if (/^[[\]x]$/.test(key) && versions > 1) { const shown = versionOf(active); showVersion(active, shown === undefined ? key === "[" ? versions - 1 : 0 : (shown + (key === "[" ? -1 : 1) + versions) % versions); }
-    else if (/^[[\]]$/.test(key) && active.type === "rate") answer(active, { ...given, score: Math.min(10, Math.max(1, given.score === undefined ? 5 : given.score + (key === "[" ? -1 : 1))) });
+    else if (/^[[\]+=-]$/.test(key) && active.type === "rate") answer(active, { ...given, score: Math.min(10, Math.max(1, given.score === undefined ? 5 : given.score + (key === "[" || key === "-" ? -1 : 1))) });
     else if (active.type === "order" && /^[1-9]$/.test(key)) {
       const option = [...given.order ?? active.options.map((entry) => entry.id), ...given.later ?? []][Number(key) - 1];
       if (option) setMarks((before) => ({ ...before, [active.id]: option })); else nothing();
@@ -644,8 +644,8 @@ const inSight = (card: HTMLElement) => { const { top } = card.getBoundingClientR
 /** A picture that loads during the jump moves the page, so the question goes to its place again, unless Max has moved on. */
 function holdWhileLoading(card: HTMLElement) {
   const stop = new AbortController(), { signal } = stop;
-  const again = (event: Event) => { if (event.target instanceof HTMLImageElement) card.scrollIntoView({ block: "start", behavior: "instant" }); };
-  document.addEventListener("load", again, { capture: true, signal });
+  const again = (event: Event) => { if (event.target instanceof HTMLImageElement || event.target instanceof HTMLVideoElement) card.scrollIntoView({ block: "start", behavior: "instant" }); };
+  for (const name of ["load", "loadedmetadata"]) document.addEventListener(name, again, { capture: true, signal });
   for (const name of ["wheel", "touchstart", "pointerdown", "keydown"]) window.addEventListener(name, () => stop.abort(), { capture: true, passive: true, signal });
   setTimeout(() => stop.abort(), JUMP_MS);
 }

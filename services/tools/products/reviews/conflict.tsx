@@ -1,7 +1,8 @@
 import { Button } from "../../platform/ui/components/ui/button.js";
 import { CommentText, pinNotes } from "./comments.js";
-import { answerLabel, documentLines, hasAnswer, NOTE, type Draft, type ReviewAnswer, type ReviewItem } from "./domain.js";
+import { answerLabel, documentLines, hasAnswer, isOwnVideo, NOTE, type Draft, type ReviewAnswer, type ReviewItem } from "./domain.js";
 import { pictureAddress } from "./pictures.js";
+import { Video } from "./videos.js";
 
 /** Both versions of a draft that was changed in two places. Nothing is replaced until Max picks one. Without an `item` it is the note. */
 export function ChangedElsewhere({ id, roundId, item, saved, here, onChoose }: { id: string; roundId: string; item?: ReviewItem; saved: Draft; here: Draft; onChoose: (version: "here" | "saved") => void }) {
@@ -45,7 +46,7 @@ function Version({ item, draft, roundId }: { item: ReviewItem | undefined; draft
 function Pictures({ roundId, item, answer }: { roundId: string; item: ReviewItem; answer: ReviewAnswer }) {
   const pins = pinNotes(answer), own = answer.pictures ?? [];
   return [...new Set([...own, ...pins.map((pin) => pin.picture)])].map((id) => <div key={id} className="relative w-fit max-w-full">
-    <img src={pictureAddress(roundId, item.id, id)} alt={own.includes(id) ? `Screenshot ${own.indexOf(id) + 1}` : item.pictures.find((picture) => picture.id === id)?.label || "Picture"} className="max-h-64 max-w-full rounded-lg bg-muted" />
+    {isOwnVideo(id) ? <Video src={pictureAddress(roundId, item.id, id)} label={`Video ${own.indexOf(id) + 1}`} className="max-h-64 max-w-full rounded-lg bg-muted" /> : <img src={pictureAddress(roundId, item.id, id)} alt={own.includes(id) ? `Screenshot ${own.indexOf(id) + 1}` : item.pictures.find((picture) => picture.id === id)?.label || "Picture"} className="max-h-64 max-w-full rounded-lg bg-muted" />}
     {pins.filter((pin) => pin.picture === id).map((pin) => <span key={pin.id} data-spot="" title={pin.comment} style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }} className="absolute size-4 -translate-1/2 rounded-full border-2 border-background bg-primary shadow" />)}
   </div>);
 }

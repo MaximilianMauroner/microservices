@@ -1,43 +1,66 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 
-/** Where a video was moved to by this file. Its own event about that must not move the others back. */
-const moved = new WeakMap<HTMLVideoElement, number>();
 /** Two videos this close, in seconds, show the same moment. */
 const SAME = .2;
+/** Standing still, a difference shows sooner. */
+const FRAME = .01;
 /** A phone shows the first picture of a video only when it has to go to a moment. */
 const FIRST = .001;
+/** Where a video was moved to by this file. Its own event about that must not move the others. */
+const moved = new WeakMap<HTMLVideoElement, number>();
+/** Where each video was last, by address, so it goes on there when it is shown in another place. */
+const places = new Map<string, number>();
 
 const move = (video: HTMLVideoElement, to: number) => { moved.set(video, to); video.currentTime = to; };
+const isReady = (video: HTMLVideoElement) => video.readyState >= 1;
+/** Before and after, or the versions of a comparison. Other videos go their own way. */
+const pairOf = (video: HTMLVideoElement) => video.dataset.version === undefined ? [] : [...video.closest("[data-together]")?.querySelectorAll<HTMLVideoElement>("video[data-version]") ?? []];
 
-/** Before and after play, stop and jump together, so going from one to the other shows the same moment. A shorter one waits at its end. */
-export function keepTogether(video: HTMLVideoElement, what: "play" | "pause" | "seeked") {
-  if (what === "seeked") {
-    const to = moved.get(video);
-    moved.delete(video);
-    if (to !== undefined && Math.abs(video.currentTime - to) < SAME) return;
+/** Brings `other` to the moment of `video`, and starts it when that one plays. A shorter one waits at its end. */
+function follow(video: HTMLVideoElement, other: HTMLVideoElement, near = SAME) {
+  if (!isReady(other)) return;
+  const to = Math.min(video.currentTime, other.duration);
+  if (Math.abs(other.currentTime - to) > near) move(other, to);
+  if (!video.paused && other.paused && to < other.duration - SAME) void other.play().catch(() => undefined);
+}
+
+/** Before and after play, stop and jump together, so going from one to the other shows the same moment. */
+export function keepTogether(video: HTMLVideoElement, what: "play" | "pause" | "seeked" | "ratechange" | "timeupdate") {
+  const others = pairOf(video).filter((other) => other !== video), to = moved.get(video);
+  if (what === "timeupdate") {
+    if (to !== undefined && !video.seeking && Math.abs(video.currentTime - to) > SAME) moved.delete(video);
+    // The first one on the screen leads. One that still loads catches up when it can play.
+    if (video.paused || pairOf(video).find((one) => getComputedStyle(one).visibility !== "hidden") !== video) return;
+    for (const other of others) if (!other.seeking && other.readyState >= 3) follow(video, other);
+    return;
   }
-  for (const other of video.closest("[data-together]")?.querySelectorAll("video") ?? []) {
-    if (other === video) continue;
+  // Several moves in a row can end with several events, also while the last one still runs.
+  if (what === "seeked" && (video.seeking || (to !== undefined && Math.abs(video.currentTime - to) <= SAME))) return;
+  for (const other of others) {
     // A video also stops at its end, and the longer one goes on then.
-    if (what === "pause") { if (!video.ended) other.pause(); continue; }
-    const length = other.duration || 0, to = Math.min(video.currentTime, length);
-    if (Math.abs(other.currentTime - to) > SAME) move(other, to);
-    if (!video.paused && other.paused && to < length - SAME) void other.play().catch(() => undefined);
+    if (what === "pause") { if (!video.ended) { other.pause(); follow(video, other, FRAME); } }
+    else if (what === "ratechange") { if (other.playbackRate !== video.playbackRate) other.playbackRate = video.playbackRate; }
+    else follow(video, other);
   }
 }
 
-/** A video with the browser's controls. Opened large, it goes on where the one on the page was. */
-export function Video({ src, label, className, style, hidden = false, onSize }: { src: string; label: string; className?: string; style?: CSSProperties | undefined; hidden?: boolean; onSize?: (size: { width: number; height: number }) => void }) {
-  const video = useRef<HTMLVideoElement>(null), from = useRef(0);
+/** A video that has just loaded goes to where its pair is, or to where it was in another place on the page. */
+export function join(video: HTMLVideoElement) {
+  const playing = pairOf(video).find((other) => other !== video && !other.paused);
+  if (playing) { video.playbackRate = playing.playbackRate; move(video, FIRST); follow(playing, video); }
+  else move(video, Math.min(places.get(video.dataset.src!) || FIRST, video.duration || FIRST));
+}
+
+/** A video with the browser's controls. `version` makes it one of several that play together. */
+export function Video({ src, label, version = false, className, style, hidden = false, onSize }: { src: string; label: string; version?: boolean; className?: string; style?: CSSProperties | undefined; hidden?: boolean; onSize?: (size: { width: number; height: number }) => void }) {
+  const video = useRef<HTMLVideoElement>(null);
   useLayoutEffect(() => {
-    const others = [...document.querySelectorAll("video")].filter((other) => other !== video.current && other.dataset.src === src);
-    from.current = others.at(-1)?.currentTime ?? 0;
-    for (const other of others) other.pause();
+    const own = video.current!;
+    for (const other of document.querySelectorAll("video")) if (other !== own && other.dataset.src === src && !other.paused) { places.set(src, other.currentTime); other.pause(); }
+    return () => { if (isReady(own)) places.set(src, own.currentTime); };
   }, [src]);
-  return <video ref={video} data-src={src} src={src} aria-label={label} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} controls muted playsInline preload="metadata" className={className} style={style}
-    onLoadedMetadata={({ currentTarget }) => {
-      move(currentTarget, Math.min(from.current || FIRST, currentTarget.duration || FIRST));
-      onSize?.({ width: currentTarget.videoWidth, height: currentTarget.videoHeight });
-    }}
-    onPlay={({ currentTarget }) => keepTogether(currentTarget, "play")} onPause={({ currentTarget }) => keepTogether(currentTarget, "pause")} onSeeked={({ currentTarget }) => keepTogether(currentTarget, "seeked")} />;
+  return <video ref={video} data-src={src} data-version={version ? "" : undefined} src={src} aria-label={label} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} controls muted playsInline preload="metadata" className={className} style={style}
+    onLoadedMetadata={({ currentTarget }) => { join(currentTarget); onSize?.({ width: currentTarget.videoWidth, height: currentTarget.videoHeight }); }}
+    onPlay={({ currentTarget }) => keepTogether(currentTarget, "play")} onPause={({ currentTarget }) => keepTogether(currentTarget, "pause")} onSeeked={({ currentTarget }) => { places.set(src, currentTarget.currentTime); keepTogether(currentTarget, "seeked"); }}
+    onRateChange={({ currentTarget }) => keepTogether(currentTarget, "ratechange")} onTimeUpdate={({ currentTarget }) => keepTogether(currentTarget, "timeupdate")} />;
 }

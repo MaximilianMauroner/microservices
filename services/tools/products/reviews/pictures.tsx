@@ -4,7 +4,7 @@ import { Button } from "../../platform/ui/components/ui/button.js";
 import { cn } from "../../platform/ui/lib/utils.js";
 import { Comment, focusEditor, NoteEditor, OldComment, pinNotes, withNote, withoutNote, type Annotated } from "./comments.js";
 import { Key } from "./keys.js";
-import { isOwnVideo, pairOf, type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
+import { isOwnVideo, isVersion, pairOf, type PinNote, type ReviewItem, type ReviewOption } from "./domain.js";
 import { Video } from "./videos.js";
 import { isLongPage } from "./zoom.js";
 
@@ -150,7 +150,7 @@ function PartRow({ part, options, picked, onPick }: { part: ReviewOption; option
 /** A video beside the pictures. It has its own controls, so a click on it is not a comment. */
 function VideoReview({ title, src, id, onView, large, bare }: { title: string; src: string; id: string; onView: ((id: string) => void) | undefined; large: boolean; bare: boolean }) {
   return <div className="grid gap-2">
-    <div data-shot="" className="relative mx-auto w-fit max-w-full"><Video src={src} label={`Video for ${title}`} className={cn("max-w-full rounded-lg bg-muted", large ? "max-h-[var(--shot,70vh)]" : "max-h-[var(--shot,32rem)]")} /></div>
+    <div data-shot="" className="relative mx-auto w-fit max-w-full"><Video src={src} version={isVersion(id)} label={`Video for ${title}`} className={cn("max-w-full rounded-lg bg-muted", large ? "max-h-[var(--shot,70vh)]" : "max-h-[var(--shot,32rem)]")} /></div>
     {bare || !onView ? null : <p className="flex justify-end text-xs text-muted-foreground"><button type="button" className="-my-2 flex items-center gap-1.5 py-2 hover:text-foreground" onClick={() => onView(id)}><Maximize2Icon className="size-3.5" aria-hidden="true" />View large</button></p>}
   </div>;
 }

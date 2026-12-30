@@ -180,6 +180,8 @@ export const NEEDS_CONTEXT = "context";
 export const NONE_OF_THESE = "none";
 
 const PAIR = [{ id: "before", label: "Before" }, { id: "after", label: "After" }] as const;
+/** One of several pictures of the same thing: before, after, or a version of a comparison. */
+export const isVersion = (id: string) => id.startsWith("option-") || PAIR.some((picture) => picture.id === id);
 /** The pictures of an item from before and after a change. */
 export const pairOf = (item: Pick<ReviewItem, "pictures">) => item.pictures.filter((picture) => PAIR.some(({ id }) => id === picture.id));
 

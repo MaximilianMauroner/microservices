@@ -9,7 +9,7 @@ const AROUND = [["F", "Next folder"], ["H", "First review of the inbox"], ["Esc"
 
 const SHORTCUTS: Record<"steps" | "list", Shortcuts> = {
   steps: [
-    ["Look", [["1 – 9", "Show a version, or mark an answer"], ["← →", "Previous or next version. On a score: lower or higher"], ["B", "All versions side by side"], ["V", "View the pictures large"]]],
+    ["Look", [["1 – 9", "Show a version, or mark an answer"], ["← →", "Previous or next version. On a score without versions: lower or higher"], ["− +", "Lower or higher score"], ["B", "All versions side by side"], ["V", "View the pictures large"]]],
     ["Decide", [["Enter", "Take what is shown or marked, and go on"], ["R", "Write a comment"], ["Ctrl ↵", "In a comment: go on (⌘ on a Mac)"], ["C", "I need more context"]]],
     ["Go", [["↑ ↓", "Previous or next question, without an answer"], ["Space", "Scroll down"]]],
     ["Put in order", [["1 – 9", "Mark a line"], ["Shift ↑ ↓", "Move it"], ["N", "Not now, or put it back"]]],
@@ -35,8 +35,8 @@ export function useKeys(onKey: (key: string) => boolean) {
     const bracket = event.key === "[" || event.key === "]";
     if (event.defaultPrevented || event.isComposing || (event.altKey && !bracket) || document.querySelector(OVER_THE_PAGE) || target.closest("[data-note-editor]")) return;
     const field = target.matches("input:not([type=checkbox], [type=radio]), textarea, select, [contenteditable]");
-    // It plays and stops a video that has the focus.
-    if (event.key === " " && target.matches("video")) return;
+    // It plays and stops a video that has the focus. One without other versions also has the arrows for its own time.
+    if (target.matches("video") && (event.key === " " || (/^Arrow(Left|Right)$/.test(event.key) && target.dataset.version === undefined))) return;
     const send = event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey;
     // AltGr counts as Ctrl with Alt on Windows.
     if (!send && (event.ctrlKey || event.metaKey) && !(bracket && event.altKey)) return;
@@ -50,7 +50,7 @@ export function useKeys(onKey: (key: string) => boolean) {
     if (field && (!send || target.matches("select"))) return;
     if (event.repeat && !/^[jk]$/.test(event.key)) return;
     // A control keeps its own Enter, and a group of options its arrows.
-    if (event.key === "Enter" && !send && (event.shiftKey || target.closest("button, a, summary, [role=button], [role=checkbox], [role=radio]"))) return;
+    if (event.key === "Enter" && !send && (event.shiftKey || target.closest("button, a, video, summary, [role=button], [role=checkbox], [role=radio]"))) return;
     const vertical = event.key === "ArrowUp" ? "up" : event.key === "ArrowDown" ? "down" : undefined;
     if (event.key.startsWith("Arrow") && ((event.shiftKey && !vertical) || target.closest("[role=radiogroup], [role=menu]"))) return;
     const key = send ? "send" : vertical ? event.shiftKey ? `move${vertical}` : vertical : event.key === "Escape" ? "escape" : event.key === "Enter" ? "enter" : event.key === "ArrowLeft" ? "[" : event.key === "ArrowRight" ? "]" : event.key.length === 1 ? event.shiftKey && /[a-z]/i.test(event.key) ? undefined : event.key.toLowerCase() : undefined;
