@@ -418,6 +418,10 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
             from tools.money_transactions shown where kept.owner_subject = ${own.subject} and kept.id = ${heir.id} and shown.id = ${heir.shown}`;
           await tx`update tools.money_transactions set transfer_group_id = null where owner_subject = ${own.subject} and id = ${heir.shown}`;
         }
+        // When the other side goes too, the copy keeps the person's choice without the link.
+        await tx`update tools.money_transactions set transfer_group_id = null
+          where owner_subject = ${own.subject} and id = any(${heirs.map((heir) => heir.id)}::uuid[]) and transfer_origin = 'manual'
+            and transfer_group_id in (select transfer_group_id from ${own.transactions} other_side where other_side.id in (${onlyHere}))`;
         await tx`update tools.money_transactions set transfer_group_id = null, transfer_disposition = null, transfer_origin = null
           where owner_subject = ${own.subject} and transfer_group_id in (select transfer_group_id from ${own.transactions} owned_transactions where id in (${onlyHere}) and transfer_group_id is not null)`;
 

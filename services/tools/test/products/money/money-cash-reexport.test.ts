@@ -246,6 +246,16 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       expect(await rows()).toHaveLength(3);
     });
 
+    it("keeps the person's answer about a transfer when its other side is deleted too", async () => {
+      const both = cash(row("23:59:00", undefined, undefined, { type: "Transfer" }), row("05-07 00:01:00", "10.00", "110.00", { type: "Transfer" }).replace(",Current,", ",Deposit,"));
+      const { owner, subject, imports, decide } = await ledger(both, cash(row("22:59:00", undefined, undefined, { type: "Transfer" })));
+      await owner.setTransferDisposition({ transactionId: (await sql<{ id: string }[]>`select id from tools.money_transactions where owner_subject = ${subject} and amount_minor < 0 and transfer_group_id is not null`)[0]!.id, disposition: "internal_transfer" });
+      await decide("same");
+      await owner.deleteImport(imports[0]!.id);
+      expect(await sql`select transfer_disposition, transfer_origin, transfer_group_id from tools.money_transactions where owner_subject = ${subject}`)
+        .toMatchObject([{ transfer_disposition: "internal_transfer", transfer_origin: "manual", transfer_group_id: null }]);
+    });
+
     it("keeps the person's answer about a hidden transfer when the visible one was linked automatically", async () => {
       const deposit = cash(row("10:00:00", "10.00", "110.00", { type: "Transfer" }).replace(",Current,", ",Deposit,"));
       const { owner, subject, add, imports, decide, rows } = await ledger(transfer, deposit);
