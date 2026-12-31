@@ -179,6 +179,30 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       expect(imports[1]!.duplicateCount).toBe(0);
     });
 
+    it("does not take a payment that starts and completes at one printed time for an instant one", async () => {
+      // Cairo repeats an hour on 30 October. The first payment takes that hour, from 21:30 to 22:30 in Berlin.
+      const { imports } = await ledger(
+        cash(row("10-30 18:00:00", "-1.00", "100.00"), row("10-30 21:30:00", "-10.00", "90.00", { completed: "10-30 22:30:00" }), row("10-30 23:00:00", "10.00", "100.00"), row("10-30 23:30:00"), row("10-31 06:00:00", "-1.00", "89.00")),
+        cash(row("10-30 20:00:00", "-1.00", "100.00"), row("10-30 23:30:00"), row("10-31 00:00:00", "10.00", "100.00"), row("10-31 00:30:00"), row("10-31 07:00:00", "-1.00", "89.00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
+    it("does not take one payment for another when one clock overtakes the other in between", async () => {
+      // The second clock is an hour ahead at the start and an hour behind at the completion.
+      const slow = (start: string, completed: string, amount = "-10.00", balance = "90.00") => row(`03-26 ${start}`, amount, balance, { completed: `03-28 ${completed}` });
+      const { imports } = await ledger(
+        cash(row("03-25 06:00:00", "-1.00", "100.00"), slow("11:00:00", "11:00:00"), slow("11:30:00", "11:30:00", "10.00", "100.00"), slow("10:00:00", "12:00:00"), row("03-31 12:00:00", "-1.00", "89.00")),
+        cash(slow("12:00:00", "10:00:00"), slow("12:30:00", "10:30:00", "10.00", "100.00"), slow("11:00:00", "11:00:00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
+    it("asks nothing about slow payments at the edges of a longer statement", async () => {
+      const shared = [row("05-01 10:00:00", "-1.00", "100.00", { completed: "05-02 09:00:00" }), row("05-03 10:00:00"), row("05-04 10:00:00", "-5.00", "85.00", { completed: "05-05 09:00:00" })];
+      const { imports, open } = await ledger(cash(...shared), cash(...shared, row("05-08 10:00:00", "-1.00", "84.00")));
+      expect(imports[1]).toMatchObject({ insertedCount: 1, duplicateCount: 3 });
+      expect(await open()).toEqual([]);
+    });
+
     it("does not take one payment for another when both change their names in one second", async () => {
       const file = (one: string, other: string) => cash(row("06:00:00", "-1.00", "100.00"), row("10:00:00", undefined, undefined, { name: one }), row("10:00:00", "10.00", "100.00"),
         row("10:00:00", undefined, undefined, { name: other }), row("14:00:00", "-5.00", "85.00"));
@@ -220,6 +244,19 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       await owner.deleteImport(imports[0]!.id);
       expect(await linked()).toMatchObject([{ time: "11:00", transfer_origin: "manual" }, { time: "10:00", transfer_origin: "manual" }]);
       expect(await rows()).toHaveLength(3);
+    });
+
+    it("keeps the person's answer about a hidden transfer when the visible one was linked automatically", async () => {
+      const deposit = cash(row("10:00:00", "10.00", "110.00", { type: "Transfer" }).replace(",Current,", ",Deposit,"));
+      const { owner, subject, add, imports, decide, rows } = await ledger(transfer, deposit);
+      await owner.setTransactionCategory({ transactionId: (await sql<{ id: string }[]>`select id from tools.money_transactions where owner_subject = ${subject} and amount_minor < 0`)[0]!.id, category: "other", actor: "test", createRule: false });
+      await add(later);
+      await add(cash(row("12:00:00", undefined, undefined, { type: "Transfer" })));
+      await owner.setTransferDisposition({ transactionId: (await rows()).find((item) => item.time.endsWith("12:00:00"))!.id, disposition: "spend" });
+      await decide("same");
+      await owner.deleteImport(imports[0]!.id);
+      expect(await sql`select transfer_disposition, transfer_origin, category from tools.money_transactions where owner_subject = ${subject} and amount_minor < 0 and duplicate_of is null`)
+        .toMatchObject([{ transfer_disposition: "spend", transfer_origin: "manual", category: "other" }]);
     });
 
     it("keeps a savings balance that a cash statement still shows", async () => {

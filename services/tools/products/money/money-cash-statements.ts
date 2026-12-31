@@ -9,14 +9,15 @@ const OFFSETS = [-2, -1, 0, 1, 2].map((hours) => hours * HOUR_MILLIS);
 type Shift = Readonly<{ start: number; completion: number }>;
 const SHIFTS: readonly Shift[] = OFFSETS.flatMap((start) => OFFSETS.map((completion) => ({ start, completion }))).filter(({ start, completion }) => start || completion);
 /**
- * The times between two clocks at two movements. One of the clocks can change by an hour at any moment, because nothing
- * says which clock a statement prints. So all these times are at most an hour apart.
+ * The times between two clocks at two movements that can print the same line. Nothing says which clocks these are, so they
+ * can change on any day. Two movements that print the same time are some hours apart, and only one clock changes in
+ * between. One clock stays ahead of the other. The lookup by completion alone covers most clocks that swap places.
  */
 const SLOW_SHIFTS = SHIFTS.flatMap((one) => SHIFTS.map((other) => [one, other] as const)).filter(([one, other]) => {
   const times = [one.start, one.completion, other.start, other.completion];
-  return Math.max(...times) - Math.min(...times) <= HOUR_MILLIS;
+  return Math.abs(one.start - other.start) <= HOUR_MILLIS && Math.abs(one.completion - other.completion) <= HOUR_MILLIS
+    && (times.every((time) => time >= 0) || times.every((time) => time <= 0));
 });
-/** The same for two movements that complete when they start. */
 const INSTANT_SHIFTS = SLOW_SHIFTS.filter((pair) => pair.every(({ start, completion }) => start === completion));
 
 /**
@@ -39,34 +40,40 @@ export type Period = Readonly<{ complete: boolean; startFrom: number; startTo: n
  * is certainly the same. `pairs` links the others to every stored row that they resemble, the most likely first.
  */
 export function compareStatement(rows: readonly StatementRow[], period: Period, stored: readonly StoredRow[], periods: ReadonlyMap<string, Period>) {
-  const timesOf = (row: Movement, sign: 1 | -1 = 1, { start, completion }: Shift = { start: 0, completion: 0 }) => `${row.identity}:${row.startedAt + sign * start}:${row.at + sign * completion}`;
-  const listed = groupBy(rows, (row) => timesOf(row));
+  /** The printed times of a movement in another clock. With another completion, the start does not count: it can differ by any time when a clock changes in between. */
+  const timesOf = (row: Movement, sign: 1 | -1, { start, completion }: Shift) => completion
+    ? `${row.identity}:${row.at + sign * completion}` : `${row.identity}:${row.startedAt + sign * start}:${row.at}`;
+  const momentOf = (row: Movement) => `${row.identity}:${row.startedAt}:${row.at}`;
+  const listOf = (items: readonly Movement[]) => ({ moments: groupBy(items, momentOf), times: new Set(items.flatMap((row) => [momentOf(row), `${row.identity}:${row.at}`])) });
+  const listed = listOf(rows);
   const storedLists = new Map([...groupBy(stored.flatMap((row) => row.statements.map((statement) => ({ statement, row }))), (item) => item.statement)]
-    .map(([statement, items]) => [statement, groupBy(items.map((item) => item.row), (row) => timesOf(row))] as const));
+    .map(([statement, items]) => [statement, listOf(items.map((item) => item.row))] as const));
   // Revolut selects the rows by their start, and a slow payment can complete after the end of the statement. So a period only covers a movement with both times inside.
+  // At the edge of a period, another movement can be cut off. One that has the same time as the listed row there is not.
+  const within = (from: number, time: number, to: number, shift: number) => shift ? from < time + shift && time + shift < to : from <= time && time <= to;
   const inside = (covered: Period, { startedAt, at }: Movement, sign: 1 | -1, { start, completion }: Shift) =>
-    covered.startFrom < startedAt + sign * start && startedAt + sign * start < covered.startTo && covered.from < at + sign * completion && at + sign * completion < covered.to;
+    within(covered.startFrom, startedAt, covered.startTo, sign * start) && within(covered.from, at, covered.to, sign * completion);
+  const linesOf = (group: readonly Movement[] = []) => group.map((row) => row.line).sort().join();
   /**
    * Two movements can print the same line when the clocks of their statements differ. A statement lists every movement of
    * its period. So for each possible difference, the stored statement would have to list the new movement at another time,
    * and the new statement the stored one.
    */
-  const isCertain = (row: StatementRow, candidate: StoredRow) => !row.completed || !row.unclear && candidate.statements.some((statement) => {
-    const other = periods.get(statement);
-    return other?.complete && (row.startedAt === row.at ? INSTANT_SHIFTS : SLOW_SHIFTS).every(([ofNew, ofStored]) =>
-      (inside(other, row, 1, ofNew) && !storedLists.get(statement)!.has(timesOf(row, 1, ofNew)))
-      || (inside(period, row, -1, ofStored) && !listed.has(timesOf(row, -1, ofStored))));
+  const isCertain = (row: StatementRow, candidate: StoredRow) => candidate.statements.some((statement) => {
+    const [other, list] = [periods.get(statement), storedLists.get(statement)!];
+    // When the rows of one moment have another number or other names, nothing shows which of them this one is.
+    if (linesOf(list.moments.get(momentOf(row))) !== linesOf(listed.moments.get(momentOf(row)))) return false;
+    return !row.completed || !row.unclear && other?.complete && (row.startedAt === row.at ? INSTANT_SHIFTS : SLOW_SHIFTS).every(([ofNew, ofStored]) =>
+      (inside(other, row, 1, ofNew) && !list.times.has(timesOf(row, 1, ofNew)))
+      || (inside(period, row, -1, ofStored) && !listed.times.has(timesOf(row, -1, ofStored))));
   });
 
   const byLine = groupBy(stored, (row) => row.line);
-  const linesOf = (group: readonly Movement[] = []) => group.map((row) => row.line).sort().join();
   const known = new Map<string, StoredRow>();
   const taken = new Set<string>();
   for (const row of rows) {
     const equal = byLine.get(row.line) ?? [];
-    // When the rows of one moment have another number or other names, nothing shows which of them this one is.
-    const same = equal.find((candidate) => !taken.has(candidate.movement) && isCertain(row, candidate)
-      && candidate.statements.some((statement) => linesOf(storedLists.get(statement)!.get(timesOf(row))) === linesOf(listed.get(timesOf(row)))));
+    const same = equal.find((candidate) => !taken.has(candidate.movement) && isCertain(row, candidate));
     if (same) { known.set(row.key, same); taken.add(same.movement); }
   }
 
