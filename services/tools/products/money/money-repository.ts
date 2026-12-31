@@ -398,6 +398,30 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         const onlyHere = tx`select member.transaction_id from tools.money_import_transactions member
           where member.import_id = ${importId} and not exists (select 1 from tools.money_import_transactions other
             where other.transaction_id = member.transaction_id and other.import_id <> ${importId})`;
+        // The person made these choices for the movement, so its hidden copies in other statements take them over.
+        await tx`update tools.money_transactions kept set category = shown.category, category_origin = 'manual', category_rule_id = null
+          from tools.money_transactions shown where kept.owner_subject = ${own.subject} and shown.id = kept.duplicate_of
+            and shown.category_origin = 'manual' and shown.id in (${onlyHere}) and kept.id not in (${onlyHere})`;
+        await tx`update tools.money_transactions kept set transfer_disposition = shown.transfer_disposition, transfer_origin = 'manual'
+          from tools.money_transactions shown where kept.owner_subject = ${own.subject} and shown.id = kept.duplicate_of and kept.flow_kind = 'transfer'
+            and shown.transfer_origin = 'manual' and shown.transfer_group_id is null and shown.id in (${onlyHere}) and kept.id not in (${onlyHere})`;
+        // One copy takes over the link to the other side of a transfer. It is the copy that applyDuplicateDecisions shows next.
+        // An automatic link gives way to a choice that the person made on a copy.
+        const heirs = await tx<{ id: string; shown: string }[]>`select distinct on (shown.id) kept.id, shown.id shown
+          from ${own.transactions} kept join ${own.transactions} shown on shown.id = kept.duplicate_of join ${own.imports} i on i.id = kept.import_id
+          where shown.transfer_group_id is not null and (shown.transfer_origin = 'manual' or not exists (select 1 from ${own.transactions} rival
+              where rival.duplicate_of = shown.id and rival.transfer_origin = 'manual' and rival.id not in (${onlyHere})))
+            and kept.flow_kind = 'transfer' and shown.id in (${onlyHere}) and kept.id not in (${onlyHere})
+          order by shown.id, (kept.category_origin = 'manual')::int + (kept.transfer_origin is not distinct from 'manual')::int desc, i.committed_at, kept.source_row, kept.id`;
+        for (const heir of heirs) {
+          await tx`update tools.money_transactions kept set transfer_group_id = shown.transfer_group_id, transfer_disposition = shown.transfer_disposition, transfer_origin = shown.transfer_origin
+            from tools.money_transactions shown where kept.owner_subject = ${own.subject} and kept.id = ${heir.id} and shown.id = ${heir.shown}`;
+          await tx`update tools.money_transactions set transfer_group_id = null where owner_subject = ${own.subject} and id = ${heir.shown}`;
+        }
+        // When the other side goes too, the copy keeps the person's choice without the link.
+        await tx`update tools.money_transactions set transfer_group_id = null
+          where owner_subject = ${own.subject} and id = any(${heirs.map((heir) => heir.id)}::uuid[]) and transfer_origin = 'manual'
+            and transfer_group_id in (select transfer_group_id from ${own.transactions} other_side where other_side.id in (${onlyHere}))`;
         await tx`update tools.money_transactions set transfer_group_id = null, transfer_disposition = null, transfer_origin = null
           where owner_subject = ${own.subject} and transfer_group_id in (select transfer_group_id from ${own.transactions} owned_transactions where id in (${onlyHere}) and transfer_group_id is not null)`;
 
@@ -415,9 +439,10 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         await tx`delete from tools.money_import_transactions where import_id = ${importId}`;
         const closings = await readCashClosings(tx, own, [...cashDays, ...await applyDuplicateDecisions(tx, own, [])]);
         await rebuildBalancesWithout(tx, own, importId, closings);
+        // A balance of the deleted statement must not stand in the way of one that a cash statement still shows.
+        const deletedSnapshots = await tx<CashDay[]>`delete from tools.money_balance_snapshots
+          where owner_subject = ${own.subject} and import_id = ${importId} returning account_id "accountId", snapshot_date::text date`;
         await storeCashBalances(tx, own, closings);
-        const deletedSnapshots = await tx<{ account_id: string }[]>`delete from tools.money_balance_snapshots
-          where owner_subject = ${own.subject} and import_id = ${importId} returning account_id`;
         await tx`delete from tools.money_imports where owner_subject = ${own.subject} and id = ${importId}`;
         await linkUnambiguousTransfers(tx, own);
         await applyCategoryRules(tx, own);
@@ -426,7 +451,7 @@ function ownerRepository(pool: Sql, own: MoneyOwner): MoneyOwnerRepository {
         return {
           transactionCount: deletedTransactions.length,
           investmentEventCount: deletedEvents.length,
-          balanceSnapshotCount: deletedSnapshots.length
+          balanceSnapshotCount: deletedSnapshots.filter((day) => !closings.get(dayKey(day))?.balance).length
         };
       });
     },

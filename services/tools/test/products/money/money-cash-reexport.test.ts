@@ -137,6 +137,150 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
     });
   });
 
+  describe("statements whose clocks do not differ by one fixed time", () => {
+    it("does not take one payment for another in the night when summer time starts", async () => {
+      // The first statement prints UTC and the second one Berlin time, so 01:30 is another moment in each.
+      const { imports, balances, decide, counting } = await ledger(
+        cash(row("03-29 20:00:00", "-1.00", "100.00"), row("03-30 00:30:00"), row("03-30 00:45:00", "10.00", "100.00"), row("03-30 01:30:00"), row("03-30 21:30:00", "-10.00", "80.00"), row("03-30 22:30:00", "-30.00", "50.00")),
+        cash(row("03-29 21:00:00", "-1.00", "100.00"), row("03-30 01:30:00"), row("03-30 01:45:00", "10.00", "100.00"), row("03-30 03:30:00"), row("03-30 23:30:00", "-10.00", "80.00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+      expect((await balances())["03-30"]).not.toBe(8000);
+      await decide("same");
+      expect(await counting()).toBe(6);
+    });
+
+    it("does not take one payment for another when only the start differs", async () => {
+      // Both payments complete in one second of winter time, but start in summer time, when the two clocks differ.
+      const done = { completed: "10-28 12:00:00" };
+      const [before, after] = [row("10-24 06:00:00", "-5.00", "100.00"), row("10-30 12:00:00", "-1.00", "89.00")];
+      const { imports, counting, owner } = await ledger(
+        cash(before, row("10-24 10:00:00", "-10.00", "90.00", done), row("10-24 10:30:00", "10.00", "100.00", done), row("10-24 11:00:00", "-10.00", "90.00", done), after),
+        cash(row("10-24 11:00:00", "-10.00", "90.00", done)),
+        cash(row("10-24 11:30:00", "10.00", "100.00", done), row("10-24 12:00:00", "-10.00", "90.00", done)));
+      expect(imports.map((item) => item.duplicateCount)).toEqual([0, 0, 0]);
+      await owner.deleteImport(imports[0]!.id);
+      expect(await counting()).toBe(3);
+    });
+
+    it("does not take one payment for another when a clock changes on another day than in Berlin", async () => {
+      // Jerusalem changes its clocks two days before Berlin.
+      const { imports } = await ledger(
+        cash(row("03-27 20:00:00", "-1.00", "100.00"), row("03-28 00:30:00"), row("03-28 00:45:00", "10.00", "100.00"), row("03-28 01:30:00"), row("03-28 22:30:00", "-30.00", "60.00")),
+        cash(row("03-27 21:00:00", "-1.00", "100.00"), row("03-28 01:30:00"), row("03-28 01:45:00", "10.00", "100.00"), row("03-28 03:30:00"), row("03-28 23:30:00", "-30.00", "60.00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
+    it("does not take one payment for another when only the completion differs", async () => {
+      // Cairo prints the same time as Berlin on 24 April, and one hour more on 25 April.
+      const slow = (completed: string, amount = "-10.00", balance = "90.00") => row("04-24 10:00:00", amount, balance, { completed: `04-25 ${completed}` });
+      const { imports } = await ledger(
+        cash(row("04-23 06:00:00", "-1.00", "100.00"), slow("10:00:00"), slow("10:30:00", "10.00", "100.00"), slow("11:00:00"), row("04-26 12:00:00", "-1.00", "89.00")),
+        cash(slow("11:00:00"), slow("11:30:00", "10.00", "100.00"), slow("12:00:00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
+    it("does not take a payment that starts and completes at one printed time for an instant one", async () => {
+      // Cairo repeats an hour on 30 October. The first payment takes that hour, from 21:30 to 22:30 in Berlin.
+      const { imports } = await ledger(
+        cash(row("10-30 18:00:00", "-1.00", "100.00"), row("10-30 21:30:00", "-10.00", "90.00", { completed: "10-30 22:30:00" }), row("10-30 23:00:00", "10.00", "100.00"), row("10-30 23:30:00"), row("10-31 06:00:00", "-1.00", "89.00")),
+        cash(row("10-30 20:00:00", "-1.00", "100.00"), row("10-30 23:30:00"), row("10-31 00:00:00", "10.00", "100.00"), row("10-31 00:30:00"), row("10-31 07:00:00", "-1.00", "89.00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
+    it("does not take one payment for another when one clock overtakes the other in between", async () => {
+      // The second clock is an hour ahead at the start and an hour behind at the completion.
+      const slow = (start: string, completed: string, amount = "-10.00", balance = "90.00") => row(`03-26 ${start}`, amount, balance, { completed: `03-28 ${completed}` });
+      const { imports } = await ledger(
+        cash(row("03-25 06:00:00", "-1.00", "100.00"), slow("11:00:00", "11:00:00"), slow("11:30:00", "11:30:00", "10.00", "100.00"), slow("10:00:00", "12:00:00"), row("03-31 12:00:00", "-1.00", "89.00")),
+        cash(slow("12:00:00", "10:00:00"), slow("12:30:00", "10:30:00", "10.00", "100.00"), slow("11:00:00", "11:00:00")));
+      expect(imports[1]!.duplicateCount).toBe(0);
+    });
+
+    it("asks nothing about slow payments at the edges of a longer statement", async () => {
+      const shared = [row("05-01 10:00:00", "-1.00", "100.00", { completed: "05-02 09:00:00" }), row("05-03 10:00:00"), row("05-04 10:00:00", "-5.00", "85.00", { completed: "05-05 09:00:00" })];
+      const { imports, open } = await ledger(cash(...shared), cash(...shared, row("05-08 10:00:00", "-1.00", "84.00")));
+      expect(imports[1]).toMatchObject({ insertedCount: 1, duplicateCount: 3 });
+      expect(await open()).toEqual([]);
+    });
+
+    it("does not take one payment for another when both change their names in one second", async () => {
+      const file = (one: string, other: string) => cash(row("06:00:00", "-1.00", "100.00"), row("10:00:00", undefined, undefined, { name: one }), row("10:00:00", "10.00", "100.00"),
+        row("10:00:00", undefined, undefined, { name: other }), row("14:00:00", "-5.00", "85.00"));
+      const { imports } = await ledger(file("Shop A", "Shop"), file("Shop", "Shop B"));
+      expect(imports[1]!.duplicateCount).toBe(3);
+    });
+  });
+
+  describe("what stays when a statement is deleted", () => {
+    const [transfer, later] = [cash(row("10:00:00", undefined, undefined, { type: "Transfer" })), cash(row("11:00:00", undefined, undefined, { type: "Transfer" }))];
+
+    it("keeps the person's category", async () => {
+      const { owner, imports, decide, rows } = await ledger(cash(row("10:00:00")), cash(row("11:00:00")));
+      await decide("same");
+      const { id } = (await rows()).find((item) => !item.hidden)!;
+      await owner.setTransactionCategory({ transactionId: id, category: "groceries", actor: "test", createRule: false });
+      await owner.deleteImport(imports[0]!.id);
+      expect(await rows()).toMatchObject([{ hidden: false, category: "groceries" }]);
+    });
+
+    it("keeps the person's answer about a transfer", async () => {
+      const { owner, subject, imports, decide, rows } = await ledger(transfer, later);
+      await decide("same");
+      await owner.setTransferDisposition({ transactionId: (await rows()).find((item) => !item.hidden)!.id, disposition: "spend" });
+      await owner.deleteImport(imports[0]!.id);
+      expect(await sql`select transfer_disposition, transfer_origin, duplicate_of from tools.money_transactions where owner_subject = ${subject}`)
+        .toMatchObject([{ transfer_disposition: "spend", transfer_origin: "manual", duplicate_of: null }]);
+    });
+
+    it("keeps the link to the other side of a transfer", async () => {
+      const deposit = cash(row("10:00:00", "10.00", "110.00", { type: "Transfer" }).replace(",Current,", ",Deposit,"));
+      const { owner, subject, imports, decide, rows } = await ledger(transfer, later, deposit);
+      await decide("same");
+      const linked = () => sql<{ id: string; time: string; transfer_origin: string }[]>`select id, to_char(completed_at at time zone 'Europe/Berlin', 'HH24:MI') "time", transfer_origin from tools.money_transactions
+        where owner_subject = ${subject} and transfer_group_id is not null order by amount_minor`;
+      await owner.setTransferDisposition({ transactionId: (await linked())[0]!.id, disposition: "internal_transfer" });
+      // Another equal transfer of the day would make a new link ambiguous.
+      await owner.commitImport(cash(row("15:00:00", "-10.00", "80.00", { type: "Transfer" })));
+      await owner.deleteImport(imports[0]!.id);
+      expect(await linked()).toMatchObject([{ time: "11:00", transfer_origin: "manual" }, { time: "10:00", transfer_origin: "manual" }]);
+      expect(await rows()).toHaveLength(3);
+    });
+
+    it("keeps the person's answer about a transfer when its other side is deleted too", async () => {
+      const both = cash(row("23:59:00", undefined, undefined, { type: "Transfer" }), row("05-07 00:01:00", "10.00", "110.00", { type: "Transfer" }).replace(",Current,", ",Deposit,"));
+      const { owner, subject, imports, decide } = await ledger(both, cash(row("22:59:00", undefined, undefined, { type: "Transfer" })));
+      await owner.setTransferDisposition({ transactionId: (await sql<{ id: string }[]>`select id from tools.money_transactions where owner_subject = ${subject} and amount_minor < 0 and transfer_group_id is not null`)[0]!.id, disposition: "internal_transfer" });
+      await decide("same");
+      await owner.deleteImport(imports[0]!.id);
+      expect(await sql`select transfer_disposition, transfer_origin, transfer_group_id from tools.money_transactions where owner_subject = ${subject}`)
+        .toMatchObject([{ transfer_disposition: "internal_transfer", transfer_origin: "manual", transfer_group_id: null }]);
+    });
+
+    it("keeps the person's answer about a hidden transfer when the visible one was linked automatically", async () => {
+      const deposit = cash(row("10:00:00", "10.00", "110.00", { type: "Transfer" }).replace(",Current,", ",Deposit,"));
+      const { owner, subject, add, imports, decide, rows } = await ledger(transfer, deposit);
+      await owner.setTransactionCategory({ transactionId: (await sql<{ id: string }[]>`select id from tools.money_transactions where owner_subject = ${subject} and amount_minor < 0`)[0]!.id, category: "other", actor: "test", createRule: false });
+      await add(later);
+      await add(cash(row("12:00:00", undefined, undefined, { type: "Transfer" })));
+      await owner.setTransferDisposition({ transactionId: (await rows()).find((item) => item.time.endsWith("12:00:00"))!.id, disposition: "spend" });
+      await decide("same");
+      await owner.deleteImport(imports[0]!.id);
+      expect(await sql`select transfer_disposition, transfer_origin, category from tools.money_transactions where owner_subject = ${subject} and amount_minor < 0 and duplicate_of is null`)
+        .toMatchObject([{ transfer_disposition: "spend", transfer_origin: "manual", category: "other" }]);
+    });
+
+    it("keeps a savings balance that a cash statement still shows", async () => {
+      const deposit = (time: string, amount: string, balance: string) => row(time, amount, balance, { type: "Interest" }).replace(",Current,", ",Deposit,");
+      const { owner, balances } = await ledger(cash(deposit("05-05 09:00:00", "1.00", "100.00"), deposit("05-06 09:00:00", "50.00", "150.00")));
+      const expected = await balances();
+      expect(expected).toEqual({ "05-05": 10000, "05-06": 15000 });
+      const bytes = Buffer.from("Date,Description,Gross Interest Rate Earned,Money in,Money out,Balance\n6 May 2031,Net Interest Paid to 'Instant Access Savings',2.00%,€50.00,,€150.00");
+      const savings = await owner.commitImport({ ...parseMoneyImport(bytes), bytes: bytes.length, filename: "savings.csv", actor: "test" });
+      await owner.deleteImport(savings.id);
+      expect(await balances()).toEqual(expected);
+    });
+  });
+
   describe("what the person decides", () => {
     const first = () => cash(row("10:00:00"), row("10:05:00", "-10.00", "80.00"));
     const moved = () => cash(row("11:00:00"), row("11:05:00", "-10.00", "80.00"));
@@ -258,8 +402,8 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       const { owner, imports, decide, add, counting } = await ledger(file("A", "C"), file("B", "C"));
       await decide("same");
       expect(await counting()).toBe(5);
-      // The second line repeats the hidden "B", but that is the first payment.
-      expect((await add(file("A", "B"))).duplicateCount).toBe(4);
+      // Both names are known, but no statement lists them together, so neither row is certain.
+      expect((await add(file("A", "B"))).duplicateCount).toBe(3);
       for (const { id } of imports) await owner.deleteImport(id);
       expect(await counting()).toBe(5);
     });
@@ -343,6 +487,17 @@ describe.skipIf(!enabled)("Revolut cash exported again", () => {
       ["stores none for two movements of one second in clocks two hours apart around midnight", [cash(row("05-07 01:30:00")), cash(row("05-06 23:30:00", "-5.00", "85.00"))], { "05-06": 8500 }, { "05-06": 8500 }],
       ["stores none when a slow payment of another statement completes on the day", [cash(row("09:00:00"), row("05-07 10:00:00", "-10.00", "65.00")),
         cash(row("05-05 20:00:00", "-10.00", "100.00"), row("05-05 23:00:00", "-15.00", "75.00", { completed: "05-06 10:30:00" }))], { "05-05": 10000, "05-07": 6500 }, { "05-05": 10000, "05-07": 6500 }],
+      ["does not compare UTC with London time after summer time starts", [
+        cash(row("03-29 10:00:00", "-1.00", "99.00"), row("03-30 14:30:00", "-19.00", "80.00"), row("03-30 15:00:00", "-30.00", "50.00")), cash(row("03-29 10:00:00", "-1.00", "99.00"), row("03-30 15:30:00", "-19.00", "80.00"))],
+        { "03-29": 9900 }, { "03-29": 9900, "03-30": 5000 }],
+      ["does not compare two clocks that agreed on the day before", [
+        cash(row("04-24 10:00:00", "-1.00", "99.00"), row("04-25 14:30:00", "-19.00", "80.00"), row("04-25 15:00:00", "-30.00", "50.00")), cash(row("04-24 10:00:00", "-1.00", "99.00"), row("04-25 15:30:00", "-19.00", "80.00"))],
+        { "04-24": 9900 }, { "04-24": 9900, "04-25": 5000 }],
+      ["closes the evening before summer time starts", [cash(row("03-29 10:00:00", "-1.00", "99.00"), row("03-29 23:30:00", "-9.00", "90.00"), row("03-31 12:00:00", "-1.00", "89.00"))],
+        { "03-29": 9000, "03-31": 8900 }, { "03-29": 9000, "03-31": 8900 }],
+      ["does not compare UTC with London time before summer time ends", [
+        cash(row("10-25 14:30:00", "-19.00", "80.00"), row("10-25 15:00:00", "-30.00", "50.00"), row("10-26 12:00:00", "-1.00", "49.00")), cash(row("10-25 15:30:00", "-19.00", "80.00"), row("10-26 12:00:00", "-1.00", "49.00"))],
+        { "10-26": 4900 }, { "10-25": 5000, "10-26": 4900 }],
       ["stores none when the last row of the day prints no balance", [cash(row("10:00:00"), row("11:00:00", "-5.00", ""))], {}, {}]
     ])("%s", async (_, statements, undecided, joined) => {
       const { balances, decide } = await ledger(...statements);
